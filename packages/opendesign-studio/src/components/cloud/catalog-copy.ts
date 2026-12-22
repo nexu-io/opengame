@@ -17,6 +17,7 @@ export interface CloudCatalogCopy {
   searchSystems: string;
   createWithSystem: string;
   currentWorkspaceNote: string;
+  previewTabs?: Readonly<Record<string, string>>;
   tabDesignGuide: string;
   copyTokens: string;
   copied: string;
@@ -61,7 +62,8 @@ const zhCN: CloudCatalogCopy = {
   searchSystems: '搜索品牌、风格或分类...',
   createWithSystem: '以此设计体系新建项目',
   currentWorkspaceNote: '新项目将归属当前工作空间',
-  tabDesignGuide: '设计规范与 Tokens',
+  previewTabs: { components: '组件', colors: '色彩', typography: '字体排版', spacing: '间距' },
+  tabDesignGuide: '设计规范',
   copyTokens: '复制 tokens.css',
   copied: '已复制',
 };
@@ -83,7 +85,8 @@ const zhTW: CloudCatalogCopy = {
   searchSystems: '搜尋品牌、風格或分類...',
   createWithSystem: '以此設計體系建立專案',
   currentWorkspaceNote: '新專案將歸屬目前工作空間',
-  tabDesignGuide: '設計規範與 Tokens',
+  previewTabs: { components: '元件', colors: '色彩', typography: '字體排版', spacing: '間距' },
+  tabDesignGuide: '設計規範',
   copyTokens: '複製 tokens.css',
   copied: '已複製',
 };

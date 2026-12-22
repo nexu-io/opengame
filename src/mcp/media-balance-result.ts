@@ -29,7 +29,7 @@ export function isBalanceRefusal(error: unknown): boolean {
 export function balanceStopResult(
   result?: Record<string, unknown>,
   error?: unknown,
-  context?: { readonly modality?: Modality; readonly host?: string },
+  context?: { readonly modality?: Modality; readonly host?: string; readonly consoleUrl?: string },
 ): McpToolCallResponse {
   const errorDetails = isCloudError(error) ? error.details : undefined;
   const hasTopup = Boolean(errorDetails && typeof errorDetails.topupUrl === 'string' && errorDetails.topupUrl);
@@ -44,6 +44,7 @@ export function balanceStopResult(
         modality: jobModality,
         entrySurface: 'mcp_assets_use',
         host: context?.host,
+        consoleUrl: context?.consoleUrl,
       });
   const details = hasTopup
     ? errorDetails

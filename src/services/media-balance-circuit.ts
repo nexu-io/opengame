@@ -192,6 +192,7 @@ export function buildCloudBalanceLowGuidance(opts: {
   readonly entrySurface?: string;
   readonly host?: string;
   readonly entryId?: string;
+  readonly consoleUrl?: string;
 }): CloudBalanceLowGuidance {
   const entryId = opts.entryId ?? randomUUID();
   const channel = opts.entrySurface?.startsWith('mcp') ? 'mcp' : 'cloud_web';
@@ -203,6 +204,7 @@ export function buildCloudBalanceLowGuidance(opts: {
     touchpoint: 'agent_media_balance_low',
     studioId: opts.studioId ?? 'none',
     modality: opts.modality ?? 'all',
+    consoleUrl: opts.consoleUrl,
   });
   const instruction =
     `Insufficient balance to run media generation. Stop retrying immediately (do NOT resubmit automatically) and ask the user to top up at ${topupUrl} before trying again.`;

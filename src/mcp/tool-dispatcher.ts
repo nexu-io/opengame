@@ -643,6 +643,7 @@ export class McpToolDispatcher {
       return balanceStopResult(result, error, {
         modality: requestedModality,
         host: ctx.clientName ?? ctx.clientInfo?.name,
+        consoleUrl: this.config.OPENDESIGN_CONSOLE_URL,
       });
     };
     try {

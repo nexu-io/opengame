@@ -542,9 +542,20 @@
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--motion-muted);
+  color: var(--motion-strong);
+  font-size: var(--motion-text-sm);
   box-shadow: none;
   font-weight: var(--motion-weight-medium);
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill > svg:first-child {
+  color: inherit;
+  width: 14px;
+  height: 14px;
+}
+
+.om-sa-design-footer-controls .om-sa-pill-chevron {
+  display: none;
 }
 
 .om-sa-design-footer-controls .om-sa-composer-top-pill:hover:not(:disabled) {

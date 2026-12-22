@@ -2,6 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { CloudDesignSystemsModal } from '../../../packages/opendesign-studio/src/components/cloud/CloudCatalogGallery';
 import { DesignSystemPreviewPane } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignSystemPopover';
+import { isDesignSystemsFresh, peekCachedDesignSystems } from '../../../packages/opendesign-studio/src/providers/design-cloud-cache';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import type {
   DesignCloudClient,
@@ -9,6 +10,7 @@ import type {
   DesignSystemPreviewPage,
   DesignSystemSummary as CloudDesignSystemSummary,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import { GallerySearchField } from '../components/ui/GallerySearchField';
 import { Popover } from '../components/ui/Popover';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
@@ -63,8 +65,10 @@ export function resetDesignSystemsPaletteCache(): void {
   inflightDesignSystems = null;
 }
 
-async function loadCloudFallbackDesignSystems(): Promise<PaletteDesignSystemItem[]> {
+async function loadCloudDesignSystems(): Promise<PaletteDesignSystemItem[]> {
   try {
+    const cached = isDesignSystemsFresh() ? peekCachedDesignSystems() : undefined;
+    if (cached?.length) return cached;
     const res = await fetch('/api/design/design-systems', { credentials: 'same-origin' });
     if (!res.ok) return [];
     const data = await res.json();
@@ -93,13 +97,21 @@ async function loadPublicDesignSystems(): Promise<PaletteDesignSystemItem[]> {
           .map(item => normalizePaletteSystem(item as unknown as RawCatalogSystem))
           .filter((item): item is PaletteDesignSystemItem => item !== null);
         if (normalized.length > 0) {
+          // The Studio catalog can supply swatches and DESIGN.md without the visual page manifest.
+          if (normalized.some(item => !item.previewPages?.length)) {
+            const cloud = await loadCloudDesignSystems();
+            const pages = new Map(cloud.map(item => [item.id, item.previewPages]));
+            for (const item of normalized) {
+              if (!item.previewPages?.length) item.previewPages = pages.get(item.id) ?? [];
+            }
+          }
           cachedDesignSystems = normalized;
           return normalized;
         }
       } catch {
         // Fall through to standalone cloud endpoint when Studio catalog route is unavailable.
       }
-      const fallback = await loadCloudFallbackDesignSystems();
+      const fallback = await loadCloudDesignSystems();
       if (fallback.length > 0) cachedDesignSystems = fallback;
       return fallback;
     })().finally(() => { inflightDesignSystems = null; });
@@ -124,8 +136,9 @@ export function DesignSystemPalettePopover({
   onSelect: (system: { id: string; name: string } | null) => void;
   onPreviewAll?: (initialId?: string) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const useLabel = isZh ? '使用此体系' : 'Use system';
   const [systems, setSystems] = useState<PaletteDesignSystemItem[]>(() => cachedDesignSystems ?? []);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
@@ -159,13 +172,9 @@ export function DesignSystemPalettePopover({
     [selectedId, systems],
   );
 
-  const previewSystem = useMemo(() => {
-    if (hoveredId) {
-      const hit = filtered.find(item => item.id === hoveredId) ?? systems.find(item => item.id === hoveredId);
-      if (hit) return hit;
-    }
-    return selectedSystem ?? filtered[0] ?? systems[0];
-  }, [hoveredId, filtered, systems, selectedSystem]);
+  const previewSystem = filtered.find(item => item.id === hoveredId)
+    ?? filtered.find(item => item.id === selectedId)
+    ?? filtered[0];
 
   const triggerLabel = selectedName || selectedSystem?.name || (isZh ? '设计体系' : 'Design system');
 
@@ -232,7 +241,7 @@ export function DesignSystemPalettePopover({
       align="start"
       initialFocus={false}
       aria-label={isZh ? '选择设计体系' : 'Choose design system'}
-      className={styles.popover}
+      className={`om-sa-mode-popover ${styles.popover}`}
       trigger={
         <Button
           variant="plain"
@@ -273,35 +282,11 @@ export function DesignSystemPalettePopover({
     >
       <div className={styles.shell}>
         <div className={styles.header}>
-          <label className={styles.search}>
-            <RemixIcon name="search-line" size={14} />
-            <input
-              type="search"
-              value={query}
-              placeholder={isZh ? '搜索 152 套设计体系…' : 'Search 152 design systems…'}
-              aria-label={isZh ? '搜索设计体系' : 'Search design systems'}
-              onChange={event => setQuery(event.currentTarget.value)}
-            />
-          </label>
-          {selectedId && (
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              onClick={() => { onSelect(null); onOpenChange(false); }}
-            >
-              {isZh ? '清除' : 'Clear'}
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            type="button"
-            disabled={loading && systems.length === 0}
-            onClick={handlePreviewAll}
-          >
-            {isZh ? '预览全部' : 'Preview all'}
-          </Button>
+          <GallerySearchField
+            label={isZh ? '搜索设计体系' : 'Search design systems'}
+            value={query}
+            onChange={setQuery}
+          />
         </div>
 
         <div className={styles.body}>
@@ -316,7 +301,6 @@ export function DesignSystemPalettePopover({
               onMouseEnter={() => setHoveredId(null)}
               onClick={() => { onSelect(null); onOpenChange(false); }}
             >
-              <span className={styles.noneIcon} aria-hidden="true">∅</span>
               <span className={styles.listName}>{isZh ? '不指定设计体系' : 'No design system'}</span>
               {!selectedId && <RemixIcon name="check-line" size={14} />}
             </Button>
@@ -341,6 +325,7 @@ export function DesignSystemPalettePopover({
                     aria-selected={active}
                     className={styles.listItem}
                     data-active={active ? 'true' : undefined}
+                    data-preview={item.id === previewSystem?.id || undefined}
                     onMouseEnter={() => setHoveredId(item.id)}
                     onFocus={() => setHoveredId(item.id)}
                     onClick={() => { onSelect({ id: item.id, name: item.name }); onOpenChange(false); }}
@@ -359,20 +344,30 @@ export function DesignSystemPalettePopover({
           </div>
 
           <DesignSystemPreviewPane
-            system={previewSystem}
+            system={previewSystem && {
+              ...previewSystem,
+              category: t(previewSystem.category),
+              description: previewSystem.description.startsWith('Bundled OpenDesign package for ')
+                ? '' : previewSystem.description,
+            }}
             classes={styles}
-            emptyLabel={isZh ? '悬停左侧预设查看详情' : 'Hover a preset to preview'}
+            emptyLabel={loading ? '' : (isZh ? '试试其他关键词' : 'Try a different search')}
             action={previewSystem ? (
-              <Button
-                variant="primary"
-                size="sm"
-                type="button"
-                onClick={() => { onSelect({ id: previewSystem.id, name: previewSystem.name }); onOpenChange(false); }}
-              >
-                {selectedId === previewSystem.id
-                  ? (isZh ? '已选中当前体系' : 'Selected')
-                  : (isZh ? '使用此体系' : 'Use system')}
-              </Button>
+              <>
+                <Button className={styles.previewButton} variant="ghost" size="lg" type="button" onClick={handlePreviewAll}>
+                  {isZh ? '预览' : 'Preview'}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  type="button"
+                  onClick={() => { onSelect({ id: previewSystem.id, name: previewSystem.name }); onOpenChange(false); }}
+                >
+                  {selectedId === previewSystem.id
+                    ? (isZh ? '已选中当前体系' : 'Selected')
+                    : useLabel}
+                </Button>
+              </>
             ) : null}
           />
         </div>
@@ -388,10 +383,7 @@ export function DesignSystemPalettePopover({
             onSelect({ id: sys.id, name: sys.name });
             setGalleryOpen(false);
           }}
-          onCreateWithSystem={sys => {
-            onSelect({ id: sys.id, name: sys.name });
-            setGalleryOpen(false);
-          }}
+          attachLabel={useLabel}
           onClose={() => setGalleryOpen(false)}
         />
       </OpenDesignLocaleProvider>

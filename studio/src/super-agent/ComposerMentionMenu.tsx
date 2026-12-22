@@ -371,6 +371,7 @@ async function enrichCloudMentionCatalog(
 type MentionMenuProps = {
   open: boolean;
   source: ComposerMentionMenuSource;
+  hideBrandKit?: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
   query: string;
   category?: MentionMenuCategory;
@@ -438,6 +439,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const {
     open,
     source,
+    hideBrandKit = false,
     anchorRef,
     query: searchQuery,
     category: requestedCategory = 'all',
@@ -617,7 +619,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
       const entries: MenuActionEntry[] = [
         { entryType: 'action', id: 'upload-files', label: t('Local upload'), icon: 'file-add-line' },
         { entryType: 'action', id: 'asset', label: t('From asset library'), icon: 'image-line' },
-        { entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' },
+        ...(!hideBrandKit ? [{ entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' } as const] : []),
         { entryType: 'action', id: 'projects', label: t('Reference other projects'), icon: 'folder-line' },
         { entryType: 'action', id: 'skills', label: t('Skills & Workflows'), icon: 'sparkling-line' },
         { entryType: 'action', id: 'templates', label: t('Templates'), icon: 'layout-grid-line' },
@@ -872,7 +874,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
     }
 
     return built;
-  }, [open, source, isDesignMenu, isAttachmentMenu, category, queryLower, terms, activeArtifacts, workspaceFiles, conversations, currentChatId, catalog, onRunCommand, t]);
+  }, [open, source, isDesignMenu, hideBrandKit, isAttachmentMenu, category, queryLower, terms, activeArtifacts, workspaceFiles, conversations, currentChatId, catalog, onRunCommand, t]);
 
   const flatEntries = useMemo(
     () => sections.flatMap(sec => sec.entries),

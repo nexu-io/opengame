@@ -1379,7 +1379,8 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   expect(slot.contains(composer)).toBe(true);
   const exampleRow = group.querySelector('.om-sa-prompt-starters')!;
   expect(exampleRow.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(3);
-  expect(slot.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')?.textContent).toBe('随机灵感');
+  expect(slot.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
+  expect(exampleRow.lastElementChild?.textContent).toBe('随机灵感');
   expect(group.nextElementSibling?.querySelector('h3')?.textContent).toBe('探索模板');
   const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
   Object.defineProperty(scroll, 'clientHeight', { value: 600 });
@@ -8141,8 +8142,8 @@ it('enters Design Studio from starter card with all modules, floating option pil
     expect(footerControls.textContent).not.toContain('Options');
     const examples = container.querySelector('.om-sa-prompt-starters')!;
     expect(examples.querySelectorAll('.om-sa-prompt-starter-thumb')).toHaveLength(3);
-    expect(examples.querySelector('.om-sa-inspire-btn')).toBeNull();
-    expect(container.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')?.textContent).toBe('Random inspiration');
+    expect(examples.lastElementChild?.textContent).toBe('Random inspiration');
+    expect(container.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 
     const draft = getComposerEditor();
@@ -8304,7 +8305,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => attach.click());
   await flushMore();
   const actions = () => [...document.querySelectorAll<HTMLButtonElement>('[data-source="design-attachments"] [role="option"]')];
-  expect(actions().slice(0, 3).map(el => el.textContent)).toEqual(['Local upload', 'From asset library', 'Brand Kit']);
+  expect(actions().map(el => el.textContent)).toEqual(['Local upload', 'From asset library', 'Reference other projects', 'Skills & Workflows', 'Templates']);
   await act(async () => actions()[1].click());
   await flushMore();
   const asset = document.querySelector<HTMLButtonElement>('[data-composer-submenu][data-source="asset"] [role="option"]')!;
@@ -8312,16 +8313,6 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => asset.click());
   await flushMore();
   expect(container.querySelector('.om-sa-inline-mention[data-kind="asset"]')?.textContent).toContain('Product Hero Poster');
-
-  await act(async () => attach.click());
-  await flushMore();
-  await act(async () => actions()[2].click());
-  await flushMore();
-  const kit = document.querySelector<HTMLButtonElement>('[data-composer-submenu][data-source="brand-kit"] [role="option"]')!;
-  expect(kit.textContent).toContain('Vercel');
-  await act(async () => kit.click());
-  await flushMore();
-  expect(container.querySelector('.om-sa-inline-mention[data-kind="brand-kit"]')?.textContent).toBe('Vercel');
 
   await pickModule('Mobile App');
   expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
@@ -8552,7 +8543,7 @@ it('configures rich Image design scene/style/lighting/background options and sen
   await act(async () => attach.click());
   await flush();
   const actions = document.querySelectorAll('.om-sa-mention-menu[data-source="design-attachments"] [role="option"] strong');
-  expect([...actions].map(el => el.textContent).slice(0, 3)).toEqual(['Local upload', 'From asset library', 'Brand Kit']);
+  expect([...actions].map(el => el.textContent)).toEqual(['Local upload', 'From asset library', 'Reference other projects', 'Skills & Workflows', 'Templates']);
   await act(async () => attach.click());
   await flush();
 

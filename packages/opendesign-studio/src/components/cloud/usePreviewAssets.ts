@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CloudProjectContext } from '../../collab/cloud-project';
 import type { DesignCloudClient, DesignManifestFile } from '../../providers/design-cloud-client';
 import { collectPreviewAssetPaths, rewriteInlinedCssAssetRefs } from '../file-viewer-preview-assets';
 import { collectLocalModulePaths } from './preview-stylesheets';
@@ -80,7 +79,8 @@ export interface LoadedPreviewAssets {
 }
 
 const MAX_CLIENT_CACHE_ENTRIES = 12;
-const clientAssetCache = new WeakMap<DesignCloudClient, Map<string, LoadedPreviewAssets>>();
+type PreviewClient = Pick<DesignCloudClient, 'readPreviewFile'>;
+const clientAssetCache = new WeakMap<PreviewClient, Map<string, LoadedPreviewAssets>>();
 
 function revokeBlobUrls(entry: Pick<LoadedPreviewAssets, 'urls'>): void {
   for (const url of entry.urls.values()) {
@@ -88,7 +88,7 @@ function revokeBlobUrls(entry: Pick<LoadedPreviewAssets, 'urls'>): void {
   }
 }
 
-function getCachedPreviewAssets(client: DesignCloudClient, key: string): LoadedPreviewAssets | undefined {
+function getCachedPreviewAssets(client: PreviewClient, key: string): LoadedPreviewAssets | undefined {
   const bucket = clientAssetCache.get(client);
   if (!bucket) return undefined;
   const hit = bucket.get(key);
@@ -98,7 +98,7 @@ function getCachedPreviewAssets(client: DesignCloudClient, key: string): LoadedP
   return hit;
 }
 
-function setCachedPreviewAssets(client: DesignCloudClient, entry: LoadedPreviewAssets): void {
+function setCachedPreviewAssets(client: PreviewClient, entry: LoadedPreviewAssets): void {
   let bucket = clientAssetCache.get(client);
   if (!bucket) {
     bucket = new Map();
@@ -119,7 +119,7 @@ function setCachedPreviewAssets(client: DesignCloudClient, entry: LoadedPreviewA
   }
 }
 
-export function usePreviewAssets({ client, project: { projectId } }: CloudProjectContext,
+export function usePreviewAssets({ client, project: { projectId } }: { client: PreviewClient; project: { projectId: string } },
   versionId: string | undefined, manifest: DesignManifestFile[], names: string[],
   beforeCommit?: () => void) {
   const manifestSignature = useMemo(

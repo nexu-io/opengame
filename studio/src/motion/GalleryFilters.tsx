@@ -1,6 +1,7 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import { Button } from 'open-design-ui/button';
-import { useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { GallerySearchField } from '../components/ui/GallerySearchField';
 import { Popover } from '../components/ui/Popover';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
@@ -10,21 +11,13 @@ import { MotionIcon } from './icons';
 import { matchesSearchDocument } from '../../../shared/fuzzy-search';
 import '../../../packages/design-system/studio/discovery.css';
 
+export { GallerySearchField };
+
 export type GalleryFilters = Partial<Record<string, string[]>>;
 export type GalleryFacet = { key: string; label: string; values: string[] };
 export const toggleGalleryFilter = (filters: GalleryFilters, key: string, value: string) => ({ ...filters, [key]: filters[key]?.includes(value) ? filters[key]!.filter(item => item !== value) : [...(filters[key] || []), value] });
 export const matchesGalleryFilters = (filters: GalleryFilters, values: (key: string) => string[]) => Object.entries(filters).every(([key, selected]) => !selected?.length || selected.some(value => values(key).includes(value)));
 export const matchesGallerySearch = (query: string, text: string) => !query.trim() || matchesSearchDocument({ title: text }, query);
-
-export function GallerySearchField({ label, value, onChange, className = '' }: { label: string; value: string; onChange: (value: string) => void; className?: string }) {
-  const { t } = useI18n();
-  const input = useRef<HTMLInputElement>(null);
-  return <div className={`om-field om-search-field ${className}`}>
-    <MotionIcon name="search" size={16} />
-    <input ref={input} type="search" aria-label={label} placeholder={label} value={value} maxLength={200} onChange={event => onChange(event.target.value)} />
-    {value && <IconButton variant="plain" type="button" className="om-nav-item om-search-clear" aria-label={t('Clear search')} title={t('Clear search')} onClick={() => { onChange(''); input.current?.focus(); }} icon={<MotionIcon name="close" size={14} />} />}
-  </div>;
-}
 
 /** Shared template/Brand Kit draft filters. Dismissal never applies unfinished choices. */
 export function GalleryFilterPopover({ groups, open, onOpenChange, draft, onChange, tab, onTabChange, query, onQueryChange, active, countLabel, onApply, onClear, hasDraft, extra, renderValue }: {

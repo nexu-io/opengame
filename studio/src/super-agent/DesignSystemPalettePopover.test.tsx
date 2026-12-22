@@ -18,6 +18,8 @@ async function flushUi() {
 }
 
 beforeEach(() => {
+  // Keep the src attribute for assertions but prevent happy-dom from fetching fixture pages.
+  vi.spyOn(HTMLIFrameElement.prototype, 'src', 'get').mockReturnValue('about:blank');
   resetDesignSystemsPaletteCache();
   vi.clearAllMocks();
   container = document.createElement('div');
@@ -28,14 +30,24 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   resetDesignSystemsPaletteCache();
 });
 
 describe('DesignSystemPalettePopover', () => {
-  it('loads presets from the Studio catalog route (/motion-api/design/catalog/systems) and opens CloudDesignSystemsModal on Preview all', async () => {
+  it.each([true, false])('opens a Studio preset with cloud preview pages available: %s', async hasPreviews => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (hasPreviews && url === '/api/design/design-systems') {
+        return Response.json([{
+          id: 'linear-precision', name: 'Linear Precision',
+          previewPages: [
+            { path: 'components.html', role: 'components', title: 'Components' },
+            { path: 'colors.html', role: 'colors', title: 'Colors' },
+          ],
+        }]);
+      }
       if (url.startsWith('/motion-api/design/catalog/systems/linear-precision')) {
         return new Response(JSON.stringify({
           system: {
@@ -110,29 +122,40 @@ describe('DesignSystemPalettePopover', () => {
       expect.stringContaining('Linear Precision'),
     ]);
 
-    // Hover the second preset so previewSystem points to linear-precision, then click Preview all.
+    // Hover the second preset so previewSystem points to linear-precision, then click Preview.
     const linearOption = options.find(el => el.textContent?.includes('Linear Precision'))!;
     await act(async () => {
       linearOption.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
       linearOption.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
     });
-    const previewAllBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      el => el.textContent?.trim() === 'Preview all',
+    const previewBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      el => el.textContent?.trim() === 'Preview',
     )!;
-    expect(previewAllBtn).toBeTruthy();
-    await act(async () => previewAllBtn.click());
+    expect(previewBtn?.nextElementSibling?.textContent).toBe('Use system');
+    await act(async () => previewBtn.click());
     await flushUi();
 
     // Shared CloudDesignSystemsModal opens initialized to linear-precision and loads DESIGN.md.
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).toBeTruthy();
     expect(dialog.textContent).toContain('Linear Precision');
+    expect(dialog.textContent).not.toContain('Back to gallery');
+    expect(dialog.textContent).not.toContain('#6366f1');
+    if (hasPreviews) {
+      const preview = () => dialog.querySelector('iframe')?.getAttribute('src');
+      expect(preview()).toBe('/api/design/design-systems/linear-precision/preview/components.html');
+      const tab = (label: string) => [...dialog.querySelectorAll('button')].find(b => b.textContent === label)!;
+      await act(async () => tab('Colors').click());
+      expect(preview()).toBe('/api/design/design-systems/linear-precision/preview/colors.html');
+      await act(async () => tab('DESIGN.md & Tokens').click());
+    }
     expect(dialog.textContent).toContain('# Linear Precision Guide');
 
     // Clicking the modal's primary select action chooses the preset and closes the modal.
     const useBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(
-      el => el.textContent?.includes('Use') || el.textContent?.includes('Create with'),
+      el => el.textContent === 'Use system',
     )!;
+    expect(dialog.textContent).not.toContain('New project with this system');
     expect(useBtn).toBeTruthy();
     await act(async () => useBtn.click());
     await flushUi();
@@ -179,11 +202,11 @@ describe('DesignSystemPalettePopover', () => {
     await flushUi();
 
     expect(document.body.textContent).toContain('Swiss Grid');
-    const previewAllBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      el => el.textContent?.trim() === '预览全部',
+    const previewBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      el => el.textContent?.trim() === '预览',
     )!;
-    expect(previewAllBtn).toBeTruthy();
-    await act(async () => previewAllBtn.click());
+    expect(previewBtn).toBeTruthy();
+    await act(async () => previewBtn.click());
 
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onPreviewAll).toHaveBeenCalledWith('swiss-grid');

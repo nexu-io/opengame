@@ -384,4 +384,107 @@ describe('OPEND-8253 /auth/upgrade-handoff 503 root-cause fixes and first-stage 
     assert.equal(expiredProof.status, 401);
     assert.equal(await cache.get(oneTapSessionProofCacheKey(session.tokenHash)), null);
   });
+
+  it('retries real transient HTTP 503 handoff-ticket responses (JSON and plain text) once, while failing fast on ONE_TAP_UNAVAILABLE', async () => {
+    const cfg = makeConfig();
+    const store = new InMemoryAuthStore();
+    const cache = new InMemoryAuthCache();
+    const projected = await store.projectAmrUserAndWorkspace({
+      oidcSub: 'ba_503_retry_1',
+      appUserId: 'usr_503_retry_1',
+      email: 'retry-503@example.test',
+      displayName: 'Retry 503 User',
+      externalWorkspaceId: 'ws_503_retry_a',
+      workspaceName: 'Workspace Retry 503',
+      workspaceType: 'personal',
+      role: 'owner',
+    });
+    const session = await createBrowserSession(store, {
+      userId: projected.user.id,
+      workspaceId: projected.workspace.id,
+    });
+    await cache.set(oneTapSessionProofCacheKey(session.tokenHash), 'proof_503_retry', 3600);
+
+    const runScenario = async (firstResponse: () => Response) => {
+      resetMetricsForTests();
+      let ticketCalls = 0;
+      const amrIdentity = new AmrIdentityClient({
+        apiUrl: INTERNAL_AMR_URL,
+        internalToken: cfg.OPENDESIGN_INTERNAL_API_TOKEN!,
+        oneTapApiUrl: INTERNAL_AMR_URL,
+        oneTapInternalToken: cfg.OPENDESIGN_ONE_TAP_INTERNAL_TOKEN!,
+        cache,
+        transientRetryDelayMs: 0,
+        fetcher: (async (input) => {
+          const url = new URL(String(input));
+          if (url.pathname.startsWith('/api/internal/identity/')) {
+            return Response.json({
+              active: true,
+              status: 'active',
+              authUserId: 'ba_503_retry_1',
+              appUserId: 'usr_503_retry_1',
+              email: 'retry-503@example.test',
+              name: 'Retry 503 User',
+              image: null,
+              workspace: {
+                workspaceId: 'ws_503_retry_a',
+                workspaceName: 'Workspace Retry 503',
+                workspaceType: 'personal',
+                workspaceMemberId: 'mem_r',
+                role: 'owner',
+                lifecycleState: 'active',
+                effectiveWriteAccess: 'writable',
+              },
+            });
+          }
+          if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
+            ticketCalls += 1;
+            if (ticketCalls === 1) return firstResponse();
+            return Response.json({
+              ticket: 'oth_503_recovered',
+              handoffUrl: `${EMBEDDED_AMR_ORIGIN}/api/auth/one-tap/handoff?ticket=oth_503_recovered`,
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            });
+          }
+          return new Response('Not Found', { status: 404 });
+        }) as typeof fetch,
+      });
+      const app = new Hono<AuthEnv>();
+      app.route('/', createAuthRoutes({ config: cfg, store, cache, amrIdentity }));
+      const res = await app.request(
+        '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan&expectedExternalWorkspaceId=ws_503_retry_a',
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}`, Accept: 'text/html' } },
+      );
+      return { res, ticketCalls, metrics: await renderPrometheusMetrics() };
+    };
+
+    // 1. JSON 503 AUTH_UNAVAILABLE -> 1 bounded retry -> 302 success with zero failure metrics.
+    const json503 = await runScenario(() =>
+      Response.json({ code: 'AUTH_UNAVAILABLE', message: 'Upstream temporarily busy' }, { status: 503 }),
+    );
+    assert.equal(json503.res.status, 302);
+    assert.equal(json503.ticketCalls, 2);
+    assert.equal(
+      json503.res.headers.get('location'),
+      `${EMBEDDED_AMR_ORIGIN}/api/auth/one-tap/handoff?ticket=oth_503_recovered`,
+    );
+    assert.doesNotMatch(json503.metrics, /opengame_upgrade_handoff_failures_total\{/);
+
+    // 2. Non-JSON/proxy 503 Service Unavailable -> 1 bounded retry -> 302 success with zero failure metrics.
+    const text503 = await runScenario(() => new Response('Service Unavailable', { status: 503 }));
+    assert.equal(text503.res.status, 302);
+    assert.equal(text503.ticketCalls, 2);
+    assert.doesNotMatch(text503.metrics, /opengame_upgrade_handoff_failures_total\{/);
+
+    // 3. Explicit ONE_TAP_UNAVAILABLE (disabled feature) -> fail fast in 1 attempt without retrying.
+    const disabled503 = await runScenario(() =>
+      Response.json({ code: 'ONE_TAP_UNAVAILABLE', message: 'One Tap disabled' }, { status: 503 }),
+    );
+    assert.equal(disabled503.res.status, 303);
+    assert.equal(disabled503.ticketCalls, 1);
+    assert.match(
+      disabled503.metrics,
+      /opengame_upgrade_handoff_failures_total\{stage="handoff_ticket",kind="raw_error",status="503"\} 1/,
+    );
+  });
 });

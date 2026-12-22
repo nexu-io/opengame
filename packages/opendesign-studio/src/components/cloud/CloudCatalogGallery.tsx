@@ -310,6 +310,7 @@ export function CloudDesignSystemsModal({
   workspaceReadOnly,
   isGuest = false,
   onAttachSystem,
+  attachLabel,
   onCreateWithSystem,
   onClose,
 }: {
@@ -320,7 +321,8 @@ export function CloudDesignSystemsModal({
   workspaceReadOnly?: boolean;
   isGuest?: boolean;
   onAttachSystem?: (item: DesignSystemSummary) => void;
-  onCreateWithSystem: (system: DesignSystemSummary) => void;
+  attachLabel?: string;
+  onCreateWithSystem?: (system: DesignSystemSummary) => void;
   onClose: () => void;
 }) {
   const { locale, t } = useI18n();
@@ -392,25 +394,25 @@ export function CloudDesignSystemsModal({
     <Dialog className={styles.modal} ariaLabelledBy={titleId} inertBackground closeOnEscape onClose={onClose}>
       <div className={styles.modalHeader}>
         <div className={styles.modalHeaderLeft}>
-          {selected && (
+          {selected && !initialSystemId && (
             <Button size="sm" variant="ghost" icon={<ArrowLeft size={16} />} onClick={() => setSelectedId(null)}>
               {copy.backToGrid}
             </Button>
           )}
-          <DialogTitle id={titleId}>
+          <DialogTitle id={titleId} className={selected ? styles.systemTitle : undefined}>
             {selected ? selected.name : copy.designSystemsHeading}
           </DialogTitle>
           {!selected && <span className={styles.countBadge}>{systems.length}</span>}
-          <span className={styles.pill}>{copy.readOnlyBadge}</span>
+          {!selected && <span className={styles.pill}>{copy.readOnlyBadge}</span>}
         </div>
         <div className={styles.modalHeaderRight}>
           {selected && onAttachSystem && (
-            <Button size="sm" variant="secondary" disabled={!!creating}
+            <Button size="sm" variant={onCreateWithSystem ? 'secondary' : 'primary'} disabled={!!creating}
               onClick={() => onAttachSystem(selected)}>
-              {t('pluginCard.use')}
+              {attachLabel ?? t('pluginCard.use')}
             </Button>
           )}
-          {selected && (
+          {selected && onCreateWithSystem && (
             <Button
               size="sm"
               variant="primary"
@@ -485,34 +487,24 @@ export function CloudDesignSystemsModal({
         </>
       ) : (
         <div className={styles.detailBody}>
-          <div className={styles.detailBar}>
-            <div className={styles.detailTabs}>
-              {selected.previewPages.map(page => (
-                <Button
-                  key={page.path}
-                  size="xs"
-                  variant={activeTab === page.path ? 'secondary' : 'ghost'}
-                  onClick={() => setActiveTab(page.path)}
-                >
-                  {page.title}
-                </Button>
-              ))}
+          <div className={styles.detailTabs}>
+            {selected.previewPages.map(page => (
               <Button
+                key={page.path}
                 size="xs"
-                variant={activeTab === '__guide__' ? 'secondary' : 'ghost'}
-                onClick={() => setActiveTab('__guide__')}
+                variant={activeTab === page.path ? 'secondary' : 'ghost'}
+                onClick={() => setActiveTab(page.path)}
               >
-                {copy.tabDesignGuide}
+                {copy.previewTabs?.[page.role] ?? page.title}
               </Button>
-            </div>
-            <div className={styles.swatchesInline}>
-              {selected.swatches.map(hex => (
-                <span key={hex} className={styles.swatchChip}>
-                  <i style={{ backgroundColor: hex }} />
-                  {hex}
-                </span>
-              ))}
-            </div>
+            ))}
+            <Button
+              size="xs"
+              variant={activeTab === '__guide__' ? 'secondary' : 'ghost'}
+              onClick={() => setActiveTab('__guide__')}
+            >
+              {copy.tabDesignGuide}
+            </Button>
           </div>
           {activeTab !== '__guide__' ? (
             <div className={styles.stage}>

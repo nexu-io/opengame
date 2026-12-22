@@ -4,14 +4,17 @@ import { afterEach, describe, it } from 'node:test';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from '../../src/mcp/media-balance-result.ts';
 import {
+  MCP_RECOVERY_CLOCK_OFFSET_KEY,
   MCP_RECOVERY_OUTBOX_CHANNEL,
   MCP_RECOVERY_OUTBOX_KEY,
+  MCP_RECOVERY_RETRY_ZSET_KEY,
   McpRecoveryReporter,
   mcpRecoveryRelayReporter,
   mcpRecoveryReporterFromConfig,
   type McpRecoveryEvent,
   type McpRecoveryRedis,
 } from '../../src/services/mcp-recovery-reporter.ts';
+import { renderPrometheusMetrics, resetMetricsForTests } from '../../src/observability/metrics.ts';
 import {
   buildCloudBalanceLowGuidance,
   clearMediaBalanceCircuit,
@@ -692,5 +695,438 @@ describe('OPEND-8250 MCP 402 guidance, balance circuit, and AMR recovery reporti
     } finally {
       await stopDrainer();
     }
+  });
+
+  it('uses environment OPENDESIGN_CONSOLE_URL for sync and async MCP 402 topupUrl while keeping prod fallback', () => {
+    const laneConsole = 'https://lane-stripe-test.example.test/cloud';
+    const laneGuidance = buildCloudBalanceLowGuidance({
+      modality: 'image',
+      entrySurface: 'mcp_assets_use',
+      host: 'cursor',
+      consoleUrl: laneConsole,
+    });
+    assert.match(laneGuidance.topupUrl, /^https:\/\/lane-stripe-test\.example\.test\/cloud\/dashboard\?billing=recharge/);
+    assert.doesNotMatch(laneGuidance.topupUrl, /open-design\.ai/);
+    assert.equal(laneGuidance.topupLink, laneGuidance.topupUrl);
+    assert.equal(laneGuidance.topup.url, laneGuidance.topupUrl);
+    assert.match(laneGuidance.message, /lane-stripe-test\.example\.test\/cloud\/dashboard\?billing=recharge/);
+
+    const asyncJob = {
+      id: randomUUID(),
+      state: 'failed',
+      modality: 'video',
+      errorCode: 'insufficient_balance',
+      outcomeUnknown: false,
+      savePending: false,
+      retryable: false,
+    };
+    const asyncStop = balanceStopResult({ job: asyncJob }, undefined, {
+      host: 'cursor',
+      consoleUrl: laneConsole,
+    });
+    const asyncErr = (asyncStop.structuredContent as { error: Record<string, unknown> }).error;
+    const asyncTopup = String((asyncErr.details as Record<string, unknown>).topupUrl);
+    assert.match(asyncTopup, /^https:\/\/lane-stripe-test\.example\.test\/cloud\/dashboard\?billing=recharge/);
+    assert.doesNotMatch(String(asyncErr.message), /open-design\.ai/);
+
+    // Root-origin consoleUrl without /cloud prefix resolves cleanly to /dashboard?billing=recharge.
+    const rootGuidance = buildCloudBalanceLowGuidance({
+      modality: 'audio',
+      entrySurface: 'mcp_assets_use',
+      consoleUrl: 'https://lane-root.example.test',
+    });
+    assert.match(rootGuidance.topupUrl, /^https:\/\/lane-root\.example\.test\/dashboard\?billing=recharge/);
+
+    // Unsafe, credential-bearing, control-char, or protocol-relative inputs cannot hijack origin.
+    for (const badConsole of [
+      'javascript:alert(1)',
+      'https://user:pass@lane-root.example.test/cloud',
+      'https://lane-root.example.test/cloud\r\nX-Injected: 1',
+    ]) {
+      const fallbackGuidance = buildCloudBalanceLowGuidance({
+        modality: 'image',
+        entrySurface: 'mcp_assets_use',
+        consoleUrl: badConsole,
+      });
+      assert.match(fallbackGuidance.topupUrl, /^https:\/\/open-design\.ai\/cloud\/dashboard\?billing=recharge/);
+    }
+    for (const doubleSlashConsole of [
+      'https://lane-root.example.test//evil.example',
+      'https://lane-root.example.test/\\evil.example',
+    ]) {
+      const safeGuidance = buildCloudBalanceLowGuidance({
+        modality: 'image',
+        entrySurface: 'mcp_assets_use',
+        consoleUrl: doubleSlashConsole,
+      });
+      assert.equal(new URL(safeGuidance.topupUrl).origin, 'https://lane-root.example.test');
+    }
+  });
+
+  it('re-queues still_402 into isolated backoff retry ZSET across sustained >4 consecutive 503s, respects concurrency budget, and emits terminal failure metrics', async () => {
+    resetMetricsForTests();
+    const kv = new Map<string, string>();
+    const outbox: string[] = [];
+    const retryZset: Array<{ score: number; member: string }> = [];
+    const baseRedis = createSharedRecoveryRedis();
+    let redisClockMs = 1_750_000_000_000;
+
+    const durableRedis: McpRecoveryRedis = {
+      get: async (key) => kv.get(key) ?? (await baseRedis.get(key)),
+      set: async (key, value) => {
+        kv.set(key, value);
+        return 'OK';
+      },
+      eval: async (script, numkeys, ...args) => {
+        if (script.includes("redis.call('TIME')")) {
+          return redisClockMs;
+        }
+        if (script.includes("redis.call('ZADD'")) {
+          const [key, scoreRaw, memberRaw] = args as [string, number, string];
+          assert.equal(key, MCP_RECOVERY_RETRY_ZSET_KEY);
+          const idx = retryZset.findIndex((e) => e.member === memberRaw);
+          if (idx >= 0) retryZset[idx]!.score = Number(scoreRaw);
+          else retryZset.push({ score: Number(scoreRaw), member: memberRaw });
+          return 1;
+        }
+        if (script.includes("redis.call('ZRANGEBYSCORE'")) {
+          const [key, maxScoreRaw, limitRaw] = args as [string, number, number];
+          assert.equal(key, MCP_RECOVERY_RETRY_ZSET_KEY);
+          const maxScore = Number(maxScoreRaw);
+          const limit = Number(limitRaw);
+          retryZset.sort((a, b) => a.score - b.score);
+          const due = retryZset.filter((e) => e.score <= maxScore).slice(0, limit);
+          for (const item of due) {
+            const idx = retryZset.indexOf(item);
+            if (idx >= 0) retryZset.splice(idx, 1);
+          }
+          return due.map((e) => e.member);
+        }
+        return baseRedis.eval(script, numkeys, ...args);
+      },
+      lpush: async (key, ...elements) => {
+        assert.equal(key, MCP_RECOVERY_OUTBOX_KEY);
+        outbox.unshift(...elements);
+        return outbox.length;
+      },
+      ltrim: async (_key, start, stop) => {
+        outbox.splice(stop + 1);
+        if (start > 0) outbox.splice(0, start);
+        return 'OK';
+      },
+      expire: async () => 1,
+      rpop: async (key) => {
+        assert.equal(key, MCP_RECOVERY_OUTBOX_KEY);
+        return outbox.pop() ?? null;
+      },
+    };
+
+    let clockMs = 1_750_000_000_000;
+    let remaining503 = 5; // 4 fast attempts + 1st retry-ZSET sweep attempt all fail with 503; 2nd sweep succeeds!
+    const received: Array<{ keys: string[]; body: McpRecoveryEvent }> = [];
+
+    const reporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal:18080',
+      serviceToken: 'svc-token-sustained-503',
+      redis: durableRedis,
+      now: () => clockMs,
+      retryDelaysMs: [0, 0, 0],
+      outboxRetryBackoffMs: [5_000, 8_000, 12_000],
+      fetcher: async (_url, init) => {
+        if (init?.method === 'GET') {
+          return Response.json({ serverTimeMs: clockMs }, { status: 200 });
+        }
+        const parsed = JSON.parse(String(init?.body)) as McpRecoveryEvent;
+        if (parsed.outcome === 'still_402' && remaining503 > 0) {
+          remaining503 -= 1;
+          return new Response(null, { status: 503 });
+        }
+        received.push({ keys: Object.keys(parsed).sort(), body: parsed });
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const blocked = await reporter.reportBlocked('ws_503_durable', clockMs);
+    assert.ok(blocked);
+
+    // Trigger still_402 at T+2s while AMR returns 5 consecutive 503s:
+    clockMs += 2_000;
+    redisClockMs = clockMs;
+    const stillObservedAt = clockMs;
+    const still = await reporter.reportStill402('ws_503_durable', stillObservedAt);
+    assert.ok(still);
+    // Same-round dedup suppresses duplicate still_402; failed item sits in retry ZSET (NOT fresh pubsub outbox!).
+    assert.equal(await reporter.reportStill402('ws_503_durable', clockMs + 500), null);
+    assert.equal(outbox.length, 0);
+    assert.equal(retryZset.length, 1);
+    assert.equal(remaining503, 1);
+
+    // Pubsub drainOutboxOnce() never touches retryZset, and early sweep before 5s backoff pops 0 items.
+    assert.equal(await reporter.drainOutboxOnce(), 0);
+    clockMs += 2_000;
+    redisClockMs = clockMs;
+    assert.equal(await reporter.drainRetryQueueOnce(), 0);
+    assert.equal(retryZset.length, 1);
+
+    // After 5s backoff (T+7s): 1st retry sweep pops once, hits the 5th 503, re-schedules with 8s backoff.
+    clockMs += 3_000;
+    redisClockMs = clockMs;
+    assert.equal(await reporter.drainRetryQueueOnce(), 1);
+    await reporter.drain(1_000);
+    assert.equal(retryZset.length, 1);
+    assert.equal(remaining503, 0);
+
+    // Before 8s backoff completes (T+12s): still not due.
+    clockMs += 5_000;
+    redisClockMs = clockMs;
+    assert.equal(await reporter.drainRetryQueueOnce(), 0);
+
+    // After 8s backoff (T+15s): AMR recovered -> still_402 lands strictly once with original observedAtMs & 4 fields.
+    clockMs += 3_000;
+    redisClockMs = clockMs;
+    assert.equal(await reporter.drainRetryQueueOnce(), 1);
+    await reporter.drain(1_000);
+    assert.equal(retryZset.length, 0);
+
+    const stillDeliveries = received.filter((r) => r.body.outcome === 'still_402');
+    assert.equal(stillDeliveries.length, 1);
+    assert.deepEqual(stillDeliveries[0]!.keys, ['observedAtMs', 'outcome', 'recoveryId', 'workspaceId']);
+    assert.equal(stillDeliveries[0]!.body.recoveryId, blocked.recoveryId);
+    assert.equal(stillDeliveries[0]!.body.observedAtMs, stillObservedAt);
+
+    let metrics = await renderPrometheusMetrics();
+    assert.match(metrics, /opengame_mcp_recovery_report_failures_total\{outcome="still_402",reason="expired"\} 0/);
+    assert.match(metrics, /opengame_mcp_recovery_report_failures_total\{outcome="still_402",reason="exhausted"\} 0/);
+
+    // Permanent 503 outage past 58s acceptance window records `expired` failure counter.
+    clockMs += 5_000;
+    redisClockMs = clockMs;
+    const expiredId = randomUUID();
+    const expiredObservedAt = clockMs;
+    remaining503 = 99;
+    await reporter.sendEvent({
+      workspaceId: 'ws_503_expired',
+      recoveryId: expiredId,
+      observedAtMs: expiredObservedAt,
+      outcome: 'still_402',
+    });
+    assert.equal(retryZset.length, 1);
+    clockMs += 59_000;
+    redisClockMs = clockMs;
+    assert.equal(await reporter.drainRetryQueueOnce(), 0);
+    assert.equal(retryZset.length, 0);
+
+    // Bounded maxInFlight concurrency cap prevents unbounded concurrent POSTs during slow AMR responses.
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve;
+    });
+    const slowReporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal:18080',
+      serviceToken: 'svc-token-cap',
+      redis: durableRedis,
+      now: () => clockMs,
+      maxInFlight: 1,
+      retryDelaysMs: [0],
+      fetcher: async (_url, init) => {
+        if (init?.method === 'GET') return Response.json({ serverTimeMs: clockMs }, { status: 200 });
+        await slowGate;
+        return new Response(null, { status: 204 });
+      },
+    });
+    outbox.push(
+      JSON.stringify({ workspaceId: 'ws_cap_1', recoveryId: randomUUID(), observedAtMs: clockMs, outcome: 'blocked' }),
+      JSON.stringify({ workspaceId: 'ws_cap_2', recoveryId: randomUUID(), observedAtMs: clockMs, outcome: 'blocked' }),
+    );
+    assert.equal(await slowReporter.drainOutboxOnce(50), 1);
+    assert.equal(await slowReporter.drainOutboxOnce(50), 0);
+    assert.equal(outbox.length, 1);
+    releaseSlow();
+    await slowReporter.drain(1_000);
+    assert.equal(await slowReporter.drainOutboxOnce(50), 1);
+    await slowReporter.drain(1_000);
+    assert.equal(outbox.length, 0);
+
+    // 400 permanent rejection records `http_4xx` failure counter immediately without retry.
+    const rejectReporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal:18080',
+      serviceToken: 'svc-token-4xx',
+      now: () => clockMs,
+      retryDelaysMs: [0],
+      fetcher: async () => new Response(null, { status: 400 }),
+    });
+    assert.equal(
+      await rejectReporter.sendEvent({
+        workspaceId: 'ws_400',
+        recoveryId: randomUUID(),
+        observedAtMs: clockMs,
+        outcome: 'still_402',
+      }),
+      false,
+    );
+
+    metrics = await renderPrometheusMetrics();
+    assert.match(metrics, /opengame_mcp_recovery_report_failures_total\{outcome="still_402",reason="expired"\} 1/);
+    assert.match(metrics, /opengame_mcp_recovery_report_failures_total\{outcome="still_402",reason="http_4xx"\} 1/);
+  });
+
+  it('calibrates pod-local and Redis-TIME offsets without cross-pod poisoning, guards startup drain under -70s skew, keeps detachDelivery non-blocking, and preserves PG jobCreatedAtMs', async () => {
+    const kv = new Map<string, string>();
+    const outbox: string[] = [];
+    const baseRedis = createSharedRecoveryRedis();
+
+    // True AMR & PG wall clock = T0; Redis clock is +500ms ahead of AMR;
+    // API pod #1 is +70,000ms FAST; worker-media pod is -40,000ms SLOW!
+    let amrNowMs = 1_750_000_100_000;
+    const redisTimeNow = () => amrNowMs + 500;
+    const skewedApiNow = () => amrNowMs + 70_000;
+    const skewedWorkerNow = () => amrNowMs - 40_000;
+
+    const sharedRedis: McpRecoveryRedis = {
+      get: async (key) => kv.get(key) ?? (await baseRedis.get(key)),
+      set: async (key, value) => {
+        kv.set(key, value);
+        return 'OK';
+      },
+      eval: async (script, numkeys, ...args) => {
+        if (script.includes("redis.call('TIME')")) {
+          return redisTimeNow();
+        }
+        return baseRedis.eval(script, numkeys, ...args);
+      },
+      lpush: async (key, ...elements) => {
+        assert.equal(key, MCP_RECOVERY_OUTBOX_KEY);
+        outbox.unshift(...elements);
+        return outbox.length;
+      },
+      ltrim: async () => 'OK',
+      expire: async () => 1,
+      rpop: async () => outbox.pop() ?? null,
+    };
+
+    let getCalls = 0;
+    let simulateSlowGet = false;
+    let postFailOnce = true;
+    const postPayloads: McpRecoveryEvent[] = [];
+
+    const apiReporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal:18080',
+      serviceToken: 'svc-token-clock-sync',
+      redis: sharedRedis,
+      now: skewedApiNow,
+      retryDelaysMs: [0],
+      clockSyncMaxRttMs: 500,
+      fetcher: async (_url, init) => {
+        if (init?.method === 'GET') {
+          getCalls += 1;
+          const headers = new Headers(init.headers);
+          assert.equal(headers.get('x-opengame-service-token'), 'svc-token-clock-sync');
+          if (simulateSlowGet) {
+            amrNowMs += 800; // RTT 800ms > 500ms threshold -> must be rejected!
+            return Response.json({ serverTimeMs: amrNowMs + 90_000 }, { status: 200 });
+          }
+          amrNowMs += 20; // RTT 20ms -> midpoint = t0 + 10
+          return Response.json({ serverTimeMs: amrNowMs - 10 }, { status: 200 });
+        }
+        const payload = JSON.parse(String(init?.body)) as McpRecoveryEvent;
+        postPayloads.push(payload);
+        amrNowMs += 100;
+        if (postFailOnce) {
+          postFailOnce = false;
+          return new Response(null, { status: 503 });
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+
+    const rawApiEventAt = skewedApiNow();
+    const expectedAmrAt = amrNowMs;
+    const blocked = await apiReporter.reportBlocked('ws_clock_1', rawApiEventAt);
+    assert.ok(blocked);
+    assert.equal(getCalls, 1);
+    assert.equal(apiReporter.getClockOffsetMs(), -70_000);
+    assert.equal(blocked.observedAtMs, expectedAmrAt);
+    // Retried POST preserves the exact calibrated observedAtMs (never replaced with later send time).
+    assert.equal(postPayloads.length, 2);
+    assert.equal(postPayloads[0]!.observedAtMs, expectedAmrAt);
+    assert.equal(postPayloads[1]!.observedAtMs, expectedAmrAt);
+    // Redis stores amrMinusRedisMs (-500ms), NEVER API pod's -70,000ms host skew!
+    const storedShared = JSON.parse(kv.get(MCP_RECOVERY_CLOCK_OFFSET_KEY)!) as { amrMinusRedisMs: number };
+    assert.equal(storedShared.amrMinusRedisMs, -500);
+
+    // High-RTT sample is rejected and does NOT overwrite the good offset.
+    simulateSlowGet = true;
+    await apiReporter.syncClock(true);
+    assert.equal(getCalls, 2);
+    assert.equal(apiReporter.getClockOffsetMs(), -70_000);
+
+    // Worker-media pod skewed -40s derives its OWN +40,000ms offset via Redis TIME + amrMinusRedisMs
+    // without being poisoned by API pod #1's -70s skew!
+    const workerRelay = mcpRecoveryRelayReporter({
+      redis: sharedRedis,
+      now: skewedWorkerNow,
+    });
+    amrNowMs += 1_000;
+    const workerRawAt = skewedWorkerNow();
+    const expectedWorkerAmrAt = amrNowMs;
+    // Postgres `jobs.createdAt` is on NTP wall clock (amrNowMs - 500, AFTER blockedAtMs) -> must NOT be shifted by +40s!
+    const pgJobCreatedAt = expectedAmrAt + 500;
+    assert.equal(await workerRelay.isStaleJobForRound('ws_clock_1', pgJobCreatedAt), false);
+    const still = await workerRelay.reportStill402('ws_clock_1', workerRawAt, { jobCreatedAtMs: pgJobCreatedAt });
+    assert.ok(still);
+    assert.equal(workerRelay.getClockOffsetMs(), 40_000);
+    assert.equal(still.observedAtMs, expectedWorkerAmrAt);
+    assert.equal(still.recoveryId, blocked.recoveryId);
+    assert.equal(outbox.length, 1);
+
+    // Expiring the Redis shared clock key clears stale offset cached in worker-media memory.
+    kv.delete(MCP_RECOVERY_CLOCK_OFFSET_KEY);
+    await workerRelay.syncClock(true);
+    assert.equal(workerRelay.getClockOffsetMs(), 0);
+
+    // Brand-new API pod booting with +70s host skew calibrates BEFORE draining outbox so valid events are NOT dropped as expired!
+    const bootDelivered: McpRecoveryEvent[] = [];
+    const bootingApiPod = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal:18080',
+      serviceToken: 'svc-token-boot',
+      redis: sharedRedis,
+      now: skewedApiNow,
+      retryDelaysMs: [0],
+      fetcher: async (_url, init) => {
+        if (init?.method === 'GET') {
+          return Response.json({ serverTimeMs: amrNowMs }, { status: 200 });
+        }
+        bootDelivered.push(JSON.parse(String(init?.body)) as McpRecoveryEvent);
+        return new Response(null, { status: 204 });
+      },
+    });
+    assert.equal(await bootingApiPod.drainOutboxOnce(), 1);
+    await bootingApiPod.drain(1_000);
+    assert.equal(bootDelivered.length, 1);
+    assert.equal(bootDelivered[0]!.observedAtMs, expectedWorkerAmrAt);
+
+    // Hot-path `detachDelivery: true` never blocks waiting for a stalled clock-sync GET.
+    let releaseStalledGet!: () => void;
+    const stalledGet = new Promise<Response>((resolve) => {
+      releaseStalledGet = () => resolve(Response.json({ serverTimeMs: amrNowMs }, { status: 200 }));
+    });
+    const hotPathReporter = new McpRecoveryReporter({
+      baseUrl: 'http://amr-api.internal:18080',
+      serviceToken: 'svc-token-hot',
+      now: () => amrNowMs,
+      retryDelaysMs: [0],
+      clockSyncTimeoutMs: 5_000,
+      fetcher: async (_url, init) => {
+        if (init?.method === 'GET') return stalledGet;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const startMs = Date.now();
+    const detached = await hotPathReporter.reportBlocked('ws_hot_path', amrNowMs, { detachDelivery: true });
+    const elapsedMs = Date.now() - startMs;
+    assert.ok(detached);
+    assert.ok(elapsedMs < 200, `detachDelivery blocked on clock sync GET (${elapsedMs}ms)`);
+    releaseStalledGet();
+    await hotPathReporter.drain(1_000);
   });
 });

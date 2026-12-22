@@ -1,5 +1,5 @@
 import { ArrowUp, Brush, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Sparkles, X } from '../../shims/lucide-icons';
-import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
+import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
@@ -12,7 +12,10 @@ import { CloudDesignSystemPopover } from './CloudDesignSystemPopover';
 import { catalogCopy } from './catalog-copy';
 import { categories, category, sceneCopy, scenes, type Scene } from './design-landing-catalog';
 import { DesignDeckArtwork } from './DesignDeckArtwork';
+import { DesignProjectCover } from './DesignProjectCover';
 import styles from './CloudDesignLanding.module.css';
+
+const RECENT_LIMIT = 6;
 
 type Tab = typeof categories[number] | 'all' | 'projects' | 'trash' | 'systems';
 type Gallery = { kind: 'templates' | 'systems'; id?: string };
@@ -36,6 +39,7 @@ interface Props {
   onSelectImageCategory?(): void;
   onSelectScenarioCategory?(scenario: string): void;
   create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string): Promise<void>;
+  onOpenProject(project: DesignProjectSummary): void;
   renderProject(project: DesignProjectSummary): ReactNode;
   renderTrashedProject?(project: DesignTrashedProjectSummary): ReactNode;
 }
@@ -272,6 +276,7 @@ export function CloudDesignLanding({
   onSelectImageCategory,
   onSelectScenarioCategory,
   create,
+  onOpenProject,
   renderProject,
   renderTrashedProject,
 }: Props) {
@@ -297,6 +302,7 @@ export function CloudDesignLanding({
     }
     return 'prototype';
   });
+  const lastTemplateTab = useRef<Tab>(tab);
   const lastActiveScenarioRef = useRef(activeScenario);
   const [query, setQuery] = useState('');
   const [gallery, setGallery] = useState<Gallery>();
@@ -393,7 +399,7 @@ export function CloudDesignLanding({
 
   function handleCreateOrSignIn(
     inputData: Omit<DesignTemplateProjectInput, 'requestId'>,
-    sourceArea: 'template_library' | 'template_detail' | 'design_studio' | 'studio_bar',
+    sourceArea: 'template_library' | 'template_detail' | 'design_studio',
     element: string,
     workId?: string,
   ) {
@@ -432,6 +438,13 @@ export function CloudDesignLanding({
     for (const item of sorted) (groups[category(item)] ??= []).push(item);
     return { all: sorted, ...groups };
   }, [templates]);
+  const recentProjects = useMemo(() => {
+    if (isGuest || tab === 'projects') return [];
+    return (projects ?? [])
+      .filter(project => project.projectMode === 'editable')
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .slice(0, RECENT_LIMIT + 1);
+  }, [isGuest, projects, tab]);
   const visibleProjects = projects?.filter(item => matches(item.title));
   const visibleTrashed = trashedProjects?.filter(item => matches(item.title));
   const visibleSystems = systems.filter(item => matches(item.name, item.category, item.description));
@@ -528,29 +541,58 @@ export function CloudDesignLanding({
       </div>
       {scene === 'image' && <p role="status">{zh ? '云端目前支持 HTML 视觉页面和模板，暂不支持直接生成图片。' : 'Cloud creates visual HTML pages and templates. Image generation is unavailable.'}</p>}
       <div className={styles.ideas}>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'studio_bar', 'open_in_editor', 'blank')}
-        >
-          {zh ? '打开设计工作室编辑器' : 'Open Design Editor'}
-          <ChevronRight size={14} />
-        </button>
         {ideas.map((idea, i) => <button key={idea} disabled={disabled} onClick={() => useIdea(idea)}>
           <span aria-hidden="true" data-art={i} />{idea}
         </button>)}
       </div>
     </section>}
+    {recentProjects.length > 0 && (
+      <section className={styles.panel} aria-label={zh ? '最近项目' : 'Recent projects'}>
+        <div className={styles.panelHeader}>
+          <h2>{zh ? '最近项目' : 'Recent projects'}</h2>
+          {recentProjects.length > RECENT_LIMIT && (
+            <a className={styles.viewAll} href="/assets?tab=design">{zh ? '全部' : 'View all'}</a>
+          )}
+        </div>
+        <div className={styles.recentRow}>
+          {recentProjects.slice(0, RECENT_LIMIT).map(project => (
+            <Button key={project.projectId} type="button" variant="plain" className={styles.recentCard}
+              title={project.title} onClick={() => onOpenProject(project)}>
+              <DesignProjectCover client={client} project={project}
+                key={JSON.stringify([client.workspaceId, project.projectId, project.currentVersionId, project.headRevision, project.updatedAt])} />
+              <span className={styles.recentTitle} dir="auto">{project.title}</span>
+            </Button>
+          ))}
+        </div>
+      </section>
+    )}
     <section className={styles.panel}>
       <div className={styles.panelHeader}>
-        <h2>{zh ? '探索模板' : 'Discover templates'}</h2>
+        {catalogOnly ? (
+          <div className={styles.resourceSwitch}>
+            <h2>
+              <Button variant="plain" type="button" aria-pressed={tab !== 'systems'}
+                onClick={() => { if (tab === 'systems') select(lastTemplateTab.current); }}>
+                {zh ? '探索模板' : 'Discover templates'}
+              </Button>
+            </h2>
+            <Button variant="plain" type="button" aria-pressed={tab === 'systems'}
+              onClick={() => {
+                if (tab === 'systems') return;
+                lastTemplateTab.current = tab;
+                select('systems');
+              }}>
+              {t('entry.tabDesignSystems')}
+            </Button>
+          </div>
+        ) : <h2>{zh ? '探索模板' : 'Discover templates'}</h2>}
         <label className={styles.search}><Search size={14} /><input type="search" placeholder={filter} aria-label={filter}
           value={query} onChange={e => setQuery(e.target.value)} /></label>
         {headerTools && <div className={styles.panelHeaderTools}>{headerTools}</div>}
       </div>
-      <div className={styles.bar}>
+      {(!catalogOnly || tab !== 'systems') && <div className={styles.bar}>
         <CategoryRail active={tab}>
-          {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
+          {tabButton('all', zh ? '全部' : t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
           {scenes.map(id => {
             if (id === 'image') {
               return onSelectImageCategory ? (
@@ -565,13 +607,14 @@ export function CloudDesignLanding({
         </CategoryRail>
         {!catalogOnly && tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
         {hasTrashTab && tabButton('trash', zh ? '回收站' : 'Trash', trashedProjects?.length ?? 0)}
-        {tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
-      </div>
+        {!catalogOnly && tabButton('systems', t('entry.tabDesignSystems'), systems.length)}
+      </div>}
       <div className={styles.grid}>
         {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'trash' ? visibleTrashed?.map(item => renderTrashedProject?.(item)) : tab === 'systems' ? visibleSystems.map(item =>
           <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
             <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
-            <strong>{item.name}</strong><small>{[localizeMetaTag(item.category, zh), copy.readOnlyBadge].filter(Boolean).join(' · ')}</small>
+            <strong>{item.name}</strong>
+            {item.category && <small>{localizeMetaTag(item.category, zh)}</small>}
           </button>) : visibleTemplates.map(item =>
           <TemplateTile
             key={item.templateId}

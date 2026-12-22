@@ -179,7 +179,6 @@ const cloudStudioOnlyPath = file => (
   || file.startsWith('src/routes/tv')
   || file.startsWith('src/routes/design')
   || file === 'shared/tv-studio-host.ts'
-  || file === 'shared/tv-capabilities.ts'
   || file === 'shared/workspace-switch-guard.ts'
   || file.startsWith('studio/src/opendesign/')
   || file.startsWith('studio/src/design/')
@@ -222,6 +221,13 @@ const studioFullTriggerPath = file => (
   || file === 'studio/vite-i18n-plugin.ts'
   || file === 'studio/vitest-i18n-global-setup.ts'
   || file === 'studio/src/test-setup.ts'
+  // Shared modules (except small leaf helpers) and core i18n runtime modules are transitively
+  // imported by ~580-618 Studio test files; running `vitest related` unsharded exceeds the 12m
+  // Source checks timeout, so promote them to sharded `studio_mode=full`.
+  || (file.startsWith('shared/') && file !== 'shared/tv-studio-host.ts' && file !== 'shared/workspace-switch-guard.ts')
+  || file === 'studio/src/i18n/I18n.tsx'
+  || file === 'studio/src/i18n/messages.ts'
+  || file === 'studio/src/i18n/localePreference.ts'
   || file.startsWith('packages/design-system/')
   || file === 'scripts/warp-npm-ci.mjs'
   || file === 'scripts/cloud-npm-ci.sh'
@@ -312,15 +318,23 @@ export function classifyChanges(files, { protectedTarget = false, repoRoot = REP
   const activeProductFiles = productFiles.filter(file => !presentationDocs.has(file) && !nonProductMetadata(file));
   const opentvOnly = !protectedTarget && activeProductFiles.length > 0 && activeProductFiles.every(opentvOnlyPath);
   const full = files.length === 0 || (activeProductFiles.length > 0 && !opentvOnly);
-  const opengameRuntime = full && (protectedTarget || files.length === 0 || !activeProductFiles.every(cloudStudioOnlyPath));
-  const cloudApiChecks = full && !opengameRuntime && activeProductFiles.some(cloudApiCheckPath);
+  const studioInputCount = files.filter(studioInputPath).length;
   const studioMode = !full
     ? 'none'
-    : (protectedTarget || files.length === 0 || files.some(studioFullTriggerPath))
+    : (protectedTarget || files.length === 0 || studioInputCount > 80 || files.some(studioFullTriggerPath))
       ? 'full'
-      : files.some(studioInputPath)
+      : studioInputCount > 0
         ? 'changed'
         : 'none';
+  // Full Studio suite (~618 files) exceeds the 12m Source checks cap if left unsharded (studio_shards=1);
+  // keep opengameRuntime enabled whenever studioMode === 'full' so Studio shards 1/2 + 2/2 across checks and runtime-core.
+  const opengameRuntime = full && (
+    protectedTarget
+    || files.length === 0
+    || studioMode === 'full'
+    || !activeProductFiles.every(cloudStudioOnlyPath)
+  );
+  const cloudApiChecks = full && !opengameRuntime && activeProductFiles.some(cloudApiCheckPath);
   return {
     full,
     opentvOnly,

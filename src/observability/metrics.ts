@@ -419,6 +419,37 @@ export const upgradeHandoffFailuresTotal = new Counter({
   registers: [metricsRegistry],
 });
 
+const MCP_RECOVERY_FAILURE_OUTCOMES = ['blocked', 'cleared', 'still_402'] as const;
+const MCP_RECOVERY_FAILURE_REASONS = ['http_4xx', 'exhausted', 'expired', 'relay_error'] as const;
+export type McpRecoveryFailureOutcome = (typeof MCP_RECOVERY_FAILURE_OUTCOMES)[number];
+export type McpRecoveryFailureReason = (typeof MCP_RECOVERY_FAILURE_REASONS)[number];
+
+export const mcpRecoveryReportFailuresTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}mcp_recovery_report_failures_total`,
+  help: 'Total failed or dropped AMR MCP 402 recovery reports by outcome and terminal failure reason.',
+  labelNames: ['outcome', 'reason'] as const,
+  registers: [metricsRegistry],
+});
+
+function initializeMcpRecoveryFailureCounters(): void {
+  for (const outcome of MCP_RECOVERY_FAILURE_OUTCOMES) {
+    for (const reason of MCP_RECOVERY_FAILURE_REASONS) {
+      mcpRecoveryReportFailuresTotal.inc({ outcome, reason }, 0);
+    }
+  }
+}
+initializeMcpRecoveryFailureCounters();
+
+export function recordMcpRecoveryReportFailure(params: {
+  outcome: McpRecoveryFailureOutcome;
+  reason: McpRecoveryFailureReason;
+}): void {
+  mcpRecoveryReportFailuresTotal.inc({
+    outcome: params.outcome,
+    reason: params.reason,
+  });
+}
+
 const superAgentTurnsTotal = new Counter({
   name: 'opengame_super_agent_turns_total',
   help: 'Total Super Agent turns ended by studio, outcome and reason.',
@@ -1055,4 +1086,5 @@ export function isMetricsScrapeAuthorized(options: {
 export function resetMetricsForTests(): void {
   metricsRegistry.resetMetrics();
   initializeTurnCounters();
+  initializeMcpRecoveryFailureCounters();
 }

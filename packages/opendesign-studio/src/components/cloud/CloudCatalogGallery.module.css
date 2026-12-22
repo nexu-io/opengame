@@ -98,6 +98,9 @@
   padding: 20px 24px;
   overflow: hidden;
 }
+.modal:has(> .detailBody > .detailTabs) {
+  gap: var(--motion-space-12, 12px);
+}
 .detailModal.detailModal {
   width: min(1240px, 95vw);
   height: min(820px, 90dvh);
@@ -112,6 +115,11 @@
   gap: 12px;
   flex-wrap: wrap;
 }
+.modalHeaderLeft .systemTitle {
+  font-size: var(--motion-text-title);
+  color: var(--color-text-0, var(--motion-strong));
+}
+
 .modalHeaderLeft {
   display: flex;
   align-items: center;
@@ -429,29 +437,6 @@
   font-size: 12px;
   line-height: 1.5;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.swatchesInline {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.swatchChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--motion-border, var(--border));
-  font-size: 11px;
-  color: var(--motion-muted, var(--text-muted));
-}
-.swatchChip i {
-  width: 11px;
-  height: 11px;
-  border-radius: 3px;
-  display: inline-block;
-  border: 1px solid var(--motion-border-strong, var(--border-strong));
 }
 .emptyState {
   padding: 40px 16px;

@@ -191,6 +191,8 @@ export type MonetizationShortlinkInput = {
   touchpoint?: string | null;
   studioId?: string | null;
   modality?: string | null;
+  /** Optional environment console base URL (e.g. OPENDESIGN_CONSOLE_URL) overriding the default production host. */
+  consoleUrl?: string | null;
 };
 
 export type DecodedMonetizationShortlink = {
@@ -337,10 +339,34 @@ export function buildPlacementId(
   return joined.length <= 128 ? joined : joined.slice(0, 128).replace(/[^a-z0-9]+$/g, '');
 }
 
-export function cleanBillingUrl(target: MonetizationShortlinkTarget): string {
-  if (target === 'd') return 'https://open-design.ai/cloud/dashboard?billing=plan';
-  if (target === 'r') return 'https://open-design.ai/cloud/dashboard?billing=recharge';
-  return 'https://open-design.ai/pricing/';
+export function cleanBillingUrl(target: MonetizationShortlinkTarget, consoleUrl?: string | null): string {
+  const defaultDest =
+    target === 'd'
+      ? 'https://open-design.ai/cloud/dashboard?billing=plan'
+      : target === 'r'
+        ? 'https://open-design.ai/cloud/dashboard?billing=recharge'
+        : 'https://open-design.ai/pricing/';
+  const trimmed = consoleUrl?.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return defaultDest;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return defaultDest;
+    if (parsed.username || parsed.password) return defaultDest;
+    if (target === 'p') return new URL('/pricing/', parsed.origin).href;
+    // Collapse repeated slashes so inputs like `https://host//evil.test` cannot trigger protocol-relative origin swaps.
+    const normalizedPath = parsed.pathname.replace(/\/+/g, '/').replace(/\/+$/, '');
+    const pathname =
+      normalizedPath === '/dashboard' || normalizedPath.endsWith('/dashboard')
+        ? normalizedPath
+        : `${normalizedPath}/dashboard`;
+    const dest = new URL(parsed.origin);
+    dest.pathname = pathname;
+    dest.searchParams.set('billing', target === 'd' ? 'plan' : 'recharge');
+    if (dest.origin !== parsed.origin) return defaultDest;
+    return dest.href;
+  } catch {
+    return defaultDest;
+  }
 }
 
 export function directAttributedBillingUrl(
@@ -355,7 +381,7 @@ export function directAttributedBillingUrl(
   }
   const product: ProductId = input.product && VALID_PRODUCTS.has(input.product) ? input.product : currentProductId();
   const normalizedEntryId = input.entryId.toLowerCase();
-  const url = new URL(cleanBillingUrl(input.target));
+  const url = new URL(cleanBillingUrl(input.target, input.consoleUrl));
   url.searchParams.set('od_origin', product);
   url.searchParams.set('od_entry_id', attributedEntryIdFor(product, normalizedEntryId));
   url.searchParams.set('od_entry_source', sanitizeSegment(input.touchpoint, 'unknown', 64));

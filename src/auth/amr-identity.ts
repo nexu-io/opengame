@@ -770,6 +770,8 @@ export class AmrIdentityClient {
 
       if (response.status === 503) {
         const code = rawCode === 'ONE_TAP_UNAVAILABLE' ? 'ONE_TAP_UNAVAILABLE' : 'AUTH_UNAVAILABLE';
+        // Retry transient upstream 503 once when retryTransient is enabled; fail fast when One Tap is disabled.
+        if (code !== 'ONE_TAP_UNAVAILABLE' && attempt + 1 < maxAttempts) continue;
         throw new AmrOneTapError(503, code, rawMessage);
       }
 
