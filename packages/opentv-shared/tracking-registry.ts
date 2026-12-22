@@ -298,8 +298,10 @@ export const UI_CLICK_REGISTRY = {
   asset_drawer: {
     switch_tab: { tier: 'navigation', navTarget: 'none' },
     switch_scope: { tier: 'utility', navTarget: 'none' },
+    switch_studio_source: { tier: 'utility', navTarget: 'none' },
     upload_asset: { tier: 'core', navTarget: 'none' },
     insert_asset: { tier: 'core', navTarget: 'none' },
+    export_workspace_asset: { tier: 'core', navTarget: 'none' },
   },
   remake: {
     analyze_reference: { tier: 'core', navTarget: 'none' },

@@ -9,6 +9,13 @@ import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import {
+  exportTvAssetToWorkspaceLibrary,
+  importWorkspaceAssetToProject,
+  listWorkspaceLibraryAssets,
+  type ListWorkspaceLibraryAssetsOptions,
+} from './workspaceAssets';
+import { isCrossStudioAsset } from '@shared/workspace-assets';
 import { apiFetch, apiUrl } from './transport';
 import { extractApiErrorCode, extractApiErrorMessage } from './apiError';
 import { ApiError, JobCancelledError, pollJob } from './job-poll';
@@ -562,7 +569,33 @@ export const api = {
     );
   },
 
+  listWorkspaceLibraryAssets(options?: ListWorkspaceLibraryAssetsOptions) {
+    return listWorkspaceLibraryAssets(options);
+  },
+
+  importWorkspaceAsset(projectId: string, source: AssetItem): Promise<AssetItem> {
+    return importWorkspaceAssetToProject(projectId, source, (pid, file) => api.uploadAsset(pid, file));
+  },
+
+  exportAssetToWorkspaceLibrary(projectId: string, asset: AssetItem, signal?: AbortSignal) {
+    return exportTvAssetToWorkspaceLibrary(
+      projectId,
+      asset,
+      async (pid, item) => {
+        const existing = api.getAssetFileUrl(pid, item);
+        if (existing) return existing;
+        await signAssets(request, pid, [item.relativePath], true);
+        return api.getAssetFileUrl(pid, item);
+      },
+      signal,
+    );
+  },
+
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
+    if (typeof asset === 'object' && asset && 'crossStudio' in asset && isCrossStudioAsset(asset as AssetItem)) {
+      const origin = (asset as AssetItem).crossStudio!;
+      return origin.thumbnailUrl || origin.fileUrl;
+    }
     if (isCloud()) {
       const ref = typeof asset === 'string' ? { relativePath: asset } : asset;
       const owner = ref.sourceProjectId || projectId;

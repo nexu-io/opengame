@@ -1,7 +1,8 @@
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAppsLine from 'open-design-ui/icons/apps-line';
+import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
@@ -10,6 +11,7 @@ import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiMultiImageLine from 'open-design-ui/icons/multi-image-line';
 import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
+import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
 import { ModelAssetIcon } from '@/components/common/ToolIcons';
 import { openMediaLightbox } from '@/utils/nodeVisuals';
@@ -24,16 +26,24 @@ import {
   inferAspectRatioFromDimensions,
 } from '@shared/asset-drop';
 import { isExternalAssetUrl } from '@shared/asset-urls';
-import type { AssetCategory, AssetItem } from '@shared/types';
+import type { AssetCategory, AssetItem, CrossStudioSource } from '@shared/types';
+import {
+  getCrossStudioBadgeLabel,
+  isCrossStudioAsset,
+  toWorkspaceModalityParam,
+} from '@shared/workspace-assets';
 import { isCloud } from '@/api/cloud';
 import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { OPENTV_ASSET_MIME } from '@/utils/canvasDrop';
-import { setDraggedInternalAssetKind } from '@/utils/inPlaceNodeAssetFill';
+import { mergeCopiedAssetMetadata, setDraggedInternalAssetKind } from '@/utils/inPlaceNodeAssetFill';
 import { FloatingDrawerShell } from './FloatingDrawerShell';
 
 type AssetDrawerTab = 'local' | 'history' | 'team' | 'upload';
+type AssetDrawerScope = 'project' | 'all' | 'workspace';
+
+const WORKSPACE_PAGE_SIZE = 36;
 
 const assetCategoryNames: Record<AssetCategory, string> = {
   character: '角色', scene: '场景', item: '道具', image: '图片', video: '视频',
@@ -68,13 +78,25 @@ export const AssetLibraryDrawer: React.FC = () => {
     pendingAssetDrawerTab = null;
     return initial;
   });
-  const [scope, setScope] = useState<'project' | 'all'>('project');
+  const [scope, setScope] = useState<AssetDrawerScope>('project');
+  const [studioSource, setStudioSource] = useState<CrossStudioSource>('all');
   const [kindFilter, setKindFilter] = useState<'all' | 'image' | 'video' | 'audio' | 'script' | 'model3d'>('all');
   const [query, setQuery] = useState('');
   const [uploading, setUploading] = useState(false);
 
+  const [workspaceAssets, setWorkspaceAssets] = useState<AssetItem[]>([]);
+  const [workspaceTotal, setWorkspaceTotal] = useState(0);
+  const [workspaceNextOffset, setWorkspaceNextOffset] = useState<number | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceLoadingMore, setWorkspaceLoadingMore] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [importingAssetKey, setImportingAssetKey] = useState<string | null>(null);
+  const [exportingAssetKey, setExportingAssetKey] = useState<string | null>(null);
+  const [exportedKeys, setExportedKeys] = useState<Record<string, boolean>>({});
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isZh = locale === 'zh-CN';
+  const cloudMode = isCloud();
 
   useEffect(() => {
     const uiEvents = useAppStore.getState().uiEvents;
@@ -94,18 +116,80 @@ export const AssetLibraryDrawer: React.FC = () => {
   useEffect(() => {
     if (scope === 'all') {
       void refreshAllAssets();
-    } else if (activeProjectId) {
+    } else if (scope === 'project' && activeProjectId) {
       void refreshProjectAssets(activeProjectId);
     }
   }, [scope, activeProjectId, refreshAllAssets, refreshProjectAssets]);
 
+  const loadWorkspaceAssets = useCallback(
+    async (offset: number, append: boolean, signal?: AbortSignal) => {
+      if (!cloudMode) return;
+      if (append) setWorkspaceLoadingMore(true);
+      else setWorkspaceLoading(true);
+      setWorkspaceError(null);
+      try {
+        const res = await api.listWorkspaceLibraryAssets({
+          studio: studioSource,
+          kind: kindFilter === 'script' ? 'all' : kindFilter,
+          query,
+          offset,
+          limit: WORKSPACE_PAGE_SIZE,
+          signal,
+        });
+        if (signal?.aborted) return;
+        setWorkspaceTotal(res.total);
+        setWorkspaceNextOffset(res.nextOffset);
+        setWorkspaceAssets((prev) => (append ? [...prev, ...res.assets] : res.assets));
+      } catch (err) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
+        setWorkspaceError(
+          err instanceof Error
+            ? err.message
+            : isZh
+              ? '加载跨工作室资产失败'
+              : 'Failed to load workspace assets',
+        );
+      } finally {
+        if (!signal?.aborted) {
+          setWorkspaceLoading(false);
+          setWorkspaceLoadingMore(false);
+        }
+      }
+    },
+    [cloudMode, studioSource, kindFilter, query, isZh],
+  );
+
+  useEffect(() => {
+    if (scope !== 'workspace' || !cloudMode) return;
+    if (kindFilter === 'script') {
+      setWorkspaceAssets([]);
+      setWorkspaceTotal(0);
+      setWorkspaceNextOffset(null);
+      setWorkspaceLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const delayMs = query.trim() ? 220 : 0;
+    const timer = window.setTimeout(() => {
+      void loadWorkspaceAssets(0, false, controller.signal);
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [scope, cloudMode, studioSource, kindFilter, query, loadWorkspaceAssets]);
+
   const rawAssets: AssetItem[] = useMemo(() => {
+    if (scope === 'workspace') return workspaceAssets;
     if (scope === 'all') return allAssets;
     if (!activeProjectId) return [];
     return projectAssets[activeProjectId] ?? [];
-  }, [scope, allAssets, activeProjectId, projectAssets]);
+  }, [scope, workspaceAssets, allAssets, activeProjectId, projectAssets]);
 
   const filtered = useMemo(() => {
+    if (scope === 'workspace') {
+      return kindFilter === 'script' ? [] : rawAssets;
+    }
     const q = query.trim().toLowerCase();
     return rawAssets.filter((a) => {
       if (tab === 'history' && a.source !== 'generated') return false;
@@ -117,7 +201,7 @@ export const AssetLibraryDrawer: React.FC = () => {
       if (q && !a.name.toLowerCase().includes(q) && !a.relativePath.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [rawAssets, tab, kindFilter, query]);
+  }, [scope, rawAssets, tab, kindFilter, query]);
 
   const handleUploadFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || !activeProjectId) return;
@@ -138,17 +222,74 @@ export const AssetLibraryDrawer: React.FC = () => {
     }
   };
 
+  const handleExportToWorkspace = async (asset: AssetItem) => {
+    if (!cloudMode || !asset.projectId || isCrossStudioAsset(asset)) return;
+    const tileKey = `${asset.projectId}:${asset.relativePath}`;
+    if (exportingAssetKey === tileKey) return;
+    trackUiClick('asset_drawer', 'export_workspace_asset', {
+      asset_kind: asset.kind,
+      work_id: asset.projectId,
+    });
+    setExportingAssetKey(tileKey);
+    try {
+      await api.exportAssetToWorkspaceLibrary(asset.projectId, asset);
+      setExportedKeys((prev) => ({ ...prev, [tileKey]: true }));
+      pushToast(
+        isZh
+          ? `已将「${asset.name}」同步至工作区资产库，设计 / 游戏 / Motion 工作室可直接复用`
+          : `Saved "${asset.name}" to Workspace Library for Design, Game & Motion studios`,
+        'success',
+      );
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : isZh
+            ? '同步至工作区资产库失败'
+            : 'Failed to sync asset to Workspace Library',
+        'error',
+      );
+    } finally {
+      setExportingAssetKey((curr) => (curr === tileKey ? null : curr));
+    }
+  };
+
   const spawnAssetNode = async (source: AssetItem) => {
     if (!activeProjectId) return;
+    const tileKey = `${source.projectId}:${source.relativePath}`;
+    if (importingAssetKey === tileKey) return;
     trackUiClick('asset_drawer', 'insert_asset', {
       asset_kind: source.kind,
       work_id: activeProjectId,
     });
     let asset = source;
-    if (source.projectId !== activeProjectId && !isExternalAssetUrl(source.url)) {
+    if (isCrossStudioAsset(source)) {
+      const canvasId = useAppStore.getState().activeCanvasId;
+      setImportingAssetKey(tileKey);
+      try {
+        const imported = await api.importWorkspaceAsset(activeProjectId, source);
+        asset = mergeCopiedAssetMetadata(source, imported);
+      } catch (err) {
+        pushToast(
+          err instanceof Error
+            ? err.message
+            : isZh
+              ? '跨工作室资产安全导入失败'
+              : 'Cross-studio asset import failed',
+          'error',
+        );
+        return;
+      } finally {
+        setImportingAssetKey((curr) => (curr === tileKey ? null : curr));
+      }
+      void refreshProjectAssets(activeProjectId);
+      const current = useAppStore.getState();
+      if (current.activeProjectId !== activeProjectId || current.activeCanvasId !== canvasId) return;
+    } else if (source.projectId !== activeProjectId && !isExternalAssetUrl(source.url)) {
       const canvasId = useAppStore.getState().activeCanvasId;
       try {
-        asset = await api.copyAsset(activeProjectId, source.projectId, source.relativePath);
+        const copied = await api.copyAsset(activeProjectId, source.projectId, source.relativePath);
+        asset = mergeCopiedAssetMetadata(source, copied);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Asset copy failed', 'error');
         return;
@@ -223,39 +364,77 @@ export const AssetLibraryDrawer: React.FC = () => {
         model: asset.model,
       },
     });
-    pushToast(isZh ? `已将「${asset.name}」添加到画布` : `Added "${asset.name}" to canvas`, 'success');
+    pushToast(
+      isCrossStudioAsset(source)
+        ? isZh
+          ? `已安全引用跨工作室素材「${asset.name}」到画布`
+          : `Imported cross-studio asset "${asset.name}" to canvas`
+        : isZh
+          ? `已将「${asset.name}」添加到画布`
+          : `Added "${asset.name}" to canvas`,
+      'success',
+    );
   };
+
+  const displayCount = scope === 'workspace' ? workspaceTotal : filtered.length;
 
   return (
     <FloatingDrawerShell
       ariaLabel={isZh ? '资产库' : 'Asset Library'}
       title={isZh ? '资产库' : 'Asset Library'}
-      count={filtered.length}
+      count={displayCount}
       expandable
     >
-      <div className="otv-chip-rail">
-        {(
-          [
-            { id: 'local', label: isCloud() ? (isZh ? '项目资产' : 'Project') : (isZh ? '本地资产' : 'Local') },
-            { id: 'history', label: isZh ? '生成历史' : 'Generated' },
-            { id: 'team', label: isZh ? '团队保存' : 'Saved' },
-            { id: 'upload', label: isZh ? '上传素材' : 'Uploads' },
-          ] as const
-        ).map((item) => (
-          <Button
-            key={item.id}
-            type="button"
-            variant="plain"
-            className={cn('otv-chip', tab === item.id && 'active')}
-            onClick={() => {
-              setTab(item.id);
-              trackUiClick('asset_drawer', 'switch_tab', { option_value: item.id });
-            }}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
+      {scope === 'workspace' ? (
+        <div className="otv-chip-rail" role="group" aria-label={isZh ? '按来源工作室筛选' : 'Filter by source studio'}>
+          {(
+            [
+              { id: 'all', label: isZh ? '全部来源' : 'All Studios' },
+              { id: 'design', label: isZh ? '设计 / 生成' : 'Design / AI' },
+              { id: 'game', label: isZh ? '游戏工作室' : 'Game' },
+              { id: 'motion', label: isZh ? 'Motion 渲染' : 'Motion' },
+              { id: 'upload', label: isZh ? '工作区上传' : 'Uploads' },
+            ] as const
+          ).map((item) => (
+            <Button
+              key={item.id}
+              type="button"
+              variant="plain"
+              className={cn('otv-chip', studioSource === item.id && 'active')}
+              onClick={() => {
+                setStudioSource(item.id);
+                trackUiClick('asset_drawer', 'switch_studio_source', { option_value: item.id });
+              }}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      ) : (
+        <div className="otv-chip-rail">
+          {(
+            [
+              { id: 'local', label: cloudMode ? (isZh ? '项目资产' : 'Project') : (isZh ? '本地资产' : 'Local') },
+              { id: 'history', label: isZh ? '生成历史' : 'Generated' },
+              { id: 'team', label: isZh ? '团队保存' : 'Saved' },
+              { id: 'upload', label: isZh ? '上传素材' : 'Uploads' },
+            ] as const
+          ).map((item) => (
+            <Button
+              key={item.id}
+              type="button"
+              variant="plain"
+              className={cn('otv-chip', tab === item.id && 'active')}
+              onClick={() => {
+                setTab(item.id);
+                trackUiClick('asset_drawer', 'switch_tab', { option_value: item.id });
+              }}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="otv-drawer-row-controls">
         <Tabs
@@ -263,7 +442,7 @@ export const AssetLibraryDrawer: React.FC = () => {
           size="sm"
           value={scope}
           onValueChange={(value) => {
-            const nextScope = value as 'project' | 'all';
+            const nextScope = value as AssetDrawerScope;
             setScope(nextScope);
             trackUiClick('asset_drawer', 'switch_scope', { option_value: nextScope });
           }}
@@ -275,8 +454,13 @@ export const AssetLibraryDrawer: React.FC = () => {
               {isZh ? '本项目' : 'Project'}
             </TabsTrigger>
             <TabsTrigger value="all" className="px-2">
-              {isZh ? '全部项目' : 'All Projects'}
+              {isZh ? (cloudMode ? 'TV 全部' : '全部项目') : (cloudMode ? 'All TV' : 'All Projects')}
             </TabsTrigger>
+            {cloudMode && (
+              <TabsTrigger value="workspace" className="px-2">
+                {isZh ? '跨工作室' : 'Cross-Studio'}
+              </TabsTrigger>
+            )}
           </TabsList>
         </Tabs>
 
@@ -311,9 +495,17 @@ export const AssetLibraryDrawer: React.FC = () => {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={
-            isCloud()
-              ? (isZh ? '搜索图片、视频或音频...' : 'Filter assets...')
-              : (isZh ? '搜索本地图片、视频或音频...' : 'Filter local assets...')
+            scope === 'workspace'
+              ? isZh
+                ? '搜索设计 / 游戏 / Motion 云端资产...'
+                : 'Search Design, Game & Motion assets...'
+              : cloudMode
+                ? isZh
+                  ? '搜索图片、视频或音频...'
+                  : 'Filter assets...'
+                : isZh
+                  ? '搜索本地图片、视频或音频...'
+                  : 'Filter local assets...'
           }
         />
       </div>
@@ -325,7 +517,9 @@ export const AssetLibraryDrawer: React.FC = () => {
             { id: 'image', label: isZh ? '图片' : 'Images', icon: <RiImageLine size={12} aria-hidden="true" /> },
             { id: 'video', label: isZh ? '视频' : 'Videos', icon: <RiFilmLine size={12} aria-hidden="true" /> },
             { id: 'audio', label: isZh ? '音频' : 'Audio', icon: <RiMusic2Line size={12} aria-hidden="true" /> },
-            { id: 'script', label: isZh ? '文本/脚本' : 'Text', icon: <RiFileTextLine size={12} aria-hidden="true" /> },
+            ...(scope === 'workspace'
+              ? []
+              : [{ id: 'script' as const, label: isZh ? '文本/脚本' : 'Text', icon: <RiFileTextLine size={12} aria-hidden="true" /> }]),
             { id: 'model3d', label: isZh ? '3D 模型' : '3D', icon: <ModelAssetIcon size={12} /> },
           ] as const
         ).map((k) => (
@@ -342,48 +536,80 @@ export const AssetLibraryDrawer: React.FC = () => {
         ))}
       </div>
 
-      {filtered.length === 0 && !uploading ? (
+      {scope === 'workspace' && workspaceLoading && workspaceAssets.length === 0 ? (
+        <div className="otv-asset-grid-2">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="otv-asset-skeleton" aria-label={isZh ? '加载跨工作室资产中' : 'Loading workspace assets'}>
+              <div className="otv-asset-skeleton-thumb">
+                <RiLoader4Line size={18} className="otv-spin" aria-hidden="true" />
+              </div>
+              <div className="otv-asset-skeleton-label otv-subtle">
+                {isZh ? '正在读取跨工作室云端资产…' : 'Loading cross-studio assets…'}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : scope === 'workspace' && workspaceError && workspaceAssets.length === 0 ? (
+        <div className="otv-muted otv-drawer-empty otv-asset-empty">
+          <RiMultiImageLine size={24} className="otv-subtle" aria-hidden="true" />
+          <div className="otv-asset-empty-title">{isZh ? '加载跨工作室资产失败' : 'Failed to load workspace assets'}</div>
+          <div className="otv-asset-empty-desc">{workspaceError}</div>
+          <div className="otv-asset-empty-actions">
+            <Button type="button" variant="secondary" size="sm" onClick={() => void loadWorkspaceAssets(0, false)}>
+              {isZh ? '重试' : 'Retry'}
+            </Button>
+          </div>
+        </div>
+      ) : filtered.length === 0 && !uploading ? (
         <div className="otv-muted otv-drawer-empty otv-asset-empty">
           <RiMultiImageLine size={24} className="otv-subtle" aria-hidden="true" />
           <div className="otv-asset-empty-title">
-            {query.trim() || kindFilter !== 'all'
+            {query.trim() || kindFilter !== 'all' || (scope === 'workspace' && studioSource !== 'all')
               ? isZh
                 ? '暂无匹配素材'
                 : 'No matching assets'
-              : tab === 'history'
+              : scope === 'workspace'
                 ? isZh
-                  ? '暂无生成历史'
-                  : 'No generated assets yet'
-                : tab === 'team'
+                  ? '暂无跨工作室云端资产'
+                  : 'No cross-studio assets yet'
+                : tab === 'history'
                   ? isZh
-                    ? '暂无团队保存素材'
-                    : 'No saved team assets yet'
-                  : isCloud()
+                    ? '暂无生成历史'
+                    : 'No generated assets yet'
+                  : tab === 'team'
                     ? isZh
-                      ? '暂无项目素材'
-                      : 'No project assets yet'
-                    : isZh
-                      ? '暂无本地素材'
-                      : 'No local assets yet'}
+                      ? '暂无团队保存素材'
+                      : 'No saved team assets yet'
+                    : cloudMode
+                      ? isZh
+                        ? '暂无项目素材'
+                        : 'No project assets yet'
+                      : isZh
+                        ? '暂无本地素材'
+                        : 'No local assets yet'}
           </div>
           <div className="otv-asset-empty-desc">
-            {tab === 'history'
+            {scope === 'workspace'
               ? isZh
-                ? '在画布运行图片、视频或音频节点后，生成结果会自动保存在这里。'
-                : 'Generated images, videos, and audio from canvas nodes appear here.'
-              : tab === 'team'
+                ? '同工作区设计、游戏或 Motion 工作室生成的图片、视频与音频资产会自动出现在这里，可直接拖入 TV 画布安全引用。'
+                : 'Images, videos, and audio from Design, Game, and Motion studios in this workspace appear here for safe drag-and-drop reuse.'
+              : tab === 'history'
                 ? isZh
-                  ? '保存到团队库的图片、视频或音频素材会展示在这里。'
-                  : 'Images, videos, and audio saved for your team appear here.'
-                : isCloud()
+                  ? '在画布运行图片、视频或音频节点后，生成结果会自动保存在这里。'
+                  : 'Generated images, videos, and audio from canvas nodes appear here.'
+                : tab === 'team'
                   ? isZh
-                    ? '上传图片、视频、音频、脚本或 3D 模型，随时拖拽到画布使用。'
-                    : 'Upload images, videos, audio, scripts, or 3D models to use on the canvas.'
-                  : isZh
-                    ? '上传本地图片、视频、音频、脚本或 3D 模型，或连接本地文件夹随时取用。'
-                    : 'Upload local images, videos, audio, scripts, or 3D models, or link a local folder.'}
+                    ? '保存到团队库的图片、视频或音频素材会展示在这里。'
+                    : 'Images, videos, and audio saved for your team appear here.'
+                  : cloudMode
+                    ? isZh
+                      ? '上传图片、视频、音频、脚本或 3D 模型，随时拖拽到画布使用。'
+                      : 'Upload images, videos, audio, scripts, or 3D models to use on the canvas.'
+                    : isZh
+                      ? '上传本地图片、视频、音频、脚本或 3D 模型，或连接本地文件夹随时取用。'
+                      : 'Upload local images, videos, audio, scripts, or 3D models, or link a local folder.'}
           </div>
-          {(tab === 'local' || tab === 'upload') && !query.trim() && (
+          {scope !== 'workspace' && (tab === 'local' || tab === 'upload') && !query.trim() && (
             <div className="otv-asset-empty-actions">
               <Button
                 type="button"
@@ -393,9 +619,9 @@ export const AssetLibraryDrawer: React.FC = () => {
                 icon={<RiUpload2Line size={13} aria-hidden="true" />}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <span>{isCloud() ? (isZh ? '上传素材' : 'Upload Files') : (isZh ? '上传本地文件' : 'Upload Local Files')}</span>
+                <span>{cloudMode ? (isZh ? '上传素材' : 'Upload Files') : (isZh ? '上传本地文件' : 'Upload Local Files')}</span>
               </Button>
-              {!isCloud() && (
+              {!cloudMode && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -410,95 +636,180 @@ export const AssetLibraryDrawer: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className="otv-asset-grid-2">
-          {uploading && (
-            <div className="otv-asset-skeleton" aria-label={isZh ? '正在上传素材' : 'Uploading asset'}>
-              <div className="otv-asset-skeleton-thumb">
-                <RiLoader4Line size={20} className="otv-spin" aria-hidden="true" />
+        <>
+          <div className="otv-asset-grid-2">
+            {uploading && (
+              <div className="otv-asset-skeleton" aria-label={isZh ? '正在上传素材' : 'Uploading asset'}>
+                <div className="otv-asset-skeleton-thumb">
+                  <RiLoader4Line size={20} className="otv-spin" aria-hidden="true" />
+                </div>
+                <div className="otv-asset-skeleton-label otv-subtle">
+                  {cloudMode ? (isZh ? '正在上传素材…' : 'Uploading asset…') : (isZh ? '正在导入本地素材…' : 'Uploading asset…')}
+                </div>
               </div>
-              <div className="otv-asset-skeleton-label otv-subtle">
-                {isCloud() ? (isZh ? '正在上传素材…' : 'Uploading asset…') : (isZh ? '正在导入本地素材…' : 'Uploading asset…')}
-              </div>
+            )}
+            {filtered.map((asset) => {
+              const crossStudio = isCrossStudioAsset(asset) ? asset.crossStudio : undefined;
+              const src = api.getAssetFileUrl(asset.projectId, asset);
+              const lightboxUrl = crossStudio ? crossStudio.fileUrl : src;
+              const kind = asset.kind;
+              const previewable = kind === 'image' || kind === 'video';
+              const tileKey = `${asset.projectId}:${asset.relativePath}`;
+              const isImporting = importingAssetKey === tileKey;
+              const isExporting = exportingAssetKey === tileKey;
+              const isExported = Boolean(exportedKeys[tileKey]);
+              const canExportToWorkspace =
+                cloudMode && !crossStudio && Boolean(asset.projectId) && Boolean(toWorkspaceModalityParam(asset.kind));
+              const startDrag = (e: React.DragEvent) => {
+                e.dataTransfer.setData(OPENTV_ASSET_MIME, JSON.stringify(asset));
+                e.dataTransfer.effectAllowed = 'copy';
+                setDraggedInternalAssetKind(asset.kind);
+              };
+              const endDrag = () => {
+                setDraggedInternalAssetKind(null);
+              };
+              const category = asset.kind === 'model3d' ? asset.kind : (asset.category ?? asset.kind);
+              const badgeText = crossStudio
+                ? getCrossStudioBadgeLabel(crossStudio, isZh)
+                : isZh
+                  ? assetCategoryNames[category]
+                  : category === 'model3d'
+                    ? '3D model'
+                    : category;
+              return (
+                <div
+                  key={tileKey}
+                  className="otv-asset-tile"
+                  draggable={!previewable}
+                  onDragStart={previewable ? undefined : startDrag}
+                  onDragEnd={previewable ? undefined : endDrag}
+                  title={previewable ? undefined : t.app.mediaPreview.insertHint}
+                >
+                  {previewable && (
+                    <Button
+                      draggable
+                      onDragStart={startDrag}
+                      onDragEnd={endDrag}
+                      type="button"
+                      variant="plain"
+                      className="otv-asset-tile-preview"
+                      title={
+                        crossStudio
+                          ? isZh
+                            ? `${badgeText} · 拖拽到画布安全引用`
+                            : `${badgeText} · Drag onto canvas to import safely`
+                          : t.app.mediaPreview.original
+                      }
+                      aria-label={`${t.app.mediaPreview.original} · ${asset.name}`}
+                      onClick={() => openMediaLightbox({ kind, url: lightboxUrl, title: asset.name })}
+                    />
+                  )}
+                  <div className="otv-asset-thumb">
+                    {asset.kind === 'image' && <MediaThumbnail src={src} alt={asset.name} />}
+                    {asset.kind === 'video' && <MediaThumbnail src={src} kind="video" />}
+                    {asset.kind === 'audio' && <RiMusic2Line size={22} className="otv-subtle" aria-hidden="true" />}
+                    {asset.kind === 'script' && <RiFileTextLine size={22} className="otv-subtle" aria-hidden="true" />}
+                    {asset.kind === 'model3d' && <ModelAssetIcon size={22} className="otv-accent-text" />}
+                    {asset.kind !== 'image' &&
+                      asset.kind !== 'video' &&
+                      asset.kind !== 'audio' &&
+                      asset.kind !== 'script' &&
+                      asset.kind !== 'model3d' && <RiImageLine size={20} className="otv-subtle" aria-hidden="true" />}
+                    <span
+                      className={cn('otv-badge otv-drawer-badge-abs', crossStudio && 'otv-asset-studio-badge')}
+                      title={badgeText}
+                    >
+                      {asset.kind === 'video' ? (
+                        <RiFilmLine size={10} aria-hidden="true" />
+                      ) : asset.kind === 'audio' ? (
+                        <RiMusic2Line size={10} aria-hidden="true" />
+                      ) : asset.kind === 'script' ? (
+                        <RiFileTextLine size={10} aria-hidden="true" />
+                      ) : asset.kind === 'model3d' ? (
+                        <ModelAssetIcon size={10} />
+                      ) : (
+                        <RiImageLine size={10} aria-hidden="true" />
+                      )}
+                      <span className="otv-asset-badge-label">{badgeText}</span>
+                    </span>
+                  </div>
+                  <div className="otv-asset-footer">
+                    <span className="otv-asset-name" title={asset.name}>{asset.name}</span>
+                    <div className="otv-asset-actions">
+                      {canExportToWorkspace && (
+                        <IconButton
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="otv-asset-add"
+                          disabled={isExporting}
+                          title={
+                            isExported
+                              ? isZh
+                                ? '已同步至工作区资产库'
+                                : 'Saved to Workspace Library'
+                              : isZh
+                                ? '同步至工作区资产库（设计 / 游戏 / Motion 可用）'
+                                : 'Save to Workspace Library (Design / Game / Motion)'
+                          }
+                          aria-label={isZh ? '同步至工作区资产库' : 'Save to Workspace Library'}
+                          onClick={() => void handleExportToWorkspace(asset)}
+                          icon={
+                            isExporting ? (
+                              <RiLoader4Line size={13} className="otv-spin" aria-hidden="true" />
+                            ) : isExported ? (
+                              <RiCheckLine size={13} aria-hidden="true" />
+                            ) : (
+                              <RiShareForwardLine size={13} aria-hidden="true" />
+                            )
+                          }
+                        />
+                      )}
+                      <IconButton
+                        type="button"
+                        variant="secondary"
+                        size="xs"
+                        className="otv-asset-add"
+                        disabled={!activeProjectId || isImporting}
+                        title={
+                          crossStudio
+                            ? isZh
+                              ? '安全引用到当前 TV 画布'
+                              : 'Import safely to TV canvas'
+                            : t.app.mediaPreview.add
+                        }
+                        aria-label={t.app.mediaPreview.add}
+                        onClick={() => void spawnAssetNode(asset)}
+                        icon={
+                          isImporting ? (
+                            <RiLoader4Line size={13} className="otv-spin" aria-hidden="true" />
+                          ) : (
+                            <RiAddLine size={14} aria-hidden="true" />
+                          )
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {scope === 'workspace' && workspaceNextOffset !== null && (
+            <div className="otv-asset-load-more">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                loading={workspaceLoadingMore}
+                onClick={() => void loadWorkspaceAssets(workspaceNextOffset, true)}
+              >
+                {isZh
+                  ? `加载更多 (${workspaceAssets.length} / ${workspaceTotal})`
+                  : `Load more (${workspaceAssets.length} / ${workspaceTotal})`}
+              </Button>
             </div>
           )}
-          {filtered.map((asset) => {
-            const src = api.getAssetFileUrl(asset.projectId, asset);
-            const kind = asset.kind;
-            const previewable = kind === 'image' || kind === 'video';
-            const startDrag = (e: React.DragEvent) => {
-              e.dataTransfer.setData(OPENTV_ASSET_MIME, JSON.stringify(asset));
-              e.dataTransfer.effectAllowed = 'copy';
-              setDraggedInternalAssetKind(asset.kind);
-            };
-            const endDrag = () => {
-              setDraggedInternalAssetKind(null);
-            };
-            const category = asset.kind === 'model3d' ? asset.kind : (asset.category ?? asset.kind);
-            return (
-              <div
-                key={`${asset.projectId}:${asset.relativePath}`}
-                className="otv-asset-tile"
-                draggable={!previewable}
-                onDragStart={previewable ? undefined : startDrag}
-                onDragEnd={previewable ? undefined : endDrag}
-                title={previewable ? undefined : t.app.mediaPreview.insertHint}
-              >
-                {previewable && (
-                  <Button
-                    draggable
-                    onDragStart={startDrag}
-                    onDragEnd={endDrag}
-                    type="button"
-                    variant="plain"
-                    className="otv-asset-tile-preview"
-                    title={t.app.mediaPreview.original}
-                    aria-label={`${t.app.mediaPreview.original} · ${asset.name}`}
-                    onClick={() => openMediaLightbox({ kind, url: src, title: asset.name })}
-                  />
-                )}
-                <div className="otv-asset-thumb">
-                  {asset.kind === 'image' && <MediaThumbnail src={src} alt={asset.name} />}
-                  {asset.kind === 'video' && <MediaThumbnail src={src} kind="video" />}
-                  {asset.kind === 'audio' && <RiMusic2Line size={22} className="otv-subtle" aria-hidden="true" />}
-                  {asset.kind === 'script' && <RiFileTextLine size={22} className="otv-subtle" aria-hidden="true" />}
-                  {asset.kind === 'model3d' && <ModelAssetIcon size={22} className="otv-accent-text" />}
-                  {asset.kind !== 'image' &&
-                    asset.kind !== 'video' &&
-                    asset.kind !== 'audio' &&
-                    asset.kind !== 'script' &&
-                    asset.kind !== 'model3d' && <RiImageLine size={20} className="otv-subtle" aria-hidden="true" />}
-                  <span className="otv-badge otv-drawer-badge-abs">
-                    {asset.kind === 'video' ? (
-                      <RiFilmLine size={10} aria-hidden="true" />
-                    ) : asset.kind === 'audio' ? (
-                      <RiMusic2Line size={10} aria-hidden="true" />
-                    ) : asset.kind === 'script' ? (
-                      <RiFileTextLine size={10} aria-hidden="true" />
-                    ) : asset.kind === 'model3d' ? (
-                      <ModelAssetIcon size={10} />
-                    ) : (
-                      <RiImageLine size={10} aria-hidden="true" />
-                    )}
-                    {isZh ? assetCategoryNames[category] : category === 'model3d' ? '3D model' : category}
-                  </span>
-                </div>
-                <div className="otv-asset-footer">
-                  <span className="otv-asset-name">{asset.name}</span>
-                  <IconButton
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    className="otv-asset-add"
-                    title={t.app.mediaPreview.add}
-                    aria-label={t.app.mediaPreview.add}
-                    onClick={() => void spawnAssetNode(asset)}
-                    icon={<RiAddLine size={14} aria-hidden="true" />}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        </>
       )}
     </FloatingDrawerShell>
   );

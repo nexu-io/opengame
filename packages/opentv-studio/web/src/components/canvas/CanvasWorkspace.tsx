@@ -84,6 +84,7 @@ import { confirmCanvasLeave, isCanvasDraftChecking, previewDefaultNodeAspectRati
 import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
 import { OPENTV_ASSET_MIME, OPENTV_NODE_TYPE_MIME, OPENTV_PRESET_MIME } from '@/utils/canvasDrop';
+import { isCrossStudioAsset } from '@shared/workspace-assets';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import {
   buildInPlaceMediaFillPatch,
@@ -1263,7 +1264,25 @@ const CanvasInner: React.FC = () => {
       const dropProjectId = activeProjectId;
       const dropCanvasId = activeCanvasId;
       let asset = source;
-      if (source.projectId && source.projectId !== dropProjectId) {
+      if (isCrossStudioAsset(source)) {
+        try {
+          const imported = await api.importWorkspaceAsset(dropProjectId, source);
+          asset = mergeCopiedAssetMetadata(source, imported);
+          void refreshProjectAssets(dropProjectId);
+        } catch (err) {
+          pushToast(
+            err instanceof Error
+              ? err.message
+              : isZh
+                ? '跨工作室资产安全导入失败'
+                : 'Cross-studio asset import failed',
+            'error',
+          );
+          return;
+        }
+        const current = useAppStore.getState();
+        if (current.activeProjectId !== dropProjectId || current.activeCanvasId !== dropCanvasId) return;
+      } else if (source.projectId && source.projectId !== dropProjectId) {
         try {
           const copied = await api.copyAsset(dropProjectId, source.projectId, source.relativePath);
           asset = mergeCopiedAssetMetadata(source, copied);
