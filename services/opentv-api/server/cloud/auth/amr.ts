@@ -3,6 +3,91 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/**
+ * Sniff actual binary magic bytes for media uploaded to AMR `/v1/media/uploads`.
+ *
+ * Some image providers (e.g. `opendesign:nano-banana-2`) return JPEG or WebP payloads
+ * even when upstream callers or S3 metadata recorded `image/png`. AMR's upload commit
+ * validates the declared `mime_type` against actual file headers and rejects mismatches
+ * with HTTP 415 `unsupported_media_type` (OPEND-8414).
+ */
+export function detectMediaMimeType(bytes: Uint8Array, fallback?: string): string {
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.byteLength >= 8
+    && bytes[0] === 0x89
+    && bytes[1] === 0x50
+    && bytes[2] === 0x4e
+    && bytes[3] === 0x47
+    && bytes[4] === 0x0d
+    && bytes[5] === 0x0a
+    && bytes[6] === 0x1a
+    && bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  if (
+    bytes.byteLength >= 6
+    && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39)
+    && bytes[5] === 0x61
+  ) {
+    return 'image/gif';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+  ) {
+    // ISO Base Media File Format (`ftyp`): distinguish QuickTime (`qt  `) from MP4.
+    if (bytes[8] === 0x71 && bytes[9] === 0x74 && bytes[10] === 0x20 && bytes[11] === 0x20) {
+      return 'video/quicktime';
+    }
+    return 'video/mp4';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
+  ) {
+    return 'video/webm';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+  ) {
+    return 'audio/wav';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
+  ) {
+    return 'audio/ogg';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43
+  ) {
+    return 'audio/flac';
+  }
+  if (
+    (bytes.byteLength >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+    || (bytes.byteLength >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+  ) {
+    return 'audio/mpeg';
+  }
+  const normalized = fallback?.split(';')[0]?.trim().toLowerCase();
+  return normalized || 'application/octet-stream';
+}
 export type Attribution = Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'role'>;
 export type AmrMediaModality = 'video' | 'image' | 'audio' | 'text';
 export class TransientAmrError extends Error {
@@ -152,13 +237,14 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
       mimeType: string,
       idempotencySeed: string,
     ): Promise<string> {
+      const effectiveMimeType = detectMediaMimeType(bytes, mimeType);
       const initKey = digest(JSON.stringify(['amr-upload-init', idempotencySeed]));
       const commitKey = digest(JSON.stringify(['amr-upload-commit', idempotencySeed]));
       const createRes = await video(
         actor,
         mediaUploadsPath,
         initKey,
-        JSON.stringify({ size_bytes: bytes.byteLength, mime_type: mimeType }),
+        JSON.stringify({ size_bytes: bytes.byteLength, mime_type: effectiveMimeType }),
         base,
         30_000,
       );
@@ -175,7 +261,7 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
       }
       const putRes = await request(created.upload_url, {
         method: 'PUT',
-        headers: { 'Content-Type': mimeType, 'Content-Length': String(bytes.byteLength) },
+        headers: { 'Content-Type': effectiveMimeType, 'Content-Length': String(bytes.byteLength) },
         body: bytes as unknown as BodyInit,
         signal: AbortSignal.timeout(60_000),
       });
