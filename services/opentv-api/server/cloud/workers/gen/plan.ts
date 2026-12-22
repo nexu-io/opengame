@@ -75,10 +75,20 @@ const AUDIO_SOURCE_KINDS = new Set(['audio']);
 // AMR rejects an explicit `ratio` unless omitted (or `adaptive`) when frame inputs are attached.
 export const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
   'wan-2.7',
+  'doubao-seedance-2-0-260128',
+  'doubao-seedance-2-0-fast-260128',
+  'doubao-seedance-2-0-mini-260615',
   'doubao-seedance-2-5-260628',
   'doubao-seedance-2-5-flash-261115',
+  'doubao-seedance-2-6-261215',
+  'doubao-seedance-2-6-flash-261215',
   'kling-4.5-preview',
 ]);
+
+export function followsFirstFrameRatio(bareModel: string): boolean {
+  const normalized = bareModel.trim().toLowerCase();
+  return FIRST_FRAME_RATIO_VIDEO_MODELS.has(normalized) || /^doubao-seedance-/.test(normalized);
+}
 
 // Video models whose AMR schema does not accept `generate_audio`.
 const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7', 'kling-4.5-preview']);
@@ -99,7 +109,7 @@ export function buildCloudVideoBody(
         ? data.duration
         : undefined;
   const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
-  const followsFrame = hasFrameInput && FIRST_FRAME_RATIO_VIDEO_MODELS.has(bareModel);
+  const followsFrame = hasFrameInput && followsFirstFrameRatio(bareModel);
   const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
   const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
   let generateAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;

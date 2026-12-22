@@ -290,4 +290,33 @@ describe('OPEND-8408: Cloud real-time /models/estimate & /models/estimate-batch 
     assert.equal(jb.estimates[2].credits, 12);
     assert.equal(amrCalls, 3);
   });
+
+  it('omits ratio for auto/adaptive aspectRatio so AMR pricing/estimate never fails with model_unpriced', () => {
+    const autoSpec = prepareMediaEstimateSpec({
+      model: 'opendesign:doubao-seedance-2-0-fast-260128',
+      nodeType: 'video',
+      resolution: '720p',
+      durationSec: 5,
+      aspectRatio: 'auto',
+    });
+    assert.equal(autoSpec.amrBody?.ratio, undefined);
+
+    const adaptiveSpec = prepareMediaEstimateSpec({
+      model: 'opendesign:doubao-seedance-2-5-flash-261115',
+      nodeType: 'video',
+      resolution: '720p',
+      durationSec: 5,
+      aspectRatio: 'Adaptive',
+    });
+    assert.equal(adaptiveSpec.amrBody?.ratio, undefined);
+
+    const explicitSpec = prepareMediaEstimateSpec({
+      model: 'opendesign:doubao-seedance-2-0-fast-260128',
+      nodeType: 'video',
+      resolution: '720p',
+      durationSec: 5,
+      aspectRatio: '16:9',
+    });
+    assert.equal(explicitSpec.amrBody?.ratio, '16:9');
+  });
 });

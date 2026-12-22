@@ -4,7 +4,7 @@ import { parseUpstreamErrorBody } from '../../pilot/media.ts';
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
-import { FIRST_FRAME_RATIO_VIDEO_MODELS, orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { followsFirstFrameRatio, orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
@@ -272,7 +272,7 @@ async function buildRuntimeMediaBody(
         (img) => img.role === 'first_frame' || img.role === 'last_frame',
       );
       const modelId = typeof parsed.model === 'string' ? parsed.model.trim() : '';
-      if (hasFrame && FIRST_FRAME_RATIO_VIDEO_MODELS.has(modelId)) {
+      if (hasFrame && followsFirstFrameRatio(modelId)) {
         delete parsed.ratio;
       }
     }

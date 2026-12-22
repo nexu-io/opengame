@@ -1487,6 +1487,22 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(seedanceI2v.duration, 5, 'duration fallback works when durationSec omitted');
     assert.equal(seedanceI2v.generate_audio, true);
 
+    const seedance20FastI2v = buildCloudVideoBody(
+      'doubao-seedance-2-0-fast-260128',
+      'slow dolly in',
+      { aspectRatio: '16:9', durationSec: 5, resolution: '720p' },
+      true,
+    );
+    assert.equal(seedance20FastI2v.ratio, undefined, 'all doubao-seedance-* models must omit ratio when frame attached');
+
+    const seedance26FlashI2v = buildCloudVideoBody(
+      'doubao-seedance-2-6-flash-261215',
+      'camera pan',
+      { aspectRatio: '9:16', durationSec: 5, resolution: '720p' },
+      true,
+    );
+    assert.equal(seedance26FlashI2v.ratio, undefined, 'future doubao-seedance-2-6-* models must omit ratio when frame attached');
+
     const wanNoAudio = buildCloudVideoBody(
       'wan-2.7',
       'action cut',

@@ -478,11 +478,14 @@ export function prepareMediaEstimateSpec(
       : isMusicModel || isSfxModel
         ? (spec.durationSec ?? 5)
         : spec.durationSec;
+  const normalizedRatio = spec.aspectRatio?.trim();
+  const effectiveRatio =
+    normalizedRatio && !/^(?:auto|adaptive)$/i.test(normalizedRatio) ? normalizedRatio : undefined;
   const amrBody: Record<string, unknown> = {
     mode: 'exact',
     model: bareModel,
     ...(resolution ? { resolution } : {}),
-    ...(spec.aspectRatio ? { ratio: spec.aspectRatio } : {}),
+    ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
     ...((modality === 'video' || modality === 'audio') && duration ? { duration } : {}),
     ...(modality === 'image' && resolution ? { size: resolution } : {}),
     ...(modality === 'video' && spec.generateAudio !== undefined
