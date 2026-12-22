@@ -231,6 +231,8 @@ test('pilot media policy: only denied media tool results with recognized codes a
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
   const forbidSummary = 'Paid media generation is disabled for this message. No paid media request was sent.';
   const approvalUnavailableSummary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
+  const approvalExpiredSummary = 'Paid media confirmation timed out before approval. No charge was made—retry the request and click Approve on the confirmation card to continue.';
+  const approvalDeclinedSummary = 'Paid media generation was declined. No paid media request was sent.';
   const cases = [
     { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
@@ -239,6 +241,10 @@ test('pilot media policy: only denied media tool results with recognized codes a
     { text: '[media_error:permission_denied] paid_media_forbidden: Paid media generation is disabled.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
     { text: '[media_error:permission_denied] paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_expired: The approval expired', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalExpiredSummary },
+    { text: '{"code":"paid_media_approval_expired","error":"The approval expired"}', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalExpiredSummary },
+    { text: '[media_error:permission_denied] The approval expired.', name: 'generate_media', outcome: 'failed', blocked: true, summary: approvalExpiredSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_declined: User declined', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalDeclinedSummary },
     { text: 'paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: '[media_error:permission_denied] paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },

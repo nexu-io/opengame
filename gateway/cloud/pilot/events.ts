@@ -12,6 +12,7 @@ import { isMountableProjectId, projectMountPath, SANDBOX_PROJECTS_DIR } from '..
 import { CONCURRENCY_GATE_ERROR_CODES } from '../../../shared/monetization-gate.ts';
 import type { SuperAgentFileOperation, SuperAgentLiveMediaModality } from '../../../shared/super-agent.ts';
 import { outputsRelativePath } from '../shelf/outputs.ts';
+import { classifyPaidMediaApprovalError } from './approval-errors.ts';
 import {
   createTvStudioTurnPolicy,
   isForbiddenPost402TvToolCall,
@@ -102,17 +103,7 @@ const PILOT_MEDIA_TOOLS = new Set([
 /** Pilot's v1 timeline exposes error text, not the tool's internal result details. */
 function mediaPolicyBlock(event: SettledOf<'tool'>, output: unknown): string | undefined {
   if (!PILOT_MEDIA_TOOLS.has(event.name) || event.outcome === 'ok') return undefined;
-  const code = output && typeof output === 'object' && 'code' in output
-    ? output.code
-    : /^(?:\[media_error:permission_denied\]\s*)?(paid_media_forbidden|paid_media_approval_unavailable)\b/i.exec(event.text.trim())?.[1];
-  const normalized = typeof code === 'string' ? code.toLowerCase() : undefined;
-  if (normalized === 'paid_media_forbidden') {
-    return 'Paid media generation is disabled for this message. No paid media request was sent.';
-  }
-  if (normalized === 'paid_media_approval_unavailable') {
-    return 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
-  }
-  return undefined;
+  return classifyPaidMediaApprovalError(output, event.text)?.summary;
 }
 
 const MEDIA_FILE = /^assets\/(?:[^/\0]+\/)*[^/\0]+$/;

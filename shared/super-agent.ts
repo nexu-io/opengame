@@ -852,6 +852,14 @@ export const SUPER_AGENT_MODE_IDS: readonly SuperAgentModeId[] = [
 
 export const APPROVAL_CONNECTION_MESSAGE = 'Could not check paid media approvals. Try again in a moment.';
 
+export type SuperAgentApprovalBatchItem = {
+  id: string;
+  model: string;
+  credits: number;
+  label?: string;
+  expiresAt?: string;
+};
+
 export type SuperAgentApproval = {
   id: string;
   kind: 'generation' | 'command' | 'file' | 'tool';
@@ -859,9 +867,15 @@ export type SuperAgentApproval = {
   detail: string;
   summary?: string;
   target?: string;
-  /** Remote paid-media approval permits a single operation, never a session-wide grant. */
+  /** Remote paid-media approval permits only this operation (or explicitly listed batch), never a session-wide grant. */
   singleUse?: boolean;
   estimatedCredits?: number;
+  /** ISO timestamp when this approval (or earliest item in a merged batch) expires. */
+  expiresAt?: string;
+  /** Number of concurrent operations merged into this approval card (>= 2 for batch cards). */
+  batchCount?: number;
+  /** Itemized breakdown when multiple same-turn operations are batched into a single card. */
+  batchItems?: SuperAgentApprovalBatchItem[];
 };
 
 export type SuperAgentApprovalDisplay = {
@@ -3339,7 +3353,10 @@ function extractApprovalFilePaths(parsed: Record<string, unknown> | null): strin
  * any Super Agent approval request (both structured approvals and raw RPC JSON).
  */
 export function describeSuperAgentApproval(
-  approval: Pick<SuperAgentApproval, 'kind' | 'title' | 'detail' | 'summary' | 'target' | 'estimatedCredits'>,
+  approval: Pick<
+    SuperAgentApproval,
+    'kind' | 'title' | 'detail' | 'summary' | 'target' | 'estimatedCredits' | 'expiresAt' | 'batchCount' | 'batchItems'
+  >,
 ): SuperAgentApprovalDisplay {
   const rawDetail = typeof approval.detail === 'string' ? approval.detail.trim() : '';
   const parsed = tryParseApprovalJson(rawDetail);
@@ -3369,6 +3386,14 @@ export function describeSuperAgentApproval(
             || approval.title === 'Generate audio'
             ? approval.title
             : 'Generate media';
+    const batchFallbackDetail =
+      !rawDetail && approval.batchItems && approval.batchItems.length > 0
+        ? [
+            ...(approval.expiresAt ? [`Expires at: ${approval.expiresAt}`] : []),
+            ...approval.batchItems.map((item, idx) =>
+              `${idx + 1}. ${item.model} (${item.credits} credits)${item.label ? ` — ${item.label}` : ''}`),
+          ].join('\n')
+        : rawDetail;
     return {
       headingKey,
       summaryKey: approval.estimatedCredits === undefined
@@ -3378,7 +3403,7 @@ export function describeSuperAgentApproval(
         ? (prompt ? { summaryText: prompt } : approval.summary ? { summaryText: approval.summary } : {})
         : { summaryVars: { credits: approval.estimatedCredits } }),
       ...(model ? { target: model } : modality ? { target: modality } : {}),
-      technicalDetail: rawDetail,
+      technicalDetail: batchFallbackDetail,
     };
   }
 

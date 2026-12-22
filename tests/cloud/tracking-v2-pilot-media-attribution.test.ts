@@ -408,3 +408,37 @@ test('OPEND-7446: synchronous opendesign_capability_run failures extract selecte
     assert.equal(validation.ok, true, `Expected valid Tracking v2 event, got errors: ${validation.errors.join('; ')}`);
   }
 });
+
+test('OPEND-8434: paid_media_approval_expired / declined are hard-isolated from entitlement_required', () => {
+  const [expired] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-approval-exp',
+    callId: 'call-exp-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-exp-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.0' },
+    output: '[media_error:permission_denied] paid_media_approval_expired: The approval expired',
+    ok: false,
+    durationMs: 301_000,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(expired);
+  assert.equal(expired.outcome, 'failure');
+  assert.equal(expired.failureStage, 'validation');
+  assert.equal(expired.failureCode, 'timeout');
+  assert.equal(expired.failureCategory, 'user');
+  assert.notEqual(expired.failureCode, 'entitlement_required');
+
+  const [declined] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-approval-dec',
+    callId: 'call-dec-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-dec-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.0' },
+    output: { ok: false, category: 'permission_denied', code: 'paid_media_approval_declined', error: 'User declined approval' },
+    ok: false,
+    durationMs: 4_000,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(declined);
+  assert.equal(declined.outcome, 'cancelled');
+});

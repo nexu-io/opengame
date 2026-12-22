@@ -4,7 +4,12 @@
 // cancelled before the next one is sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { APPROVAL_CONNECTION_MESSAGE, MockPilotApprovalSdk, PilotApprovalLoop } from '../gateway/cloud/pilot/approvals.ts';
+import { extractActionCardFromTool, type SuperAgentConversations } from '../gateway/super-agent.ts';
+import {
+  APPROVAL_CONNECTION_MESSAGE,
+  MockPilotApprovalSdk,
+  PilotApprovalLoop,
+} from '../gateway/cloud/pilot/approvals.ts';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1187,8 +1192,8 @@ test('cloud media approvals: a known decision conflict reconciles other pending 
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
     const requestId = pilotInputRequestId(chat.id, 'req-1');
     const scope = { sessionId: 's-1', requestId };
-    const item = { approvalId: 'image-1', revision: 1, status: 'pending' as const, model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000 };
-    const second = { ...item, approvalId: 'image-2' };
+    const item = { approvalId: 'image-1', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000 };
+    const second = { ...item, approvalId: 'video-1', mediaKind: 'video' };
     sdk.seed(scope, { approvalsRevision: 1, approvals: [item, second] });
     const decide = sdk.decideApproval.bind(sdk);
     sdk.decideApproval = (...args) => {
@@ -1333,6 +1338,154 @@ test('cloud media approvals: answering an approval still reconciles a concurrent
     controller.abort();
     await loop.close();
   }
+});
+
+test('OPEND-8434: same-turn same-modality approvals merge into one quote-bound batch card and approve in one click', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const sdk = new MockPilotApprovalSdk();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const requestId = pilotInputRequestId(chat.id, 'req-batch');
+    const scope = { sessionId: 's-1', requestId };
+    const exp = Date.now() + 180_000;
+    const sixImages = Array.from({ length: 6 }, (_, i) => ({
+      approvalId: `img-${i + 1}`,
+      revision: 1,
+      status: 'pending' as const,
+      mediaKind: 'image',
+      model: 'seedream-5.0',
+      summary: { title: `Character turnaround #${i + 1}` },
+      quote: { credits: 91 },
+      expiresAt: exp + i * 1_000,
+    }));
+    const oneVideo = {
+      approvalId: 'vid-1',
+      revision: 1,
+      status: 'pending' as const,
+      mediaKind: 'video',
+      model: 'seedance-2.0',
+      summary: { prompt: 'Opening pan shot' },
+      quote: { credits: 200 },
+      expiresAt: exp,
+    };
+    sdk.seed(scope, { approvalsRevision: 1, approvals: [...sixImages, oneVideo] });
+
+    await service().start(chat.id, { requestId: 'req-batch', text: 'Generate 6 character images and 1 video' }, runtime);
+    await until(async () => (await service().get(chat.id)).approvals.length === 2, 'merged image batch + video card');
+
+    const waiting = await service().get(chat.id);
+    const batchCard = waiting.approvals.find(a => a.batchCount === 6);
+    const videoCard = waiting.approvals.find(a => !a.batchCount);
+    assert.ok(batchCard, 'expected 6 image approvals merged into 1 batch card');
+    assert.ok(videoCard, 'expected distinct modality video card kept separate');
+    assert.equal(batchCard.estimatedCredits, 6 * 91);
+    assert.equal(batchCard.target, '6 × seedream-5.0');
+    assert.equal(batchCard.singleUse, true);
+    assert.equal(batchCard.batchItems?.length, 6);
+    assert.ok(batchCard.expiresAt);
+    assert.match(batchCard.detail, /Batch approval \(6 image requests · Total: 546 credits\)/);
+    assert.match(batchCard.detail, /Character turnaround #1/);
+
+    // Re-quoting one item invalidates the stale batch card hash (409) and refreshes the live batch card.
+    const requoted = sixImages.map((item, i) => (i === 0 ? { ...item, revision: 2, quote: { credits: 100 } } : item));
+    sdk.seed(scope, { approvalsRevision: 2, approvals: [...requoted, oneVideo] });
+    await assert.rejects(service().answer(chat.id, batchCard.id, true), (err: unknown) =>
+      err instanceof CloudTurnError && err.status === 409);
+    assert.equal(sdk.decisions.length, 0);
+
+    const refreshed = (await service().get(chat.id)).approvals.find(a => a.batchCount === 6);
+    assert.ok(refreshed);
+    assert.notEqual(refreshed.id, batchCard.id);
+    assert.equal(refreshed.estimatedCredits, 100 + 5 * 91);
+
+    // One single Approve click approves all 6 items, publishes one batch receipt, and leaves only the video card.
+    const afterBatch = await service().answer(chat.id, refreshed.id, true);
+    assert.equal(sdk.decisions.length, 6);
+    assert.equal(afterBatch.approvals.length, 1);
+    assert.equal(afterBatch.approvals[0].id, videoCard.id);
+    assert.equal(
+      afterBatch.messages.filter(m => m.id === refreshed.id && m.toolEvent?.tool === 'paid_media_approval').length,
+      1,
+    );
+
+    // Idempotent replay of the already-approved batch card succeeds with zero extra SDK calls.
+    await service().answer(chat.id, refreshed.id, true);
+    assert.equal(sdk.decisions.length, 6);
+
+    // Decline the remaining video card cleanly and finish turn.
+    await service().answer(chat.id, videoCard.id, false);
+    assert.equal(sdk.decisions.length, 7);
+    pilot.emit(reply('1', 'All done.'));
+    pilot.finish(requestId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  }, { pilotApprovals: () => sdk, pilotApprovalPollMs: 10 });
+}));
+
+test('OPEND-8434: batch approval skips redundant RPCs when Pilot returns batchApprovedIds and never emits upgrade cards on approval expiry', async () => {
+  const sdk = new MockPilotApprovalSdk();
+  const scope = { sessionId: 's-1', requestId: 'req-server-batch' };
+  const controller = new AbortController();
+  const exp = Date.now() + 60_000;
+  const items = [
+    { approvalId: 'a-1', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'm1', quote: { credits: 50 }, expiresAt: exp },
+    { approvalId: 'a-2', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'm1', quote: { credits: 50 }, expiresAt: exp },
+    { approvalId: 'a-3', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'm1', quote: { credits: 50 }, expiresAt: exp },
+  ];
+  sdk.seed(scope, { approvalsRevision: 1, approvals: items });
+  const baseDecide = sdk.decideApproval.bind(sdk);
+  sdk.decideApproval = async (sc, aid, body, signal) => {
+    const receipt = await baseDecide(sc, aid, body, signal);
+    if (aid === 'a-1' && body.decision === 'approve') {
+      const snap = sdk.inputs.get(JSON.stringify([sc.sessionId, sc.requestId]))!;
+      sdk.inputs.set(JSON.stringify([sc.sessionId, sc.requestId]), {
+        ...snap,
+        approvalsRevision: snap.approvalsRevision + 1,
+        approvals: snap.approvals.map(r => (r.approvalId === 'a-2' ? { ...r, status: 'approved', revision: r.revision + 1 } : r)),
+      });
+      return { ...receipt, batchApprovedIds: ['a-2'] };
+    }
+    return receipt;
+  };
+  let latestPending: Array<{ id: string; batchCount?: number }> = [];
+  const loop = new PilotApprovalLoop({
+    sdk, scope, parent: controller.signal, intervalMs: 10,
+    mayDecide: async () => true,
+    publish: async view => {
+      latestPending = view.pending.map(p => ({ id: p.id, batchCount: p.batchCount }));
+    },
+  });
+  try {
+    await until(() => latestPending.length === 1 && latestPending[0].batchCount === 3, '3-item batch');
+    await loop.answer(latestPending[0].id, true);
+    assert.deepEqual(sdk.decisions.map(d => d.approvalId), ['a-1', 'a-3']);
+    assert.equal(latestPending.length, 0);
+  } finally {
+    controller.abort();
+    await loop.close();
+  }
+
+  // Action card hard-isolation: expired/declined approval must NEVER produce upgrade/sign-in cards.
+  assert.equal(
+    extractActionCardFromTool(
+      'opendesign_capability_run',
+      { capabilityId: 'text-to-image' },
+      '[media_error:permission_denied] paid_media_approval_expired: The approval expired (requires OpenDesign Plus?)',
+      false,
+      { isCloudPilot: true, accountPlan: 'free', accountMediaEntitlement: 'not-included' },
+    ),
+    undefined,
+  );
+  assert.equal(
+    extractActionCardFromTool(
+      'opendesign_capability_run',
+      { capabilityId: 'text-to-image' },
+      { ok: false, code: 'paid_media_approval_declined', error: 'User declined approval' },
+      false,
+      { isCloudPilot: true, accountPlan: 'go', accountMediaEntitlement: 'not-included' },
+    ),
+    undefined,
+  );
 });
 
 test('cloud media approvals: tightening auto -> ask during send retry preserves approvalUiEnabled and uses sendControlledInput', () => fixture(async store => {

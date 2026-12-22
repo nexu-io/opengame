@@ -92,3 +92,26 @@ test('opening a workspace page is not reported as opening a project', async () =
   trackPhase1Result(tracking, 'motion_open_preview', { projectId: '11111111-1111-4111-8111-111111111111' }, { projectId: '11111111-1111-4111-8111-111111111111' });
   assert.deepEqual(events, ['project_open_result']);
 });
+
+test('OPEND-8434: providerSettingsPreview restricts Free/Go plan-upgrade wording to explicit upgrade entries', () => {
+  const balanceGated = providerSettingsPreview(origin, {
+    entry: 'agent_media_balance_low',
+    modelProvidersEnabled: false,
+  });
+  assert.match(balanceGated.previewHandoff.instructions, /Verify that Default models is visible/);
+  assert.doesNotMatch(balanceGated.previewHandoff.instructions, /Free and Go do not/i);
+
+  const genericGated = providerSettingsPreview(origin, {
+    entry: 'agent_providers',
+    modelProvidersEnabled: false,
+  });
+  assert.match(genericGated.previewHandoff.instructions, /Verify that Default models is visible/);
+  assert.match(genericGated.previewHandoff.instructions, /never attribute approval timeouts/i);
+  assert.doesNotMatch(genericGated.previewHandoff.instructions, /Free and Go do not/i);
+
+  const upgradeFreeGated = providerSettingsPreview(origin, {
+    entry: 'agent_media_upgrade_free',
+    modelProvidersEnabled: false,
+  });
+  assert.match(upgradeFreeGated.previewHandoff.instructions, /Free and Go do not/i);
+});
