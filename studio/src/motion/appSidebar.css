@@ -592,6 +592,11 @@
   border-radius: var(--motion-radius-md);
 }
 
+:is(.om-app-sidebar-links, .om-app-header-links) .motion-icon-button[data-active="true"] {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
 :is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link span {
   display: none;
 }

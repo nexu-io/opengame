@@ -18,7 +18,7 @@ import { brand } from '../../../packages/design-system/index.js';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
-import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { preloadWorkspacePage } from '../router/lazyPages';
@@ -745,7 +745,6 @@ export function AppSidebar({
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
-  const externalAgentSetup = useExternalAgentSetupAvailable();
   const { openAssets, assetsOpen } = useWorkspaceChrome();
   const agentTasks = useOptionalAgentTasks();
 
@@ -1046,7 +1045,7 @@ export function AppSidebar({
     onNewTask();
   };
   const isWorkspaceStudioActive = (studio: CreativeStudio) => {
-    if (isNewTaskActive || activeChatId || assetsOpen || settings) return false;
+    if (isNewTaskActive || activeChatId || assetsOpen || settings || currentPage === 'mcp' || currentPage === 'plugins') return false;
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
@@ -1923,7 +1922,7 @@ export function AppSidebar({
           />
         </div>
         <div className="om-app-sidebar-links">
-          {workspaceOnly && externalAgentSetup && (
+          {workspaceOnly && (
             <Tooltip label={t('MCP · Connect Agent')} side="top">
               <IconButton
                 variant="ghost"
