@@ -1,6 +1,7 @@
 import type { SuperAgentArtifact } from './super-agent.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
+const TV_STUDIO_CANVAS_SUBPATH_RE = /^\/projects\/([^/?#]+)\/(?:canvas|storyboard)(?:\/([^/?#]+))?(?:\/)?(?:[?#].*)?$/;
 const TV_LOCALE_MAP: Record<string, 'zh-CN' | 'en'> = {
   'zh-CN': 'zh-CN',
 };
@@ -96,14 +97,34 @@ export function parseTvCanvasArtifactUrl(
   }
 }
 
+export function parseTvStudioCanvasSubPath(
+  subPath?: string | null,
+): { projectId: string; canvasId?: string } | null {
+  if (typeof subPath !== 'string') return null;
+  const trimmed = subPath.trim();
+  if (!trimmed) return null;
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const match = TV_STUDIO_CANVAS_SUBPATH_RE.exec(normalized);
+  if (!match?.[1]) return null;
+  try {
+    const projectId = decodeURIComponent(match[1]).trim();
+    const canvasId = match[2] ? decodeURIComponent(match[2]).trim() : undefined;
+    if (!projectId) return null;
+    return canvasId ? { projectId, canvasId } : { projectId };
+  } catch {
+    // fail-open: malformed percent-encoding simply does not match a TV canvas subpath
+    return null;
+  }
+}
+
 export function isTvCanvasArtifact(
-  artifact?: Pick<SuperAgentArtifact, 'kind' | 'url'> | null,
+  artifact?: Partial<Pick<SuperAgentArtifact, 'kind' | 'url'>> | null,
 ): boolean {
   return Boolean(artifact?.kind === 'web' && tvCanvasEmbedPath(artifact.url));
 }
 
 export function isRemoteWebArtifact(
-  artifact?: Pick<SuperAgentArtifact, 'kind' | 'url'> | null,
+  artifact?: Partial<Pick<SuperAgentArtifact, 'kind' | 'url'>> | null,
 ): boolean {
   return Boolean(artifact?.kind === 'web' && !isTvCanvasArtifact(artifact));
 }
@@ -265,6 +286,8 @@ export type TvSuperAgentPermissionMode = 'on-request' | 'auto';
 export type TvSuperAgentLaunchPayload = {
   handoffId?: string;
   prompt: string;
+  title?: string;
+  autoSend?: boolean;
   projectId?: string;
   canvasId?: string;
   files?: File[];
@@ -300,6 +323,10 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   const handoffId = typeof payload.handoffId === 'string' && payload.handoffId.trim()
     ? payload.handoffId.trim().slice(0, 128)
     : undefined;
+  const title = typeof payload.title === 'string' && payload.title.trim()
+    ? payload.title.trim().slice(0, 160)
+    : undefined;
+  const autoSend = typeof payload.autoSend === 'boolean' ? payload.autoSend : undefined;
   const projectId = typeof payload.projectId === 'string' && payload.projectId.trim()
     ? payload.projectId.trim()
     : undefined;
@@ -328,6 +355,8 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   return {
     ...(handoffId ? { handoffId } : {}),
     prompt,
+    ...(title ? { title } : {}),
+    ...(autoSend !== undefined ? { autoSend } : {}),
     ...(projectId ? { projectId } : {}),
     ...(canvasId ? { canvasId } : {}),
     ...(files && files.length > 0 ? { files } : {}),

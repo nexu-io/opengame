@@ -22,6 +22,7 @@ import type { CanvasNode, TemplateBeat } from '@shared/types';
 import { streamPreviews } from '@/data/examplePreviews';
 import { useMediaScrubber } from '@/components/common/useMediaScrubber';
 import { productMediaUrl } from '../../api/transport';
+import { cloudEnabled } from '../../api/cloud';
 import type { FeaturedCanvasCase, FeaturedCategory } from '../../data/featuredCases';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -1040,9 +1041,13 @@ export function TemplateDetailModal({
                       </div>
                       {mode === 'reference' && item.nodeCount > 0 && (
                         <p className="otv-tpl-workflow-note">
-                          {zh
-                            ? `参考画布原含 ${item.nodeCount} 个节点，点击「一键做同款」将创建项目并把参考提示词写入 AI 导演台。`
-                            : `Reference blueprint spans ${item.nodeCount} nodes. Remix creates a project with the reference prompt loaded into the AI Director node.`}
+                          {!cloudEnabled('CanvasDirector')
+                            ? (zh
+                              ? `参考画布原含 ${item.nodeCount} 个节点，点击「一键做同款」将创建项目并把参考提示词带入左侧 SuperAgent。`
+                              : `Reference blueprint spans ${item.nodeCount} nodes. Remix creates a project and loads the reference prompt into Super Agent.`)
+                            : (zh
+                              ? `参考画布原含 ${item.nodeCount} 个节点，点击「一键做同款」将创建项目并把参考提示词写入 AI 导演台。`
+                              : `Reference blueprint spans ${item.nodeCount} nodes. Remix creates a project with the reference prompt loaded into the AI Director node.`)}
                         </p>
                       )}
                     </div>

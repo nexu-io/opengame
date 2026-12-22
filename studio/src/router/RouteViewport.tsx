@@ -23,6 +23,7 @@ import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import {
   buildTvCanvasArtifactUrl,
   isAllowedTvHandoffFile,
+  parseTvStudioCanvasSubPath,
   readValidTvWorkspaceId,
   TV_HANDOFF_MAX_FILES,
   TV_HANDOFF_MAX_TOTAL_BYTES,
@@ -245,7 +246,23 @@ export function RouteViewport({
   const designStudioCloudActive = Boolean(
     designStudioEnabled && opendesignCloudEnabled && page.designScene && !templatesPage && !settings,
   );
-  const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage;
+  const tvCanvasRouteTarget = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
+    ? parseTvStudioCanvasSubPath(page.tvPath)
+    : null;
+  const tvCanvasProjectId = tvCanvasRouteTarget?.projectId ?? null;
+  const tvCanvasId = tvCanvasRouteTarget?.canvasId ?? null;
+  const tvCanvasCompanionActive = Boolean(tvCanvasProjectId);
+  const requestedTvCanvas = useMemo(
+    () => (tvCanvasProjectId
+      ? {
+          projectId: tvCanvasProjectId,
+          ...(tvCanvasId ? { canvasId: tvCanvasId } : {}),
+          ...(activeTvWorkspaceId ? { workspaceId: activeTvWorkspaceId } : {}),
+        }
+      : null),
+    [tvCanvasProjectId, tvCanvasId, activeTvWorkspaceId],
+  );
+  const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
   tvStudioActiveRef.current = tvStudioActive;
   useEffect(() => {
     if (!tvStudioActive && tvHandoffAbortRef.current) {
@@ -257,11 +274,11 @@ export function RouteViewport({
     tvHandoffAbortRef.current?.abort();
     tvHandoffAbortRef.current = null;
   }, []);
-  const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive ? 'agent' : activeRoute.id;
+  const keepAliveRouteId = activeRoute.id === 'game' || designStudioCloudActive || tvCanvasCompanionActive ? 'agent' : activeRoute.id;
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
-    ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') || designStudioCloudActive ? (['agent'] as const) : []),
-    ...(page.specialty?.id === 'tv' ? (['tv'] as const) : []),
+    ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') || designStudioCloudActive || tvCanvasCompanionActive ? (['agent'] as const) : []),
+    ...(page.specialty?.id === 'tv' && !tvCanvasCompanionActive ? (['tv'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
   const superAgentActive = page.superAgent && !templatesPage && !settings;
@@ -273,7 +290,7 @@ export function RouteViewport({
     brief: { current: null }, template: { current: null },
   }), [accountEpoch]);
   const designProjectCompanionActive = Boolean(designStudioCloudActive && page.designProject);
-  const unifiedSuperAgentActive = superAgentActive || gameStudioActive || designStudioCloudActive;
+  const unifiedSuperAgentActive = superAgentActive || gameStudioActive || designStudioCloudActive || tvCanvasCompanionActive;
   const designWorkflowEntry = page.scenarioEntry === 'design';
   const mcpPage = settings === 'mcp' && (
     <LazyMcpConnectionPage
@@ -677,12 +694,12 @@ export function RouteViewport({
         <RouteSurface>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
-            chatId={gameStudioActive || designStudioCloudActive ? null : page.superAgentChat}
+            chatId={gameStudioActive || designStudioCloudActive || tvCanvasCompanionActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
-            requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : designStudioCloudActive ? 'design' : page.superAgentMode))}
-            requestedMode={gameStudioActive ? 'game' : designStudioCloudActive ? 'design' : (page.superAgentMode ?? null)}
+            requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : designStudioCloudActive ? 'design' : tvCanvasCompanionActive ? 'tv' : page.superAgentMode))}
+            requestedMode={gameStudioActive ? 'game' : designStudioCloudActive ? 'design' : tvCanvasCompanionActive ? 'tv' : (page.superAgentMode ?? null)}
             requestedDesignModule={
-              gameStudioActive
+              gameStudioActive || tvCanvasCompanionActive
                 ? null
                 : designStudioCloudActive
                   ? (page.designScene && page.designScene !== 'projects' ? page.designScene : 'prototype')
@@ -692,6 +709,12 @@ export function RouteViewport({
             onCloseDesignProject={
               designProjectCompanionActive
                 ? () => navigatePage({ designScene: page.designScene && page.designScene !== 'projects' ? page.designScene : 'prototype', designProject: null, templates: false })
+                : undefined
+            }
+            requestedTvCanvas={requestedTvCanvas}
+            onCloseTvCanvas={
+              tvCanvasCompanionActive
+                ? () => navigatePage({ specialty: page.specialty, tvPath: null, templates: false })
                 : undefined
             }
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
@@ -777,7 +800,7 @@ export function RouteViewport({
         <RouteSurface>
           <LazyTvStudioPage
             active={tvStudioActive}
-            subPath={page.tvPath ?? null}
+            subPath={tvCanvasCompanionActive ? '/' : (page.tvPath ?? null)}
             onSubPathChange={nextPath => navigatePage({ tvPath: nextPath }, true)}
             onOpenSuperAgent={async launch => {
               const prompt = launch.prompt.trim();
@@ -865,7 +888,7 @@ export function RouteViewport({
                   return { ok: false, error: msg };
                 }
 
-                const title = prompt.slice(0, 48) || t('TV Studio');
+                const title = launch.title || prompt.slice(0, 48) || t('TV Studio');
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
                 if (tvProjectId) {
                   attachments.push({
@@ -895,7 +918,9 @@ export function RouteViewport({
                 }
 
                 const isZeroToOneWithoutAttachments = !tvProjectId && attachments.length === 0;
-                const shouldAutoSend = Boolean(prompt || files.length > 0);
+                const shouldAutoSend = typeof launch.autoSend === 'boolean'
+                  ? launch.autoSend
+                  : Boolean(prompt || files.length > 0);
                 queueSuperAgentHandoff({
                   prompt: prompt || (files.length > 0 ? t('Create a video from the attached reference') : ''),
                   title,

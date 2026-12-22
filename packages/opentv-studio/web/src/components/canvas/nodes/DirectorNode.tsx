@@ -4,6 +4,7 @@ import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import { Button } from 'open-design-ui/button';
 import type { AssetRef, CanvasNode, CanvasNodeData } from '@shared/types';
 import { api } from '@/api/client';
+import { cloudEnabled } from '@/api/cloud';
 import { useAppStore } from '@/store/useAppStore';
 import { NodeFrame } from './NodeFrame';
 
@@ -131,31 +132,39 @@ export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
         </div>
       )}
 
-      <div className="otv-node-footer-actions nodrag">
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          loading={isRunning}
-          onClick={() => void runNode(id, { autoCreateWorkflow: nodeData.autoCreateWorkflow !== false })}
-          style={{ flex: '1 1 0', height: 32, fontSize: 'var(--od-text-sm)' }}
-        >
-          <span>{isZh ? '拆解分镜工作流' : 'Build Workflow'}</span>
-        </Button>
+      {cloudEnabled('CanvasDirector') ? (
+        <div className="otv-node-footer-actions nodrag">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            loading={isRunning}
+            onClick={() => void runNode(id, { autoCreateWorkflow: nodeData.autoCreateWorkflow !== false })}
+            style={{ flex: '1 1 0', height: 32, fontSize: 'var(--od-text-sm)' }}
+          >
+            <span>{isZh ? '拆解分镜工作流' : 'Build Workflow'}</span>
+          </Button>
 
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          loading={extracting}
-          disabled={!nodeData.prompt?.trim() && !nodeData.outputText?.trim() && !upstreamText}
-          style={{ flex: '0 0 auto', height: 32, fontSize: 'var(--od-text-xs)' }}
-          onClick={() => void handleExtract()}
-          title={isZh ? '提取角色三视图与场景设定' : 'Extract characters & scenes'}
-        >
-          <span>{isZh ? '提取角色' : 'Characters'}</span>
-        </Button>
-      </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={extracting}
+            disabled={!nodeData.prompt?.trim() && !nodeData.outputText?.trim() && !upstreamText}
+            style={{ flex: '0 0 auto', height: 32, fontSize: 'var(--od-text-xs)' }}
+            onClick={() => void handleExtract()}
+            title={isZh ? '提取角色三视图与场景设定' : 'Extract characters & scenes'}
+          >
+            <span>{isZh ? '提取角色' : 'Characters'}</span>
+          </Button>
+        </div>
+      ) : (
+        <div className="otv-muted" style={{ fontSize: 'var(--od-text-xs)', lineHeight: 1.5 }}>
+          {isZh
+            ? '云端分镜拆解与角色设定已统一由左侧 SuperAgent 执行，请直接在对话区输入需求。'
+            : 'Storyboard breakdown and character extraction run through Super Agent on the left in cloud mode.'}
+        </div>
+      )}
     </NodeFrame>
   );
 };

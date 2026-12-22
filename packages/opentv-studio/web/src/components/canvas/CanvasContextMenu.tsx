@@ -12,6 +12,7 @@ import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
 import type { NodeType } from '@shared/types';
 import { getTranslations } from '@/i18n';
+import { cloudEnabled } from '@/api/cloud';
 import { getNodeTypeIcon } from '../drawers/NodeListDrawer';
 
 export type CanvasContextMenuTarget =
@@ -145,7 +146,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             <span>{isZh ? '在此位置创建节点' : 'Add Node Here'}</span>
           </div>
 
-          {PANE_CREATE_NODES.map((item) => (
+          {PANE_CREATE_NODES.filter((item) => item.type !== 'director' || cloudEnabled('CanvasDirector')).map((item) => (
             <Button
               key={item.type}
               type="button"

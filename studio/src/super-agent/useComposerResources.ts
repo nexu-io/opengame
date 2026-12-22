@@ -30,6 +30,61 @@ export function clearTvReferenceProjectsCache(): void {
   tvProjectsCache.clear();
 }
 
+export async function fetchTvProjectOverview(
+  projectId: string,
+  workspaceId?: string | null,
+  options?: { needCanvasId?: boolean },
+): Promise<{ title?: string; canvasId?: string } | null> {
+  const pid = projectId.trim();
+  if (!pid) return null;
+  try {
+    const validWs = readValidTvWorkspaceId(workspaceId);
+    const headers = validWs ? { [OPENTV_WORKSPACE_HEADER]: validWs } : undefined;
+    const res = await gameFetch(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}`, {
+      credentials: 'include',
+      ...(headers ? { headers } : {}),
+    });
+    if (!res.ok) return null;
+    const raw = (await res.json().catch(() => {
+      // fail-open: malformed OpenTV project payload falls back to default title/canvas
+      return null;
+    })) as
+      | {
+          project?: { name?: string; title?: string; activeCanvasId?: string; canvases?: Array<{ id?: string }> };
+          name?: string;
+          title?: string;
+          activeCanvasId?: string;
+          canvases?: Array<{ id?: string }>;
+        }
+      | null;
+    const proj = raw?.project ?? raw;
+    const title = (proj?.name ?? proj?.title ?? '').trim() || undefined;
+    let canvasId = (proj?.activeCanvasId ?? proj?.canvases?.[0]?.id ?? '').trim() || undefined;
+    if (!canvasId && options?.needCanvasId) {
+      const canvasesRes = await gameFetch(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}/canvases`, {
+        credentials: 'include',
+        ...(headers ? { headers } : {}),
+      });
+      if (canvasesRes.ok) {
+        const canvasesData = (await canvasesRes.json().catch(() => {
+          // fail-open: malformed OpenTV canvases payload leaves canvasId unresolved
+          return null;
+        })) as
+          | { canvases?: Array<{ id?: string }> }
+          | Array<{ id?: string }>
+          | null;
+        const list = Array.isArray(canvasesData) ? canvasesData : canvasesData?.canvases;
+        const firstId = list?.find(c => typeof c?.id === 'string' && c.id.trim())?.id?.trim();
+        if (firstId) canvasId = firstId;
+      }
+    }
+    return { ...(title ? { title } : {}), ...(canvasId ? { canvasId } : {}) };
+  } catch {
+    // fail-open: OpenTV project metadata lookup is best-effort during companion open
+    return null;
+  }
+}
+
 /**
  * Fetches cloud OpenTV workspace projects for SuperAgent `@` / quick-open references.
  * Fails open to `[]` when OpenTV is not mounted or unavailable so other studios never break.

@@ -6,6 +6,8 @@ export type SuperAgentPermissionMode = 'on-request' | 'auto';
 export interface SuperAgentHandoffPayload {
   handoffId?: string;
   prompt: string;
+  title?: string;
+  autoSend?: boolean;
   projectId?: string;
   canvasId?: string;
   files?: File[];
@@ -40,6 +42,8 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
     prompt: payload.prompt,
   };
   if (payload.handoffId) msg.handoffId = payload.handoffId;
+  if (payload.title) msg.title = payload.title;
+  if (typeof payload.autoSend === 'boolean') msg.autoSend = payload.autoSend;
   if (payload.projectId) msg.projectId = payload.projectId;
   if (payload.canvasId) msg.canvasId = payload.canvasId;
   if (payload.files?.length) msg.files = payload.files;

@@ -119,9 +119,11 @@ export const AddNodeDrawer: React.FC = () => {
     }
   };
 
-  const visibleMenu = cloudEnabled('Sculta3D')
-    ? LIBTV_NODE_MENU
-    : LIBTV_NODE_MENU.filter((item) => item.type !== 'stage3d');
+  const visibleMenu = LIBTV_NODE_MENU.filter((item) => {
+    if (item.type === 'stage3d' && !cloudEnabled('Sculta3D')) return false;
+    if (item.type === 'director' && !cloudEnabled('CanvasDirector')) return false;
+    return true;
+  });
 
   return (
     <FloatingDrawerShell

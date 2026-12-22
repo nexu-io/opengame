@@ -4,6 +4,8 @@ import {
   isAllowedTvHandoffFile,
   isRemoteWebArtifact,
   isTvCanvasArtifact,
+  parseTvStudioCanvasSubPath,
+  parseTvSuperAgentLaunchMessage,
   tightenHandoffPermissionMode,
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
@@ -47,5 +49,58 @@ describe('tvStudioHost', () => {
     expect(tightenHandoffPermissionMode('auto', 'on-request')).toBe('on-request');
     expect(TV_HANDOFF_MAX_TOTAL_BYTES).toBe(100 * 1024 * 1024);
     expect(TV_HANDOFF_UPLOAD_TIMEOUT_MS).toBeLessThan(60_000);
+  });
+
+  it('parses TV studio canvas/storyboard subpaths while ignoring hub, remake, and interactive routes', () => {
+    expect(parseTvStudioCanvasSubPath('/projects/proj-1/canvas/canvas-2')).toEqual({
+      projectId: 'proj-1',
+      canvasId: 'canvas-2',
+    });
+    expect(parseTvStudioCanvasSubPath('/projects/proj%201/canvas/')).toEqual({
+      projectId: 'proj 1',
+    });
+    expect(parseTvStudioCanvasSubPath('/projects/proj-1/storyboard/canvas-3?tab=1')).toEqual({
+      projectId: 'proj-1',
+      canvasId: 'canvas-3',
+    });
+    expect(parseTvStudioCanvasSubPath('/')).toBeNull();
+    expect(parseTvStudioCanvasSubPath('/featured')).toBeNull();
+    expect(parseTvStudioCanvasSubPath('/remake')).toBeNull();
+    expect(parseTvStudioCanvasSubPath('/projects/proj-1/interactive/story-1')).toBeNull();
+  });
+
+  it('parses opentv:super-agent remix payloads with title and autoSend=false', () => {
+    expect(
+      parseTvSuperAgentLaunchMessage({
+        type: 'opentv:super-agent',
+        prompt: 'Remix this short drama',
+        title: '霓虹雨夜短剧',
+        autoSend: false,
+        projectId: 'proj-1',
+        canvasId: 'canvas-1',
+        aspectRatio: '9:16',
+      }),
+    ).toEqual({
+      prompt: 'Remix this short drama',
+      title: '霓虹雨夜短剧',
+      autoSend: false,
+      projectId: 'proj-1',
+      canvasId: 'canvas-1',
+      aspectRatio: '9:16',
+    });
+    expect(
+      parseTvSuperAgentLaunchMessage({
+        type: 'opentv:super-agent',
+        prompt: '',
+        title: 'Blank Canvas',
+        projectId: 'proj-2',
+        canvasId: 'canvas-9',
+      }),
+    ).toEqual({
+      prompt: '',
+      title: 'Blank Canvas',
+      projectId: 'proj-2',
+      canvasId: 'canvas-9',
+    });
   });
 });

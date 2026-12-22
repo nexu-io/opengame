@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import {
   bindTvHostSync,
+  parseTvStudioCanvasSubPath,
   parseTvSuperAgentLaunchMessage,
   readTvHostTheme,
   readValidTvWorkspaceId,
@@ -67,8 +68,21 @@ export function TvStudioPage({
   );
 
   // Push host route changes (sidebar click, browser Back/Forward) into the embedded OpenTV router.
+  // When deactivated while showing a canvas route (e.g. handed off to the SuperAgent companion),
+  // reset the background hub iframe back to '/' so returning to TV Studio lands cleanly on Home
+  // without running a duplicate background canvas.
   useEffect(() => {
-    if (!active || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
+    if (!active) {
+      if (parseTvStudioCanvasSubPath(lastReportedPathRef.current)) {
+        lastReportedPathRef.current = '/';
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'opentv:navigate', path: '/' },
+          window.location.origin,
+        );
+      }
+      return;
+    }
     const next = normalizeTvSubPath(subPath);
     if (next === lastReportedPathRef.current) return;
     lastReportedPathRef.current = next;

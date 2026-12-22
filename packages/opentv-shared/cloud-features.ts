@@ -2,6 +2,7 @@
 export const cloudFeatures = Object.freeze({
   AdaptStudio: true,
   Sculta3D: false,
+  CanvasDirector: false,
   InteractiveStudio: true,
   RemoteMcp: true,
   SingleMainShell: true,

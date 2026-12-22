@@ -31,6 +31,7 @@ import {
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
 import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
+import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
 import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameTuningParam, type GameTuningPreset, type GameTuningScalar, type SuperAgentTuningCard } from '../shared/game-tuning.ts';
 import { gameTuningStoreFor } from './game-tuning.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
@@ -3888,12 +3889,18 @@ export class SuperAgentConversations {
     if (gameId) {
       return chats.flatMap(chat => {
         const artifact = chat.artifacts.find(
-          item => (item.kind === 'game-project' || item.kind === 'design-project') && item.projectId === gameId,
+          item =>
+            ((item.kind === 'game-project' || item.kind === 'design-project') && item.projectId === gameId)
+            || (isTvCanvasArtifact(item) && parseTvCanvasArtifactUrl(item.url)?.projectId === gameId),
         );
         if (!artifact) return [];
         // Starting a project attaches it to the first prompt. Simply previewing it can add an artifact later.
         const beganWithGame = Boolean(chat.messages.find(message => message.role === 'user')
-          ?.attachments?.some(item => (item.kind === 'game-project' || item.kind === 'design-project') && item.id === gameId));
+          ?.attachments?.some(
+            item =>
+              (item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'tv-project')
+              && item.id === gameId,
+          ));
         return [{ chat, beganWithGame, linkedAt: artifact.createdAt }];
       }).sort((a, b) =>
         Number(b.beganWithGame) - Number(a.beganWithGame)

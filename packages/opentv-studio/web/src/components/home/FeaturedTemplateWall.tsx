@@ -23,6 +23,9 @@ import {
   TemplateDetailModal,
 } from './TemplateDetailModal';
 import { filterVisibleCategories } from './templateHelpers';
+import { requestSuperAgentHandoff } from './superAgentHandoff';
+import { isStudioEmbed } from '../../utils/studioEmbed';
+import { cloudEnabled } from '../../api/cloud';
 
 interface FeaturedTemplateWallProps {
   variant?: 'home' | 'page';
@@ -331,14 +334,33 @@ export function FeaturedTemplateWall({
         setEdges(graph.edges, true);
       } else {
         const prompt = buildTemplateRemixPrompt(item, zh);
+        const handoffToSuperAgent = isStudioEmbed() && !cloudEnabled('CanvasDirector');
         created = await createProject({
           name: title,
           kind: item.kind,
           aspectRatio: item.aspectRatio,
           description: zh ? item.subtitleZh : item.subtitleEn,
-          initialPrompt: prompt,
+          ...(handoffToSuperAgent ? {} : { initialPrompt: prompt }),
           launchAgent: false,
         });
+        if (handoffToSuperAgent) {
+          const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
+          const handoff = await requestSuperAgentHandoff({
+            prompt,
+            title,
+            projectId: created.id,
+            ...(cid ? { canvasId: cid } : {}),
+            aspectRatio: item.aspectRatio,
+            autoSend: false,
+          });
+          if (handoff.handedOff && handoff.ok) {
+            pushToast(
+              zh ? `已基于「${title}」创建复刻项目，提示词已带入 SuperAgent` : `Created remix project for "${title}" in Super Agent`,
+              'success',
+            );
+            return;
+          }
+        }
       }
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
       void navigate(buildWorkspacePath(created.id, 'canvas', cid), {
@@ -347,7 +369,9 @@ export function FeaturedTemplateWall({
       pushToast(
         mode === 'canvas'
           ? (zh ? `已打开「${title}」，可直接微调或运行` : `Opened "${title}" in canvas`)
-          : (zh ? `已基于「${title}」创建复刻项目，提示词已写入 AI 导演台` : `Created remix project for "${title}"`),
+          : (!cloudEnabled('CanvasDirector')
+            ? (zh ? `已基于「${title}」创建复刻项目` : `Created remix project for "${title}"`)
+            : (zh ? `已基于「${title}」创建复刻项目，提示词已写入 AI 导演台` : `Created remix project for "${title}"`)),
         'success',
       );
     } catch (err) {

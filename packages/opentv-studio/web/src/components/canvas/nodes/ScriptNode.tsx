@@ -10,6 +10,7 @@ import RiUserLine from 'open-design-ui/icons/user-line';
 import { Button } from 'open-design-ui/button';
 import type { CanvasNodeData, ScriptShot } from '@shared/types';
 import { getMaterialCategoryIcon } from '@/components/common/MaterialVisualPreview';
+import { cloudEnabled } from '@/api/cloud';
 import { useAppStore } from '@/store/useAppStore';
 import { NodeFrame } from './NodeFrame';
 
@@ -259,23 +260,25 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
             </Button>
 
-            <Button
-              type="button"
-              variant="plain"
-              size="xs"
-              className="otv-empty-try-row"
-              loading={extracting}
-              onClick={(e) => {
-                e.stopPropagation();
-                handleQuickExtract();
-              }}
-            >
-              {!extracting && getMaterialCategoryIcon('character', 13)}
-              <span className="otv-empty-try-label">
-                {isZh ? '提取角色设定' : 'Extract Character Sheet'}
-              </span>
-              <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
-            </Button>
+            {cloudEnabled('CanvasDirector') && (
+              <Button
+                type="button"
+                variant="plain"
+                size="xs"
+                className="otv-empty-try-row"
+                loading={extracting}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleQuickExtract();
+                }}
+              >
+                {!extracting && getMaterialCategoryIcon('character', 13)}
+                <span className="otv-empty-try-label">
+                  {isZh ? '提取角色设定' : 'Extract Character Sheet'}
+                </span>
+                <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
+              </Button>
+            )}
           </div>
         </>
       )}
@@ -300,17 +303,19 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             <RiAddLine size={12} aria-hidden="true" />
             <span>{isZh ? `添加分镜 (${shots.length})` : `Add Shot (${shots.length})`}</span>
           </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            loading={extracting}
-            style={{ flex: '0 0 auto', height: 32 }}
-            onClick={() => void handleExtract()}
-          >
-            {!extracting && <RiGroupLine size={12} aria-hidden="true" />}
-            <span>{isZh ? '提取角色' : 'Entities'}</span>
-          </Button>
+          {cloudEnabled('CanvasDirector') && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={extracting}
+              style={{ flex: '0 0 auto', height: 32 }}
+              onClick={() => void handleExtract()}
+            >
+              {!extracting && <RiGroupLine size={12} aria-hidden="true" />}
+              <span>{isZh ? '提取角色' : 'Entities'}</span>
+            </Button>
+          )}
         </div>
       )}
     </NodeFrame>

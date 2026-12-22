@@ -3,7 +3,7 @@ import { RouterProvider } from 'react-router';
 import { IconTooltips } from './components/common/IconTooltips';
 import { createAppRouter } from './router';
 import { registerTrackingLoader } from './tracking/tracert';
-import { isStudioEmbed } from './utils/studioEmbed';
+import { isStudioEmbed, isStudioPaneEmbed } from './utils/studioEmbed';
 
 registerTrackingLoader(() => import('./tracking/tracert-client'));
 
@@ -24,7 +24,7 @@ export function App() {
   const router = getAppRouter();
 
   useEffect(() => {
-    if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) return;
+    if (!isStudioEmbed() || isStudioPaneEmbed() || typeof window === 'undefined' || window.self === window.top) return;
     const notify = (pathname: string) => {
       const relative = pathname.startsWith(EMBED_BASE)
         ? pathname.slice(EMBED_BASE.length) || '/'
