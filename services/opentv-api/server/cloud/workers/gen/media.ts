@@ -166,24 +166,46 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
     },
     async readAsset(db, workspaceId, projectId, assetId) {
       const normalized = assetId.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
-      const { rows } = await db.query<{ s3_key: string; blob_sha256: string }>(
-        `SELECT b.s3_key, a.blob_sha256
+      const { rows } = await db.query<{ s3_key: string | null; blob_sha256: string | null; remote_cdn_url: string | null }>(
+        `SELECT b.s3_key, a.blob_sha256, a.remote_cdn_url
          FROM tv_project_assets a
-         JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+         LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
          WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
          LIMIT 1`,
         [workspaceId, projectId, assetId, normalized],
       );
       if (!rows.length) return null;
-      const res = await store.client.send(new GetObjectCommand({
-        Bucket: env.S3_BUCKET,
-        Key: rows[0].s3_key,
-      }), { abortSignal: AbortSignal.timeout(30_000) });
-      if (!res.Body) return null;
-      const bytes = await res.Body.transformToByteArray();
-      if (!bytes.byteLength) return null;
-      const contentType = res.ContentType?.split(';')[0]?.trim() || 'image/png';
-      return { bytes, contentType };
+      const row = rows[0];
+      if (row.s3_key) {
+        const res = await store.client.send(new GetObjectCommand({
+          Bucket: env.S3_BUCKET,
+          Key: row.s3_key,
+        }), { abortSignal: AbortSignal.timeout(30_000) });
+        if (!res.Body) return null;
+        const bytes = await res.Body.transformToByteArray();
+        if (!bytes.byteLength) return null;
+        const contentType = res.ContentType?.split(';')[0]?.trim() || 'image/png';
+        return { bytes, contentType };
+      }
+      if (row.remote_cdn_url) {
+        const signal = AbortSignal.timeout(30_000);
+        const stream = await external(row.remote_cdn_url, signal);
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of stream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          checkSize(size += buf.byteLength);
+          chunks.push(buf);
+        }
+        if (!size) return null;
+        const lower = (assetId + ' ' + row.remote_cdn_url).toLowerCase();
+        const contentType = /\.jpe?g\b/.test(lower) ? 'image/jpeg'
+          : /\.webp\b/.test(lower) ? 'image/webp'
+          : /\.mp4\b/.test(lower) ? 'video/mp4'
+          : 'image/png';
+        return { bytes: new Uint8Array(Buffer.concat(chunks)), contentType };
+      }
+      return null;
     },
   };
 }

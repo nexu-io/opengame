@@ -993,5 +993,53 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       audio: ['asset-vo1'],
       subtitles: [{ start: 0, end: 2000, text: '只有这一句台词' }],
     });
+
+    // Looper review hardening: editorTimeline.subtitles (startSec/endSec), burnSubtitles=false, and relative static asset paths
+    const timelineGraph = {
+      nodes: [
+        {
+          id: 'n-img-rel',
+          type: 'image',
+          data: {
+            model: 'opendesign:nano-banana-3',
+            prompt: 'Use bundle ref',
+            inputAssets: [{ id: 'a1', kind: 'image', relativePath: 'assets/hero.png', role: 'reference' }],
+          },
+        },
+        { id: 'n-vid', type: 'video', data: { model: 'opendesign:happywan', prompt: 'Shot' } },
+        {
+          id: 'n-ed-burn',
+          type: 'editor',
+          data: {
+            editorTimeline: {
+              burnSubtitles: true,
+              subtitles: [{ id: 's1', startSec: 0.5, endSec: 2.25, text: '字幕一' }],
+            },
+          },
+        },
+        {
+          id: 'n-ed-noburn',
+          type: 'editor',
+          data: {
+            editorTimeline: {
+              burnSubtitles: false,
+              subtitles: [{ id: 's2', startSec: 0, endSec: 2, text: '不应烧录' }],
+            },
+          },
+        },
+      ],
+      edges: [
+        { id: 'e-v1', source: 'n-vid', target: 'n-ed-burn' },
+        { id: 'e-v2', source: 'n-vid', target: 'n-ed-noburn' },
+      ],
+    };
+    const tlSteps = planSteps(timelineGraph as never);
+    assert.deepEqual(tlSteps.find(s => s.nodeId === 'n-img-rel')!.staticAssets, [
+      { assetId: 'assets/hero.png', role: 'reference' },
+    ]);
+    assert.deepEqual(tlSteps.find(s => s.nodeId === 'n-ed-burn')!.editorInputs?.subtitles, [
+      { start: 500, end: 2250, text: '字幕一' },
+    ]);
+    assert.equal(tlSteps.find(s => s.nodeId === 'n-ed-noburn')!.editorInputs?.subtitles, undefined);
   });
 });

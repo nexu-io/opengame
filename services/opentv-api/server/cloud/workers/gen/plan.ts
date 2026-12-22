@@ -118,15 +118,20 @@ function classifyMediaRole(
 
 function extractStaticAssetId(entry: unknown): string | null {
   if (typeof entry === 'string') {
-    const trimmed = entry.trim();
+    const trimmed = entry.trim().replace(/\\/g, '/');
     if (!trimmed || /^https?:\/\//i.test(trimmed) || /^data:/i.test(trimmed)) return null;
-    const base = trimmed.split('/').pop() ?? trimmed;
-    const stripped = base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+    if (trimmed.startsWith('/') || trimmed.includes('..') || trimmed.length > 256) return null;
+    // Preserve relative paths (e.g. "assets/hero.png") stored in tv_project_assets, while
+    // keeping bare generated UUIDs normalized when no directory prefix is present.
+    if (trimmed.includes('/')) {
+      return /^[A-Za-z0-9_./-]+$/.test(trimmed) ? trimmed : null;
+    }
+    const stripped = trimmed.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
     return /^[A-Za-z0-9_-]{4,128}$/.test(stripped) ? stripped : null;
   }
   if (entry && typeof entry === 'object') {
     const rec = entry as Record<string, unknown>;
-    const candidate = rec.assetId ?? rec.id ?? rec.relativePath ?? rec.path;
+    const candidate = rec.relativePath ?? rec.assetId ?? rec.id ?? rec.path;
     return extractStaticAssetId(candidate);
   }
   return null;
@@ -175,13 +180,30 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
 }
 
 function extractEditorSubtitles(data: Record<string, unknown>): StepSubtitleCue[] | undefined {
-  const raw = Array.isArray(data.subtitles) ? data.subtitles : Array.isArray(data.cues) ? data.cues : [];
+  const timeline = data.editorTimeline && typeof data.editorTimeline === 'object'
+    ? (data.editorTimeline as Record<string, unknown>)
+    : undefined;
+  if (timeline && timeline.burnSubtitles === false) {
+    return undefined;
+  }
+  const raw = Array.isArray(timeline?.subtitles)
+    ? timeline.subtitles
+    : Array.isArray(data.subtitles)
+      ? data.subtitles
+      : Array.isArray(data.cues)
+        ? data.cues
+        : [];
   const cues: StepSubtitleCue[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    const start = Number(rec.start ?? rec.startMs);
-    const end = Number(rec.end ?? rec.endMs);
+    const hasSeconds = typeof rec.startSec === 'number' || typeof rec.endSec === 'number';
+    const start = hasSeconds
+      ? Math.round(Number(rec.startSec) * 1000)
+      : Math.round(Number(rec.start ?? rec.startMs));
+    const end = hasSeconds
+      ? Math.round(Number(rec.endSec) * 1000)
+      : Math.round(Number(rec.end ?? rec.endMs));
     const text = typeof rec.text === 'string' ? rec.text.trim() : '';
     if (Number.isInteger(start) && start >= 0 && Number.isInteger(end) && end > start && text) {
       cues.push({ start, end, text: text.slice(0, 4096) });

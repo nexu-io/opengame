@@ -607,14 +607,26 @@ async function dispatchEditorStitch(
   }
   const editorInputs = step.editorInputs ?? { videoNodeIds: [], audioNodeIds: [] };
   const clips: string[] = [];
+  const missingVideoIds: string[] = [];
   for (const vidNodeId of editorInputs.videoNodeIds) {
     const resolved = resolveNodeOutputAssetId(canvas.nodes.get(vidNodeId));
     if (resolved) clips.push(resolved.assetId);
+    else missingVideoIds.push(vidNodeId);
   }
   const audio: string[] = [];
+  const missingAudioIds: string[] = [];
   for (const audNodeId of editorInputs.audioNodeIds) {
     const resolved = resolveNodeOutputAssetId(canvas.nodes.get(audNodeId));
     if (resolved) audio.push(resolved.assetId);
+    else missingAudioIds.push(audNodeId);
+  }
+  if (missingVideoIds.length > 0 || missingAudioIds.length > 0) {
+    const missing = [...missingVideoIds, ...missingAudioIds];
+    await finish(db, order, 'failed', null, services, { modality: 'editor' }, {
+      code: 'EDITOR_MISSING_UPSTREAM_MEDIA',
+      message: `Wired upstream media asset(s) missing for final stitch: ${missing.join(', ')}`,
+    });
+    return;
   }
   if (clips.length === 0) {
     await finish(db, order, 'failed', null, services, { modality: 'editor' }, {
@@ -760,7 +772,10 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     }
     outgoingBody = resolved.body;
   } catch (err) {
-    if (err instanceof TransientAmrError || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'))) {
+    if (
+      err instanceof TransientAmrError
+      || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError' || err.name === 'TypeError'))
+    ) {
       // Pre-submission media upload hiccup: safely requeue without billing.
       await transaction(db, async cx => {
         await cx.query(`UPDATE tv_jobs SET status='queued' WHERE workspace_id=$1 AND job_id=$2 AND status='submitting'`, [ws, jobId]);
