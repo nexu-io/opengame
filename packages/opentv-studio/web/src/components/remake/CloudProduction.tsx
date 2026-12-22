@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Button } from 'open-design-ui/button';
 import type { AdaptWorkflowResult } from '@shared/remake-types';
 import { ApiError, cloudProduction, type FilmQuote, type FilmReview, type ProductionModel, type ProductionSnapshot } from '../../api/client';
+import { extractApiErrorCode } from '../../api/apiError';
 import { useI18n } from '../../store/useI18n';
 import { visibleInterval } from '../../utils/visibleInterval';
 import { cloudSignal } from '../../api/cloud';
@@ -37,7 +38,7 @@ function CheckFilm({ review, seek, shots, disabled, saved }: {
     try {
       setResult(validated(await review()));
     } catch (error) {
-      const code = error instanceof ApiError ? error.message : '';
+      const code = error instanceof ApiError ? (extractApiErrorCode(error.body) ?? error.message) : '';
       setResult(code === 'REVIEW_PENDING' ? 'inProgress' : code === 'FILM_CHANGED' ? 'changed' : unavailable);
     }
   };

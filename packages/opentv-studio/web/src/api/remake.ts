@@ -12,6 +12,7 @@ import type {
 } from '@shared/remake-types';
 import type { Locale } from '../i18n/locale';
 import { ApiError, apiRequest, uploadBlobDirect } from './client';
+import { extractApiErrorMessage } from './apiError';
 import { cloudScope, cloudSignal, isCloud } from './cloud';
 import { draftTracker, pollCloudResult, type Submission } from './cloudJobs';
 import { apiFetch } from './transport';
@@ -131,11 +132,7 @@ function parseBody(text: string): unknown {
 }
 
 function toApiError(status: number, parsed: unknown): ApiError {
-  const message =
-    typeof parsed === 'object' && parsed !== null && 'error' in parsed
-      ? String((parsed as { error: unknown }).error)
-      : `HTTP ${status}`;
-  return new ApiError(message, status, parsed);
+  return new ApiError(extractApiErrorMessage(parsed, status), status, parsed);
 }
 
 function remakeTrackingHeaders(): Record<string, string> {

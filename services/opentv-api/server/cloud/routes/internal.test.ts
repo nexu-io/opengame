@@ -1972,4 +1972,156 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(produceRevokedRes.status, 403);
     assert.equal(((await produceRevokedRes.json()) as { error?: string }).error, 'SESSION_REVOKED');
   });
+
+  it('OPEND-8533: rejects unavailable sound-effects models during canvas/author and allows deleting legacy broken nodes', async () => {
+    const token = 'test-token-opend-8533';
+    let persistedGraph: { nodes: Array<{ id: string; type?: string; data: Record<string, unknown> }>; edges: unknown[] } = {
+      nodes: [{ id: 'sfx-legacy', type: 'audio', data: { label: 'Legacy SFX', model: 'sound-effects', prompt: 'Boom' } }],
+      edges: [],
+    };
+    let revision = '1';
+    let updateCount = 0;
+
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('FROM tv_canvases') && sql.includes('FOR UPDATE')) {
+          return {
+            rows: [{ canvas_id: 'c-1', graph: persistedGraph, node_positions: {}, revision }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('UPDATE tv_canvases SET graph')) {
+          updateCount += 1;
+          persistedGraph = JSON.parse(String(params[4]));
+          revision = String(Number(revision) + 1);
+          return { rows: [{ revision }], rowCount: 1 };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+      },
+      release() {},
+    };
+    const mockPool = {
+      async connect() {
+        return mockClient;
+      },
+    } as unknown as Pool;
+
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      listCloudModels: async () => [
+        {
+          id: 'opendesign:nano-banana-3',
+          name: 'nano-banana-3',
+          displayName: 'Nano Banana 3',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'image',
+          categories: ['IMAGE'],
+          description: '',
+          supportedModes: ['text-to-image'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:byteplus-tts-2',
+          name: 'byteplus-tts-2',
+          displayName: 'BytePlus TTS 2',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'audio',
+          audioSubKind: 'tts',
+          categories: ['AUDIO'],
+          description: '',
+          supportedModes: ['text-to-speech'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:elevenlabs-music-v2',
+          name: 'elevenlabs-music-v2',
+          displayName: 'ElevenLabs Music v2',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'audio',
+          audioSubKind: 'music',
+          categories: ['AUDIO'],
+          description: '',
+          supportedModes: ['text-to-music'],
+          source: 'live',
+        },
+      ],
+    });
+
+    // 1. Full graph authoring with model="sound-effects" is rejected BEFORE mutating DB
+    const badRes = await app.request('/projects/p-1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-8533-bad',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        expectedRevision: '1',
+        graph: {
+          nodes: [
+            { id: 'img-1', type: 'image', data: { label: 'Frame', model: 'nano-banana-3', prompt: 'Hero' } },
+            { id: 'sfx-1', type: 'audio', data: { label: 'Sword SFX', model: 'sound-effects', mode: 'text-to-sfx', prompt: 'Sword clash' } },
+          ],
+          edges: [],
+        },
+      }),
+    });
+    assert.equal(badRes.status, 400);
+    const badBody = (await badRes.json()) as {
+      error?: string;
+      message?: string;
+      invalidNodes?: Array<{ nodeId: string; model: string }>;
+      availableModels?: { audio: { tts: string[]; music: string[]; sfx: string[] } };
+    };
+    assert.equal(badBody.error, 'UNAVAILABLE_CLOUD_MODEL');
+    assert.match(String(badBody.message), /sfx-1/);
+    assert.match(String(badBody.message), /byteplus-tts-2/);
+    assert.deepEqual(badBody.invalidNodes?.map((n) => n.nodeId), ['sfx-1']);
+    assert.deepEqual(badBody.availableModels?.audio.sfx, []);
+    assert.equal(updateCount, 0, 'invalid model write must NOT mutate tv_canvases');
+
+    // 2. Incremental delete_node on a legacy canvas with sfx-legacy succeeds cleanly
+    const delRes = await app.request('/projects/p-1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-8533-del',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        expectedRevision: '1',
+        operations: [{ op: 'delete_node', nodeId: 'sfx-legacy' }],
+      }),
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(updateCount, 1);
+
+    // 3. Authoring with valid live models succeeds cleanly
+    const okRes = await app.request('/projects/p-1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-8533-ok',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        expectedRevision: '2',
+        graph: {
+          nodes: [
+            { id: 'img-1', type: 'image', data: { label: 'Frame', model: 'nano-banana-3', prompt: 'Hero' } },
+            { id: 'bgm-1', type: 'audio', data: { label: 'BGM', model: 'elevenlabs-music-v2', mode: 'text-to-music', prompt: 'Wuxia score' } },
+          ],
+          edges: [],
+        },
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(updateCount, 2);
+  });
 });

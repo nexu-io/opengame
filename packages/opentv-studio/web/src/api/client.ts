@@ -10,6 +10,7 @@ import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
 import { apiFetch, apiUrl } from './transport';
+import { extractApiErrorCode, extractApiErrorMessage } from './apiError';
 import { ApiError, JobCancelledError, pollJob } from './job-poll';
 export { ApiError, JobCancelledError };
 import { buildAssetUrl } from '@shared/asset-urls';
@@ -145,16 +146,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    const error = parsed && typeof parsed === 'object' && 'error' in parsed ? parsed.error : undefined;
-    const topCode = parsed && typeof parsed === 'object' && 'code' in parsed ? (parsed as { code?: unknown }).code : undefined;
-    const detail = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown } : undefined;
-    const msg = [error, detail?.message, detail?.code].find(
-      (item): item is string => typeof item === 'string' && !!item.trim(),
-    ) ?? `HTTP ${res.status}`;
+    const msg = extractApiErrorMessage(parsed, res.status);
     recordClientDiagnosticError({
       kind: 'api_error',
       status: res.status,
-      code: topCode ?? detail?.code,
+      code: extractApiErrorCode(parsed),
     });
     throw new ApiError(msg, res.status, parsed);
   }
@@ -374,11 +370,7 @@ export const api = {
             parsed = text;
           }
         }
-        const msg =
-          (parsed && typeof parsed === 'object' && 'error' in parsed && typeof (parsed as { error?: unknown }).error === 'string'
-            ? (parsed as { error: string }).error
-            : undefined)
-          || `HTTP ${res.status}`;
+        const msg = extractApiErrorMessage(parsed, res.status);
         throw new ApiError(msg, res.status, parsed);
       }
       const blob = await res.blob();

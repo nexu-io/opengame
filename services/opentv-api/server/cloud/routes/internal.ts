@@ -30,7 +30,11 @@ import {
 import type { WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { digest } from '../auth/amr.ts';
 import { Denied, id as strictId } from '../pilot/access.ts';
-import { prepareMediaEstimateSpec } from '../pilot/media.ts';
+import {
+  collectTouchedModelNodeIds,
+  validateAuthoredNodeModels,
+} from '../pilot/catalog-guard.ts';
+import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   canonicalQuoteNodeScope,
@@ -352,6 +356,10 @@ export interface InternalSuperAgentRoutesOptions {
     node: { id: string; type?: string; data: Record<string, unknown> },
     actor: { workspaceId: string; memberId: string; role: string },
   ) => Promise<bigint>;
+  /** Optional live cloud model catalog loader for validating authored media node models. */
+  readonly listCloudModels?: (
+    actor: { workspaceId: string; memberId: string; role: string },
+  ) => Promise<readonly CloudCatalogModelEntry[] | undefined>;
 }
 
 export async function defaultEstimateNodeCredits(node: { type?: string; data: Record<string, unknown> }): Promise<bigint> {
@@ -931,6 +939,19 @@ export function internalSuperAgentRoutes(
       }
     }
 
+    const touchedModelNodeIds = collectTouchedModelNodeIds(input);
+    const shouldCheckCatalog = touchedModelNodeIds === undefined || touchedModelNodeIds.size > 0;
+    const liveCatalog =
+      shouldCheckCatalog && options.listCloudModels
+        ? await options
+            .listCloudModels({
+              workspaceId: input.workspaceId,
+              memberId: input.memberId ?? c.req.header('x-od-member-id') ?? 'pilot',
+              role: c.req.header('x-od-member-role') ?? 'editor',
+            })
+            .catch(() => undefined)
+        : undefined;
+
     const authored = await transaction(db, async client => {
       const { rows } = await client.query<{
         canvas_id: string;
@@ -1088,6 +1109,26 @@ export function internalSuperAgentRoutes(
       const ids = new Set(nextGraph.nodes.map(n => n.id));
       if (ids.size !== nextGraph.nodes.length || nextGraph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) {
         return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+      }
+
+      if (shouldCheckCatalog) {
+        const modelValidation = validateAuthoredNodeModels(nextGraph.nodes, {
+          liveCatalog,
+          targetNodeIds: touchedModelNodeIds,
+        });
+        if (!modelValidation.ok) {
+          return {
+            status: 400 as const,
+            body: {
+              error: 'UNAVAILABLE_CLOUD_MODEL',
+              code: 'UNAVAILABLE_CLOUD_MODEL',
+              message: modelValidation.message,
+              issues: modelValidation.issues,
+              invalidNodes: modelValidation.violations,
+              ...(modelValidation.availableModels ? { availableModels: modelValidation.availableModels } : {}),
+            },
+          };
+        }
       }
 
       const updated = await client.query<{ revision: string }>(

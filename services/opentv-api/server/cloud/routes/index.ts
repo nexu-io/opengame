@@ -19,6 +19,7 @@ import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
 import { mapStatusToFailureCode, metrics, type CloudMonitor, type OpenTvMcpCallerSource } from '../metrics.ts';
 import { pilot } from '../pilot/index.ts';
 import { media } from '../pilot/media.ts';
+import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
@@ -177,6 +178,17 @@ export function cloudApp(
     const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
       ? media(env, tracedFetch, activeMonitor, 'internal_pilot')
       : undefined;
+    const cachedCatalogLoader = pricing
+      ? createCachedCatalogLoader((actor) =>
+          pricing.catalog({
+            workspaceId: actor.workspaceId,
+            memberId: actor.memberId,
+            role: actor.role,
+            appUserId: actor.memberId,
+            writable: true,
+          }),
+        )
+      : undefined;
     app.use(
       `${OPENTV_INTERNAL_PREFIX}/*`,
       accountMcp('internal_pilot', (c) => c.req.path !== `${OPENTV_INTERNAL_PREFIX}/health`),
@@ -201,6 +213,7 @@ export function cloudApp(
                     ...(node.type ? { nodeType: node.type } : {}),
                   },
                 ),
+              listCloudModels: cachedCatalogLoader,
             }
           : {}),
       }),
