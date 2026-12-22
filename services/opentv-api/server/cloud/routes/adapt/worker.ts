@@ -25,7 +25,8 @@ import copy from './direction/scene-plan-copy.json' with { type: 'json' };
 const suggestions = 'suggestions [{id,title,genreTag,hookPitch,characterShifts:string[],keptStructure,visualStyle,recommendedKind,recommendedVideoModel}]';
 const shot = '{index:number,title,sceneId,characterIds:string[],durationSec:number,camera,visualPrompt,motionPrompt,dialogue}';
 const instructions = {
-  adapt_analyze: 'Analyze the story or video contact sheet. Return logline, viralFormula {openingHook,coreConflict,turningPoint,pacingNote}, ' +
+  adapt_analyze: 'Analyze the story or video contact sheet. Return a single flat JSON object at the top level (do not wrap inside an analysis key) with: ' +
+    'logline, viralFormula {openingHook,coreConflict,turningPoint,pacingNote}, ' +
     'characters [{id,name,archetype,appearance,motivation,arc}], relationships [{from,to,label,tension}], ' +
     'beats [{index,timeRange,durationSec,stage,summary,camera,emotion,visibleAction,keyLine,reaction}], ' + suggestions,
   adapt_regenerate_suggestions: 'Propose new adaptations respecting the exclusions. Return ' + suggestions,
@@ -63,14 +64,93 @@ export function directorAvailable(env: NodeJS.ProcessEnv) {
   return !creativeRoute(env, 'adapt_draft_script', true).attachSheet;
 }
 
-export function parseCreativeResult(content: string) {
-  const trimmed = content.trim();
-  const fenced = /^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i.exec(trimmed);
+function extractMessageContent(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    return raw
+      .map(part => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+          return (part as { text: string }).text;
+        }
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+function parseJsonCandidate(text: string): unknown {
+  const trimmed = text.trim();
+  const fenced = /```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```/i.exec(trimmed);
   const candidate = fenced ? fenced[1].trim() : trimmed;
-  const first: unknown = JSON.parse(candidate);
-  // Some structured-output providers return a JSON string containing the object.
-  const value: unknown = typeof first === 'string' ? JSON.parse(first) : first;
-  return z.record(z.string(), z.unknown()).parse(value);
+  try {
+    return JSON.parse(candidate);
+  } catch (err) {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start >= 0 && end > start && (start > 0 || end < candidate.length - 1)) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw err;
+  }
+}
+
+export function parseCreativeResult(content: unknown) {
+  const text = extractMessageContent(content);
+  if (!text.trim()) throw new Error('Invalid adaptation JSON output');
+  let value: unknown;
+  try {
+    const first: unknown = parseJsonCandidate(text);
+    // Some structured-output providers return a JSON string containing the object.
+    value = typeof first === 'string' ? JSON.parse(first) : first;
+  } catch {
+    throw new Error('Invalid adaptation JSON output');
+  }
+  const parsed = z.record(z.string(), z.unknown()).safeParse(value);
+  if (!parsed.success) throw new Error('Invalid adaptation JSON output');
+  return parsed.data;
+}
+
+const SUGGESTION_ALIAS_KEYS = ['adaptationSuggestions', 'adaptations', 'remakeSuggestions', 'directions', 'proposals'] as const;
+const ENVELOPE_KEYS = ['analysis', 'result', 'data', 'output'] as const;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function normalizeAnalyzeResult(raw: Record<string, unknown>): Record<string, unknown> {
+  let obj: Record<string, unknown> = raw;
+  if (!Array.isArray(obj.suggestions)) {
+    for (const key of ENVELOPE_KEYS) {
+      const nested = obj[key];
+      if (isPlainRecord(nested) && (Array.isArray(nested.suggestions) || typeof nested.logline === 'string' || Array.isArray(nested.beats))) {
+        obj = nested;
+        break;
+      }
+    }
+  }
+  if (!Array.isArray(obj.suggestions)) {
+    for (const alias of SUGGESTION_ALIAS_KEYS) {
+      if (Array.isArray(obj[alias])) {
+        obj = { ...obj, suggestions: obj[alias] };
+        break;
+      }
+    }
+  }
+  return obj;
+}
+
+function analyzeInputPayload(context: object): object {
+  const c = context as { storyText?: unknown; analysis?: Record<string, unknown>; request?: unknown };
+  if (!isPlainRecord(c) || !isPlainRecord(c.analysis)) return context;
+  return {
+    ...(c.storyText ? { storyText: c.storyText } : {}),
+    sourceTitle: c.analysis.sourceTitle,
+    sourceKind: c.analysis.sourceKind,
+    aspectRatio: c.analysis.aspectRatio,
+    request: c.request,
+  };
 }
 
 export function requestTimeoutMs(link: boolean, videoInput: boolean) {
@@ -131,7 +211,15 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         });
         throw new AdaptCallError('Adapt generation rejected', response.status);
       }
-      return link ? await readCompletion(response) : await response.json();
+      if (link) {
+        try {
+          return await readCompletion(response);
+        } catch (parseErr) {
+          if (parseErr instanceof SyntaxError) throw new Error('Invalid adaptation JSON output');
+          throw parseErr;
+        }
+      }
+      return await response.json();
     } catch (error) {
       if (link && (signal.aborted || (error instanceof Error && error.name === 'TimeoutError'))) {
         throw new Error('MODEL_TIMEOUT');
@@ -199,9 +287,13 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           ? opts.streamOverride
           : (effectiveModel === reader || effectiveModel === 'deepseek-v4.1-flash-1214');
         const key = phase === 'write' ? ticket : { ...ticket, jobId: ticket.jobId + '-' + phase };
+        const maxTokens = effectiveModel === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan')
+          ? 24576
+          : ticket.kind === 'adapt_analyze' && /gemini/i.test(effectiveModel)
+            ? 16384
+            : undefined;
         const result = await call(actor, key, '/v1/chat/completions', {
-          ...(effectiveModel === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') &&
-            { max_tokens: 24576 }),
+          ...(maxTokens !== undefined && { max_tokens: maxTokens }),
           // A long JSON response can exceed the gateway's idle timeout. The
           // worker still commits one validated result, never partial deltas.
           ...(useStream && { stream: true }),
@@ -210,11 +302,14 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             { role: 'user', content },
           ],
         }, Boolean(clip));
-        const finishReason = typeof result.choices?.[0]?.finish_reason === 'string'
+        if (!result || typeof result !== 'object' || result.error != null || !Array.isArray(result.choices) || !result.choices[0]) {
+          throw new AdaptCallError('Adapt generation rejected');
+        }
+        const finishReason = typeof result.choices[0]?.finish_reason === 'string'
           ? result.choices[0].finish_reason.trim().toLowerCase()
           : '';
         if (['length', 'max_tokens'].includes(finishReason)) throw new Error('Adapt output truncated');
-        return parseCreativeResult(result.choices[0].message.content);
+        return parseCreativeResult(result.choices[0]?.message?.content);
       };
       if (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') {
         const profiles = await mediaRequest(env, request)(actor, 'models');
@@ -235,6 +330,13 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         : [guides.dialogueSop, guides.directorSop];
       const system = [...sop, 'Use one-based shot indices. recommendedKind is short-drama or comic-drama.',
         instructions[ticket.kind]].join('\n');
+      const analyzePayload = ticket.kind === 'adapt_analyze' ? analyzeInputPayload(context) : context;
+      const validateResult = (raw: Record<string, unknown>) => {
+        if (ticket.kind !== 'adapt_analyze') return raw;
+        const normalized = normalizeAnalyzeResult(raw);
+        if (!Array.isArray(normalized.suggestions)) throw new Error('Invalid suggestions');
+        return normalized;
+      };
       const chapters = [];
       let activeModel = model;
       let usedFramesFallback = false;
@@ -247,10 +349,10 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             'Source part ' + (i + 1) + ' of ' + clips.length, clip));
           }
         }
-        const evidence = chapters.length ? { context, chapters, overlapSeconds: 2 } : context;
+        const evidence = chapters.length ? { context: analyzePayload, chapters, overlapSeconds: 2 } : analyzePayload;
         const task = !video ? system : system.replace('story or video contact sheet', chapters.length
           ? 'ordered chapter notes, merging overlaps' : 'entire video with available audio through the ending');
-        result = await ask('write', task, JSON.stringify(evidence), video && !chapters.length ? clips[0] : undefined);
+        result = validateResult(await ask('write', task, JSON.stringify(evidence), video && !chapters.length ? clips[0] : undefined));
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         const status = err instanceof AdaptCallError ? err.status : undefined;
@@ -273,30 +375,30 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         if (canRetrySameModelFrames) {
           console.warn('[opentv-adapt-video-fallback-frames]', { jobId: ticket.jobId, model, status, reason: msg.slice(0, 80) });
           try {
-            result = await ask('frames', system, JSON.stringify(context), undefined, {
+            result = validateResult(await ask('frames', system, JSON.stringify(analyzePayload), undefined, {
               useSheet: true,
               streamOverride: false,
-            });
+            }));
           } catch (framesErr) {
             const fMsg = framesErr instanceof Error ? framesErr.message : '';
             const fNonRecoverable = fMsg === 'INSUFFICIENT_BALANCE' || fMsg === 'Job cancelled' || fMsg === 'MODEL_TIMEOUT';
             if (!canTryFallbackModel || fNonRecoverable) throw framesErr;
             console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, reason: fMsg.slice(0, 80) });
             activeModel = fallbackModel;
-            result = await ask('frames-fallback', system, JSON.stringify(context), undefined, {
+            result = validateResult(await ask('frames-fallback', system, JSON.stringify(analyzePayload), undefined, {
               useSheet: true,
               streamOverride: false,
               modelOverride: fallbackModel,
-            });
+            }));
           }
         } else {
           console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, status, reason: msg.slice(0, 80) });
           activeModel = fallbackModel;
-          result = await ask('frames-fallback', system, JSON.stringify(context), undefined, {
+          result = validateResult(await ask('frames-fallback', system, JSON.stringify(analyzePayload), undefined, {
             useSheet: true,
             streamOverride: false,
             modelOverride: fallbackModel,
-          });
+          }));
         }
       }
       return { ...result, modelUsed: activeModel, ...(ticket.kind === 'adapt_analyze' && sheet && {
@@ -353,9 +455,9 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
   handlers.recordFailure = async (key, code) => (await queue.getBackend().client).set(key, code, { EX: 3600 });
   const worker = new Worker<Ticket>(name, async job => {
     // Never re-submit a paid request after losing the worker lock.
-    if (job.attemptsStarted > 1) return failed(db, job.data);
+    if (job.attemptsStarted > 1) return failed(db, job.data, 'ADAPT_ANALYSIS_FAILED');
     return execute(db, job.data, handlers);
-  }, { connection, prefix, concurrency: 4 });
+  }, { connection, prefix, concurrency: 4, lockDuration: 120_000 });
   const unavailable = () => console.error('Adapt queue unavailable');
   queue.on('error', unavailable);
   media.on('error', unavailable);

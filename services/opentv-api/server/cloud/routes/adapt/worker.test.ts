@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { shootingShots } from './workflow.ts';
-import { creativeRoute, parseCreativeResult, requestTimeoutMs, services } from './worker.ts';
+import { creativeRoute, normalizeAnalyzeResult, parseCreativeResult, requestTimeoutMs, services } from './worker.ts';
 
 it('extends the deadline for video reads without changing text or media calls', () => {
   assert.equal(requestTimeoutMs(true, true), 285_000);
@@ -44,8 +44,14 @@ it('accepts a single JSON string wrapper from the reader but still requires an o
   assert.deepEqual(parseCreativeResult(json), value);
   assert.deepEqual(parseCreativeResult(JSON.stringify(json)), value);
   assert.deepEqual(parseCreativeResult('```json\n' + json + '\n```'), value);
-  for (const text of ['[1]', 'null', '"hello"', JSON.stringify(JSON.stringify(json))]) {
-    assert.throws(() => parseCreativeResult(text));
+  assert.deepEqual(parseCreativeResult('Here is the breakdown:\n```json\n' + json + '\n```\nDone.'), value);
+  assert.deepEqual(parseCreativeResult([{ type: 'text', text: json }]), value);
+  assert.deepEqual(
+    normalizeAnalyzeResult({ analysis: { logline: 'wrapped', adaptationSuggestions: [{ id: 's1', title: 'A' }] } }),
+    { logline: 'wrapped', adaptationSuggestions: [{ id: 's1', title: 'A' }], suggestions: [{ id: 's1', title: 'A' }] },
+  );
+  for (const text of ['[1]', 'null', '"hello"', JSON.stringify(JSON.stringify(json)), '']) {
+    assert.throws(() => parseCreativeResult(text), { message: 'Invalid adaptation JSON output' });
   }
 });
 
@@ -144,7 +150,36 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
   assert.equal(case2Calls[1].model, 'gemini-3.8-flash');
   assert.match(case2Calls[1].urlPrefix, /^data:image\/jpeg;base64,/);
 
-  // Case 3: 402 billing refusal must NOT trigger fallback retries.
+  // Case 3: Primary reader returns wrapped { analysis: { ... } } OR missing suggestions -> normalizes or falls back cleanly.
+  const apiWrapped = services(db, baseEnv, async () => ({}), async (_url, req) => {
+    const body = JSON.parse(String(req?.body));
+    if (body.model === 'google/gemini-4-neon') {
+      return Response.json({
+        choices: [{ finish_reason: 'stop', message: { content: '{"logline":"missing suggestions"}' } }],
+      });
+    }
+    return Response.json({
+      choices: [{
+        finish_reason: 'stop',
+        message: {
+          content: [{ type: 'text', text: 'Analysis:\n```json\n{"analysis":{"logline":"unwrapped","suggestions":[{"id":"s1","title":"ok"}]}}\n```' }],
+        },
+      }],
+    });
+  });
+  const resWrapped = await apiWrapped.generate(
+    { jobId: 'vid-fb-wrap', workspaceId: 'w', sessionHash: 's', kind: 'adapt_analyze', input: { locale: 'zh-CN' } },
+    actor,
+    { analysis: { sourceTitle: 'Test', sourceKind: 'sample', aspectRatio: '9:16', suggestions: [] }, request: { locale: 'zh-CN' } },
+    sheetSha,
+    [clipSha],
+  );
+  assert.equal(resWrapped.coverageMode, 'frames');
+  assert.equal(resWrapped.modelUsed, 'gemini-3.8-flash');
+  assert.equal(resWrapped.logline, 'unwrapped');
+  assert.equal(Array.isArray(resWrapped.suggestions), true);
+
+  // Case 4: 402 billing refusal must NOT trigger fallback retries.
   let billingCalls = 0;
   const api3 = services(db, baseEnv, async () => ({}), async () => {
     billingCalls += 1;

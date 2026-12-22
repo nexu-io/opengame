@@ -132,9 +132,15 @@ it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling sur
   client.get = async () => { throw new Error('Redis unavailable'); };
   assert.deepEqual(await poll(), { ...job, errorCode: 'DOWNLOAD_FAILED' });
 
-  // Safe internal adapt model rejections map cleanly to ADAPT_ANALYSIS_FAILED while private errors stay hidden.
+  // Safe internal adapt model rejections & malformed JSON/suggestions map cleanly to ADAPT_ANALYSIS_FAILED while private errors stay hidden.
   const f2 = fixture(500);
   f2.job.nodeId = 'adapt_analyze';
   await assert.rejects(execute(f2.db, { ...ticket, kind: 'adapt_analyze' }, f2.api), { message: 'Adapt generation rejected' });
   assert.deepEqual(await f2.poll(), { ...f2.job, errorCode: 'ADAPT_ANALYSIS_FAILED' });
+
+  const f3 = fixture(200);
+  f3.job.nodeId = 'adapt_analyze';
+  f3.api.generate = async () => ({ logline: 'no suggestions array' });
+  await assert.rejects(execute(f3.db, { ...ticket, kind: 'adapt_analyze' }, f3.api), { message: 'Invalid suggestions' });
+  assert.deepEqual(await f3.poll(), { ...f3.job, errorCode: 'ADAPT_ANALYSIS_FAILED' });
 });

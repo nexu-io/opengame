@@ -24,6 +24,8 @@ const ADAPT_FAILURE_MESSAGES = new Set([
   'Invalid adaptation completion stream',
   'Incomplete adaptation completion stream',
   'Adapt completion stream too large',
+  'Invalid adaptation JSON output',
+  'Invalid suggestions',
 ]);
 
 export function adaptErrorCode(value: unknown) {

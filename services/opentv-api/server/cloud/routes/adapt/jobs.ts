@@ -213,6 +213,12 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     // Publish before committing 'failed' so even the first terminal poll can read it,
     // and persist the safe code durably in tv_jobs.error_code so it survives Redis misses/TTL (OPEND-8515).
     const code = adaptErrorCode(error instanceof Error ? error.message : undefined);
+    console.error('[opentv-adapt-job-failed]', {
+      jobId,
+      kind,
+      errorName: error instanceof Error ? error.name : typeof error,
+      safeCode: code ?? null,
+    });
     const record = services.recordFailure;
     if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
     await failed(db, ticket, code);
