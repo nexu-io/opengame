@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
+import RiBookmarkLine from 'open-design-ui/icons/bookmark-line';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
+import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFileList3Line from 'open-design-ui/icons/file-list-3-line';
 import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
@@ -9,6 +11,8 @@ import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiMegaphoneLine from 'open-design-ui/icons/megaphone-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
+import { isAgentExposedSnippet } from '@shared/subgraph-snippet';
 import type { NodeType } from '@shared/types';
 import { cloudEnabled } from '@/api/cloud';
 import { useAppStore } from '@/store/useAppStore';
@@ -99,9 +103,45 @@ export const LIBTV_NODE_MENU: NodeMenuItem[] = [
 export const AddNodeDrawer: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
   const drawerPinned = useAppStore((s) => s.drawerPinned);
+  const templates = useAppStore((s) => s.templates);
   const addNode = useAppStore((s) => s.addNode);
+  const insertTemplateSubgraph = useAppStore((s) => s.insertTemplateSubgraph);
+  const deleteTemplate = useAppStore((s) => s.deleteTemplate);
   const setActiveDrawer = useAppStore((s) => s.setActiveDrawer);
   const isZh = locale === 'zh-CN';
+  const [snippetQuery, setSnippetQuery] = useState('');
+  const [insertingId, setInsertingId] = useState<string | null>(null);
+
+  const customSnippets = useMemo(
+    () => templates.filter((tpl) => tpl.source === 'custom'),
+    [templates],
+  );
+  const filteredSnippets = useMemo(() => {
+    const q = snippetQuery.trim().toLowerCase();
+    if (!q) return customSnippets;
+    return customSnippets.filter((tpl) =>
+      `${tpl.name} ${tpl.description} ${(tpl.tags ?? []).join(' ')}`.toLowerCase().includes(q),
+    );
+  }, [customSnippets, snippetQuery]);
+
+  const handleInsertSnippet = async (templateId: string) => {
+    if (insertingId) return;
+    setInsertingId(templateId);
+    try {
+      if (document.querySelector('.otv-flow-wrap') !== null) {
+        useAppStore.getState().uiEvents.dispatchEvent(
+          new CustomEvent('opentv:insert-template-subgraph', { detail: { templateId } }),
+        );
+      } else {
+        await insertTemplateSubgraph(templateId);
+      }
+      if (!drawerPinned) {
+        setActiveDrawer(null);
+      }
+    } finally {
+      setInsertingId(null);
+    }
+  };
 
   const handleAdd = (type: NodeType) => {
     const pid = useAppStore.getState().activeProjectId;
@@ -169,6 +209,85 @@ export const AddNodeDrawer: React.FC = () => {
             <RiAddLine size={14} className="otv-subtle otv-menu-item-plus" aria-hidden="true" />
           </Button>
         ))}
+      </div>
+
+      <div className="otv-drawer-snippets" data-testid="add-node-snippets-section">
+        <div className="otv-drawer-snippets-head">
+          <span className="otv-drawer-snippets-title">
+            <RiBookmarkLine size={13} aria-hidden="true" />
+            {isZh ? '自定义工作流片段 / 技能' : 'Custom Workflow Snippets'}
+          </span>
+          {customSnippets.length > 0 && (
+            <span className="otv-badge otv-drawer-badge-sm">{customSnippets.length}</span>
+          )}
+        </div>
+
+        {customSnippets.length > 3 && (
+          <input
+            type="search"
+            className="otv-input otv-drawer-snippet-search"
+            placeholder={isZh ? '搜索片段或技能…' : 'Search snippets…'}
+            value={snippetQuery}
+            onChange={(e) => setSnippetQuery(e.target.value)}
+          />
+        )}
+
+        {filteredSnippets.length === 0 ? (
+          <div className="otv-subtle otv-drawer-hint">
+            {customSnippets.length === 0
+              ? (isZh
+                ? '在画布框选 2 个以上节点后点「存为片段」，即可在此一键插入复用。'
+                : 'Select 2+ nodes on canvas and click Save Snippet to reuse them here.')
+              : (isZh ? '未找到匹配的自定义片段' : 'No matching snippets')}
+          </div>
+        ) : (
+          <div className="otv-drawer-stack">
+            {filteredSnippets.map((tpl) => {
+              const count = tpl.nodeCount ?? tpl.nodes.length;
+              const isSkill = isAgentExposedSnippet(tpl);
+              return (
+                <div key={tpl.id} className="otv-drawer-snippet-row">
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="otv-menu-node-item otv-drawer-snippet-btn"
+                    data-testid={`insert-snippet-${tpl.id}`}
+                    disabled={insertingId === tpl.id}
+                    onClick={() => void handleInsertSnippet(tpl.id)}
+                  >
+                    <div className="otv-menu-item-lead">
+                      <span className="otv-menu-node-icon">
+                        <RiBookmarkLine size={15} aria-hidden="true" />
+                      </span>
+                      <div className="otv-menu-item-copy">
+                        <div className="otv-menu-item-title-row">
+                          <span className="otv-menu-item-title" title={tpl.name}>{tpl.name}</span>
+                          {isSkill && (
+                            <span className="otv-badge otv-drawer-badge-sm">
+                              {isZh ? '技能' : 'SKILL'}
+                            </span>
+                          )}
+                        </div>
+                        <span className="otv-muted otv-menu-item-desc">
+                          {isZh ? `${count} 个节点 · 一键插入画布` : `${count} nodes · Insert into canvas`}
+                        </span>
+                      </div>
+                    </div>
+                    <RiAddLine size={14} className="otv-subtle otv-menu-item-plus" aria-hidden="true" />
+                  </Button>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    aria-label={isZh ? `删除片段 ${tpl.name}` : `Delete snippet ${tpl.name}`}
+                    icon={<RiDeleteBinLine size={13} />}
+                    onClick={() => void deleteTemplate(tpl.id)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </FloatingDrawerShell>
   );

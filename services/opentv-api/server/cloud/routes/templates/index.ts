@@ -11,7 +11,7 @@ import {
   type WorkflowTemplate,
   type WorkflowTemplateCategory,
 } from '../../../../../../packages/opentv-shared/types.ts';
-import { body, router, transaction, tvProjectReadableSql } from '../projects/common.ts';
+import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from '../projects/common.ts';
 
 export const MAX_CUSTOM_TEMPLATES_PER_WORKSPACE = 200;
 export const MAX_CUSTOM_TEMPLATE_NODES = 500;
@@ -91,6 +91,7 @@ interface CustomTemplateSummaryRow {
   source_project_id?: string | null;
   created_by: string;
   created_at: Date | string;
+  updated_at?: Date | string | null;
 }
 
 interface CustomTemplateFullRow extends CustomTemplateSummaryRow {
@@ -440,6 +441,12 @@ function rowToWorkflowTemplate(
       : typeof row.created_at === 'string'
         ? row.created_at
         : new Date().toISOString();
+  const updatedAt =
+    row.updated_at instanceof Date
+      ? row.updated_at.toISOString()
+      : typeof row.updated_at === 'string' && row.updated_at.trim()
+        ? row.updated_at
+        : createdAt;
   const parsedCount = Number(row.node_count);
   const nodeCount = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : nodes.length;
 
@@ -457,6 +464,7 @@ function rowToWorkflowTemplate(
     nodes,
     edges,
     createdAt,
+    updatedAt,
     ...(typeof row.source_project_id === 'string' && row.source_project_id.trim()
       ? { sourceProjectId: row.source_project_id.trim() }
       : {}),
@@ -466,6 +474,8 @@ function rowToWorkflowTemplate(
 export interface ListCustomTemplatesOptions {
   limit?: number;
   offset?: number;
+  q?: string;
+  tag?: string;
 }
 
 /**
@@ -483,16 +493,31 @@ export async function listWorkspaceCustomTemplates(
     Math.min(MAX_CUSTOM_TEMPLATE_LIST_LIMIT, Math.floor(opts.limit ?? DEFAULT_CUSTOM_TEMPLATE_LIST_LIMIT)),
   );
   const offset = Math.max(0, Math.floor(opts.offset ?? 0));
+  const queryText = opts.q?.trim().toLowerCase() ?? '';
+  const tagFilter = opts.tag?.trim().toLowerCase() ?? '';
+  const needsInMemoryFilter = Boolean(queryText || tagFilter);
+  const sqlLimit = needsInMemoryFilter ? MAX_CUSTOM_TEMPLATES_PER_WORKSPACE : limit;
+  const sqlOffset = needsInMemoryFilter ? 0 : offset;
   const { rows } = await db.query<CustomTemplateSummaryRow>(
     `SELECT template_id, name, description, category, aspect_ratio, tags,
-            node_count, preview_nodes, created_by, created_at
+            node_count, preview_nodes, created_by, created_at, updated_at
      FROM tv_custom_templates
      WHERE workspace_id = $1
      ORDER BY created_at DESC, template_id ASC
      LIMIT $2 OFFSET $3`,
-    [workspaceId, limit, offset],
+    [workspaceId, sqlLimit, sqlOffset],
   );
-  return rows.map((row) => rowToWorkflowTemplate(row, false));
+  let list = rows.map((row) => rowToWorkflowTemplate(row, false));
+  if (tagFilter) {
+    list = list.filter((tpl) => tpl.tags.some((t) => t.toLowerCase() === tagFilter));
+  }
+  if (queryText) {
+    list = list.filter((tpl) => {
+      const hay = `${tpl.name}\n${tpl.description}\n${tpl.tags.join(' ')}`.toLowerCase();
+      return hay.includes(queryText);
+    });
+  }
+  return needsInMemoryFilter ? list.slice(offset, offset + limit) : list;
 }
 
 export async function getWorkspaceCustomTemplate(
@@ -503,7 +528,7 @@ export async function getWorkspaceCustomTemplate(
   if (typeof db?.query !== 'function' || !TEMPLATE_ID_RE.test(templateId)) return undefined;
   const { rows } = await db.query<CustomTemplateFullRow>(
     `SELECT template_id, name, description, category, aspect_ratio, tags,
-            node_count, preview_nodes, nodes, edges, source_project_id, created_by, created_at
+            node_count, preview_nodes, nodes, edges, source_project_id, created_by, created_at, updated_at
      FROM tv_custom_templates
      WHERE workspace_id = $1 AND template_id = $2
      LIMIT 1`,
@@ -512,6 +537,10 @@ export async function getWorkspaceCustomTemplate(
   return rows[0] ? rowToWorkflowTemplate(rows[0], true) : undefined;
 }
 
+const prepareInsertSchema = z.object({
+  targetProjectId: projectIdSchema.optional(),
+});
+
 export function customTemplates(db: Pool) {
   const app = router();
 
@@ -519,11 +548,71 @@ export function customTemplates(db: Pool) {
     const actor = c.get('actor');
     const rawLimit = Number(c.req.query('limit'));
     const rawOffset = Number(c.req.query('offset'));
+    const q = c.req.query('q')?.trim();
+    const tag = c.req.query('tag')?.trim();
     const templates = await listWorkspaceCustomTemplates(db, actor.workspaceId, {
       ...(Number.isFinite(rawLimit) && rawLimit > 0 ? { limit: rawLimit } : {}),
       ...(Number.isFinite(rawOffset) && rawOffset >= 0 ? { offset: rawOffset } : {}),
+      ...(q ? { q } : {}),
+      ...(tag ? { tag } : {}),
     });
     return c.json({ templates });
+  });
+
+  app.post('/:id/prepare-insert', async (c) => {
+    const actor = c.get('actor');
+    if (!actor.writable) {
+      return c.json({ error: 'read_only', message: 'Workspace membership is read-only' }, 403);
+    }
+    const rawId = c.req.param('id')?.trim() ?? '';
+    if (!TEMPLATE_ID_RE.test(rawId)) {
+      return c.json({ error: 'invalid_request', message: 'Invalid template ID' }, 400);
+    }
+    const input = await body(c, prepareInsertSchema);
+    const template = await getWorkspaceCustomTemplate(db, actor.workspaceId, rawId);
+    if (!template) {
+      return c.json({ error: 'template_not_found', message: 'Custom template not found' }, 404);
+    }
+
+    if (input.targetProjectId) {
+      const access = await checkTvProjectAccess(db, actor, input.targetProjectId);
+      if (access === 'hidden') {
+        return c.json({ error: 'project_not_found', message: 'Target project not found' }, 404);
+      }
+      if (access !== 'writable') {
+        return c.json({ error: 'forbidden', message: 'Target project is read-only' }, 403);
+      }
+    }
+
+    let copiedAssets: Array<{ assetId: string; kind: string }> = [];
+    if (input.targetProjectId && template.nodes.length > 0) {
+      copiedAssets = await transaction(db, (client) =>
+        copyCustomTemplateProjectAssets(
+          client,
+          actor.workspaceId,
+          input.targetProjectId!,
+          template,
+          template.nodes,
+        ),
+      );
+    }
+
+    const cloned = cloneCustomTemplateGraph(template, {
+      copiedAssetIds: new Set(copiedAssets.map((a) => a.assetId)),
+    });
+    return c.json({
+      template: {
+        id: template.id,
+        name: template.name,
+        description: template.description,
+        tags: template.tags,
+        nodeCount: cloned.nodes.length,
+        updatedAt: template.updatedAt,
+      },
+      nodes: cloned.nodes,
+      edges: cloned.edges,
+      copiedAssets,
+    });
   });
 
   app.get('/:id', async (c) => {
@@ -631,7 +720,7 @@ export function customTemplates(db: Pool) {
            source_project_id = EXCLUDED.source_project_id,
            updated_at = now()
          RETURNING template_id, name, description, category, aspect_ratio, tags,
-                   node_count, preview_nodes, nodes, edges, source_project_id, created_by, created_at`,
+                   node_count, preview_nodes, nodes, edges, source_project_id, created_by, created_at, updated_at`,
         [
           actor.workspaceId,
           templateId,

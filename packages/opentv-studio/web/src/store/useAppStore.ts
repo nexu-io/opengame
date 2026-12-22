@@ -30,6 +30,12 @@ import {
 } from '@shared/agent-session-utils';
 import { defaultAgentId, normalizeAgentId, selectableAgents, selectCliModels } from '@shared/agent-selection';
 import type { WorkflowScope } from '@shared/workflow-scope';
+import {
+  AGENT_SKILL_TAG,
+  extractSelectedSubgraph,
+  layoutSubgraphForInsertion,
+  SUBGRAPH_SNIPPET_TAG,
+} from '@shared/subgraph-snippet';
 import type { planCheckout } from './checkout-refresh';
 import { checkBrowserLoginOnce, pollBrowserLogin } from './login-poll';
 declare const __OPENTV_MOUNTED__: boolean;
@@ -944,11 +950,25 @@ export interface AppState extends ConfirmationState {
 
   refreshTemplates: () => Promise<RefreshTemplatesResult>;
   saveTemplate: (input: {
+    id?: string;
     name: string;
     description?: string;
     category?: WorkflowTemplate['category'];
     tags?: string[];
+    nodes?: CanvasNode[];
+    edges?: CanvasEdge[];
   }) => Promise<WorkflowTemplate | undefined>;
+  saveSelectedSubgraph: (input: {
+    id?: string;
+    name: string;
+    description?: string;
+    exposeAsSkill?: boolean;
+    nodeIds?: string[];
+  }) => Promise<WorkflowTemplate | undefined>;
+  insertTemplateSubgraph: (
+    templateId: string,
+    anchorPos?: { x: number; y: number },
+  ) => Promise<CanvasNode[]>;
   deleteTemplate: (templateId: string) => Promise<void>;
   createProjectFromTemplate: (templateId: string, name?: string) => Promise<ProjectMetadata>;
   createCanvasFromTemplate: (templateId: string, name?: string) => Promise<CanvasDocument | undefined>;
@@ -3606,14 +3626,15 @@ function createAppStore(
     if (!canvas) return undefined;
     try {
       const created = await api.saveTemplate({
+        ...(input.id ? { id: input.id } : {}),
         name: input.name,
         description: input.description,
         category: input.category ?? 'custom',
         aspectRatio: project?.aspectRatio ?? get().defaultAspectRatio,
         tags: input.tags,
         sourceProjectId: canvas.projectId,
-        nodes: canvas.nodes,
-        edges: canvas.edges,
+        nodes: input.nodes ?? canvas.nodes,
+        edges: input.edges ?? canvas.edges,
       });
       set((state) => ({
         templates: [created, ...state.templates.filter((t) => t.id !== created.id)],
@@ -3623,6 +3644,100 @@ function createAppStore(
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : 'Failed to save template', 'error');
       return undefined;
+    }
+  },
+
+  saveSelectedSubgraph: async (input) => {
+    const canvas = get().getActiveCanvas();
+    const project = get().getActiveProject();
+    if (!canvas) return undefined;
+    const ids = input.nodeIds?.length ? input.nodeIds : get().selectedNodeIds;
+    const extracted = extractSelectedSubgraph(canvas.nodes, canvas.edges, ids);
+    if (extracted.nodes.length === 0) return undefined;
+    const tags = [
+      '自定义',
+      SUBGRAPH_SNIPPET_TAG,
+      ...(input.exposeAsSkill ? [AGENT_SKILL_TAG] : []),
+    ];
+    try {
+      const created = await api.saveTemplate({
+        ...(input.id ? { id: input.id } : {}),
+        name: input.name.trim(),
+        description: input.description?.trim(),
+        category: 'custom',
+        aspectRatio: project?.aspectRatio ?? get().defaultAspectRatio,
+        tags,
+        sourceProjectId: canvas.projectId,
+        nodes: extracted.nodes,
+        edges: extracted.edges,
+      });
+      set((state) => ({
+        templates: [created, ...state.templates.filter((t) => t.id !== created.id)],
+      }));
+      get().pushToast(
+        get().locale === 'zh-CN'
+          ? `已沉淀工作流片段「${created.name}」（${extracted.nodes.length} 节点 · ${extracted.edges.length} 连线），可在「添加节点」中一键插入`
+          : `Saved workflow snippet "${created.name}" (${extracted.nodes.length} nodes · ${extracted.edges.length} edges)`,
+        'success',
+      );
+      return created;
+    } catch (err) {
+      get().pushToast(
+        err instanceof Error ? err.message : get().locale === 'zh-CN' ? '保存工作流片段失败' : 'Failed to save workflow snippet',
+        'error',
+      );
+      return undefined;
+    }
+  },
+
+  insertTemplateSubgraph: async (templateId, anchorPos) => {
+    const { activeProjectId, activeCanvasId, canvases, locale } = get();
+    if (!activeProjectId || !activeCanvasId) return [];
+    const key = canvasKey(activeProjectId, activeCanvasId);
+    const current = canvases[key];
+    if (!current) return [];
+    try {
+      const prepared = await api.prepareInsertTemplate(templateId, activeProjectId);
+      if (prepared.nodes.length === 0) {
+        get().pushToast(locale === 'zh-CN' ? '该片段不含可插入节点' : 'Snippet contains no nodes', 'info');
+        return [];
+      }
+      const placed = layoutSubgraphForInsertion(prepared.nodes, prepared.edges, current.nodes, anchorPos);
+      const latest = get().canvases[key] ?? current;
+      get().pushHistorySnapshot();
+      const insertedIds = placed.nodes.map((n) => n.id);
+      const nextCanvasDoc: CanvasDocument = {
+        ...latest,
+        nodes: [...latest.nodes, ...placed.nodes],
+        edges: [...latest.edges, ...placed.edges],
+        updatedAt: new Date().toISOString(),
+      };
+      set((state) => ({
+        canvases: {
+          ...state.canvases,
+          [key]: nextCanvasDoc,
+        },
+        selectedNodeId: insertedIds[0] ?? null,
+        selectedNodeIds: insertedIds,
+        selectedEdgeIds: [],
+      }));
+      void get().saveActiveCanvas();
+      if (placed.nodes.some((n) => (n.data.inputAssets?.length ?? 0) > 0 || (n.data.outputAssets?.length ?? 0) > 0)) {
+        void get().refreshCanvasMediaHealth(activeProjectId, activeCanvasId, nextCanvasDoc);
+      }
+      get().pushToast(
+        locale === 'zh-CN'
+          ? `已插入片段「${prepared.template.name}」（${placed.nodes.length} 节点 · ${placed.edges.length} 连线）`
+          : `Inserted snippet "${prepared.template.name}" (${placed.nodes.length} nodes · ${placed.edges.length} edges)`,
+        'success',
+      );
+      return placed.nodes;
+    } catch (err) {
+      get().pushToast(
+        err instanceof Error ? err.message : locale === 'zh-CN' ? '插入工作流片段失败' : 'Failed to insert workflow snippet',
+        'error',
+      );
+      return [];
     }
   },
 

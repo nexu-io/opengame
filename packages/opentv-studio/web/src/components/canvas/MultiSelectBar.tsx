@@ -3,6 +3,7 @@ import RiCarouselView from 'open-design-ui/icons/carousel-view';
 import RiAlignItemLeftLine from 'open-design-ui/icons/align-item-left-line';
 import RiAlignItemTopLine from 'open-design-ui/icons/align-item-top-line';
 import RiAlignItemVerticalCenterLine from 'open-design-ui/icons/align-item-vertical-center-line';
+import RiBookmarkLine from 'open-design-ui/icons/bookmark-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
@@ -18,6 +19,7 @@ export interface MultiSelectBarProps {
   runDisabledReason?: string;
   onAlign: (mode: AlignMode) => void;
   onRunSelected: () => void;
+  onSaveSubgraph?: () => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onClearSelection: () => void;
@@ -29,6 +31,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
   runDisabledReason,
   onAlign,
   onRunSelected,
+  onSaveSubgraph,
   onDuplicateSelected,
   onDeleteSelected,
   onClearSelection,
@@ -107,6 +110,20 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
       >
         <span>{isZh ? '批量运行' : 'Run Selected'}</span>
       </Button>
+
+      {onSaveSubgraph && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="xs"
+          data-testid="multiselect-save-snippet"
+          icon={<RiBookmarkLine size={12} aria-hidden="true" />}
+          onClick={onSaveSubgraph}
+          title={isZh ? '将所选节点与内部连线沉淀为可复用工作流片段' : 'Save selected nodes & edges as a reusable workflow snippet'}
+        >
+          <span>{isZh ? '存为片段' : 'Save Snippet'}</span>
+        </Button>
+      )}
 
       <IconButton
         type="button"

@@ -123,6 +123,7 @@ import {
 import { CanvasScrollbars } from './CanvasScrollbars';
 import { MediaLightbox } from './MediaLightbox';
 import { MultiSelectBar } from './MultiSelectBar';
+import { SaveSubgraphDialog } from './SaveSubgraphDialog';
 import { RunReviewDialog } from './RunReviewDialog';
 import { resolveUnsupportedMediaFallback, templateReferenceCount } from '@shared/account-models';
 import { useNodeAvailabilityEvaluator } from './useMissingAccountModel';
@@ -529,6 +530,33 @@ const CanvasInner: React.FC = () => {
       );
     },
     [reactFlow, stageSize.h, stageSize.w],
+  );
+
+  const [saveSubgraphOpen, setSaveSubgraphOpen] = useState(false);
+
+  const selectedInternalEdgeCount = useMemo(() => {
+    if (selectedNodeIds.length < 2) return 0;
+    const idSet = new Set(selectedNodeIds);
+    return canvasEdges.filter((e) => idSet.has(e.source) && idSet.has(e.target)).length;
+  }, [canvasEdges, selectedNodeIds]);
+
+  const insertTemplateSubgraphAtCenter = useCallback(
+    async (templateId: string) => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      let anchor: { x: number; y: number } | undefined;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const center = reactFlow.screenToFlowPosition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        });
+        anchor = { x: Math.round(center.x - 160), y: Math.round(center.y - 110) };
+      }
+      const inserted = await useAppStore.getState().insertTemplateSubgraph(templateId, anchor);
+      if (inserted.length > 0) {
+        centerOnNode(inserted[0], { duration: 280 });
+      }
+    },
+    [centerOnNode, reactFlow],
   );
 
   const spawnNodeAtCenter = useCallback(
@@ -1547,6 +1575,12 @@ const CanvasInner: React.FC = () => {
       spawnNodeAtCenter(detail.nodeType);
     };
 
+    const onInsertSubgraph = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ templateId?: string }>).detail;
+      if (!detail?.templateId) return;
+      void insertTemplateSubgraphAtCenter(detail.templateId);
+    };
+
     const onAutoLayoutEv = () => handleAutoLayout();
     const onKeyDown = (ev: KeyboardEvent) => {
       const target = ev.target as HTMLElement | null;
@@ -1680,6 +1714,7 @@ const CanvasInner: React.FC = () => {
     const { uiEvents } = useAppStore.getState();
     uiEvents.addEventListener('opentv:focus-node', onFocusNode);
     uiEvents.addEventListener('opentv:add-node-center', onAddCenter);
+    uiEvents.addEventListener('opentv:insert-template-subgraph', onInsertSubgraph);
     uiEvents.addEventListener('opentv:auto-layout', onAutoLayoutEv);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1690,6 +1725,7 @@ const CanvasInner: React.FC = () => {
     return () => {
       uiEvents.removeEventListener('opentv:focus-node', onFocusNode);
       uiEvents.removeEventListener('opentv:add-node-center', onAddCenter);
+      uiEvents.removeEventListener('opentv:insert-template-subgraph', onInsertSubgraph);
       uiEvents.removeEventListener('opentv:auto-layout', onAutoLayoutEv);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -1702,6 +1738,7 @@ const CanvasInner: React.FC = () => {
     checkingDraft, canvasNodes, reactFlow, addNode,
     centerOnNode,
     spawnNodeAtCenter,
+    insertTemplateSubgraphAtCenter,
     handleAutoLayout,
     copySelectedNodes,
     pasteClipboardNodes,
@@ -2638,11 +2675,20 @@ const CanvasInner: React.FC = () => {
               });
               void runWorkflow({ nodeIds: selectedNodeIds });
             }}
+            onSaveSubgraph={() => setSaveSubgraphOpen(true)}
             onDuplicateSelected={() => duplicateSelectedNodes(selectedNodeIds)}
             onDeleteSelected={() => deleteNodes(selectedNodeIds)}
             onClearSelection={() => selectNode(null)}
           />
         )}
+
+        <SaveSubgraphDialog
+          open={saveSubgraphOpen}
+          selectedNodeIds={selectedNodeIds}
+          internalEdgeCount={selectedInternalEdgeCount}
+          isZh={isZh}
+          onClose={() => setSaveSubgraphOpen(false)}
+        />
 
         <input
           ref={spawnUploadInputRef}
