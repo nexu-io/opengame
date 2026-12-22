@@ -81,6 +81,7 @@ export function FeaturedTemplateWall({
   const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const setNodes = useAppStore((s) => s.setNodes);
   const setEdges = useAppStore((s) => s.setEdges);
+  const requestFocusNode = useAppStore((s) => s.requestFocusNode);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const zh = locale === 'zh-CN';
@@ -340,7 +341,7 @@ export function FeaturedTemplateWall({
           kind: item.kind,
           aspectRatio: item.aspectRatio,
           description: zh ? item.subtitleZh : item.subtitleEn,
-          ...(handoffToSuperAgent ? {} : { initialPrompt: prompt }),
+          initialPrompt: prompt,
           launchAgent: false,
         });
         if (handoffToSuperAgent) {
@@ -361,6 +362,11 @@ export function FeaturedTemplateWall({
             return;
           }
         }
+        const activeCanvas = useAppStore.getState().getActiveCanvas();
+        const briefNode = activeCanvas?.nodes.find((n) => n.id === 'node-initial-prompt') ?? activeCanvas?.nodes[0];
+        if (briefNode) {
+          requestFocusNode(briefNode.id);
+        }
       }
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
       void navigate(buildWorkspacePath(created.id, 'canvas', cid), {
@@ -370,7 +376,7 @@ export function FeaturedTemplateWall({
         mode === 'canvas'
           ? (zh ? `已打开「${title}」，可直接微调或运行` : `Opened "${title}" in canvas`)
           : (!cloudEnabled('CanvasDirector')
-            ? (zh ? `已基于「${title}」创建复刻项目` : `Created remix project for "${title}"`)
+            ? (zh ? `已基于「${title}」创建复刻项目，复刻提示词已写入画布首节点` : `Created remix project for "${title}" with a starter brief node`)
             : (zh ? `已基于「${title}」创建复刻项目，提示词已写入 AI 导演台` : `Created remix project for "${title}"`)),
         'success',
       );

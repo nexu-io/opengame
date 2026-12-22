@@ -274,13 +274,32 @@ export async function createProject(
   return rows[0];
 }
 
+export const INITIAL_BRIEF_NODE_ID = 'node-initial-prompt';
+
+export function buildInitialBriefNode(initialPrompt: string, label?: string) {
+  return {
+    id: INITIAL_BRIEF_NODE_ID,
+    type: 'text' as const,
+    position: { x: 160, y: 160 },
+    data: {
+      label: label?.trim() || 'Initial Brief',
+      prompt: initialPrompt.trim(),
+    },
+  };
+}
+
 export async function createCanvas(
   client: PoolClient,
   workspace: string,
   project: string,
   template?: WorkflowTemplate,
   extracted?: ExtractedBundle,
-  options?: { aspectRatio?: TvProjectAspectRatio; kind?: string },
+  options?: {
+    aspectRatio?: TvProjectAspectRatio;
+    kind?: string;
+    initialPrompt?: string;
+    initialBriefLabel?: string;
+  },
 ) {
   if (extracted && extracted.canvases.length > 0) {
     const persistedAssets: Array<{ assetId: string; kind: string }> = [];
@@ -350,8 +369,21 @@ export async function createCanvas(
     : undefined;
   const templateNodes = remapped ? remapped.nodes : template?.nodes;
   const templateEdges = remapped ? remapped.edges : template?.edges;
-  const { nodes, positions } = templateNodes
-    ? splitPositions(templateNodes)
+  const trimmedInitialPrompt = options?.initialPrompt?.trim() || '';
+  const fallbackTemplatePrompt =
+    template && (!templateNodes || templateNodes.length === 0) && typeof template.creationPrompt === 'string'
+      ? template.creationPrompt.trim()
+      : '';
+  const starterNodes =
+    templateNodes && templateNodes.length > 0
+      ? templateNodes
+      : fallbackTemplatePrompt
+        ? [buildInitialBriefNode(fallbackTemplatePrompt, template?.name)]
+        : !template && trimmedInitialPrompt
+          ? [buildInitialBriefNode(trimmedInitialPrompt, options?.initialBriefLabel)]
+          : undefined;
+  const { nodes, positions } = starterNodes
+    ? splitPositions(starterNodes as CanvasNode[])
     : { nodes: [], positions: {} };
   const graph = template
     ? {
@@ -365,6 +397,7 @@ export async function createCanvas(
         name: 'Canvas 1',
         ...(options?.aspectRatio ? { aspectRatio: options.aspectRatio } : {}),
         ...(options?.kind ? { projectKind: options.kind } : {}),
+        ...(nodes.length > 0 ? { nodes, edges: [] } : {}),
       };
   const { rows } = await client.query(
     `INSERT INTO tv_canvases(workspace_id, project_id, canvas_id, graph, node_positions)

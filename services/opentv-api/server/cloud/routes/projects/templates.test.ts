@@ -10,7 +10,8 @@ import {
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
-import { templates } from './templates.ts';
+import { projects } from './index.ts';
+import { INITIAL_BRIEF_NODE_ID, templates } from './templates.ts';
 
 function buildStoredZip(entries: Array<{ name: string; data: Buffer; deflate?: boolean }>): Buffer {
   const localParts: Buffer[] = [];
@@ -350,4 +351,74 @@ test('GET /projects/templates merges built-in 4 workflow templates with Prism te
   assert.equal(offlineRes.status, 200);
   const offlineBody = (await offlineRes.json()) as { templates: Array<{ id: string }> };
   assert.equal(offlineBody.templates.length, 4);
+});
+
+test('OPEND-8456: POST /projects with initialPrompt and 0-node AI remix templates seed a starter brief node', async () => {
+  const { db, insertedCanvases } = makeFakeDb();
+  const prismPayload = {
+    resourceId: DEFAULT_PRISM_OPENTV_RESOURCE_ID,
+    environment: 'prod',
+    channel: 'default',
+    publicationId: 'pub-test-8456',
+    defaultLocale: 'zh-CN',
+    content: {
+      'zh-CN': {
+        pageId: OPENTV_PRISM_PAGE_ID,
+        templates: [
+          {
+            id: 'prism-ai-remix-ep4',
+            name: '她会养你（第四集）',
+            summary: '高甜反转短剧复刻模板',
+            category: 'short-drama',
+            aspectRatio: '9:16',
+            creationPrompt: '参考《她会养你》第四集节奏，设计4幕高反转短剧分镜。',
+          },
+        ],
+      },
+    },
+  };
+  const fakeFetch: typeof fetch = async () =>
+    new Response(JSON.stringify(prismPayload), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', { appUserId: 'u1', workspaceId: 'ws-1', memberId: 'm1', role: 'owner', writable: true });
+    await next();
+  });
+  app.route('/projects', projects(db, fakeFetch));
+
+  // 1. POST /projects with initialPrompt seeds node-initial-prompt instead of a 0-node blank canvas
+  const createRes = await app.request('http://opentv.test/projects', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: '她会养你（第四集）',
+      kind: 'short-drama',
+      aspectRatio: '9:16',
+      initialPrompt: '参考《她会养你》第四集，策划4幕9:16原创复刻短剧。',
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  assert.equal(insertedCanvases.length, 1);
+  const g1 = insertedCanvases[0].graph as { nodes?: Array<{ id: string; type: string; data?: { prompt?: string } }> };
+  assert.equal(g1.nodes?.length, 1);
+  assert.equal(g1.nodes?.[0]?.id, INITIAL_BRIEF_NODE_ID);
+  assert.equal(g1.nodes?.[0]?.type, 'text');
+  assert.match(String(g1.nodes?.[0]?.data?.prompt), /她会养你/);
+
+  // 2. POST /projects/from-template on a 0-node Prism AI remix template also seeds starter brief from creationPrompt
+  const tplRes = await app.request('http://opentv.test/projects/from-template', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ templateId: 'prism-ai-remix-ep4', name: '复刻测试' }),
+  });
+  assert.equal(tplRes.status, 201);
+  assert.equal(insertedCanvases.length, 2);
+  const g2 = insertedCanvases[1].graph as { nodes?: Array<{ id: string; type: string; data?: { prompt?: string } }> };
+  assert.equal(g2.nodes?.length, 1);
+  assert.equal(g2.nodes?.[0]?.id, INITIAL_BRIEF_NODE_ID);
+  assert.match(String(g2.nodes?.[0]?.data?.prompt), /4幕高反转短剧分镜/);
 });

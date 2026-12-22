@@ -20,12 +20,16 @@ const projectCreate = z.object({
   name: name.optional(),
   aspectRatio: aspectRatio.optional(),
   kind: projectKind.optional(),
+  initialPrompt: z.string().max(16_000).optional(),
+  initialBriefLabel: name.optional(),
 }).refine(input => Boolean(input.title || input.name), {
   message: 'title or name is required',
 }).transform(input => ({
   title: (input.title ?? input.name)!,
   aspectRatio: input.aspectRatio,
   kind: input.kind,
+  initialPrompt: input.initialPrompt,
+  initialBriefLabel: input.initialBriefLabel,
 }));
 const projectPatch = z.object({
   title: name.optional(),
@@ -76,6 +80,8 @@ export function projects(
       const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
         aspectRatio: value.aspectRatio,
         kind: value.kind,
+        initialPrompt: value.initialPrompt,
+        initialBriefLabel: value.initialBriefLabel,
       });
       return c.json({
         project: {
