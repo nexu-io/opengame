@@ -25,6 +25,7 @@ function buildScopedKernelTool(
     includeProjectId?: boolean;
     projectIdRequired?: boolean;
     compactParams?: boolean;
+    paramsProperties?: Args;
     requiredExtra?: readonly string[];
   } = {},
 ): KernelToolDefinition {
@@ -33,6 +34,15 @@ function buildScopedKernelTool(
   const properties: Args = Object.fromEntries(fields.map(key => [key, source[key]]));
   if (options.compactParams) {
     properties.params = { type: 'object', additionalProperties: true };
+  } else if (options.paramsProperties && properties.params && typeof properties.params === 'object') {
+    const baseParams = properties.params as Args;
+    properties.params = {
+      ...baseParams,
+      properties: {
+        ...((baseParams.properties as Args | undefined) ?? {}),
+        ...options.paramsProperties,
+      },
+    };
   }
   if (options.studios) {
     properties.studio = { enum: [...options.studios] };
@@ -249,7 +259,25 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         'interactive_story',
       ],
     },
-    { studios: ['game', 'motion', 'tv'], projectIdRequired: false },
+    {
+      studios: ['game', 'motion', 'tv'],
+      projectIdRequired: false,
+      paramsProperties: {
+        canvasId: { type: 'string', minLength: 1, maxLength: 128 },
+        graph: { type: 'object', additionalProperties: true },
+        operations: { type: 'array', maxItems: 200, items: { type: 'object', additionalProperties: true } },
+        dryRun: { type: 'boolean' },
+        quoteId: { type: 'string', minLength: 1, maxLength: 128 },
+        batchId: { type: 'string', minLength: 1, maxLength: 128 },
+        nodeId: { type: 'string', minLength: 1, maxLength: 128 },
+        nodeIds: { type: 'array', maxItems: 100, items: { type: 'string', minLength: 1, maxLength: 128 } },
+        assetId: { type: 'string', minLength: 1, maxLength: 128 },
+        blobSha256: { type: 'string', minLength: 1, maxLength: 128 },
+        title: { type: 'string', maxLength: 200 },
+        aspectRatio: { type: 'string', maxLength: 16 },
+        story: { type: 'object', additionalProperties: true },
+      },
+    },
   ),
   buildScopedKernelTool(
     'opendesign_publish',
