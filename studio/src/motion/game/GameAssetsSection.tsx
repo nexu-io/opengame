@@ -52,24 +52,46 @@ function writeCachedHasMyGames(hasGames: boolean): void {
   } catch { /* ignore unavailable storage */ }
 }
 
+function useGameWorkspaceScopeVersion(workspaceKey: string): number {
+  const [scope, setScope] = useState(() => ({
+    key: workspaceKey,
+    hydrated: workspaceKey !== '',
+    version: 0,
+  }));
+  let activeVersion = scope.version;
+  if (scope.key !== workspaceKey) {
+    const isInitialHydration = !scope.hydrated && scope.key === '' && workspaceKey !== '';
+    const nextVersion = isInitialHydration ? scope.version : scope.version + 1;
+    activeVersion = nextVersion;
+    setScope({
+      key: workspaceKey,
+      hydrated: scope.hydrated || workspaceKey !== '',
+      version: nextVersion,
+    });
+  }
+  return activeVersion;
+}
+
 export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
-  const [state, setState] = useState<{ workspaceKey: string; games: GameCard[] | null; error: boolean }>(() => ({
-    workspaceKey,
+  const scopeVersion = useGameWorkspaceScopeVersion(workspaceKey);
+  const [state, setState] = useState<{ scopeVersion: number; games: GameCard[] | null; error: boolean }>(() => ({
+    scopeVersion,
     games: cacheLocalGames() ? cachedMyGames : null,
     error: false,
   }));
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (scopeVersion > 0) cachedMyGames = null;
     setState(current => (
-      current.workspaceKey === workspaceKey
+      current.scopeVersion === scopeVersion
         ? current
-        : { workspaceKey, games: null, error: false }
+        : { scopeVersion, games: null, error: false }
     ));
-  }, [workspaceKey]);
+  }, [scopeVersion]);
   useEffect(() => {
     if (!active) return;
     if (isKnownCloudGuest()) {
-      setState({ workspaceKey, games: [], error: false });
+      setState({ scopeVersion, games: [], error: false });
       return;
     }
     let cancelled = false, pending = false, deferred = false;
@@ -85,9 +107,9 @@ export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
           writeCachedHasMyGames(mine.length > 0);
         }
         setState(current => (
-          current.workspaceKey === workspaceKey && JSON.stringify(current.games) === JSON.stringify(mine) && !current.error
+          current.scopeVersion === scopeVersion && JSON.stringify(current.games) === JSON.stringify(mine) && !current.error
             ? current
-            : { workspaceKey, games: mine, error: false }
+            : { scopeVersion, games: mine, error: false }
         ));
       } catch (err) {
         if (cancelled) return;
@@ -95,12 +117,12 @@ export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
         if (isDeferredP2Error(err) || status === 401) {
           deferred = true;
           if (timer) { clearInterval(timer); timer = null; }
-          setState({ workspaceKey, games: [], error: false });
+          setState({ scopeVersion, games: [], error: false });
           return;
         }
         setState(current => ({
-          workspaceKey,
-          games: current.workspaceKey === workspaceKey ? current.games : null,
+          scopeVersion,
+          games: current.scopeVersion === scopeVersion ? current.games : null,
           error: true,
         }));
       } finally { pending = false; }
@@ -108,11 +130,11 @@ export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
     void load();
     timer = setInterval(() => void load(), refreshMs);
     return () => { cancelled = true; if (timer) clearInterval(timer); };
-  }, [active, attempt, workspaceKey]);
-  const currentWorkspaceMatch = state.workspaceKey === workspaceKey;
+  }, [active, attempt, scopeVersion]);
+  const currentScopeMatch = state.scopeVersion === scopeVersion;
   return {
-    games: currentWorkspaceMatch ? state.games : null,
-    error: currentWorkspaceMatch ? state.error : false,
+    games: currentScopeMatch ? state.games : null,
+    error: currentScopeMatch ? state.error : false,
     retry: useCallback(() => {
       setState(current => ({ ...current, error: false }));
       setAttempt(value => value + 1);

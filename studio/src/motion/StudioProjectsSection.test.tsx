@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesignProject } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
-import { clearPrivateSwrCache } from './swrCache';
+import { clearPrivateSwrCache, setPrivateSwrIdentity } from './swrCache';
 import {
   DesignProjectsGrid,
   useMyDesignProjects,
@@ -68,6 +68,7 @@ describe('StudioProjectsSection visibility filtering & workspace-switch cache cl
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+    clearPrivateSwrCache();
     vi.restoreAllMocks();
   });
 
@@ -239,5 +240,118 @@ describe('StudioProjectsSection visibility filtering & workspace-switch cache cl
       await personalGames.promise;
     });
     expect(container.textContent).toBe('');
+  });
+
+  it('does not loop on 401 responses that clear the private SWR scope', async () => {
+    setPrivateSwrIdentity('user-1:ws-team');
+    const motionFetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const trashListSpy = vi.spyOn(designClient, 'listProjects').mockImplementation(async () => {
+      clearPrivateSwrCache();
+      throw Object.assign(new Error('Unauthorized'), { status: 401 });
+    });
+
+    function Harness() {
+      const motion = useMyMotionProjects(true, 'ws-team');
+      const trashed = useTrashedDesignProjects(true, 'ws-team');
+      return (
+        <div>
+          <span data-testid="motion">{motion.projects ? motion.projects.length : 'loading'}</span>
+          <span data-testid="trashed">{trashed.projects.length}</span>
+        </div>
+      );
+    }
+
+    await act(async () => {
+      root.render(<Harness />);
+    });
+    // Flush extra microtasks to prove neither hook re-arms after clearPrivateSwrCache() clears identity.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(motionFetchSpy).toHaveBeenCalledTimes(1);
+    expect(trashListSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="motion"]')?.textContent).toBe('0');
+    expect(container.querySelector('[data-testid="trashed"]')?.textContent).toBe('0');
+  });
+
+  it('adopts initial workspaceKey hydration from empty without clearing or refetching across Design, Motion, Trash, and Games', async () => {
+    const designListSpy = vi.spyOn(designClient, 'listProjects').mockImplementation(async opts => (
+      opts?.trashed
+        ? { projects: [makeDesignProject('trash-1', 'Trashed Team', 'team')] }
+        : { projects: [makeDesignProject('d-1', 'Design Team', 'team')] }
+    ));
+    const motionFetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({
+        projects: [{ id: 'm-1', title: 'Motion Team', createdAt: 1, openedAt: 2 }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    const gameCatalogSpy = vi.spyOn(gameApi, 'catalog').mockResolvedValue({
+      games: [{ id: 'g-1', title: 'Game Team', source: 'mine', updatedAt: '2026-12-22T10:00:00Z', status: 'ready' }],
+    } as Awaited<ReturnType<typeof gameApi.catalog>>);
+
+    const designSeen: Array<string[] | null> = [];
+    const motionSeen: Array<string[] | null> = [];
+    const gameSeen: Array<string[] | null> = [];
+
+    function Harness({ workspaceKey }: { workspaceKey: string }) {
+      const design = useMyDesignProjects(true, workspaceKey);
+      const motion = useMyMotionProjects(true, workspaceKey);
+      const trashed = useTrashedDesignProjects(true, workspaceKey);
+      const games = useMyGames(true, workspaceKey);
+      designSeen.push(design.projects ? design.projects.map(p => p.id) : null);
+      motionSeen.push(motion.projects ? motion.projects.map(p => p.id) : null);
+      gameSeen.push(games.games ? games.games.map(g => g.id) : null);
+      return (
+        <div>
+          <span data-testid="design">{design.projects ? design.projects.map(p => p.id).join(',') : 'loading'}</span>
+          <span data-testid="motion">{motion.projects ? motion.projects.map(p => p.id).join(',') : 'loading'}</span>
+          <span data-testid="trashed">{trashed.projects.map(p => p.id).join(',')}</span>
+          <span data-testid="games">{games.games ? games.games.map(g => g.id).join(',') : 'loading'}</span>
+        </div>
+      );
+    }
+
+    await act(async () => {
+      root.render(<Harness workspaceKey="" />);
+    });
+    expect(container.querySelector('[data-testid="design"]')?.textContent).toBe('d-1');
+    expect(container.querySelector('[data-testid="motion"]')?.textContent).toBe('m-1');
+    expect(container.querySelector('[data-testid="trashed"]')?.textContent).toBe('trash-1');
+    expect(container.querySelector('[data-testid="games"]')?.textContent).toBe('g-1');
+    expect(designListSpy).toHaveBeenCalledTimes(2);
+    expect(motionFetchSpy).toHaveBeenCalledTimes(1);
+    expect(gameCatalogSpy).toHaveBeenCalledTimes(1);
+
+    // Cold account hydration: '' -> 'ws-team' must NOT clear lists or trigger duplicate refetches.
+    designSeen.length = 0;
+    motionSeen.length = 0;
+    gameSeen.length = 0;
+    await act(async () => {
+      root.render(<Harness workspaceKey="ws-team" />);
+    });
+    expect(designSeen).not.toContain(null);
+    expect(motionSeen).not.toContain(null);
+    expect(gameSeen).not.toContain(null);
+    expect(designListSpy).toHaveBeenCalledTimes(2);
+    expect(motionFetchSpy).toHaveBeenCalledTimes(1);
+    expect(gameCatalogSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="design"]')?.textContent).toBe('d-1');
+
+    // Subsequent real workspace switch ('ws-team' -> 'ws-personal') MUST clear synchronously and refetch.
+    designSeen.length = 0;
+    await act(async () => {
+      root.render(<Harness workspaceKey="ws-personal" />);
+    });
+    expect(designSeen[0]).toBeNull();
+    expect(designListSpy).toHaveBeenCalledTimes(4);
+    expect(motionFetchSpy).toHaveBeenCalledTimes(2);
+    expect(gameCatalogSpy).toHaveBeenCalledTimes(2);
   });
 });
