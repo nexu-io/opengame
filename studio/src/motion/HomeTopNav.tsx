@@ -50,8 +50,8 @@ function communityTarget() {
   return explore.pathname + explore.search + explore.hash;
 }
 
-/** Studios shown on the global top bar, in this order. */
-const PRIMARY_STUDIOS = ['game', 'motion', 'design'] as const;
+/** Studios shown on the global top bar, in this order (aligned with the workspace sidebar). */
+const PRIMARY_STUDIOS = ['game', 'motion', 'design', 'tv'] as const;
 
 /** Remember the last active pill geometry across route remounts so tab switches still glide smoothly. */
 let lastNavIndicator: { left: number; width: number } | null = null;

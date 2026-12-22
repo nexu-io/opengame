@@ -210,6 +210,7 @@ describe('HomeTopNav external product links', () => {
     setCloudFeatureOverridesForTest({ openAds });
     const nav = renderTopNav().querySelector('.om-home-topnav-links')!;
     expect(nav.querySelector('[data-studio="motion"]')).not.toBeNull();
+    expect(nav.querySelector('[data-studio="tv"]')).not.toBeNull();
     expect(nav.querySelector('[data-studio="ads"]')).toBeNull();
   });
 });
