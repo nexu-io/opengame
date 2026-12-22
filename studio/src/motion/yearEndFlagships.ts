@@ -92,3 +92,14 @@ export function isYearEndUnlimitedModel(identifier: string | undefined, label?: 
   const candidates = [identifier, label].filter((value): value is string => Boolean(value && value.trim()));
   return candidates.some(value => YEAR_END_UNLIMITED_PATTERNS.some(pattern => pattern.test(value)));
 }
+
+/** Human-readable plan display name (e.g. `ultra_400` -> `Ultra 400`, `pro-annual` -> `Pro Annual`). */
+export function formatPlanDisplayName(plan: string): string {
+  return plan
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map(part => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+    .join(' ');
+}

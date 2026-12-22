@@ -14,7 +14,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { formatPlanDisplayName, isUltraPlanTier } from './yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './BalanceEntry.module.css';
 import { formatBalance } from './balanceFormat';
@@ -25,13 +25,7 @@ export { formatBalance };
 export function planLabel(plan: string, t: (message: string, values?: Record<string, string | number>) => string) {
   const name = plan.trim();
   if (!name || name.toLowerCase() === 'free') return t('Free plan');
-  const formatted = name
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .split(' ')
-    .map(part => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
-    .join(' ');
-  return t('{plan} plan', { plan: formatted });
+  return t('{plan} plan', { plan: formatPlanDisplayName(name) });
 }
 
 /** Share of the Design Plan quota left, 0–1, from the account's tightest quota window; null when there is none. */
