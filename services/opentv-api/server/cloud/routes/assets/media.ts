@@ -14,14 +14,47 @@ function remote(media: Media) {
   return url && url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
 }
 
-export async function signed(store: Storage, workspace: string, media: Media) {
-  const url = media.blob_sha256 ? await store.signGet(blobKey(workspace, media.blob_sha256)) : remote(media);
+/**
+ * Builds an RFC 5987 `Content-Disposition: attachment` header value safe against
+ * header injection, quotes, path traversal, and non-ASCII filenames (OPEND-8372).
+ */
+export function formatAttachmentDisposition(rawFilename: string): string {
+  const leaf = rawFilename
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .split(/[\\/]/)
+    .pop()
+    ?.trim()
+    .slice(0, 180) || 'download';
+  const asciiFallback = leaf
+    .replace(/["\\;]/g, '_')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim() || 'download';
+  const encoded = encodeURIComponent(leaf).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+export async function signed(
+  store: Storage,
+  workspace: string,
+  media: Media,
+  options?: { downloadFilename?: string },
+) {
+  const responseContentDisposition = options?.downloadFilename
+    ? formatAttachmentDisposition(options.downloadFilename)
+    : undefined;
+  const url = media.blob_sha256
+    ? await store.signGet(
+        blobKey(workspace, media.blob_sha256),
+        responseContentDisposition ? { responseContentDisposition } : undefined,
+      )
+    : remote(media);
   if (!url) return;
   const seconds = media.blob_sha256 ? Number(new URL(url).searchParams.get('X-Amz-Expires')) : 900;
   return { url, expiresAt: new Date(Date.now() + seconds * 1000).toISOString() };
 }
 
-export async function file(c: Context<CloudEnv>, db: Pool, media?: Media) {
+export async function file(c: Context<CloudEnv>, db: Pool, media?: Media, fallbackFilename?: string) {
   if (!media) return c.body(null, 404);
   const workspace = c.get('actor').workspaceId;
   const store = stores.get(db);
@@ -35,7 +68,11 @@ export async function file(c: Context<CloudEnv>, db: Pool, media?: Media) {
     c.header('Content-Type', 'application/octet-stream');
     return c.body(null, 200);
   }
-  const target = await signed(store, workspace, media);
+  const downloadFlag = c.req.query('download')?.trim().toLowerCase();
+  const wantsDownload = downloadFlag === '1' || downloadFlag === 'true';
+  const requestedName = c.req.query('filename')?.trim();
+  const downloadFilename = wantsDownload ? (requestedName || fallbackFilename || 'download') : undefined;
+  const target = await signed(store, workspace, media, downloadFilename ? { downloadFilename } : undefined);
   return target ? c.redirect(target.url) : c.body(null, 404);
 }
 
@@ -55,7 +92,7 @@ export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string,
     ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
     WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
     ORDER BY exact DESC LIMIT 1`, [c.get('actor').workspaceId, project, asset, normalized]);
-  return file(c, db, rows[0]);
+  return file(c, db, rows[0], asset);
 }
 
 export type CloudAssetMetadata = {

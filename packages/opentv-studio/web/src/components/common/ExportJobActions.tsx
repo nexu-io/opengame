@@ -18,14 +18,51 @@ export function exportStage(job: WorkflowJob | undefined, copy: TranslationDict[
   return copy.preparing;
 }
 
-export function downloadExport(url: string, filename: string) {
+function isCrossOriginHttpUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (typeof window === 'undefined' || !window.location?.origin) return false;
+  try {
+    return new URL(url).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function triggerAnchorDownload(href: string, filename: string, openInNewTab = false) {
   const link = document.createElement('a');
-  link.href = url;
+  link.href = href;
   link.download = filename;
-  link.rel = 'noopener';
+  link.rel = 'noopener noreferrer';
+  if (openInNewTab) link.target = '_blank';
   document.body.appendChild(link);
   link.click();
   link.remove();
+}
+
+/**
+ * Triggers a file download without navigating or unloading the Studio iframe (OPEND-8372).
+ * Same-origin URLs (including cloud `?download=1` attachment redirects) and `blob:`/`data:`
+ * URLs download natively; cross-origin HTTP(S) URLs fall back to Blob download (or a new tab
+ * if CORS disallows fetch) because browsers ignore the `download` attribute cross-origin.
+ */
+export function downloadExport(url: string, filename: string) {
+  if (!isCrossOriginHttpUrl(url)) {
+    triggerAnchorDownload(url, filename);
+    return;
+  }
+  void fetch(url)
+    .then(res => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.blob();
+    })
+    .then(blob => {
+      const objectUrl = URL.createObjectURL(blob);
+      triggerAnchorDownload(objectUrl, filename);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    })
+    .catch(() => {
+      triggerAnchorDownload(url, filename, true);
+    });
 }
 
 export function ExportCancel({ job }: { job?: WorkflowJob }) {
@@ -68,7 +105,8 @@ export function ExportJobActions({ job }: { job: WorkflowJob }) {
         const video = retry ? await api.stitchCanvas(job.projectId, job.canvasId, options) : result;
         if (!video.asset) throw new Error(copy.unavailable);
         if (!retry || options?.downloadName || !job.nodeId) {
-          downloadExport(api.getAssetFileUrl(job.projectId, video.asset), options?.downloadName || result.downloadName || video.asset.name);
+          const filename = options?.downloadName || result.downloadName || video.asset.name;
+          downloadExport(api.getAssetDownloadUrl(job.projectId, video.asset, filename), filename);
         }
       }
     } catch (err) {

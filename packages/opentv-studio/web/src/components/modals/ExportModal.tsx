@@ -157,6 +157,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const file = stem ? stem + '.mp4' : '';
   const blocked = !canvas || !sources.length || sync !== 'synced' || (local ? !file : !editor);
   const url = (asset: AssetRef) => api.getAssetFileUrl(project.id, asset);
+  const downloadUrl = (asset: AssetRef, filename?: string) => api.getAssetDownloadUrl(project.id, asset, filename);
   const allAssets = projectAssets[project.id] ?? [];
   const videos = allAssets.filter(a => a.kind === 'video')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -193,7 +194,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
       }
       setResult(asset);
       if (local) {
-        downloadExport(url(asset), file);
+        downloadExport(downloadUrl(asset, file), file);
       }
     } finally {
       setBusy(false);
@@ -279,7 +280,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                           : (zh ? `已更新画布节点「${editorLabel}」` : `Updated canvas node “${editorLabel}”`)}</span>
                         <span className="otv-muted">MP4 · {result.width} × {result.height} · 24 fps</span>
                         <a className={buttonClasses('secondary', buttonSizes.sm)} data-odui-component="link-button"
-                          data-testid="export-download" href={url(result)} download={local ? file : result.name}>
+                          data-testid="export-download" href={downloadUrl(result, local ? file : result.name)} download={local ? file : result.name}>
                           <RiDownload2Line size={14} aria-hidden="true" /> {local
                             ? (zh ? '重新下载' : 'Download again')
                             : (zh ? '下载 MP4' : 'Download MP4')}
@@ -529,7 +530,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                             <div className="otv-form-row" key={asset.id}>
                               <span className="otv-tab-label" title={title}>{asset.name}</span>
                               {badge && <span className="otv-export-version">{badge}</span>}
-                              <a href={url(asset)} download={download} aria-label={`${t.review.download} ${title}`}>{t.review.download}</a>
+                              <a href={downloadUrl(asset, download)} download={download} aria-label={`${t.review.download} ${title}`}>{t.review.download}</a>
                             </div>
                           );
                         })}

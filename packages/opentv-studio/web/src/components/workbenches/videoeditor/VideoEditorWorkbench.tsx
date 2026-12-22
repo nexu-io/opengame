@@ -798,8 +798,9 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       pushToast(missingClipMessage(affected, timeline.fps, isZh), 'error');
       return;
     }
-    if (lastRenderedSignatureRef.current === currentSignature && latestDownloadUrl && latestAssetRef) {
-      downloadExport(latestDownloadUrl, sanitizeDownloadFilename(nodeTitle, latestAssetRef.name));
+    if (lastRenderedSignatureRef.current === currentSignature && latestDownloadUrl && latestAssetRef && activeProjectId) {
+      const filename = sanitizeDownloadFilename(nodeTitle, latestAssetRef.name);
+      downloadExport(api.getAssetDownloadUrl(activeProjectId, latestAssetRef, filename), filename);
       pushToast(isZh ? '已开始下载成片' : 'Download started', 'success');
       return;
     }
@@ -832,8 +833,9 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         }
 
         if (activeProjectId) {
-          const downloadUrl = api.getAssetFileUrl(activeProjectId, asset);
-          downloadExport(downloadUrl, sanitizeDownloadFilename(nodeTitle, asset.name));
+          const filename = sanitizeDownloadFilename(nodeTitle, asset.name);
+          const downloadUrl = api.getAssetDownloadUrl(activeProjectId, asset, filename);
+          downloadExport(downloadUrl, filename);
           pushToast(
             isZh ? '成片导出完成，已开始下载' : 'Video exported — download started',
             'success',

@@ -59,8 +59,21 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
     abort(Key: string, UploadId: string) {
       return client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }));
     },
-    signGet(Key: string) {
-      return getSignedUrl(signer, new GetObjectCommand({ Bucket, Key }), { expiresIn });
+    signGet(Key: string, options?: { responseContentDisposition?: string; responseContentType?: string }) {
+      return getSignedUrl(
+        signer,
+        new GetObjectCommand({
+          Bucket,
+          Key,
+          ...(options?.responseContentDisposition
+            ? { ResponseContentDisposition: options.responseContentDisposition }
+            : {}),
+          ...(options?.responseContentType
+            ? { ResponseContentType: options.responseContentType }
+            : {}),
+        }),
+        { expiresIn },
+      );
     },
     async exists(Key: string) {
       try {

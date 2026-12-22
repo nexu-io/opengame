@@ -572,6 +572,33 @@ export const api = {
     return buildAssetUrl(projectId, asset, apiUrl());
   },
 
+  /**
+   * Returns a download-safe URL for a project asset. In cloud mode, routes through the
+   * same-origin asset endpoint with `download=1&filename=...` so the server signs the S3
+   * redirect with `Content-Disposition: attachment` instead of navigating the studio iframe
+   * to an inline cross-origin S3 URL (OPEND-8372).
+   */
+  getAssetDownloadUrl(
+    projectId: string | null | undefined,
+    asset: Parameters<typeof buildAssetUrl>[1],
+    filename?: string,
+  ) {
+    if (isCloud()) {
+      const ref = typeof asset === 'string' ? { relativePath: asset } : asset;
+      const owner = ref.sourceProjectId || projectId;
+      if (owner && ref.relativePath && !/^(https?:|data:|blob:)/.test(ref.relativePath)) {
+        const qs = new URLSearchParams({
+          path: cloudAssetId(ref.relativePath),
+          download: '1',
+        });
+        const cleanName = (filename || ('name' in ref && typeof ref.name === 'string' ? ref.name : '')).trim();
+        if (cleanName) qs.set('filename', cleanName);
+        return `${apiUrl().replace(/\/+$/, '')}/projects/${encodeURIComponent(owner)}/assets/file?${qs.toString()}`;
+      }
+    }
+    return this.getAssetFileUrl(projectId, asset);
+  },
+
   async assetFileExists(projectId: string, relativePath: string, signal?: AbortSignal): Promise<boolean> {
     const url = buildAssetUrl(projectId, { relativePath: isCloud() ? cloudAssetId(relativePath) : relativePath }, apiUrl());
     if (!url) return false;

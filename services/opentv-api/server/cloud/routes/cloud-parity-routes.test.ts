@@ -7,7 +7,7 @@ import type { CloudEnv } from '../auth/session.ts';
 import type { Storage } from '../storage/index.ts';
 import type { MediaJob } from '../workers/media/jobs.ts';
 import { assets } from './assets/index.ts';
-import { listAssets, stores } from './assets/media.ts';
+import { formatAttachmentDisposition, listAssets, stores } from './assets/media.ts';
 import { projects } from './projects/index.ts';
 
 function createActorApp() {
@@ -496,4 +496,59 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
   await api.submit(actor, 'k-sfx', sfxStep.body, 'audio');
   assert.match(seenPaths[0], /\/v1\/media\/audio\/speech$/);
   assert.match(seenPaths[1], /\/v1\/media\/audio\/sound-effects$/);
+});
+
+test('OPEND-8372: GET /projects/:id/assets/file?download=1 signs S3 redirect with RFC 5987 attachment Content-Disposition while inline preview omits it', async () => {
+  const safeHeader = formatAttachmentDisposition('../evil\r\n"第1集成片.mp4"');
+  assert.equal(safeHeader.includes('\r'), false);
+  assert.equal(safeHeader.includes('\n'), false);
+  assert.match(safeHeader, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
+  assert.ok(safeHeader.includes(encodeURIComponent('第1集成片.mp4')));
+
+  const assetUuid = '44444444-4444-4444-8444-444444444444';
+  const sha = 'e'.repeat(64);
+  const signCalls: Array<{ key: string; options?: { responseContentDisposition?: string } }> = [];
+  const db = {
+    async query(sql: string) {
+      if (sql.includes('FROM tv_project_assets')) {
+        return { rows: [{ blob_sha256: sha, remote_cdn_url: null, size_bytes: '1024', exact: true }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+  const mockStore = {
+    async signGet(key: string, options?: { responseContentDisposition?: string }) {
+      signCalls.push({ key, options });
+      const qs = new URLSearchParams({ 'X-Amz-Expires': '900' });
+      if (options?.responseContentDisposition) {
+        qs.set('response-content-disposition', options.responseContentDisposition);
+      }
+      return `https://s3.example.test/${key}?${qs.toString()}`;
+    },
+  } as unknown as Storage;
+  stores.set(db, mockStore);
+
+  const app = createActorApp();
+  app.route('/projects', projects(db));
+
+  // 1. Download request signs attachment disposition with requested Chinese filename
+  const dlRes = await app.request(
+    `/projects/proj_1/assets/file?path=${assetUuid}.mp4&download=1&filename=${encodeURIComponent('第1集成片.mp4')}`,
+    { redirect: 'manual' },
+  );
+  assert.equal(dlRes.status, 302);
+  const dlLoc = dlRes.headers.get('location') ?? '';
+  assert.ok(dlLoc.includes('response-content-disposition=attachment'));
+  assert.equal(signCalls.length, 1);
+  assert.ok(signCalls[0].options?.responseContentDisposition?.startsWith('attachment; '));
+  assert.ok(signCalls[0].options?.responseContentDisposition?.includes(encodeURIComponent('第1集成片.mp4')));
+
+  // 2. Inline preview request (without download=1) omits responseContentDisposition
+  const inlineRes = await app.request(
+    `/projects/proj_1/assets/file?path=${assetUuid}.mp4`,
+    { redirect: 'manual' },
+  );
+  assert.equal(inlineRes.status, 302);
+  assert.equal(signCalls.length, 2);
+  assert.equal(signCalls[1].options, undefined);
 });
