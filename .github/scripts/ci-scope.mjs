@@ -49,6 +49,33 @@ const opentvOnlyPath = file => (
   || file.startsWith('packages/opentv-shared/')
 );
 
+// Cloud OpenDesign / OpenTV / SuperAgent Studio surfaces that are fully validated by Source checks
+// (typecheck:studio, typecheck:backend, typecheck:cloud, typecheck:opentv:cloud, test:opentv:cloud,
+// full test:studio, design:test) and do not impact OpenGame local/CLI/game-engine runtime regressions.
+const cloudStudioOnlyPath = file => (
+  opentvOnlyPath(file)
+  || file.startsWith('packages/opentv-contracts/')
+  || file.startsWith('services/opendesign-api/')
+  || file.startsWith('packages/opendesign-studio/')
+  || file.startsWith('packages/opendesign-contracts/')
+  || file.startsWith('packages/opendesign-cloud/')
+  || file === 'shared/tv-studio-host.ts'
+  || file === 'shared/tv-capabilities.ts'
+  || file.startsWith('studio/src/opendesign/')
+  || file.startsWith('studio/src/design/')
+  || (file.startsWith('studio/src/super-agent/') && !file.startsWith('studio/src/super-agent/gamePublish/'))
+  || file.startsWith('studio/src/i18n/')
+  || file === 'studio/src/motion/AssetDesignCover.tsx'
+  || file === 'studio/src/motion/StudioProjectsSection.tsx'
+  || file === 'studio/src/motion/studioProjects.css'
+  || file === 'studio/src/motion/TvStudioPage.tsx'
+  || file === 'studio/src/pages/TvStudioPage.tsx'
+  || file === 'studio/src/pages/__tests__/tvStudioHost.test.ts'
+  || /^tests\/cloud\/(?:tv|opendesign)-[^/]+\.test\.[cm]?[jt]sx?$/.test(file)
+  || file === 'docs/design-system.md'
+  || file === 'AGENTS.md'
+);
+
 const windowsShimPath = file => (
   file.startsWith('gateway/')
   || file.startsWith('shared/')
@@ -82,9 +109,11 @@ export function classifyChanges(files) {
   const activeProductFiles = productFiles.filter(file => !presentationDocs.has(file) && !nonProductMetadata(file));
   const opentvOnly = activeProductFiles.length > 0 && activeProductFiles.every(opentvOnlyPath);
   const full = files.length === 0 || (activeProductFiles.length > 0 && !opentvOnly);
+  const opengameRuntime = full && (files.length === 0 || !activeProductFiles.every(cloudStudioOnlyPath));
   return {
     full,
     opentvOnly,
+    opengameRuntime,
     maintainability: files.length === 0 || productFiles.some(file =>
       /\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(file)
       || ['package.json', 'package-lock.json', 'knip.json'].includes(file) || file.startsWith('.github/maintainability/')
@@ -150,6 +179,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
       if (scope.full && !initialFull) {
         scope.opentvOnly = false;
+        scope.opengameRuntime = true;
         scope.dockerSmoke = true;
         scope.gamePackage = true;
         scope.windowsShim = true;
@@ -159,6 +189,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (process.env.GITHUB_EVENT_NAME !== 'pull_request' && (scope.full || scope.opentvOnly)) {
       scope.full = true;
       scope.opentvOnly = false;
+      scope.opengameRuntime = true;
       scope.dockerSmoke = true;
       scope.gamePackage = true;
       scope.windowsShim = true;
