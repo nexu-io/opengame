@@ -549,10 +549,11 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const patNames = await listToolNames(app, pat.token);
     assert.deepEqual(patNames.toSorted(), [
       'opendesign_project_read', 'opendesign_project_write', 'opendesign_file_read', 'opendesign_file_write',
-      'opendesign_present', 'openmotion_media_use', 'openmotion_assets_use',
+      'opendesign_present', 'opendesign_studio_action', 'opendesign_verify',
+      'openmotion_media_use', 'openmotion_assets_use',
     ].sort());
 
-    const patCall = await callTool(app, pat.token, 'opendesign_verify', { ...project, action: 'verify' });
+    const patCall = await callTool(app, pat.token, 'opendesign_catalog', { kind: 'templates', action: 'list' });
     assert.equal(patCall.result.isError, true);
     assert.equal(patCall.result.structuredContent.error?.status, 404);
     assert.equal(bridgeCalls.length, 0);
@@ -1424,14 +1425,14 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(SAMPLE_VERSION_ID.length, 36);
   });
 
-  it('advertises design get and returns only the mounted project identity and access', async () => {
+  it('advertises design list/get and returns only the mounted project identity and access', async () => {
     const { app, token, dispatcher, claims, bridgeCalls } = setup();
     const name = 'opendesign_project_read';
     const listed = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
     const { result } = await listed.json() as { result: { tools: Array<Record<string, any>> } };
     const tool = result.tools.find(item => item.name === name)!;
     assert.ok(tool.inputSchema.properties.studio.enum.includes('design'));
-    assert.match(tool.description, /Design: action=get only/);
+    assert.match(tool.description, /Design: action=list.*action=get/);
     assert.equal(tool.annotations.readOnlyHint, true);
     const args = { studio: 'design', action: 'get', projectId: 'design-new' };
     const read = await callTool(app, token, name, args, null);

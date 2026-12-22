@@ -136,6 +136,64 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Unambiguous `action -> studio` map for `opendesign_studio_action` in cloud Pilot turns.
+ * Single source of truth for both schema enum generation and deterministic studio inference.
+ */
+const PILOT_STUDIO_ACTION_OWNER: Readonly<Record<string, 'game' | 'motion' | 'tv'>> = Object.freeze({
+  capture_cover: 'game',
+  tune: 'game',
+  customize: 'game',
+  search_game_props: 'game',
+  import_game_prop: 'game',
+  trailer: 'game',
+  export: 'motion',
+  canvas: 'motion',
+  work_round: 'motion',
+  canvas_author: 'tv',
+  bind_node_asset: 'tv',
+  stage_produce: 'tv',
+  adapt_drama: 'tv',
+  sculta_3d: 'tv',
+  interactive_story: 'tv',
+});
+
+/**
+ * Unambiguous `verifier -> studio` map for `opendesign_verify` in cloud Pilot turns.
+ * Single source of truth for both schema enum generation and deterministic studio inference.
+ */
+const PILOT_VERIFIER_OWNER: Readonly<Record<string, 'game' | 'motion' | 'tv'>> = Object.freeze({
+  validate: 'game',
+  compliance: 'game',
+  lint: 'motion',
+  info: 'motion',
+  canvas_audit: 'tv',
+  interactive_audit: 'tv',
+});
+
+/**
+ * Deterministically infers `studio` when omitted on unified cloud Pilot tools whose
+ * selector (`action` on `opendesign_studio_action`, `verifier` on `opendesign_verify`)
+ * uniquely identifies a single studio. Never overrides an explicit `studio`, and leaves
+ * multi-studio project/file tools untouched.
+ */
+export function inferPilotToolStudio(name: string, rawArgs: Args): Args {
+  if (rawArgs.studio !== undefined) return rawArgs;
+  if (name === 'opendesign_studio_action' && typeof rawArgs.action === 'string') {
+    const inferred = Object.hasOwn(PILOT_STUDIO_ACTION_OWNER, rawArgs.action)
+      ? PILOT_STUDIO_ACTION_OWNER[rawArgs.action]
+      : undefined;
+    return inferred ? { ...rawArgs, studio: inferred } : rawArgs;
+  }
+  if (name === 'opendesign_verify' && typeof rawArgs.verifier === 'string') {
+    const inferred = Object.hasOwn(PILOT_VERIFIER_OWNER, rawArgs.verifier)
+      ? PILOT_VERIFIER_OWNER[rawArgs.verifier]
+      : undefined;
+    return inferred ? { ...rawArgs, studio: inferred } : rawArgs;
+  }
+  return rawArgs;
+}
+
+/**
  * Unified OpenDesign Kernel v2 tools exposed on every cloud Pilot turn.
  * Exposes all 11 cloud-safe workspace Kernel v2 tools (15 base tools minus the 4 Pilot-owned built-in media/job tools)
  * while strictly excluding Pilot-owned media/job tools, local-only automation, BYOK setup, host FS import, and sandbox-mounted file read/write.
@@ -143,7 +201,7 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, Motion, and TV studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
+    'Search or read catalogs across studios. Studio->kind: Design=templates|skills|design_systems|scenarios|craft; Game=templates|skills|models_2d|models_3d|textures|audio; Motion=templates|skills; TV=templates|skills (use read_skill for TV playbooks). action=get returns compact metadata/summaries (pass referencePath to inspect a file, or "original" for original-game evidence).',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
       kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
@@ -157,7 +215,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_read',
-    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=get only, with projectId, returns the conversation mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId.',
+    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=list lists mounted conversation design projects, action=get with projectId returns mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId.',
     ['canvasId', 'nodeId', 'sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
     { action: ['get', 'list', 'versions'] },
     { studios: ['game', 'design', 'motion', 'tv'], projectIdRequired: false },
@@ -178,10 +236,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_verify',
-    'Validate or inspect a project. Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks. TV: verifier=canvas_audit|interactive_audit runs read-only deterministic wiring or branching audits.',
+    'Validate or inspect a project (studio auto-inferred from verifier if omitted). Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks. TV: verifier=canvas_audit|interactive_audit runs read-only deterministic wiring or branching audits.',
     ['canvasId', 'params'],
-    { verifier: ['validate', 'compliance', 'lint', 'info', 'canvas_audit', 'interactive_audit'] },
-    { studios: ['game', 'motion', 'tv'], projectIdRequired: true },
+    { verifier: Object.keys(PILOT_VERIFIER_OWNER) },
+    { studios: ['game', 'motion', 'tv'], projectIdRequired: true, requiredExtra: ['studio_optional'] },
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
@@ -231,41 +289,35 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_asset_write',
-    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into Motion (assetId+params.projectId+requestId, optional params.versionId), registers mounted game/design assets (params.projectId + ASCII assets/ params.path/paths), indexes standalone _outputs media (params.source="conversation_outputs" + ASCII params.path="assets/<file>", no projectId), or imports public HTTPS media (params.url+requestId); action=acquire_catalog installs game-kit, 3D prop (optional params.palette), design-system (catalogId+params.projectId), or CC0 catalog items.',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports into Motion (assetId+params.projectId+requestId; TV nodes bind library assetId directly via opendesign_studio_action bind_node_asset), registers mounted game/design assets (params.projectId + ASCII assets/ params.path/paths), indexes _outputs media (params.source="conversation_outputs" + ASCII params.path="assets/<file>"), or imports HTTPS media (params.url+requestId); action=acquire_catalog installs game-kit, 3D prop (params.palette?), design-system (catalogId+params.projectId), or CC0 items.',
     ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
     { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
     { includeProjectId: false },
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (requestId+params.{expectedRevision,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|blobSha256), stage_produce (dryRun quote or confirmed quoteId; nodeId/nodeIds), adapt_drama (list|get|build_workflow), sculta_3d, interactive_story.',
+    'Run studio actions (studio auto-inferred from action if omitted). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|blobSha256; accepts library assetId), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
-      action: [
-        'capture_cover',
-        'tune',
-        'customize',
-        'search_game_props',
-        'import_game_prop',
-        'trailer',
-        'export',
-        'canvas',
-        'work_round',
-        'canvas_author',
-        'bind_node_asset',
-        'stage_produce',
-        'adapt_drama',
-        'sculta_3d',
-        'interactive_story',
-      ],
+      action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
     },
     {
       studios: ['game', 'motion', 'tv'],
       projectIdRequired: false,
+      requiredExtra: ['studio_optional'],
       paramsProperties: {
         canvasId: { type: 'string', minLength: 1, maxLength: 128 },
-        graph: { type: 'object', additionalProperties: true },
-        operations: { type: 'array', maxItems: 200, items: { type: 'object', additionalProperties: true } },
+        graph: {
+          type: 'object',
+          additionalProperties: true,
+          description: 'TV graph: {aspectRatio?,nodes:[{id,type,data:{label,prompt,model?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}',
+        },
+        operations: {
+          type: 'array',
+          maxItems: 200,
+          items: { type: 'object', additionalProperties: true },
+          description: 'TV ops: replace_graph|add_node({node})|update_node({nodeId,data})|delete_node({nodeId})|connect_nodes({edge})|disconnect_nodes({edgeId|source,target})',
+        },
         dryRun: { type: 'boolean' },
         quoteId: { type: 'string', minLength: 1, maxLength: 128 },
         batchId: { type: 'string', minLength: 1, maxLength: 128 },
@@ -275,7 +327,18 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         blobSha256: { type: 'string', minLength: 1, maxLength: 128 },
         title: { type: 'string', maxLength: 200 },
         aspectRatio: { type: 'string', maxLength: 16 },
-        story: { type: 'object', additionalProperties: true },
+        subAction: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 64,
+          description: 'interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: list|get|build_workflow',
+        },
+        storyId: { type: 'string', minLength: 1, maxLength: 128 },
+        story: {
+          type: 'object',
+          additionalProperties: true,
+          description: 'interactive_story create/replace: {startNodeId,nodes:[{id,title,role:"scene"|"branch"|"ending",choices?,ending?}]}',
+        },
       },
     },
   ),

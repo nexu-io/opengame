@@ -427,6 +427,23 @@ function filterTvTemplates(
   );
 }
 
+const VALID_CATALOG_KINDS_BY_STUDIO: Readonly<Record<'game' | 'design' | 'motion' | 'tv', readonly string[]>> = Object.freeze({
+  design: ['templates', 'skills', 'design_systems', 'scenarios', 'craft'],
+  game: ['templates', 'skills', 'models_2d', 'models_3d', 'textures', 'audio'],
+  motion: ['templates', 'skills'],
+  tv: ['templates', 'skills'],
+});
+
+function catalogStudioMismatchMessage(
+  kind: string,
+  expectedStudio: 'design' | 'game',
+  actualStudio: 'game' | 'design' | 'motion' | 'tv',
+): string {
+  const validKinds = VALID_CATALOG_KINDS_BY_STUDIO[actualStudio].join(', ');
+  const tvHint = actualStudio === 'tv' ? ' (or read_skill for TV playbooks)' : '';
+  return `kind="${kind}" belongs to studio="${expectedStudio}" (got "${actualStudio}"). Valid kinds for studio="${actualStudio}": ${validKinds}${tvHint}.`;
+}
+
 /**
  * Unified Kernel v2 `opendesign_catalog` handler for cloud deployments across `motion`, `design`, `game`, and `tv`.
  */
@@ -451,7 +468,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'scenarios') {
     if (studio && studio !== 'design') {
-      throw new ToolInputError(`kind="scenarios" belongs to studio="design" (got "${studio}").`, 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage('scenarios', 'design', studio), 'studio', 'invalid_combination');
     }
     const scenarios = design.scenarios();
     if (action === 'get') {
@@ -476,7 +493,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'craft') {
     if (studio && studio !== 'design') {
-      throw new ToolInputError(`kind="craft" belongs to studio="design" (got "${studio}").`, 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage('craft', 'design', studio), 'studio', 'invalid_combination');
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for craft get.', 'id', 'missing');
@@ -499,7 +516,7 @@ export async function dispatchCloudCatalog(
 
   if (kind === 'design_systems') {
     if (studio && studio !== 'design') {
-      throw new ToolInputError(`kind="design_systems" belongs to studio="design" (got "${studio}").`, 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage('design_systems', 'design', studio), 'studio', 'invalid_combination');
     }
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for design_systems get.', 'id', 'missing');
@@ -826,7 +843,7 @@ export async function dispatchCloudCatalog(
 
   if (isGameAssetCatalogKind(kind)) {
     if (studio && studio !== 'game') {
-      throw new ToolInputError(`kind="${kind}" belongs to studio="game" (got "${studio}").`, 'studio', 'invalid_combination');
+      throw new ToolInputError(catalogStudioMismatchMessage(kind, 'game', studio), 'studio', 'invalid_combination');
     }
     if (action === 'get') {
       throw new ToolInputError(

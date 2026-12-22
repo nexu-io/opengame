@@ -833,9 +833,12 @@ export async function dispatchPilotTvTool(
       }
 
       if (action !== 'update_meta') {
+        const duplicateHint = action === 'duplicate'
+          ? ' To clone a template or start a copy, call action="create" (with optional templateId).'
+          : '';
         throw new CloudError(
           'INVALID_ARGUMENT',
-          `UNSUPPORTED_ACTION: Action "${action}" is not supported for opendesign_project_write(studio="tv"). Supported actions: create, update_meta.`,
+          `UNSUPPORTED_ACTION: Action "${action}" is not supported for opendesign_project_write(studio="tv"). Supported actions: create, update_meta.${duplicateHint}`,
           {
             status: 400,
             applied: false,

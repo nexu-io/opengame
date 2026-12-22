@@ -20,7 +20,7 @@ import {
   type AuthContext,
   type PatScope,
 } from '../contracts/auth.ts';
-import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
+import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
 import { buildTvEmbedPath, summarizeTvCanvasRecord, tvActorFromAuth } from './pilot-tv-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
@@ -685,17 +685,29 @@ export async function handlePilotAssetWrite(
           : typeof params.name === 'string' && params.name.trim()
             ? params.name.trim()
             : undefined;
-      const imported = await ports.importAssets.importItems(ctx.auth, {
-        projectId,
-        requestId,
-        items: [
-          {
-            itemId: `library-${assetId}-${versionId}`,
-            source: { kind: 'library_asset', assetId, versionId },
-            ...(name ? { name } : {}),
-          },
-        ],
-      });
+      let imported;
+      try {
+        imported = await ports.importAssets.importItems(ctx.auth, {
+          projectId,
+          requestId,
+          items: [
+            {
+              itemId: `library-${assetId}-${versionId}`,
+              source: { kind: 'library_asset', assetId, versionId },
+              ...(name ? { name } : {}),
+            },
+          ],
+        });
+      } catch (error) {
+        if (isCloudError(error) && (error.status === 404 || error.code === 'PROJECT_NOT_FOUND' || error.code === 'NOT_FOUND')) {
+          throw new CloudError(
+            error.code,
+            `${error.message} Note: opendesign_asset_write(action="import", assetId, params.projectId) imports into Motion projects; for TV canvas nodes, bind library assetId directly via opendesign_studio_action(studio="tv", action="bind_node_asset", projectId, params={ nodeId, assetId }).`,
+            { status: error.status, applied: error.applied, details: error.details },
+          );
+        }
+        throw error;
+      }
       return { result: imported as unknown as Args, workId: projectId };
     }
 

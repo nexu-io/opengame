@@ -2033,4 +2033,120 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal((extRes.structuredContent?.error as { code?: string })?.code, 'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN');
     assert.equal(ingestCalls, 1);
   });
+
+  it('infers omitted studio on opendesign_studio_action & opendesign_verify and returns actionable hints for catalog/import/duplicate friction', async () => {
+    const { inferPilotToolStudio, pilotTurnKernelTools } = await import('../../src/mcp/pilot-game-kernel.ts');
+
+    // 1. Unit checks for deterministic studio inference (never overrides explicit studio, ignores opendesign_project_write)
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'canvas' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'capture_cover' }).studio, 'game');
+    assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'canvas_audit' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'lint' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'validate' }).studio, 'game');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: 'game', action: 'canvas_author' }).studio, 'game');
+    assert.equal(inferPilotToolStudio('opendesign_project_write', { action: 'create' }).studio, undefined);
+
+    // 2. Schema exposes studio as optional on opendesign_studio_action & opendesign_verify, plus subAction/storyId hints
+    const studioActionTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_studio_action')!;
+    const verifyTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_verify')!;
+    const studioActionRequired = Array.isArray(studioActionTool.inputSchema.required)
+      ? (studioActionTool.inputSchema.required as string[])
+      : [];
+    const verifyRequired = Array.isArray(verifyTool.inputSchema.required)
+      ? (verifyTool.inputSchema.required as string[])
+      : [];
+    assert.ok(!studioActionRequired.includes('studio'));
+    assert.ok(!verifyRequired.includes('studio'));
+    const paramProps = (studioActionTool.inputSchema.properties as Record<string, Record<string, unknown>>).params.properties as Record<string, unknown>;
+    assert.ok('subAction' in paramProps);
+    assert.ok('storyId' in paramProps);
+
+    // 3. End-to-end dispatch without studio on opendesign_studio_action(canvas_author) and opendesign_verify(canvas_audit)
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), {
+      pilotTv: mock.port,
+      assets: {
+        async handleAssetsUse(_auth: unknown, input: { assetId?: string }) {
+          return {
+            asset: {
+              assetId: input.assetId,
+              currentVersionId: 'ver-1',
+            },
+          };
+        },
+      } as never,
+      importAssets: {
+        async importItems() {
+          throw new CloudError('PROJECT_NOT_FOUND', 'Project tv-proj-1 was not found in this workspace.', {
+            status: 404,
+            applied: false,
+          });
+        },
+      } as never,
+    });
+    const auth = makePilotAuth();
+
+    const authoredWithoutStudio = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(authoredWithoutStudio.isError, true, JSON.stringify(authoredWithoutStudio.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 1);
+
+    const auditedWithoutStudio = await dispatcher.dispatch(
+      'opendesign_verify',
+      {
+        projectId: 'tv-proj-1',
+        verifier: 'canvas_audit',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(auditedWithoutStudio.isError, true, JSON.stringify(auditedWithoutStudio.structuredContent));
+
+    // 4. opendesign_catalog(studio="tv", kind="craft") returns valid TV kinds + read_skill hint
+    const badCatalog = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'craft', action: 'list' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badCatalog.isError, true);
+    const badCatalogMsg = (badCatalog.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(badCatalogMsg, /Valid kinds for studio="tv": templates, skills/);
+    assert.match(badCatalogMsg, /read_skill/);
+
+    // 5. opendesign_asset_write(import) 404 on a TV projectId appends bind_node_asset hint
+    const badImport = await dispatcher.dispatch(
+      'opendesign_asset_write',
+      {
+        action: 'import',
+        assetId: '22222222-2222-4222-8222-222222222222',
+        requestId: 'req-import-tv',
+        params: { projectId: 'tv-proj-1' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badImport.isError, true);
+    const badImportMsg = (badImport.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(badImportMsg, /bind_node_asset/);
+
+    // 6. opendesign_project_write(studio="tv", action="duplicate") appends template-clone hint
+    const badDup = await dispatcher.dispatch(
+      'opendesign_project_write',
+      {
+        studio: 'tv',
+        action: 'duplicate',
+        projectId: 'tv-proj-1',
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badDup.isError, true);
+    const badDupMsg = (badDup.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(badDupMsg, /action="create"/);
+  });
 });
