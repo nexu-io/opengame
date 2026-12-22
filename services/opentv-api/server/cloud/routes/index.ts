@@ -21,6 +21,7 @@ import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
+import { handleCloudRouteError } from './error-handler.ts';
 import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
 import { adapt } from './adapt/index.ts';
@@ -76,7 +77,7 @@ export function cloudApp(
     );
   }
 
-  app.onError((_error, c) => c.json({ error: 'Service unavailable' }, 503));
+  app.onError((error, c) => handleCloudRouteError(error, c));
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store');
     const host = c.req.header('host');
@@ -210,7 +211,7 @@ export function cloudApp(
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env }));
+  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env, amr }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
   app.route(cloudPrefix + '/materials', materials(db));

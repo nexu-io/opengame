@@ -2,12 +2,14 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { projectAssets } from '../assets/project-assets.ts';
+import type { Amr } from '../../auth/amr.ts';
 import type { Media } from '../../pilot/media.ts';
 import type { Storage } from '../../storage/index.ts';
 import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
 import { body, name, router, transaction } from './common.ts';
 import { exportCloudProjectBundle, type CloudProjectExportOptions } from './export.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
+import { recoverCloudVideoOrder } from './video-orders.ts';
 
 const internalProjectId = 'adapt-studio';
 const aspectRatio = z.enum(TV_PROJECT_ASPECT_RATIOS);
@@ -37,6 +39,7 @@ export interface ProjectRouteOptions {
   storage?: Storage;
   env?: NodeJS.ProcessEnv;
   stitchQueue?: StitchQueueLike;
+  amr?: Amr;
 }
 
 export function projects(
@@ -142,6 +145,13 @@ export function projects(
     );
     if (!match) return c.notFound();
     return selectCanvasNodeTake(c, db, projectId, match.canvasId, nodeId, c.req.param('index'));
+  });
+
+  app.post('/:project/video-orders/:orderId/recover', c => {
+    const projectId = c.req.param('project');
+    const orderId = c.req.param('orderId');
+    if (!projectId || !orderId || projectId === internalProjectId) return c.notFound();
+    return recoverCloudVideoOrder(c, db, projectId, orderId, opts.amr);
   });
 
   app.on(['POST', 'GET'], '/:project/export', async c => {
