@@ -263,8 +263,13 @@ export function isSpeechNode(node: CanvasNode): boolean {
 
 function speechVoice(model: string, voiceId: unknown, catalog: readonly CloudCatalogModelEntry[]): string {
   const requested = typeof voiceId === 'string' ? voiceId.trim() : '';
-  const voices = catalog.find(entry => entry.modality === 'audio' && entry.id.replace(/^opendesign:/, '') === model)?.voices;
-  if (voices?.length) return voices.includes(requested) ? requested : voices[0];
+  const entry = catalog.find(item => item.modality === 'audio' && item.id.replace(/^opendesign:/, '') === model);
+  const voices = entry?.voices;
+  const declaredDefault = entry?.defaultVoice?.trim() || undefined;
+  if (voices?.length) return voices.includes(requested) ? requested : (declaredDefault ?? voices[0]);
+  if (declaredDefault && (!requested || (/^elevenlabs[-/]/i.test(model) && /_bigtts$/i.test(requested)))) {
+    return declaredDefault;
+  }
 
   if (/^elevenlabs[-/]/i.test(model)) {
     // Rachel is the standard ElevenLabs fallback when AMR has no resolved voice list.

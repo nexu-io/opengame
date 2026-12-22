@@ -1248,6 +1248,60 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(f.calls.length, 2);
   });
 
+  it('fails a running task immediately on terminal polling 404 or 422 responses', async () => {
+    for (const [status, expectedCode] of [
+      [404, 'UPSTREAM_HTTP_404'],
+      [422, 'UPSTREAM_HTTP_422'],
+    ] as const) {
+      const f = fixture('audio');
+      f.job.status = f.order.status = 'running';
+      f.order.task_id = `aud-task-${status}`;
+      await f.inspect(() => Response.json({ error: { message: `task ${status}` } }, { status }));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, expectedCode);
+      assert.ok(f.job.errorMessage);
+    }
+  });
+
+  it('prefers declared defaultVoice from input_schema or capabilities over voices[0] when planning TTS', async () => {
+    const pm = createPilotMedia(
+      { AMR_API_INTERNAL_URL: 'https://amr.internal/', AMR_INTERNAL_TOKEN: 'test-token-1234' },
+      async () => Response.json({
+        models: [
+          {
+            model: 'elevenlabs-v3',
+            kind: 'audio_speech',
+            input_schema: {
+              properties: {
+                voice: {
+                  enum: ['voice-first', 'voice-default', 'voice-third'],
+                  default: 'voice-default',
+                },
+              },
+            },
+          },
+          {
+            model: 'custom-tts-v1',
+            kind: 'audio_speech',
+            capabilities: {
+              voices: { values: ['cap-first', 'cap-default'], default: 'cap-default' },
+            },
+          },
+        ],
+      }),
+    );
+    const catalog = await pm.catalog({ workspaceId: 'ws-1', memberId: 'm-1', role: 'member', appUserId: 'u-1', writable: true });
+    const [elStep] = planSteps({
+      nodes: [{ id: 'a1', type: 'audio', data: { model: 'opendesign:elevenlabs-v3', mode: 'text-to-speech', prompt: 'hello' } } as never],
+    }, undefined, catalog);
+    assert.equal(JSON.parse(elStep.body).voice, 'voice-default');
+
+    const [capStep] = planSteps({
+      nodes: [{ id: 'a2', type: 'audio', data: { model: 'opendesign:custom-tts-v1', mode: 'text-to-speech', prompt: 'hello' } } as never],
+    }, undefined, catalog);
+    assert.equal(JSON.parse(capStep.body).voice, 'cap-default');
+  });
+
   it('stores and publishes the same failure when the queued plan has expired', async () => {
     const f = fixture();
     f.bus.load = async () => null;

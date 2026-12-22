@@ -186,8 +186,9 @@ export interface CloudCatalogModelEntry {
   providerId: 'opendesign-account';
   providerKind: 'opendesign-account';
   modality: 'image' | 'video' | 'audio' | 'text';
-  voices?: string[];
   audioSubKind?: 'tts' | 'music' | 'sfx';
+  voices?: string[];
+  defaultVoice?: string;
   categories: string[];
   description: string;
   supportedModes: string[];
@@ -276,16 +277,39 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
 const NON_GENERATION_AUDIO_MODEL_RE =
   /(?:^|[-_/])(?:whisper|transcrib|transcription|recognition|asr|stt|realtime)(?:[-_/]|$)|seed-audio|gpt-(?:4o-)?audio/i;
 
-function catalogVoiceIds(row: Record<string, unknown>): string[] {
-  const schema = row.input_schema as { properties?: { voice?: { enum?: unknown } } } | undefined;
-  const parameters = row.parameters as { voice?: { enum?: unknown } } | undefined;
-  for (const values of [schema?.properties?.voice?.enum, row.voices, parameters?.voice?.enum]) {
+function catalogSpeechVoices(
+  row: Record<string, unknown>,
+  caps: Record<string, unknown>,
+): { voices: string[]; defaultVoice?: string } {
+  const schema = row.input_schema as { properties?: { voice?: { enum?: unknown; default?: unknown } } } | undefined;
+  const parameters = row.parameters as { voice?: { enum?: unknown; default?: unknown } } | undefined;
+  const capGroup = caps.voices && typeof caps.voices === 'object' && !Array.isArray(caps.voices)
+    ? (caps.voices as { values?: unknown; default?: unknown })
+    : undefined;
+  let voices: string[] = [];
+  for (const values of [
+    schema?.properties?.voice?.enum,
+    row.voices,
+    Array.isArray(caps.voices) ? caps.voices : capGroup?.values,
+    parameters?.voice?.enum,
+  ]) {
     if (!Array.isArray(values)) continue;
     const ids = values.map(value => typeof value === 'string' ? value : value?.id ?? value?.voice_id)
       .filter((id): id is string => typeof id === 'string' && !!id.trim()).map(id => id.trim());
-    if (ids.length) return [...new Set(ids)];
+    if (ids.length) {
+      voices = [...new Set(ids)];
+      break;
+    }
   }
-  return [];
+  const preferred = schema?.properties?.voice?.default
+    ?? caps.default_voice
+    ?? capGroup?.default
+    ?? parameters?.voice?.default;
+  const declaredDefault = typeof preferred === 'string' ? preferred.trim() : '';
+  const defaultVoice = declaredDefault && (!voices.length || voices.includes(declaredDefault))
+    ? declaredDefault
+    : undefined;
+  return { voices, ...(defaultVoice ? { defaultVoice } : {}) };
 }
 
 function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
@@ -327,6 +351,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
           ? ['chat', 'director']
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
+  const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
   return {
     id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
@@ -335,7 +360,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
     providerKind: 'opendesign-account' as const,
     modality,
     ...(audioSubKind ? { audioSubKind } : {}),
-    ...(audioSubKind === 'tts' ? { voices: catalogVoiceIds(row) } : {}),
+    ...(speechVoices ? { voices: speechVoices.voices, ...(speechVoices.defaultVoice ? { defaultVoice: speechVoices.defaultVoice } : {}) } : {}),
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,

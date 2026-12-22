@@ -354,9 +354,17 @@ async function persist(
 ) {
   if (!response.ok) {
     const failure = await extractAmrError(response);
-    // Only initial submission 4xx rejections are guaranteed non-billed permanent failures;
-    // transient 401/403 during receipt/status polling must keep paid tasks recoverable.
-    if (phase === 'submit' && response.status >= 400 && response.status < 500 && ![404, 408, 409, 429].includes(response.status)) {
+    // Initial submission 4xx rejections (except 404/408/409/429) are guaranteed non-billed permanent failures.
+    // On task polling with a known task_id, keep auth/throttle/timeout (401/403/408/429) recoverable,
+    // but fail terminal 4xx responses (e.g. 400/404/410/422) so the job does not spin holding a slot forever.
+    const terminalSubmit4xx = phase === 'submit'
+      && response.status >= 400 && response.status < 500
+      && ![404, 408, 409, 429].includes(response.status);
+    const terminalPoll4xx = phase === 'poll'
+      && Boolean(order.task_id)
+      && response.status >= 400 && response.status < 500
+      && ![401, 403, 408, 429].includes(response.status);
+    if (terminalSubmit4xx || terminalPoll4xx) {
       await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
       return;
     }
