@@ -796,25 +796,27 @@ async function followToEnd(input: {
         if (changed) await deps.persist();
       },
       onTvBalanceCircuitBreak: async ({ tool, reason }) => {
-        if (tvGuardCircuitBroken) return;
-        tvGuardCircuitBroken = true;
+        if (tvGuardCircuitBroken) return true;
         log('TV 402 balance guard cancelling runaway Pilot input', {
           chatId: chat.id,
           requestId: record.requestId,
           tool,
           reason,
         });
+        const firstAttempt = !record.stopRequested || record.stopReason !== 'tv_balance_circuit_break';
         record.stopRequested = true;
         record.stopReason = 'tv_balance_circuit_break';
         await deps.persist();
-        const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
-        const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
-        await deps.onEvent?.({
-          type: 'message.complete',
-          messageId: `pilot:tv-balance-guard:${record.requestId}`,
-          text: formatTvGuardNotice('balance_402', guardLocale),
-        });
-        await cancelPilotInput(
+        if (firstAttempt) {
+          const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+          const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
+          await deps.onEvent?.({
+            type: 'message.complete',
+            messageId: `pilot:tv-balance-guard:${record.requestId}`,
+            text: formatTvGuardNotice('balance_402', guardLocale),
+          });
+        }
+        const cancelResult = await cancelPilotInput(
           client,
           record,
           AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]),
@@ -824,28 +826,40 @@ async function followToEnd(input: {
             requestId: record.requestId,
             code: errorCode(error),
           });
+          return 'unreachable' as const;
         });
+        if (cancelResult === 'sent' || cancelResult === 'gone') {
+          tvGuardCircuitBroken = true;
+          return true;
+        }
+        log('TV 402 balance guard cancel unreachable; keeping guard armed for retry', {
+          chatId: chat.id,
+          requestId: record.requestId,
+        });
+        return false;
       },
       onTvMidTurnAutoMediaGuard: async ({ tool, reason }) => {
-        if (tvGuardCircuitBroken) return;
-        tvGuardCircuitBroken = true;
+        if (tvGuardCircuitBroken) return true;
         log('TV mid-turn auto media guard cancelling unapproved paid media call', {
           chatId: chat.id,
           requestId: record.requestId,
           tool,
           reason,
         });
+        const firstAttempt = !record.stopRequested || record.stopReason !== 'tv_mid_turn_auto_media_guard';
         record.stopRequested = true;
         record.stopReason = 'tv_mid_turn_auto_media_guard';
         await deps.persist();
-        const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
-        const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
-        await deps.onEvent?.({
-          type: 'message.complete',
-          messageId: `pilot:tv-approval-guard:${record.requestId}`,
-          text: formatTvGuardNotice('mid_turn_approval', guardLocale),
-        });
-        await cancelPilotInput(
+        if (firstAttempt) {
+          const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+          const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
+          await deps.onEvent?.({
+            type: 'message.complete',
+            messageId: `pilot:tv-approval-guard:${record.requestId}`,
+            text: formatTvGuardNotice('mid_turn_approval', guardLocale),
+          });
+        }
+        const cancelResult = await cancelPilotInput(
           client,
           record,
           AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]),
@@ -855,7 +869,17 @@ async function followToEnd(input: {
             requestId: record.requestId,
             code: errorCode(error),
           });
+          return 'unreachable' as const;
         });
+        if (cancelResult === 'sent' || cancelResult === 'gone') {
+          tvGuardCircuitBroken = true;
+          return true;
+        }
+        log('TV mid-turn auto media guard cancel unreachable; keeping guard armed for retry', {
+          chatId: chat.id,
+          requestId: record.requestId,
+        });
+        return false;
       },
       resume: input.resume,
       ...(input.game ? { gameId: input.game.gameId } : {}),

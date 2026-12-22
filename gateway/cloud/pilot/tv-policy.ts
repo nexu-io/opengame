@@ -284,8 +284,8 @@ export interface TvStudioTurnPolicyOptions {
   activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
   initialTvMidTurnAutoGuard?: boolean;
   onTvProjectTouched?: () => Promise<void> | void;
-  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<void> | void;
-  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<void> | void;
+  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
+  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
 }
 
 export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): StudioTurnPolicy {
@@ -318,22 +318,30 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
       clean === 'generate_media'
       || (clean === 'opendesign_capability_run' && args?.dryRun !== true);
     if (!isDirectPaidMedia) return;
-    tvMidTurnAutoMediaBroken = true;
-    await options.onTvMidTurnAutoMediaGuard?.({
-      tool: toolName,
-      reason: 'direct_paid_media_after_mid_turn_tv_touch_under_auto',
-    });
+    try {
+      const settled = await options.onTvMidTurnAutoMediaGuard?.({
+        tool: toolName,
+        reason: 'direct_paid_media_after_mid_turn_tv_touch_under_auto',
+      });
+      if (settled !== false) tvMidTurnAutoMediaBroken = true;
+    } catch {
+      // Leave guard armed when cancellation fails transiently so subsequent tool calls are still intercepted.
+    }
   };
 
   const enforcePost402TvGuard = async (toolName: string, args?: Record<string, unknown>) => {
     if (!tvBalanceExhausted || tvBalanceCircuitBroken || !isTvConversation()) return;
     const verdict = isForbiddenPost402TvToolCall(toolName, args);
     if (!verdict.forbidden) return;
-    tvBalanceCircuitBroken = true;
-    await options.onTvBalanceCircuitBreak?.({
-      tool: toolName,
-      reason: verdict.reason ?? 'forbidden_post_402_tool',
-    });
+    try {
+      const settled = await options.onTvBalanceCircuitBreak?.({
+        tool: toolName,
+        reason: verdict.reason ?? 'forbidden_post_402_tool',
+      });
+      if (settled !== false) tvBalanceCircuitBroken = true;
+    } catch {
+      // Leave guard armed when cancellation fails transiently.
+    }
   };
 
   return {

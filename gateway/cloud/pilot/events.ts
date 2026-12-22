@@ -673,12 +673,12 @@ export type PilotTranslatorContext = {
   /** Called immediately when any `studio="tv"` write tool succeeds so the conversation persists `hasTvProject`. */
   onTvProjectTouched?: () => Promise<void> | void;
   /** Called when a TV conversation attempts paid media or programmatic synthesis after an HTTP 402 balance failure. */
-  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<void> | void;
+  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
   /**
    * Called when a neutral `'auto'` turn creates/mutates a TV project mid-turn and then attempts direct paid media
    * (`opendesign_capability_run` / `generate_media`) in the same turn before `'ask'` policy takes effect.
    */
-  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<void> | void;
+  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */

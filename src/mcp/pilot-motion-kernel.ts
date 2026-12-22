@@ -742,7 +742,7 @@ export async function dispatchCloudCatalog(
           hint: `Instantiate this TV template via opendesign_project_write(studio="tv", action="create", requestId="<id>", title="${found.name}", templateId="${found.id}").`,
         };
       }
-      const matched = filterTvTemplates(allTemplates, { query, category });
+      const matched = filterTvTemplates(allTemplates, { category });
       const page = sliceCatalogItems(matched, limit, cursor);
       return {
         kind: 'templates',

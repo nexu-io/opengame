@@ -709,20 +709,35 @@ export async function dispatchPilotTvTool(
         if (!title) {
           throw new ToolInputError('title, prompt, or templateId is required to create a TV Studio project.', 'title', 'missing');
         }
+        const requestedAspectRatio =
+          typeof rawArgs.aspectRatio === 'string' && rawArgs.aspectRatio.trim()
+            ? rawArgs.aspectRatio.trim()
+            : undefined;
+        if (requestedAspectRatio && !TV_META_ASPECT_RATIOS.has(requestedAspectRatio)) {
+          throw new ToolInputError(
+            `TV project aspectRatio must be one of ${TV_PROJECT_ASPECT_RATIOS.map(r => `"${r}"`).join(', ')} (received "${requestedAspectRatio}").`,
+            'aspectRatio',
+            'invalid_enum',
+          );
+        }
         const created = await port.createProject(actor, {
           requestId,
           name: title,
           ...(typeof rawArgs.prompt === 'string' ? { initialPrompt: rawArgs.prompt } : {}),
-          ...(typeof rawArgs.aspectRatio === 'string' ? { aspectRatio: rawArgs.aspectRatio } : {}),
+          ...(requestedAspectRatio ? { aspectRatio: requestedAspectRatio } : {}),
           ...(typeof rawArgs.scenario === 'string' ? { scenario: rawArgs.scenario } : {}),
           ...(typeof rawArgs.referenceUrl === 'string' ? { referenceUrl: rawArgs.referenceUrl } : {}),
           ...(templateId ? { templateId } : {}),
         });
+        const resolvedAspectRatio =
+          (typeof created.aspectRatio === 'string' && created.aspectRatio.trim())
+          || requestedAspectRatio
+          || '9:16';
         const compact = buildCompactTvCanvasSummary({
           projectId: created.projectId,
           canvasId: created.canvasId,
           revision: created.revision ?? '1',
-          aspectRatio: typeof rawArgs.aspectRatio === 'string' ? rawArgs.aspectRatio : '9:16',
+          aspectRatio: resolvedAspectRatio,
           stage: 'script',
           nodeCount: 0,
           edgeCount: 0,
@@ -735,6 +750,7 @@ export async function dispatchPilotTvTool(
             projectId: created.projectId,
             canvasId: created.canvasId,
             name: created.name,
+            aspectRatio: resolvedAspectRatio,
             revision: created.revision ?? '1',
             embedPath: created.embedPath || buildTvEmbedPath(created.projectId, created.canvasId),
             compactSummary: compact.summaryText,
