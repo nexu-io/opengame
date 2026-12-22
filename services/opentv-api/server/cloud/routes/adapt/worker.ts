@@ -35,9 +35,18 @@ const instructions = {
 // Preserve an explicit legacy single-model deployment. The default separates
 // the video reader from every text-only step, including the director review.
 const reader = 'google/gemini-4-neon';
+const fallbackVisionReader = 'gemini-3.8-flash';
 function readVideo(env: NodeJS.ProcessEnv) {
   return env.OPENTV_ADAPT_VIDEO_INPUT === '1' || (env.OPENTV_ADAPT_VIDEO_INPUT === undefined &&
     (!env.OPENTV_ADAPT_MODEL?.trim() || env.OPENTV_ADAPT_MODEL.trim() === reader));
+}
+
+class AdaptCallError extends Error {
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 export function creativeRoute(env: NodeJS.ProcessEnv, kind: Ticket['kind'], hasSheet: boolean) {
@@ -55,7 +64,10 @@ export function directorAvailable(env: NodeJS.ProcessEnv) {
 }
 
 export function parseCreativeResult(content: string) {
-  const first: unknown = JSON.parse(content);
+  const trimmed = content.trim();
+  const fenced = /^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i.exec(trimmed);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const first: unknown = JSON.parse(candidate);
   // Some structured-output providers return a JSON string containing the object.
   const value: unknown = typeof first === 'string' ? JSON.parse(first) : first;
   return z.record(z.string(), z.unknown()).parse(value);
@@ -110,7 +122,14 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         }
         if (link && response.status === 402) throw new Error('INSUFFICIENT_BALANCE');
         if (link && [408, 504, 524].includes(response.status)) throw new Error('MODEL_TIMEOUT');
-        throw new Error('Adapt generation rejected');
+        console.error('[opentv-adapt-call-failed]', {
+          jobId: ticket.jobId,
+          kind: ticket.kind,
+          path,
+          model: data && 'model' in data ? (data as { model?: unknown }).model : undefined,
+          status: response.status,
+        });
+        throw new AdaptCallError('Adapt generation rejected', response.status);
       }
       return link ? await readCompletion(response) : await response.json();
     } catch (error) {
@@ -142,7 +161,27 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           AND s.revoked_at IS NULL AND s.expires_at>now()`, [ticket.workspaceId, ticket.jobId, ticket.sessionHash]);
         if (!active.rowCount) throw new Error('Job cancelled');
       };
-      const ask = async (phase: 'write' | 'repair' | 'review' | `chapter-${number}`, system: string, user: string, clip?: string) => {
+      const readSheetImageUrl = async (sheetSha: string) => {
+        if (env.S3_BUCKET) {
+          try {
+            return await withSandbox(config, async sandbox => {
+              const file = await objects(store(), env.S3_BUCKET!).get(sandbox, actor.workspaceId, sheetSha, 'contact.jpg');
+              return 'data:image/jpeg;base64,' + await readFile(file, 'base64');
+            });
+          } catch {
+            // Fall through to signed URL when inline sandbox fetch is unavailable.
+          }
+        }
+        return store().signGet(blobKey(actor.workspaceId, sheetSha));
+      };
+      const ask = async (
+        phase: 'write' | 'frames' | 'frames-fallback' | 'repair' | 'review' | `chapter-${number}`,
+        system: string,
+        user: string,
+        clip?: string,
+        opts?: { useSheet?: boolean; streamOverride?: boolean; modelOverride?: string },
+      ) => {
+        const effectiveModel = opts?.modelOverride ?? model;
         const content: object[] = [{ type: 'text', text: user }];
         if (phase !== 'write') await checkActive();
         if (clip) {
@@ -151,22 +190,30 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             return 'data:video/mp4;base64,' + await readFile(file, 'base64');
           });
           content.push({ type: 'image_url', image_url: { url } });
+        } else if (opts?.useSheet && sheet) {
+          content.push({ type: 'image_url', image_url: { url: await readSheetImageUrl(sheet) } });
         } else if (phase === 'write' && attachSheet && sheet && !video) {
-          content.push({ type: 'image_url', image_url: { url: await store().signGet(blobKey(actor.workspaceId, sheet)) } });
+          content.push({ type: 'image_url', image_url: { url: await readSheetImageUrl(sheet) } });
         }
+        const useStream = opts?.streamOverride !== undefined
+          ? opts.streamOverride
+          : (effectiveModel === reader || effectiveModel === 'deepseek-v4.1-flash-1214');
         const key = phase === 'write' ? ticket : { ...ticket, jobId: ticket.jobId + '-' + phase };
         const result = await call(actor, key, '/v1/chat/completions', {
-          ...(model === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') &&
+          ...(effectiveModel === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') &&
             { max_tokens: 24576 }),
           // A long JSON response can exceed the gateway's idle timeout. The
           // worker still commits one validated result, never partial deltas.
-          ...((model === reader || model === 'deepseek-v4.1-flash-1214') && { stream: true }),
-          model, response_format: { type: 'json_object' }, messages: [
+          ...(useStream && { stream: true }),
+          model: effectiveModel, response_format: { type: 'json_object' }, messages: [
             { role: 'system', content: 'Return JSON only. ' + language + ' Never include URLs. ' + system },
             { role: 'user', content },
           ],
         }, Boolean(clip));
-        if (['length', 'max_tokens'].includes(result.choices[0]?.finish_reason)) throw new Error('Adapt output truncated');
+        const finishReason = typeof result.choices?.[0]?.finish_reason === 'string'
+          ? result.choices[0].finish_reason.trim().toLowerCase()
+          : '';
+        if (['length', 'max_tokens'].includes(finishReason)) throw new Error('Adapt output truncated');
         return parseCreativeResult(result.choices[0].message.content);
       };
       if (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan') {
@@ -189,19 +236,71 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       const system = [...sop, 'Use one-based shot indices. recommendedKind is short-drama or comic-drama.',
         instructions[ticket.kind]].join('\n');
       const chapters = [];
-      if (video && clips.length > 1) {
-        for (const [i, clip] of clips.entries()) {
-          chapters.push(await ask(`chapter-${i}`, guides.breakdownSop + '\n' + copy.breakdown +
-            ' Return events [{timeRange,summary,visibleAction,keyLine,reaction}]. Use clip-relative times.',
-          'Source part ' + (i + 1) + ' of ' + clips.length, clip));
+      let activeModel = model;
+      let usedFramesFallback = false;
+      let result: Record<string, unknown>;
+      try {
+        if (video && clips.length > 1) {
+          for (const [i, clip] of clips.entries()) {
+            chapters.push(await ask(`chapter-${i}`, guides.breakdownSop + '\n' + copy.breakdown +
+              ' Return events [{timeRange,summary,visibleAction,keyLine,reaction}]. Use clip-relative times.',
+            'Source part ' + (i + 1) + ' of ' + clips.length, clip));
+          }
+        }
+        const evidence = chapters.length ? { context, chapters, overlapSeconds: 2 } : context;
+        const task = !video ? system : system.replace('story or video contact sheet', chapters.length
+          ? 'ordered chapter notes, merging overlaps' : 'entire video with available audio through the ending');
+        result = await ask('write', task, JSON.stringify(evidence), video && !chapters.length ? clips[0] : undefined);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        const status = err instanceof AdaptCallError ? err.status : undefined;
+        const nonRecoverable = msg === 'INSUFFICIENT_BALANCE' || msg === 'Job cancelled' || msg === 'MODEL_TIMEOUT';
+        if (ticket.kind !== 'adapt_analyze' || !sheet || nonRecoverable) throw err;
+
+        // Fallback chain for video/contact-sheet analysis (OPEND-8515):
+        // 1) If inline video input failed and the reader model itself wasn't rejected with 403/404,
+        //    retry on the same reader using the extracted JPEG contact sheet (`frames`, non-streaming).
+        // 2) If that also fails (or the default reader model is unavailable on this gateway),
+        //    fall back to the configured/default cloud vision model (`gemini-3.8-flash`) with `contact.jpg`.
+        const fallbackModel = env.OPENTV_ADAPT_FALLBACK_MODEL?.trim() || fallbackVisionReader;
+        const canRetrySameModelFrames = video && status !== 403 && status !== 404;
+        const canTryFallbackModel = (Boolean(env.OPENTV_ADAPT_FALLBACK_MODEL?.trim()) || !env.OPENTV_ADAPT_MODEL?.trim())
+          && fallbackModel !== model;
+
+        if (!canRetrySameModelFrames && !canTryFallbackModel) throw err;
+
+        usedFramesFallback = true;
+        if (canRetrySameModelFrames) {
+          console.warn('[opentv-adapt-video-fallback-frames]', { jobId: ticket.jobId, model, status, reason: msg.slice(0, 80) });
+          try {
+            result = await ask('frames', system, JSON.stringify(context), undefined, {
+              useSheet: true,
+              streamOverride: false,
+            });
+          } catch (framesErr) {
+            const fMsg = framesErr instanceof Error ? framesErr.message : '';
+            const fNonRecoverable = fMsg === 'INSUFFICIENT_BALANCE' || fMsg === 'Job cancelled' || fMsg === 'MODEL_TIMEOUT';
+            if (!canTryFallbackModel || fNonRecoverable) throw framesErr;
+            console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, reason: fMsg.slice(0, 80) });
+            activeModel = fallbackModel;
+            result = await ask('frames-fallback', system, JSON.stringify(context), undefined, {
+              useSheet: true,
+              streamOverride: false,
+              modelOverride: fallbackModel,
+            });
+          }
+        } else {
+          console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, status, reason: msg.slice(0, 80) });
+          activeModel = fallbackModel;
+          result = await ask('frames-fallback', system, JSON.stringify(context), undefined, {
+            useSheet: true,
+            streamOverride: false,
+            modelOverride: fallbackModel,
+          });
         }
       }
-      const evidence = chapters.length ? { context, chapters, overlapSeconds: 2 } : context;
-      const task = !video ? system : system.replace('story or video contact sheet', chapters.length
-        ? 'ordered chapter notes, merging overlaps' : 'entire video with available audio through the ending');
-      const result = await ask('write', task, JSON.stringify(evidence), video && !chapters.length ? clips[0] : undefined);
-      return { ...result, modelUsed: model, ...(ticket.kind === 'adapt_analyze' && sheet && {
-        coverageMode: video ? chapters.length ? 'chapters' : 'video' : 'frames',
+      return { ...result, modelUsed: activeModel, ...(ticket.kind === 'adapt_analyze' && sheet && {
+        coverageMode: !usedFramesFallback && video ? chapters.length ? 'chapters' : 'video' : 'frames',
       }) };
     },
     async cast(ticket, actor) {

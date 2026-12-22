@@ -18,8 +18,21 @@ export function downloadCode(error: unknown, signal: AbortSignal) {
   return 'DOWNLOAD_FAILED';
 }
 
+const ADAPT_FAILURE_MESSAGES = new Set([
+  'Adapt generation rejected',
+  'Adapt output truncated',
+  'Invalid adaptation completion stream',
+  'Incomplete adaptation completion stream',
+  'Adapt completion stream too large',
+]);
+
 export function adaptErrorCode(value: unknown) {
-  return typeof value === 'string' && (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || downloads.has(value)) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  if (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || value === 'ADAPT_ANALYSIS_FAILED' || downloads.has(value)) {
+    return value;
+  }
+  if (ADAPT_FAILURE_MESSAGES.has(value)) return 'ADAPT_ANALYSIS_FAILED';
+  return undefined;
 }
 
 export const adaptErrorKey = (workspace: string, job: string) => 'tv:adapt:error:' + JSON.stringify([workspace, job]);

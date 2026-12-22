@@ -43,9 +43,124 @@ it('accepts a single JSON string wrapper from the reader but still requires an o
   const json = JSON.stringify(value);
   assert.deepEqual(parseCreativeResult(json), value);
   assert.deepEqual(parseCreativeResult(JSON.stringify(json)), value);
+  assert.deepEqual(parseCreativeResult('```json\n' + json + '\n```'), value);
   for (const text of ['[1]', 'null', '"hello"', JSON.stringify(JSON.stringify(json))]) {
     assert.throws(() => parseCreativeResult(text));
   }
+});
+
+it('OPEND-8515: falls back from video clip input to contact sheet frames and fallback vision model when upstream rejects MP4 or reader model', async () => {
+  const { createHash } = await import('node:crypto');
+  const actor = { appUserId: 'u', memberId: 'm', workspaceId: 'w', writable: true, role: 'owner' as const };
+  const sheetBytes = Buffer.from('fake-jpg');
+  const clipBytes = Buffer.from('fake-mp4');
+  const sheetSha = createHash('sha256').update(sheetBytes).digest('hex');
+  const clipSha = createHash('sha256').update(clipBytes).digest('hex');
+  const db = { query: async () => ({ rowCount: 1 }) } as unknown as import('pg').Pool;
+  const { stores } = await import('../assets/media.ts');
+  stores.set(db, {
+    client: {
+      send: async (cmd: { input?: { Key?: string } }) => {
+        const key = String(cmd?.input?.Key ?? '');
+        const bytes = key.endsWith(clipSha) ? clipBytes : sheetBytes;
+        return { Body: { transformToWebStream: () => new Response(bytes).body! }, ContentLength: bytes.length };
+      },
+    },
+    signGet: async (k: string) => `https://signed.invalid/${k}`,
+  } as unknown as import('../../storage/index.ts').Storage);
+
+  const baseEnv = {
+    AMR_API_INTERNAL_URL: 'https://mock.invalid',
+    AMR_LINK_INTERNAL_URL: 'https://mock.invalid',
+    AMR_INTERNAL_TOKEN: 'test',
+    S3_BUCKET: 'test-bucket',
+  };
+
+  // Case 1: Video clip rejected with 400 -> retries same reader with inline contact.jpg (non-streaming).
+  const case1Calls: Array<{ key: string; model: string; stream?: boolean; urlPrefix: string }> = [];
+  const api1 = services(db, baseEnv, async () => ({}), async (_url, req) => {
+    const headers = new Headers(req?.headers);
+    const body = JSON.parse(String(req?.body));
+    const parts = body.messages[1].content as Array<{ type: string; image_url?: { url: string } }>;
+    const mediaUrl = parts.find(p => p.type === 'image_url')?.image_url?.url ?? '';
+    case1Calls.push({ key: headers.get('idempotency-key')!, model: body.model, stream: body.stream, urlPrefix: mediaUrl.slice(0, 24) });
+    if (mediaUrl.startsWith('data:video/mp4;base64,')) {
+      return new Response('video not supported', { status: 400 });
+    }
+    return Response.json({
+      choices: [{
+        finish_reason: 'stop',
+        message: { content: '```json\n{"logline":"ok-frames","suggestions":[{"id":"s1","title":"t"}]}\n```' },
+      }],
+    });
+  });
+  const res1 = await api1.generate(
+    { jobId: 'vid-fb-1', workspaceId: 'w', sessionHash: 's', kind: 'adapt_analyze', input: { locale: 'zh-CN' } },
+    actor,
+    { sourceTitle: 'Test' },
+    sheetSha,
+    [clipSha],
+  );
+  assert.equal(res1.coverageMode, 'frames');
+  assert.equal(res1.modelUsed, 'google/gemini-4-neon');
+  assert.equal(res1.logline, 'ok-frames');
+  assert.equal(case1Calls.length, 2);
+  assert.equal(case1Calls[0].urlPrefix, 'data:video/mp4;base64,Zm');
+  assert.equal(case1Calls[0].stream, true);
+  assert.equal(case1Calls[1].key, 'vid-fb-1-frames');
+  assert.equal(case1Calls[1].stream, undefined);
+  assert.match(case1Calls[1].urlPrefix, /^data:image\/jpeg;base64,/);
+
+  // Case 2: Primary reader model returns 404 (unprovisioned) -> jumps directly to fallback vision model with contact.jpg.
+  const case2Calls: Array<{ key: string; model: string; urlPrefix: string }> = [];
+  const api2 = services(db, baseEnv, async () => ({}), async (_url, req) => {
+    const headers = new Headers(req?.headers);
+    const body = JSON.parse(String(req?.body));
+    const parts = body.messages[1].content as Array<{ type: string; image_url?: { url: string } }>;
+    const mediaUrl = parts.find(p => p.type === 'image_url')?.image_url?.url ?? '';
+    case2Calls.push({ key: headers.get('idempotency-key')!, model: body.model, urlPrefix: mediaUrl.slice(0, 24) });
+    if (body.model === 'google/gemini-4-neon') {
+      return new Response('model not found', { status: 404 });
+    }
+    return Response.json({
+      choices: [{
+        finish_reason: 'STOP',
+        message: { content: '{"logline":"ok-gemini-3.8","suggestions":[{"id":"s1","title":"t"}]}' },
+      }],
+    });
+  });
+  const res2 = await api2.generate(
+    { jobId: 'vid-fb-2', workspaceId: 'w', sessionHash: 's', kind: 'adapt_analyze', input: { locale: 'zh-CN' } },
+    actor,
+    { sourceTitle: 'Test' },
+    sheetSha,
+    [clipSha],
+  );
+  assert.equal(res2.coverageMode, 'frames');
+  assert.equal(res2.modelUsed, 'gemini-3.8-flash');
+  assert.equal(res2.logline, 'ok-gemini-3.8');
+  assert.equal(case2Calls.length, 2);
+  assert.equal(case2Calls[1].key, 'vid-fb-2-frames-fallback');
+  assert.equal(case2Calls[1].model, 'gemini-3.8-flash');
+  assert.match(case2Calls[1].urlPrefix, /^data:image\/jpeg;base64,/);
+
+  // Case 3: 402 billing refusal must NOT trigger fallback retries.
+  let billingCalls = 0;
+  const api3 = services(db, baseEnv, async () => ({}), async () => {
+    billingCalls += 1;
+    return new Response('insufficient balance', { status: 402 });
+  });
+  await assert.rejects(
+    api3.generate(
+      { jobId: 'vid-fb-3', workspaceId: 'w', sessionHash: 's', kind: 'adapt_analyze', input: {} },
+      actor,
+      { sourceTitle: 'Test' },
+      sheetSha,
+      [clipSha],
+    ),
+    { message: 'INSUFFICIENT_BALANCE' },
+  );
+  assert.equal(billingCalls, 1);
 });
 
 function directorFixture(respond: (key: string) => Response) {

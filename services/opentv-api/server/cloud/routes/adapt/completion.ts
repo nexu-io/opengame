@@ -31,7 +31,8 @@ export async function readCompletion(response: Response) {
       if (!chunk.choices.length && chunk.usage) return;
       const choice = chunk.choices[0];
       if (stopped || chunk.choices.length !== 1 || !choice || (choice.index ?? 0) !== 0 || choice.error != null) invalid();
-      const { delta, finish_reason: reason } = choice;
+      const { delta, finish_reason: rawReason } = choice;
+      const reason = typeof rawReason === 'string' && rawReason.trim() ? rawReason.trim().toLowerCase() : null;
       if (reason === 'length' || reason === 'max_tokens') throw new Error('Adapt output truncated');
       if (reason != null && reason !== 'stop') invalid();
       if (delta?.error != null || delta?.refusal || delta?.tool_calls || delta?.function_call) invalid();
