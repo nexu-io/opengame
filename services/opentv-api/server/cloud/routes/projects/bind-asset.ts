@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import {
@@ -7,11 +8,14 @@ import {
   isUnsafeExternalAssetRef,
   type TvInternalBindNodeAssetResponse,
 } from '../../../../../../packages/opentv-contracts/index.ts';
+import { blobKey, type Storage } from '../../storage/index.ts';
 import {
   INTERNAL_ADAPT_PROJECT_ID,
   extractCanvasAssetMetadata,
   normalizeGeneratedAssetId,
+  stores,
 } from '../assets/media.ts';
+import { bucketOf } from '../assets/objects.ts';
 import { applyNodeMutationWithDownstreamStale } from './canvas-mutations.ts';
 import { transaction } from './common.ts';
 
@@ -43,6 +47,125 @@ function classifyAssetHint(hint: string | undefined): ClassifiedMediaKind | unde
   // Any other explicit file extension (e.g. .svg, .txt, .json, .srt, .glb) is not bindable to image/video/audio slots.
   if (/\.[a-z0-9]{1,8}$/.test(clean)) return 'unsupported';
   return undefined;
+}
+
+function asciiSlice(bytes: Uint8Array, start: number, end: number): string {
+  if (bytes.length < end) return '';
+  let out = '';
+  for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+
+/**
+ * Pure magic-byte + Content-Type classifier for stored workspace blobs when DB metadata
+ * (canvas graph or stored filename extension) does not identify the asset's media kind.
+ */
+export function sniffMediaKindFromHeader(
+  bytes: Uint8Array,
+  contentType?: string,
+): { kind: ClassifiedMediaKind; ext?: string } | undefined {
+  if (bytes.length === 0) return { kind: 'unsupported' };
+  // Images
+  if (
+    bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  ) {
+    return { kind: 'image', ext: '.png' };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { kind: 'image', ext: '.jpg' };
+  }
+  const head6 = asciiSlice(bytes, 0, 6);
+  if (head6 === 'GIF87a' || head6 === 'GIF89a') {
+    return { kind: 'image', ext: '.gif' };
+  }
+  const head4 = asciiSlice(bytes, 0, 4);
+  if (head4 === 'RIFF' && bytes.length >= 12) {
+    const form = asciiSlice(bytes, 8, 12);
+    if (form === 'WEBP') return { kind: 'image', ext: '.webp' };
+    if (form === 'WAVE') return { kind: 'audio', ext: '.wav' };
+  }
+  // ISO BMFF (MP4 / MOV / M4A)
+  if (bytes.length >= 12 && asciiSlice(bytes, 4, 8) === 'ftyp') {
+    const brand = asciiSlice(bytes, 8, 12);
+    if (brand === 'M4A ' || brand === 'M4B ' || brand === 'M4P ' || brand === 'mp4a') {
+      return { kind: 'audio', ext: '.m4a' };
+    }
+    if (brand === 'qt  ') {
+      return { kind: 'video', ext: '.mov' };
+    }
+    if (
+      brand === 'isom' || brand === 'iso2' || brand === 'iso4' || brand === 'iso5' || brand === 'iso6'
+      || brand === 'mp41' || brand === 'mp42' || brand === 'avc1' || brand === 'M4V '
+      || brand === 'f4v ' || brand === 'dash' || brand === '3gp4' || brand === '3gp5' || brand === '3gp6'
+    ) {
+      return { kind: 'video', ext: '.mp4' };
+    }
+    return { kind: 'unsupported' };
+  }
+  // WebM / EBML
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return { kind: 'video', ext: '.webm' };
+  }
+  // Audio
+  if (head4 === 'OggS') return { kind: 'audio', ext: '.ogg' };
+  if (head4 === 'fLaC') return { kind: 'audio', ext: '.flac' };
+  if (asciiSlice(bytes, 0, 3) === 'ID3') return { kind: 'audio', ext: '.mp3' };
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 && (bytes[1] & 0x06) !== 0x00) {
+    return { kind: 'audio', ext: '.mp3' };
+  }
+  // Explicit non-media documents/markup
+  if (head4 === '%PDF' || (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+    return { kind: 'unsupported' };
+  }
+  const textPrefix = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 32)).trimStart().toLowerCase();
+  if (
+    textPrefix.startsWith('<svg')
+    || textPrefix.startsWith('<?xml')
+    || textPrefix.startsWith('<!doctype')
+    || textPrefix.startsWith('<html')
+  ) {
+    return { kind: 'unsupported' };
+  }
+
+  // Fallback to S3 Content-Type only when magic bytes were inconclusive (never trust octet-stream).
+  const mime = contentType?.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (mime === 'image/png') return { kind: 'image', ext: '.png' };
+  if (mime === 'image/jpeg') return { kind: 'image', ext: '.jpg' };
+  if (mime === 'image/webp') return { kind: 'image', ext: '.webp' };
+  if (mime === 'image/gif') return { kind: 'image', ext: '.gif' };
+  if (mime === 'video/mp4') return { kind: 'video', ext: '.mp4' };
+  if (mime === 'video/webm') return { kind: 'video', ext: '.webm' };
+  if (mime === 'video/quicktime') return { kind: 'video', ext: '.mov' };
+  if (mime === 'audio/mpeg' || mime === 'audio/mp3') return { kind: 'audio', ext: '.mp3' };
+  if (mime === 'audio/wav' || mime === 'audio/x-wav') return { kind: 'audio', ext: '.wav' };
+  if (mime === 'audio/mp4' || mime === 'audio/aac') return { kind: 'audio', ext: '.m4a' };
+  if (mime === 'audio/ogg') return { kind: 'audio', ext: '.ogg' };
+  if (mime === 'audio/flac') return { kind: 'audio', ext: '.flac' };
+  if (mime && mime !== 'application/octet-stream' && mime !== 'binary/octet-stream') {
+    return { kind: 'unsupported' };
+  }
+  return undefined;
+}
+
+async function sniffWorkspaceBlobMediaKind(
+  store: Storage,
+  workspaceId: string,
+  sha256: string,
+): Promise<{ kind: ClassifiedMediaKind; ext?: string } | undefined> {
+  try {
+    const Bucket = await bucketOf(store);
+    const Key = blobKey(workspaceId, sha256);
+    const res = await store.client.send(
+      new GetObjectCommand({ Bucket, Key, Range: 'bytes=0-31' }),
+      { abortSignal: AbortSignal.timeout(5000) },
+    );
+    const raw = res.Body ? await res.Body.transformToByteArray() : new Uint8Array();
+    return sniffMediaKindFromHeader(raw.subarray(0, 32), res.ContentType);
+  } catch {
+    return undefined;
+  }
 }
 
 function inferExtFromHints(hints: Array<string | undefined>, kind: NodeMediaKind): string {
@@ -86,6 +209,7 @@ export async function bindVerifiedWorkspaceAssetToNode(
     nodeId: string;
   },
   input: BindNodeAssetInput,
+  opts?: { storage?: Storage },
 ): Promise<BindNodeAssetOutcome> {
   if (scope.projectId === INTERNAL_ADAPT_PROJECT_ID) {
     return { ok: false, status: 404, error: 'CANVAS_NOT_FOUND' };
@@ -216,9 +340,35 @@ export async function bindVerifiedWorkspaceAssetToNode(
       );
       if (blobLookup.rows.length) {
         resolvedBlobSha256 = blobLookup.rows[0].sha256;
-        resolvedSourceAssetId = input.assetId
-          ? normalizeGeneratedAssetId(input.assetId.split('/').pop() ?? input.assetId)
-          : randomUUID();
+        // Recover server-side metadata if a visible project asset or material already references this blob.
+        const linkedAsset = await client.query<{ project_id: string; asset_id: string }>(
+          `SELECT project_id, asset_id
+           FROM tv_project_assets
+           WHERE workspace_id = $1 AND project_id <> $3 AND blob_sha256 = $2
+           ORDER BY (project_id = $4) DESC
+           LIMIT 1`,
+          [scope.workspaceId, sha, INTERNAL_ADAPT_PROJECT_ID, scope.projectId],
+        );
+        if (linkedAsset.rows.length) {
+          resolvedSourceProjectId = linkedAsset.rows[0].project_id;
+          resolvedSourceAssetId = linkedAsset.rows[0].asset_id;
+        } else {
+          const linkedMaterial = await client.query<{ material_id: string; name: string }>(
+            `SELECT material_id, name
+             FROM tv_materials
+             WHERE workspace_id = $1 AND blob_sha256 = $2
+             LIMIT 1`,
+            [scope.workspaceId, sha],
+          );
+          if (linkedMaterial.rows.length) {
+            resolvedSourceAssetId = linkedMaterial.rows[0].material_id;
+            resolvedSourceName = linkedMaterial.rows[0].name;
+          } else {
+            resolvedSourceAssetId = input.assetId
+              ? normalizeGeneratedAssetId(input.assetId.split('/').pop() ?? input.assetId)
+              : randomUUID();
+          }
+        }
       }
     }
 
@@ -257,11 +407,17 @@ export async function bindVerifiedWorkspaceAssetToNode(
         }
       }
     }
-    const serverHintKind =
+    const dbHintKind =
       verifiedKind
       ?? classifyAssetHint(resolvedSourceName)
       ?? classifyAssetHint(resolvedSourceAssetId)
       ?? classifyAssetHint(resolvedRemoteCdnUrl ?? undefined);
+    const activeStorage = opts?.storage ?? stores.get(db);
+    const sniffed =
+      !dbHintKind && resolvedBlobSha256 && activeStorage
+        ? await sniffWorkspaceBlobMediaKind(activeStorage, scope.workspaceId, resolvedBlobSha256)
+        : undefined;
+    const serverHintKind = dbHintKind ?? sniffed?.kind;
     const callerHintKind =
       classifyAssetHint(input.name)
       ?? classifyAssetHint(input.assetId);
@@ -299,7 +455,9 @@ export async function bindVerifiedWorkspaceAssetToNode(
       };
     }
 
-    const resolvedKind = serverHintKind ?? input.kind ?? callerHintKind;
+    // Never trust caller-supplied `input.kind` or filename suffix when verified server
+    // metadata (canvas graph, stored filename/material extension, or blob magic bytes) is absent.
+    const resolvedKind = serverHintKind;
     if (!resolvedKind) {
       return {
         ok: false,
@@ -307,7 +465,7 @@ export async function bindVerifiedWorkspaceAssetToNode(
         error: 'ASSET_KIND_UNKNOWN',
         details: {
           expectedKind,
-          message: 'Could not verify asset media kind from workspace metadata; provide an explicit kind or media filename extension.',
+          message: 'Could not verify asset media kind from workspace metadata or stored media bytes.',
         },
       };
     }
@@ -369,10 +527,12 @@ export async function bindVerifiedWorkspaceAssetToNode(
     const existingData = targetNode.data && typeof targetNode.data === 'object'
       ? (targetNode.data as Record<string, unknown>)
       : {};
-    const ext = inferExtFromHints(
-      [input.name, resolvedSourceName, input.assetId, resolvedSourceAssetId, resolvedRemoteCdnUrl ?? undefined],
-      expectedKind,
-    );
+    const ext =
+      sniffed?.ext
+      ?? inferExtFromHints(
+        [resolvedSourceName, resolvedSourceAssetId, resolvedRemoteCdnUrl ?? undefined, input.name, input.assetId],
+        expectedKind,
+      );
     const relativePath = `${targetAssetId}${ext}`;
     const displayName = input.name || resolvedSourceName || relativePath;
     const createdAt = new Date().toISOString();

@@ -4,10 +4,13 @@ import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import { INTERNAL_SERVICE_TOKEN_HEADER } from '../../../../../packages/opentv-contracts/index.ts';
 import type { CloudEnv } from '../auth/session.ts';
+import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { resolveNodeOutputAssetId } from '../workers/gen/media.ts';
+import { stores } from './assets/media.ts';
 import { internalSuperAgentRoutes } from './internal.ts';
 import { canvases } from './projects/canvases.ts';
+import { sniffMediaKindFromHeader } from './projects/bind-asset.ts';
 
 function createActorApp() {
   const app = new Hono<CloudEnv>();
@@ -113,16 +116,48 @@ function createBindAssetMockDb(init?: {
           .sort((a, b) => Number(b.project_id === targetProj) - Number(a.project_id === targetProj));
         return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
       }
+      if (text.includes('SELECT project_id, asset_id FROM tv_project_assets WHERE workspace_id = $1 AND project_id <> $3 AND blob_sha256 = $2')) {
+        const [ws, sha, excludedProj, targetProj] = params as [string, string, string, string];
+        const hits = assets
+          .filter(a => a.workspace_id === ws && a.project_id !== excludedProj && a.blob_sha256 === sha)
+          .sort((a, b) => Number(b.project_id === targetProj) - Number(a.project_id === targetProj));
+        return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
       if (text.includes('SELECT project_id AS "projectId", canvas_id AS "canvasId", graph FROM tv_canvases')) {
         const [ws, proj] = params as [string, string];
         if (ws === 'ws_test' && proj === 'proj_1') {
           return { rows: [{ projectId: 'proj_1', canvasId: 'canvas_1', graph: storedGraph }], rowCount: 1 };
+        }
+        if (ws === 'ws_test' && proj === 'proj_other') {
+          return {
+            rows: [{
+              projectId: 'proj_other',
+              canvasId: 'canvas_other',
+              graph: {
+                nodes: [{
+                  id: 'other_img',
+                  type: 'image',
+                  data: {
+                    outputAssets: [
+                      { id: '22222222-2222-4222-8222-222222222222', relativePath: '22222222-2222-4222-8222-222222222222.png', kind: 'image' },
+                    ],
+                  },
+                }],
+              },
+            }],
+            rowCount: 1,
+          };
         }
         return { rows: [], rowCount: 0 };
       }
       if (text.includes('SELECT blob_sha256, remote_cdn_url FROM tv_project_assets')) {
         const [ws, proj, aid] = params as [string, string, string];
         const hits = assets.filter(a => a.workspace_id === ws && a.project_id === proj && a.asset_id === aid);
+        return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
+      if (text.includes('SELECT material_id, name FROM tv_materials WHERE workspace_id = $1 AND blob_sha256 = $2')) {
+        const [ws, sha] = params as [string, string];
+        const hits = materials.filter(m => m.workspace_id === ws && m.blob_sha256 === sha);
         return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
       }
       if (text.includes('FROM tv_materials')) {
@@ -378,11 +413,11 @@ test('OPEND-8432 hardening: rejects bare-UUID video-on-image spoofing, unsupport
   assert.equal(svgRes.status, 400);
   assert.equal(((await svgRes.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
 
-  // 3. Bare UUID with no verified canvas metadata and no extension/kind hint rejected with ASSET_KIND_UNKNOWN
+  // 3. Bare UUID with no verified canvas metadata and no blob header rejected EVEN IF caller passes kind:'image'
   const unknownRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ assetId: bareUnknownUuid }),
+    body: JSON.stringify({ assetId: bareUnknownUuid, kind: 'image', name: 'spoof.png' }),
   });
   assert.equal(unknownRes.status, 400);
   assert.equal(((await unknownRes.json()) as Record<string, unknown>).error, 'ASSET_KIND_UNKNOWN');
@@ -411,4 +446,81 @@ test('OPEND-8432 hardening: rejects bare-UUID video-on-image spoofing, unsupport
     body: JSON.stringify({ assetId: videoUuid, kind: 'video' }),
   });
   assert.equal(adaptTarget.status, 404);
+});
+
+test('OPEND-8432 hardening: blobSha256 never trusts caller kind; sniffs S3 magic bytes and rejects video blob bound to image node', async () => {
+  const videoSha = 'e'.repeat(64);
+  const pngSha = 'f'.repeat(64);
+  const unknownSha = '9'.repeat(64);
+  const mp4Header = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00]);
+  const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const randomBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04]);
+
+  // Unit-check magic-byte classifier directly
+  assert.deepEqual(sniffMediaKindFromHeader(mp4Header), { kind: 'video', ext: '.mp4' });
+  assert.deepEqual(sniffMediaKindFromHeader(pngHeader), { kind: 'image', ext: '.png' });
+  assert.equal(sniffMediaKindFromHeader(randomBytes, 'application/octet-stream'), undefined);
+  assert.deepEqual(sniffMediaKindFromHeader(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')), { kind: 'unsupported' });
+
+  const mock = createBindAssetMockDb({
+    blobs: [
+      { workspace_id: 'ws_test', sha256: videoSha },
+      { workspace_id: 'ws_test', sha256: pngSha },
+      { workspace_id: 'ws_test', sha256: unknownSha },
+    ],
+  });
+  const blobBytesByKey = new Map<string, Uint8Array>([
+    [`ws/ws_test/blobs/${videoSha}`, mp4Header],
+    [`ws/ws_test/blobs/${pngSha}`, pngHeader],
+    [`ws/ws_test/blobs/${unknownSha}`, randomBytes],
+  ]);
+  const mockStorage = {
+    signGet: async (key: string) => `https://s3.local/test-bucket/${key}`,
+    client: {
+      send: async (cmd: { input?: { Key?: string } }) => {
+        const bytes = blobBytesByKey.get(cmd.input?.Key ?? '');
+        if (!bytes) throw Object.assign(new Error('NoSuchKey'), { $metadata: { httpStatusCode: 404 } });
+        return {
+          ContentType: 'application/octet-stream',
+          Body: { transformToByteArray: async () => bytes },
+        };
+      },
+    },
+  } as unknown as Storage;
+  stores.set(mock.db, mockStorage);
+
+  const app = createActorApp();
+  app.route('/projects', canvases(mock.db));
+
+  // 1. Video blob passed via blobSha256 + caller kind:'image' MUST be rejected with ASSET_KIND_MISMATCH
+  const videoOnImg = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ blobSha256: videoSha, kind: 'image', name: 'spoof.png' }),
+  });
+  assert.equal(videoOnImg.status, 400);
+  assert.equal(((await videoOnImg.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
+
+  // 2. Unidentifiable blob passed via blobSha256 + caller kind:'image' MUST be rejected with ASSET_KIND_UNKNOWN
+  const unknownOnImg = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ blobSha256: unknownSha, kind: 'image', name: 'spoof.png' }),
+  });
+  assert.equal(unknownOnImg.status, 400);
+  assert.equal(((await unknownOnImg.json()) as Record<string, unknown>).error, 'ASSET_KIND_UNKNOWN');
+
+  // 3. Real uploaded PNG blob with no prior canvas metadata succeeds via S3 magic-byte verification
+  const pngOnImg = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ blobSha256: pngSha }),
+  });
+  assert.equal(pngOnImg.status, 200);
+  const pngBody = (await pngOnImg.json()) as Record<string, unknown>;
+  assert.equal(pngBody.kind, 'image');
+  assert.match(String(pngBody.assetId), /^[a-f0-9-]{36}$/);
+  const charNode = (mock.getGraph().nodes as Array<Record<string, unknown>>).find(n => n.id === 'char_luli')!;
+  const out = ((charNode.data as Record<string, unknown>).outputAssets as Array<Record<string, unknown>>)[0];
+  assert.equal(out.relativePath, `${pngBody.assetId}.png`);
 });
