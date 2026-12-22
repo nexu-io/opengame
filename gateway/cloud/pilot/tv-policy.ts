@@ -336,6 +336,18 @@ export function isDirectStandaloneVisualMediaCall(
 }
 
 export type TvGuardNoticeKind = 'balance_402' | 'mid_turn_approval' | 'canvas_bypass';
+export type TvGuardStopReason = 'tv_balance_circuit_break' | 'tv_mid_turn_auto_media_guard' | 'tv_canvas_bypass_guard';
+
+const TV_GUARD_STOP_REASONS: ReadonlySet<string> = new Set<TvGuardStopReason>([
+  'tv_balance_circuit_break',
+  'tv_mid_turn_auto_media_guard',
+  'tv_canvas_bypass_guard',
+]);
+
+/** True when a persisted Pilot stop reason represents a non-replayable TV Studio guard break. */
+export function isTvGuardStopReason(reason: unknown): reason is TvGuardStopReason {
+  return typeof reason === 'string' && TV_GUARD_STOP_REASONS.has(reason);
+}
 
 /** Localized user-facing notice emitted when a TV Studio turn guard pauses execution. */
 export function formatTvGuardNotice(kind: TvGuardNoticeKind, locale?: string | null): string {

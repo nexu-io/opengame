@@ -7,9 +7,10 @@ import type { CloudEnv } from '../../auth/session.ts';
 import { readCanvas } from '../../db/index.ts';
 import { redis } from '../../runtime.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
-import { channel, transport, type Transport } from '../../workers/gen/queue.ts';
+import { transport, type Transport } from '../../workers/gen/queue.ts';
 import { normalizeGeneratedAssetId, signed, stores } from '../assets/media.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
+import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, router, transaction } from './common.ts';
 
 const positions = z.record(z.string().min(1), z.strictObject({ x: z.number(), y: z.number() }));
@@ -133,21 +134,6 @@ function resolveNodeAssetIds(node: CanvasNodeLike): string[] {
   return ids;
 }
 
-function collectDownstreamIds(edges: CanvasEdgeLike[], startId: string): Set<string> {
-  const visited = new Set<string>();
-  const queue = [startId];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const edge of edges) {
-      if (edge.source === current && typeof edge.target === 'string' && edge.target && !visited.has(edge.target)) {
-        visited.add(edge.target);
-        queue.push(edge.target);
-      }
-    }
-  }
-  return visited;
-}
-
 export async function selectCanvasNodeTake(
   c: Context<CloudEnv>,
   db: Pool,
@@ -230,21 +216,9 @@ export async function selectCanvasNodeTake(
         ...dataPatch,
       },
     };
-    const downstreamIds = collectDownstreamIds(edges, nodeId);
     const label = (typeof existingData.label === 'string' && existingData.label.trim()) || existing.type || nodeId;
     const staleReason = `上游节点「${label}」已切换至版本 v${index + 1}`;
-    const nextNodes = nodes.map((node, idx) => {
-      if (idx === targetIdx) return nextNode;
-      if (downstreamIds.has(node.id) && node.data && typeof node.data === 'object') {
-        const hasOutput =
-          (Array.isArray(node.data.outputAssets) && node.data.outputAssets.length > 0)
-          || Boolean(node.data.outputText);
-        if (hasOutput) {
-          return { ...node, data: { ...node.data, stale: true, staleReason } };
-        }
-      }
-      return node;
-    });
+    const nextNodes = applyNodeMutationWithDownstreamStale(nodes, edges, targetIdx, nextNode, staleReason);
 
     const nextGraph = { ...baseGraph, nodes: nextNodes };
     const updated = await client.query(
@@ -631,23 +605,13 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         outcome.status,
       );
     }
-    const bus = getBus();
-    if (bus) {
-      await bus.client
-        .publish(
-          channel(workspaceId) + 'proj:' + projectId,
-          JSON.stringify({
-            type: 'canvas:updated',
-            projectId,
-            canvasId: outcome.body.canvasId,
-            payload: { revision: outcome.body.revision, nodeId },
-            timestamp: new Date().toISOString(),
-          }),
-        )
-        .catch(() => {
-          // fail-open: SSE notification failure must not roll back a committed node binding
-        });
-    }
+    await publishCanvasUpdated(getBus(), {
+      workspaceId,
+      projectId,
+      canvasId: outcome.body.canvasId,
+      revision: outcome.body.revision,
+      nodeId,
+    });
     return c.json({ ...outcome.body, node: outcome.node, canvas: outcome.canvas }, 200);
   });
 

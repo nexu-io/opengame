@@ -1,19 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { OPENTV_APP_PREFIX, type TvInternalBindNodeAssetResponse } from '../../../../../../packages/opentv-contracts/index.ts';
+import {
+  OPENTV_APP_PREFIX,
+  TV_ASSET_SHA256_RE,
+  isUnsafeExternalAssetRef,
+  type TvInternalBindNodeAssetResponse,
+} from '../../../../../../packages/opentv-contracts/index.ts';
 import { normalizeGeneratedAssetId } from '../assets/media.ts';
+import { applyNodeMutationWithDownstreamStale } from './canvas-mutations.ts';
 import { transaction } from './common.ts';
 
-const SHA256_RE = /^[a-f0-9]{64}$/i;
 const UUID_RE = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const EXTERNAL_URL_RE = /^(?:https?:|data:|file:|ftp:|javascript:|blob:)/i;
-const UNSAFE_ASSET_PATH_RE = /(?:^|\/)\.\.(?:\/|$)|\\|[\x00-\x1f]/;
 
 export const bindNodeAssetInputSchema = z.object({
   assetId: z.string().trim().min(1).max(256).optional(),
   sourceProjectId: z.string().trim().min(1).max(128).optional(),
-  blobSha256: z.string().trim().regex(SHA256_RE, 'blobSha256 must be a 64-char hex digest').optional(),
+  blobSha256: z.string().trim().regex(TV_ASSET_SHA256_RE, 'blobSha256 must be a 64-char hex digest').optional(),
   expectedRevision: z.string().trim().min(1).max(64).optional(),
   kind: z.enum(['image', 'video', 'audio']).optional(),
   name: z.string().trim().min(1).max(256).optional(),
@@ -50,26 +53,6 @@ function inferExtFromHints(hints: Array<string | undefined>, kind: NodeMediaKind
   return kind === 'image' ? '.png' : kind === 'audio' ? '.mp3' : '.mp4';
 }
 
-function collectDownstreamIds(edges: Array<Record<string, unknown>>, startId: string): Set<string> {
-  const visited = new Set<string>();
-  const queue = [startId];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const edge of edges) {
-      if (
-        edge.source === current
-        && typeof edge.target === 'string'
-        && edge.target
-        && !visited.has(edge.target)
-      ) {
-        visited.add(edge.target);
-        queue.push(edge.target);
-      }
-    }
-  }
-  return visited;
-}
-
 export type BindNodeAssetOutcome =
   | { ok: true; status: 200; body: TvInternalBindNodeAssetResponse; canvas: Record<string, unknown>; node: Record<string, unknown> }
   | { ok: false; status: 400 | 404 | 409; error: string; details?: Record<string, unknown> };
@@ -98,7 +81,7 @@ export async function bindVerifiedWorkspaceAssetToNode(
   },
   input: BindNodeAssetInput,
 ): Promise<BindNodeAssetOutcome> {
-  if (input.assetId && (EXTERNAL_URL_RE.test(input.assetId) || UNSAFE_ASSET_PATH_RE.test(input.assetId))) {
+  if (input.assetId && isUnsafeExternalAssetRef(input.assetId)) {
     return {
       ok: false,
       status: 400,
@@ -336,34 +319,23 @@ export async function bindVerifiedWorkspaceAssetToNode(
     delete nextNodeData.staleReason;
     delete nextNodeData.errorMessage;
 
-    const nextNode: Record<string, unknown> = {
+    const nextNode: { id: string; data: Record<string, unknown>; [k: string]: unknown } = {
       ...targetNode,
+      id: scope.nodeId,
       data: nextNodeData,
     };
 
-    const downstreamIds = collectDownstreamIds(edges, scope.nodeId);
     const nodeLabel = (typeof existingData.label === 'string' && existingData.label.trim())
       || nodeType
       || scope.nodeId;
     const staleReason = `上游节点「${nodeLabel}」已绑定新资产 (v${activeTakeIndex + 1})`;
-    const nextNodes = nodes.map((node, i) => {
-      if (i === targetIdx) return nextNode;
-      if (
-        typeof node.id === 'string'
-        && downstreamIds.has(node.id)
-        && node.data
-        && typeof node.data === 'object'
-      ) {
-        const d = node.data as Record<string, unknown>;
-        const hasOutput =
-          (Array.isArray(d.outputAssets) && d.outputAssets.length > 0)
-          || Boolean(d.outputText);
-        if (hasOutput) {
-          return { ...node, data: { ...d, stale: true, staleReason } };
-        }
-      }
-      return node;
-    });
+    const nextNodes = applyNodeMutationWithDownstreamStale(
+      nodes as Array<{ id: string; data?: Record<string, unknown>; [k: string]: unknown }>,
+      edges,
+      targetIdx,
+      nextNode,
+      staleReason,
+    );
     const nextGraph = { ...baseGraph, nodes: nextNodes };
 
     const updated = await client.query<{

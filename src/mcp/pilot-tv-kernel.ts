@@ -16,10 +16,12 @@ import {
   OPENTV_INTERNAL_PREFIX,
   QuoteScopeValidationError,
   SUBSET_SCOPE_PREFIX as TV_QUOTE_SUBSET_PREFIX,
+  TV_ASSET_SHA256_RE,
   TV_PROJECT_ASPECT_RATIOS,
   TV_QUOTE_MAX_NODES,
   TV_QUOTE_NODE_ID_RE as TV_NODE_ID_RE,
   canonicalQuoteNodeScope as sharedCanonicalQuoteNodeScope,
+  isUnsafeExternalAssetRef,
   parseQuoteNodeScope as sharedParseQuoteNodeScope,
   type TvCanvasGraphDocument,
   type TvCanvasGraphEdge,
@@ -1044,10 +1046,7 @@ export async function dispatchPilotTvTool(
             'invalid_format',
           );
         }
-        if (
-          rawAssetId
-          && (/^(?:https?:|data:|file:|ftp:|javascript:|blob:)/i.test(rawAssetId) || /(?:^|\/)\.\.(?:\/|$)|\\|[\x00-\x1f]/.test(rawAssetId))
-        ) {
+        if (rawAssetId && isUnsafeExternalAssetRef(rawAssetId)) {
           throw new CloudError(
             'INVALID_ARGUMENT',
             'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN: Only verified workspace assets (assetId or blobSha256) may be bound to a canvas node; external URLs and arbitrary paths are rejected.',
@@ -1058,7 +1057,7 @@ export async function dispatchPilotTvTool(
             },
           );
         }
-        if (rawBlobSha256 && !/^[a-f0-9]{64}$/i.test(rawBlobSha256)) {
+        if (rawBlobSha256 && !TV_ASSET_SHA256_RE.test(rawBlobSha256)) {
           throw new ToolInputError(
             'params.blobSha256 must be a 64-character lowercase/uppercase hex SHA-256 digest.',
             'blobSha256',

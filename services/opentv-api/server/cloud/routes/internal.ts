@@ -73,6 +73,7 @@ import {
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './projects/bind-asset.ts';
+import { publishCanvasUpdated } from './projects/canvas-mutations.ts';
 import {
   createCloudTemplateCatalog,
   createProject,
@@ -1120,23 +1121,12 @@ export function internalSuperAgentRoutes(
     });
 
     if (authored.status === 200) {
-      const bus = getBus();
-      if (bus) {
-        await bus.client
-          .publish(
-            channel(input.workspaceId) + 'proj:' + input.projectId,
-            JSON.stringify({
-              type: 'canvas:updated',
-              projectId: input.projectId,
-              canvasId: authored.body.canvasId,
-              payload: { revision: authored.body.revision },
-              timestamp: new Date().toISOString(),
-            }),
-          )
-          .catch(() => {
-            // fail-open: SSE notification failure must not roll back an already-committed canvas write
-          });
-      }
+      await publishCanvasUpdated(getBus(), {
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
+        canvasId: authored.body.canvasId,
+        revision: authored.body.revision,
+      });
     }
 
     return c.json(authored.body, authored.status);
@@ -2640,23 +2630,13 @@ export function internalSuperAgentRoutes(
         outcome.status,
       );
     }
-    const bus = getBus();
-    if (bus) {
-      await bus.client
-        .publish(
-          channel(workspaceId) + 'proj:' + projectId,
-          JSON.stringify({
-            type: 'canvas:updated',
-            projectId,
-            canvasId: outcome.body.canvasId,
-            payload: { revision: outcome.body.revision, nodeId },
-            timestamp: new Date().toISOString(),
-          }),
-        )
-        .catch(() => {
-          // fail-open: SSE notification failure must not roll back a committed node binding
-        });
-    }
+    await publishCanvasUpdated(getBus(), {
+      workspaceId,
+      projectId,
+      canvasId: outcome.body.canvasId,
+      revision: outcome.body.revision,
+      nodeId,
+    });
     return c.json(outcome.body, 200);
   });
 
