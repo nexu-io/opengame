@@ -364,9 +364,9 @@ export async function bindVerifiedWorkspaceAssetToNode(
             resolvedSourceAssetId = linkedMaterial.rows[0].material_id;
             resolvedSourceName = linkedMaterial.rows[0].name;
           } else {
-            resolvedSourceAssetId = input.assetId
-              ? normalizeGeneratedAssetId(input.assetId.split('/').pop() ?? input.assetId)
-              : randomUUID();
+            // Never copy caller-supplied `input.assetId` into server-verified metadata;
+            // force S3 magic-byte / Content-Type verification when no DB row describes the blob.
+            resolvedSourceAssetId = randomUUID();
           }
         }
       }

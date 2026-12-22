@@ -501,11 +501,20 @@ test('OPEND-8432 hardening: blobSha256 never trusts caller kind; sniffs S3 magic
   assert.equal(videoOnImg.status, 400);
   assert.equal(((await videoOnImg.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
 
-  // 2. Unidentifiable blob passed via blobSha256 + caller kind:'image' MUST be rejected with ASSET_KIND_UNKNOWN
+  // 1b. Video blob combined with unresolvable caller assetId:'spoof.png' MUST STILL sniff blob and reject with ASSET_KIND_MISMATCH
+  const videoWithSpoofAssetId = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ blobSha256: videoSha, assetId: 'spoof.png', kind: 'image' }),
+  });
+  assert.equal(videoWithSpoofAssetId.status, 400);
+  assert.equal(((await videoWithSpoofAssetId.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
+
+  // 2. Unidentifiable blob passed via blobSha256 + caller assetId:'spoof.png' + kind:'image' MUST reject with ASSET_KIND_UNKNOWN
   const unknownOnImg = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ blobSha256: unknownSha, kind: 'image', name: 'spoof.png' }),
+    body: JSON.stringify({ blobSha256: unknownSha, assetId: 'spoof.png', kind: 'image', name: 'spoof.png' }),
   });
   assert.equal(unknownOnImg.status, 400);
   assert.equal(((await unknownOnImg.json()) as Record<string, unknown>).error, 'ASSET_KIND_UNKNOWN');

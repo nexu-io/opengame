@@ -6,6 +6,8 @@
  * the studio-agnostic Pilot event stream translator (`gateway/cloud/pilot/events.ts`).
  */
 
+import { defaultCapabilities } from '../../../shared/capability-registry.ts';
+
 export const SHELL_PROGRESS_TOOLS: ReadonlySet<string> = new Set([
   'bash',
   'shell',
@@ -288,16 +290,21 @@ export function isTvStageProduceCall(
   return action === 'stage_produce';
 }
 
+/** Canonical capabilityId -> modality index from shared/capability-registry.ts (SSOT). */
+const CAPABILITY_MODALITY_BY_ID: ReadonlyMap<string, string> = new Map(
+  defaultCapabilities.map(cap => [cap.id.trim().toLowerCase(), cap.modality.trim().toLowerCase()]),
+);
+
 const STANDALONE_AUDIO_HINT_RE = /^(?:audio|music|sound[-_ ]?effects?|sfx|speech|tts|voice|voiceover|asr|transcribe|audio_(?:music|sound_effects|speech))$/i;
 const STANDALONE_AUDIO_MODE_RE = /^(?:text[-_ ]?to[-_ ]?(?:audio|speech|music|sfx|sound[-_ ]?effects?)|audio|speech|tts|music|sfx|asr|transcribe)$/i;
-const STANDALONE_AUDIO_CAPABILITY_RE = /^(?:sound[-_ ]?effects?|music|speech|tts|asr(?:[-_ ].*)?|transcribe(?:[-_ ].*)?|audio[-_ ].+|.+[-_ ](?:audio|speech|tts|sfx|music))$/i;
-const STANDALONE_VISUAL_HINT_RE = /^(?:image|video|3d|3d[-_ ].*|world|mesh|character|text[-_ ]?to[-_ ]?(?:image|video)|image[-_ ]?(?:to[-_ ]?video|edit)|camera[-_ ]?control|multi[-_ ]?shot)$/i;
+const STANDALONE_AUDIO_CAPABILITY_RE = /^(?:sound[-_ ]?effects?|sfx|music|speech|tts|voice[-_ ]?(?:clone|changer|over)?|dubbing|stems|asr(?:[-_ ].*)?|transcribe(?:[-_ ].*)?|audio[-_ ].+|text[-_ ]?to[-_ ]?(?:audio|speech|music|sfx|sound[-_ ]?effects?))$/i;
+const STANDALONE_VISUAL_HINT_RE = /^(?:image|video|3d|3d[-_ ].*|world|mesh|character|text[-_ ]?to[-_ ]?(?:image|video)|image[-_ ]?(?:to[-_ ]?video|edit)|camera[-_ ]?control|multi[-_ ]?shot|(?:.*[-_ ])?native[-_ ]?audio)$/i;
 const STANDALONE_AUDIO_FILE_RE = /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i;
 
 /**
  * True when a direct paid media call (`generate_media` / `opendesign_capability_run`) targets
  * standalone audio/ASR only (e.g. standalone ambient SFX, speech, music, or ASR transcription),
- * rather than visual image/video generation.
+ * rather than visual image/video generation (including video-with-audio capabilities such as `native-audio`).
  */
 export function isDirectStandaloneAudioOnlyMediaCall(
   toolName: string,
@@ -314,6 +321,13 @@ export function isDirectStandaloneAudioOnlyMediaCall(
   const allHints = [modality, kind, type, mode, capability].filter((v): v is string => Boolean(v));
   if (allHints.some(h => STANDALONE_VISUAL_HINT_RE.test(h))) {
     return false;
+  }
+  if (capability) {
+    const canonicalCap = capability.toLowerCase().replace(/[_\s]+/g, '-');
+    const registryModality = CAPABILITY_MODALITY_BY_ID.get(canonicalCap);
+    if (registryModality !== undefined) {
+      return registryModality === 'audio';
+    }
   }
   if (
     (modality && STANDALONE_AUDIO_HINT_RE.test(modality))

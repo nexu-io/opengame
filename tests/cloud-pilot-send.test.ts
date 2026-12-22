@@ -2581,6 +2581,33 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
   } as unknown as StreamUpdate);
   assert.deepEqual(audioAllowedReasons, [], 'standalone SFX, ASR transcribe, and text-to-audio must not trigger canvas bypass');
 
+  // 7b. OPEND-8432 hardening: video-with-audio capabilities (`native-audio`, `native_audio`, `veo-native-audio`)
+  //     MUST be classified as visual media and blocked by the ask-mode TV canvas bypass guard (never exempted as audio-only).
+  const nativeAudioBlocked: string[] = [];
+  const nativeAudioTranslator = createPilotEventTranslator(async () => {}, 'turn-ask-native-audio', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { nativeAudioBlocked.push(reason); },
+  });
+  await nativeAudioTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'na-1',
+      type: 'assistant',
+      text: 'Generating video with native audio outside canvas',
+      calls: [
+        { id: 'na-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'native-audio', prompt: 'stormy ocean waves', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(
+    nativeAudioBlocked,
+    ['standalone_visual_media_bypass_in_tv_canvas_session'],
+    'native-audio (video modality) must trigger canvas bypass guard in ask-mode TV canvas chats',
+  );
+
   const postQuoteReasons: string[] = [];
   const postQuoteTranslator = createPilotEventTranslator(async () => {}, 'turn-post-quote', undefined, {
     isTvConversation: () => true,
