@@ -331,7 +331,12 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
 
     const parents: string[] = [];
     const prompts: string[] = [];
-    const ownPrompt = typeof data.prompt === 'string' ? data.prompt : '';
+    const ownPrompt =
+      rawKind === 'audio' && typeof data.dialogueText === 'string' && data.dialogueText.trim().length > 0
+        ? data.dialogueText
+        : typeof data.prompt === 'string'
+          ? data.prompt
+          : '';
     const hasOwnPrompt = ownPrompt.trim().length > 0;
     const mode = String(data.mode ?? '').trim().toLowerCase();
 
@@ -424,11 +429,22 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
     }
 
     if (rawKind === 'audio') {
-      const isMusic = mode === 'text-to-music' || /music/i.test(bareModel);
+      const isSfx = mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(bareModel);
+      const isMusic = !isSfx && (mode === 'text-to-music' || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel));
       const voice = typeof data.voiceId === 'string' && data.voiceId.trim() ? data.voiceId.trim() : 'zh_female_vv_uranus_bigtts';
-      const body = isMusic
-        ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
-        : JSON.stringify({ model: bareModel, voice, parameters: { text: joinedPrompt } });
+      const body = isSfx
+        ? JSON.stringify({
+            model: bareModel,
+            parameters: {
+              text: joinedPrompt,
+              ...(typeof data.durationSec === 'number' && data.durationSec > 0
+                ? { duration_seconds: data.durationSec }
+                : {}),
+            },
+          })
+        : isMusic
+          ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
+          : JSON.stringify({ model: bareModel, voice, parameters: { text: joinedPrompt } });
       steps.push({ nodeId: id, parents, body, modality: 'audio' });
       return;
     }

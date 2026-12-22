@@ -427,3 +427,73 @@ test('OPEND-8388: DELETE /projects/:id cleans up non-cascading FK children befor
   const idxProj = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_projects'));
   assert.ok(idxOrders > 0 && idxJobs > idxOrders && idxRuns > idxJobs && idxQuotes > idxRuns && idxAdapt > idxQuotes && idxProj > idxAdapt);
 });
+
+test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps reads dialogueText & builds SFX payload, and amr routes SFX to /v1/media/audio/sound-effects', async () => {
+  const { media } = await import('../pilot/media.ts');
+  const { amr } = await import('../auth/amr.ts');
+  const { planSteps } = await import('../workers/gen/plan.ts');
+
+  const cloudMedia = media(
+    { AMR_API_INTERNAL_URL: 'https://amr.internal', AMR_INTERNAL_TOKEN: 'secret-token' },
+    async () =>
+      Response.json({
+        models: [
+          { model: 'byteplus-tts-2', kind: 'audio', display_name: 'byteplus-tts-2' },
+          { model: 'seed-audio-1.5', kind: 'audio', display_name: 'Doubao Seed Audio 1.5' },
+          { model: 'elevenlabs-music-v2', kind: 'audio', display_name: 'ElevenLabs Music v2' },
+          { model: 'elevenlabs-sound-effects-v3', kind: 'audio', display_name: 'ElevenLabs SFX v3' },
+        ],
+      }),
+  );
+  const catalog = await cloudMedia.catalog({
+    workspaceId: 'ws_test',
+    memberId: 'mem_test',
+    role: 'owner',
+    appUserId: 'usr_test',
+    writable: true,
+  });
+  const ids = catalog.map(m => m.id);
+  assert.ok(ids.includes('opendesign:byteplus-tts-2'));
+  assert.ok(ids.includes('opendesign:elevenlabs-music-v2'));
+  assert.ok(ids.includes('opendesign:elevenlabs-sound-effects-v3'));
+  assert.equal(ids.includes('opendesign:seed-audio-1.5'), false);
+
+  const steps = planSteps({
+    nodes: [
+      {
+        id: 'vo-1',
+        type: 'audio',
+        position: { x: 0, y: 0 },
+        data: { label: 'VO', model: 'opendesign:byteplus-tts-2', dialogueText: '别回头。', prompt: '' },
+      } as never,
+      {
+        id: 'sfx-1',
+        type: 'audio',
+        position: { x: 0, y: 100 },
+        data: { label: 'Bell', model: 'opendesign:elevenlabs-sound-effects-v3', mode: 'text-to-sfx', prompt: 'temple bell ringing', durationSec: 5 },
+      } as never,
+    ],
+    edges: [],
+  });
+  const voStep = steps.find(s => s.nodeId === 'vo-1')!;
+  const sfxStep = steps.find(s => s.nodeId === 'sfx-1')!;
+  assert.equal(JSON.parse(voStep.body).parameters.text, '别回头。');
+  assert.deepEqual(JSON.parse(sfxStep.body), {
+    model: 'elevenlabs-sound-effects-v3',
+    parameters: { text: 'temple bell ringing', duration_seconds: 5 },
+  });
+
+  const seenPaths: string[] = [];
+  const api = amr(
+    { AMR_API_INTERNAL_URL: 'https://amr.internal', AMR_INTERNAL_TOKEN: 'secret-token' },
+    async (input) => {
+      seenPaths.push(new URL(String(input)).pathname);
+      return Response.json({ task_id: 't1', status: 'queued' }, { status: 202 });
+    },
+  );
+  const actor = { workspaceId: 'ws_test', memberId: 'mem_test', role: 'owner' as const };
+  await api.submit(actor, 'k-vo', voStep.body, 'audio');
+  await api.submit(actor, 'k-sfx', sfxStep.body, 'audio');
+  assert.match(seenPaths[0], /\/v1\/media\/audio\/speech$/);
+  assert.match(seenPaths[1], /\/v1\/media\/audio\/sound-effects$/);
+});

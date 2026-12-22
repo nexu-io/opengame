@@ -355,6 +355,9 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
   return 'image';
 }
 
+const NON_GENERATION_AUDIO_MODEL_RE =
+  /(?:^|[-_/])(?:whisper|transcrib|transcription|recognition|asr|stt|realtime)(?:[-_/]|$)|seed-audio|gpt-(?:4o-)?audio/i;
+
 function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogModelEntry | null {
   const rawModel = String(row.model ?? row.id ?? '').trim();
   if (!rawModel) return null;
@@ -368,9 +371,13 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>): CloudCatalogMod
         : kind.includes('text') || kind.includes('chat')
           ? 'text'
           : 'image';
+  // Exclude ASR / multimodal audio-understanding models (e.g. seed-audio-1.5) from audio generation catalog entries.
+  if (modality === 'audio' && NON_GENERATION_AUDIO_MODEL_RE.test(bare)) {
+    return null;
+  }
   const audioSubKind: 'tts' | 'music' | 'sfx' | undefined =
     modality === 'audio'
-      ? kind.includes('music') || /music|suno|udio/i.test(bare)
+      ? kind.includes('music') || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bare)
         ? 'music'
         : kind.includes('sfx') || kind.includes('sound_effect') || /sfx|sound[-_]?effect/i.test(bare)
           ? 'sfx'
@@ -510,19 +517,20 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
         bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
           ? '768p'
           : rawResolution;
-      const isMusicModel = modality === 'audio' && /music/i.test(bareModel);
+      const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
+      const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
       const audioText =
         modality === 'audio'
           ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
           : undefined;
       const inputCharacters =
-        modality === 'audio' && !isMusicModel && audioText
+        modality === 'audio' && !isMusicModel && !isSfxModel && audioText
           ? Array.from(audioText).length
           : undefined;
       const duration =
         modality === 'video'
           ? (spec.durationSec ?? 5)
-          : isMusicModel
+          : isMusicModel || isSfxModel
             ? (spec.durationSec ?? 5)
             : spec.durationSec;
       const body: Record<string, unknown> = {

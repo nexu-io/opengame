@@ -20,6 +20,7 @@ const imageTaskPath = standaloneApiPrefix + '/v1/media/images/tasks';
 const mediaUploadsPath = standaloneApiPrefix + '/v1/media/uploads';
 const audioSpeechPath = standaloneApiPrefix + '/v1/media/audio/speech';
 const audioMusicPath = standaloneApiPrefix + '/v1/media/audio/music';
+const audioSoundEffectsPath = standaloneApiPrefix + '/v1/media/audio/sound-effects';
 const audioTaskPath = standaloneApiPrefix + '/v1/media/audio/tasks';
 const chatCompletionsPath = '/v1/chat/completions';
 
@@ -124,16 +125,24 @@ export function amr(env: NodeJS.ProcessEnv, request = fetch) {
       }
       if (modality === 'text') return video(actor, chatCompletionsPath, key, body, linkBase, 120_000);
       if (modality === 'audio') {
-        let isSpeech = true;
+        let targetPath = audioSpeechPath;
         try {
           const parsed = JSON.parse(body) as Record<string, unknown>;
-          if (!parsed.voice && parsed.parameters && typeof (parsed.parameters as Record<string, unknown>).prompt === 'string') {
-            isSpeech = false;
+          const params = parsed.parameters && typeof parsed.parameters === 'object'
+            ? (parsed.parameters as Record<string, unknown>)
+            : undefined;
+          const modelStr = typeof parsed.model === 'string' ? parsed.model : '';
+          if (!parsed.voice && params) {
+            if (/sfx|sound[-_]?effect/i.test(modelStr) || (typeof params.text === 'string' && typeof params.prompt !== 'string')) {
+              targetPath = audioSoundEffectsPath;
+            } else if (typeof params.prompt === 'string') {
+              targetPath = audioMusicPath;
+            }
           }
         } catch {
           // default speech
         }
-        return video(actor, isSpeech ? audioSpeechPath : audioMusicPath, key, body, base, 120_000);
+        return video(actor, targetPath, key, body, base, 120_000);
       }
       return video(actor, videoPath, key, body, base, 30_000);
     },
