@@ -28,7 +28,10 @@ import type {
   V2WorkType,
 } from '../../../tracking/v2/enums.ts';
 import { policyRejectionFailure, type PolicyRejectionPhase } from '../../../tracking/v2/policy-rejection.ts';
-import { classifyPaidMediaApprovalError } from './approval-errors.ts';
+import {
+  PAID_MEDIA_APPROVAL_ERROR_CODES,
+  classifyPaidMediaApprovalError,
+} from './approval-errors.ts';
 
 export interface PilotMediaBoundProject {
   readonly projectId: string;
@@ -353,13 +356,13 @@ function splitPilotModelIdentity(rawModel: string | undefined): {
   return { modelProvider: 'amr_media', modelId: safe };
 }
 
-const PILOT_INTERNAL_ERROR_CODES = new Set([
+const PILOT_INTERNAL_ERROR_CODES = new Set<string>([
   'capability_run_failed',
   'job_read_failed',
   'job_write_failed',
   'outbound_host_denied',
   'paid_generation_forbidden',
-  'paid_media_forbidden',
+  ...PAID_MEDIA_APPROVAL_ERROR_CODES,
   'storage_failed',
   'media_save_failed',
   'project_write_failed',
@@ -463,9 +466,9 @@ function classifyPilotMediaFailure(
     };
   }
 
-  // OPEND-8434: Hard-isolate interactive paid-media approval outcomes (expired / declined /
-  // cancelled / unavailable) BEFORE checking `permission_denied`, because Pilot wraps them
-  // with `[media_error:permission_denied]` and they are NOT missing-plan entitlement errors.
+  // OPEND-8434: Hard-isolate interactive paid-media approval & per-turn policy outcomes
+  // BEFORE checking `permission_denied`, because Pilot wraps them with
+  // `[media_error:permission_denied]` and they are NOT missing-plan entitlement errors.
   const approvalError = classifyPaidMediaApprovalError(outputObj, rawErrorText);
   if (approvalError) {
     if (approvalError.kind === 'approval_declined' || approvalError.kind === 'approval_cancelled') {
@@ -487,12 +490,19 @@ function classifyPilotMediaFailure(
         failureCategory: 'infra',
       };
     }
+    if (approvalError.kind === 'policy_forbidden') {
+      return {
+        outcome: 'failure',
+        failureStage: 'validation',
+        failureCode: 'policy_blocked',
+        failureCategory: 'user',
+      };
+    }
   }
 
   if (
     explicitCategory === 'permission_denied' ||
     explicitCode === 'paid_generation_forbidden' ||
-    explicitCode === 'paid_media_forbidden' ||
     lower.includes('permission_denied') ||
     lower.includes('paid_generation_forbidden') ||
     lower.includes('entitlement')

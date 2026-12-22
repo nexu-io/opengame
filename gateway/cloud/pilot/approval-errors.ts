@@ -73,6 +73,10 @@ const APPROVAL_ERROR_SPECS: Record<PaidMediaApprovalErrorCode, PaidMediaApproval
   },
 };
 
+export const PAID_MEDIA_APPROVAL_ERROR_CODES = Object.keys(
+  APPROVAL_ERROR_SPECS,
+) as readonly PaidMediaApprovalErrorCode[];
+
 const ANCHORED_CODE_RE =
   /^(?:\[media_error:permission_denied\]\s*)?(paid_media_forbidden|paid_media_approval_unavailable|paid_media_approval_expired|paid_media_approval_declined|paid_media_approval_cancelled|paid_media_approval_superseded)\b/i;
 

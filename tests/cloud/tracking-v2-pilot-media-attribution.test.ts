@@ -409,7 +409,7 @@ test('OPEND-7446: synchronous opendesign_capability_run failures extract selecte
   }
 });
 
-test('OPEND-8434: paid_media_approval_expired / declined are hard-isolated from entitlement_required', () => {
+test('OPEND-8434: paid_media_approval_* and paid_media_forbidden are hard-isolated from entitlement_required and upstream_error_code', () => {
   const [expired] = extractPilotMediaGenerationEvents({
     chatId: 'chat-approval-exp',
     callId: 'call-exp-1',
@@ -427,6 +427,22 @@ test('OPEND-8434: paid_media_approval_expired / declined are hard-isolated from 
   assert.equal(expired.failureCode, 'timeout');
   assert.equal(expired.failureCategory, 'user');
   assert.notEqual(expired.failureCode, 'entitlement_required');
+  assert.equal(expired.upstreamErrorCode, undefined);
+
+  const [structuredExpired] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-approval-exp-json',
+    callId: 'call-exp-2',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-exp-2', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.0' },
+    output: { ok: false, category: 'permission_denied', code: 'paid_media_approval_expired', error: 'The approval expired' },
+    ok: false,
+    durationMs: 301_000,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(structuredExpired);
+  assert.equal(structuredExpired.failureCode, 'timeout');
+  assert.equal(structuredExpired.upstreamErrorCode, undefined);
 
   const [declined] = extractPilotMediaGenerationEvents({
     chatId: 'chat-approval-dec',
@@ -441,4 +457,42 @@ test('OPEND-8434: paid_media_approval_expired / declined are hard-isolated from 
   });
   assert.ok(declined);
   assert.equal(declined.outcome, 'cancelled');
+  assert.equal(declined.upstreamErrorCode, undefined);
+
+  const [unavailable] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-approval-unavail',
+    callId: 'call-unavail-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-unavail-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.0' },
+    output: { ok: false, category: 'permission_denied', code: 'paid_media_approval_unavailable', error: 'Approval unavailable' },
+    ok: false,
+    durationMs: 250,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(unavailable);
+  assert.equal(unavailable.outcome, 'failure');
+  assert.equal(unavailable.failureStage, 'upstream');
+  assert.equal(unavailable.failureCode, 'upstream_error');
+  assert.equal(unavailable.failureCategory, 'infra');
+  assert.equal(unavailable.upstreamErrorCode, undefined);
+
+  const [policyForbidden] = extractPilotMediaGenerationEvents({
+    chatId: 'chat-approval-forbid',
+    callId: 'call-forbid-1',
+    tool: 'opendesign_capability_run',
+    args: { requestId: 'req-forbid-1', capabilityId: 'text-to-image', model: 'opendesign:seedream-5.0' },
+    output: { ok: false, category: 'permission_denied', code: 'paid_media_forbidden', error: 'Paid media disabled for this message' },
+    ok: false,
+    durationMs: 120,
+    boundProjects: [],
+    activeArtifacts: [],
+  });
+  assert.ok(policyForbidden);
+  assert.equal(policyForbidden.outcome, 'failure');
+  assert.equal(policyForbidden.failureStage, 'validation');
+  assert.equal(policyForbidden.failureCode, 'policy_blocked');
+  assert.equal(policyForbidden.failureCategory, 'user');
+  assert.notEqual(policyForbidden.failureCode, 'entitlement_required');
+  assert.equal(policyForbidden.upstreamErrorCode, undefined);
 });
