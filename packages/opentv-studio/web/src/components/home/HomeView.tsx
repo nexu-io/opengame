@@ -55,6 +55,15 @@ import { GenerationModelMentions } from '../agent/GenerationModelMentions';
 import { useProjectActions } from '../chrome/ProjectActions';
 import { ComposerAttachmentTray, type ComposerAttachmentItem } from '../common/ComposerAttachmentTray';
 import {
+  HOME_INLINE_COMPOSER_POPOVERS,
+  HOME_SETTINGS_POPOVERS,
+  dismissComposerPopovers,
+  isAnyComposerPopoverOpen,
+  setComposerPopoverOpen,
+  toggleComposerPopover,
+  type HomeComposerPopover,
+} from '../common/composerPopover';
+import {
   COMPOSER_FILE_ACCEPT,
   MAX_COMPOSER_FILES,
   MAX_UPLOAD_FILE_BYTES,
@@ -155,12 +164,20 @@ export function HomeView() {
   const setMentions = useCallback((next: React.SetStateAction<MentionItem[]>) => {
     updateReferences(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
   }, [scope]);
-  const [mentionOpen, setMentionOpen] = useState(false);
+  const [activePopover, setActivePopover] = useState<HomeComposerPopover | null>(null);
+  const attachOpen = activePopover === 'attach';
+  const mentionOpen = activePopover === 'mention';
+  const slashOpen = activePopover === 'slash';
+  const settingsOpen = isAnyComposerPopoverOpen(activePopover, HOME_SETTINGS_POPOVERS);
+  const settingsAnchor: 'chip' | 'button' = activePopover === 'settings-chip' ? 'chip' : 'button';
+  const closePopovers = useCallback(() => setActivePopover(null), []);
+  const closeSettingsPopover = useCallback(
+    () => setActivePopover((cur) => dismissComposerPopovers(cur, HOME_SETTINGS_POPOVERS)),
+    [],
+  );
+  const portalContainer = use(PortalContainer);
   const [mentionTab, setMentionTab] = useState<'model' | 'file'>('model');
-  const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsAnchor, setSettingsAnchor] = useState<'chip' | 'button'>('button');
   useElementViewed(
     settingsOpen,
     settingsOpen ? 'home_composer:settings_popover' : null,
@@ -274,30 +291,28 @@ export function HomeView() {
   const stagedFilesRef = useRef<StagedLocalFile[]>([]);
   stagedFilesRef.current = stagedFiles;
 
-  // Dismiss Home composer popovers on outside click or Escape (parity with internal AgentPanel)
+  // Dismiss Home composer popovers on outside click or Escape (parity with internal AgentPanel).
+  // Portaled attach Dropdown manages its own outside-press dismissal so clicks inside its portal menu work reliably.
   useEffect(() => {
-    if (!mentionOpen && !slashOpen && !settingsOpen) return;
+    if (activePopover === null) return;
+    const isInlineOpen = isAnyComposerPopoverOpen(activePopover, HOME_INLINE_COMPOSER_POPOVERS);
     const onDown = (e: MouseEvent) => {
-      if (composerCardRef.current && !composerCardRef.current.contains(e.target as Node)) {
-        setMentionOpen(false);
-        setSlashOpen(false);
-        setSettingsOpen(false);
+      if (isInlineOpen && composerCardRef.current && !composerCardRef.current.contains(e.target as Node)) {
+        setActivePopover((cur) => dismissComposerPopovers(cur, HOME_INLINE_COMPOSER_POPOVERS));
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMentionOpen(false);
-        setSlashOpen(false);
-        setSettingsOpen(false);
+        setActivePopover(null);
       }
     };
-    window.addEventListener('mousedown', onDown);
+    if (isInlineOpen) window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', onDown);
+      if (isInlineOpen) window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [mentionOpen, slashOpen, settingsOpen]);
+  }, [activePopover]);
 
   const slashCommands = useMemo(
     () => [
@@ -346,7 +361,7 @@ export function HomeView() {
     setPrompt((prev) =>
       prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
     );
-    setMentionOpen(false);
+    setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
 
@@ -413,7 +428,7 @@ export function HomeView() {
     });
     setPrompt((prev) => prev.replace(/(^|\s)\/[a-z0-9-]*$/i, '$1'));
     setSlashQuery('');
-    setSlashOpen(false);
+    setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
 
@@ -421,7 +436,7 @@ export function HomeView() {
     trackUiClick('home_composer', 'select_slash', {
       option_value: cmd.cmd.replace(/^\//, ''),
     });
-    setSlashOpen(false);
+    setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
     setSlashQuery('');
     if ('action' in cmd && cmd.action === 'mode:plan') {
       setExecutionMode('plan');
@@ -556,6 +571,7 @@ export function HomeView() {
       (isZh
         ? `请查看并处理我上传的文件（${filesToUpload.map((f) => f.name).join('、')}）。`
         : `Please inspect and work with my attached file(s): ${filesToUpload.map((f) => f.name).join(', ')}.`);
+    closePopovers();
     if (isCloud()) {
       await launchCloudPrompt({
         prompt: effectivePrompt,
@@ -628,9 +644,7 @@ export function HomeView() {
         'warning',
       );
     }
-    setMentionOpen(false);
-    setSlashOpen(false);
-    setSettingsOpen(false);
+    closePopovers();
     setCreating(true);
     try {
       const firstStem = filesToUpload[0]?.name.replace(/\.[^.]+$/, '') || '';
@@ -914,10 +928,7 @@ export function HomeView() {
                   data-permission-mode={permissionMode}
                   className={`otv-mode-status-chip${permissionMode === 'on-request' ? ' is-confirm' : ''}`}
                   onClick={() => {
-                    setSettingsOpen((v) => (settingsAnchor === 'chip' ? !v : true));
-                    setSettingsAnchor('chip');
-                    setMentionOpen(false);
-                    setSlashOpen(false);
+                    setActivePopover((cur) => toggleComposerPopover(cur, 'settings-chip'));
                   }}
                   title={t.agentStatus.change}
                 >
@@ -930,10 +941,7 @@ export function HomeView() {
                     type="button"
                     className="otv-mode-status-chip"
                     onClick={() => {
-                      setSettingsOpen((v) => (settingsAnchor === 'chip' ? !v : true));
-                      setSettingsAnchor('chip');
-                      setMentionOpen(false);
-                      setSlashOpen(false);
+                      setActivePopover((cur) => toggleComposerPopover(cur, 'settings-chip'));
                     }}
                     title={isZh ? '点击切换工作模式' : 'Click to change mode'}
                   >
@@ -995,19 +1003,15 @@ export function HomeView() {
                 setPrompt(val);
                 markDraftEditedIfNeeded(val);
                 if (val.endsWith('@')) {
-                  setMentionOpen(true);
-                  setSlashOpen(false);
+                  setActivePopover('mention');
                   setSlashQuery('');
-                  setSettingsOpen(false);
                 } else {
                   const slashMatch = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(val);
                   if (slashMatch) {
                     setSlashQuery(slashMatch[1] ?? '');
-                    setSlashOpen(true);
-                    setMentionOpen(false);
-                    setSettingsOpen(false);
+                    setActivePopover('slash');
                   } else if (slashOpen) {
-                    setSlashOpen(false);
+                    setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
                     setSlashQuery('');
                   }
                 }
@@ -1035,8 +1039,11 @@ export function HomeView() {
                 aria-label={t.home.creationSettings}
               >
                 <Dropdown
+                  modal={false}
+                  open={attachOpen}
                   onOpenChange={(open) => {
                     if (open) trackUiClick('home_composer', 'open_import_menu');
+                    setActivePopover((cur) => setComposerPopoverOpen(cur, 'attach', open));
                   }}
                 >
                   <DropdownTrigger
@@ -1054,7 +1061,7 @@ export function HomeView() {
                       />
                     }
                   />
-                  <DropdownContent container={use(PortalContainer)} placement="bottom-start" positionerClassName="otv-od-positioner">
+                  <DropdownContent container={portalContainer} placement="bottom-start" positionerClassName="otv-od-positioner">
                     <DropdownItem
                       data-testid="home-attach-files"
                       onClick={() => {
@@ -1154,9 +1161,7 @@ export function HomeView() {
                   disabled={busy}
                   onClick={() => {
                     if (!mentionOpen) trackUiClick('home_composer', 'open_mention');
-                    setMentionOpen((v) => !v);
-                    setSlashOpen(false);
-                    setSettingsOpen(false);
+                    setActivePopover((cur) => toggleComposerPopover(cur, 'mention'));
                   }}
                   title={isZh ? '引用生成模型或附加本地文件' : 'Reference a generation model or attach a file'}
                   aria-label={isZh ? '引用生成模型或附加本地文件' : 'Reference a generation model or attach a file'}
@@ -1172,9 +1177,7 @@ export function HomeView() {
                   onClick={() => {
                     if (!slashOpen) trackUiClick('home_composer', 'open_slash');
                     setSlashQuery('');
-                    setSlashOpen((v) => !v);
-                    setMentionOpen(false);
-                    setSettingsOpen(false);
+                    setActivePopover((cur) => toggleComposerPopover(cur, 'slash'));
                   }}
                   title={isZh ? '快捷指令' : 'Quick commands'}
                   aria-label={isZh ? '快捷指令' : 'Quick commands'}
@@ -1184,7 +1187,10 @@ export function HomeView() {
                 {!isCloud() && <AgentModelPicker
                   agentId={selectedAgentId} modelId={selectedModelId || 'default'} reasoning={selectedReasoning}
                   side="bottom" align="start" disabled={busy} isZh={isZh} testId="home-agent-picker"
-                  trackingArea="home_composer" onOpen={() => void useAppStore.getState().refreshAgents()} onSelect={handlePickerSelect}
+                  trackingArea="home_composer" onOpen={() => {
+                    closePopovers();
+                    void useAppStore.getState().refreshAgents();
+                  }} onSelect={handlePickerSelect}
                 />}
               </div>
 
@@ -1198,10 +1204,7 @@ export function HomeView() {
                   disabled={busy}
                   onClick={() => {
                     if (!settingsOpen) trackUiClick('home_composer', 'open_settings');
-                    setSettingsOpen((v) => (settingsAnchor === 'button' ? !v : true));
-                    setSettingsAnchor('button');
-                    setMentionOpen(false);
-                    setSlashOpen(false);
+                    setActivePopover((cur) => toggleComposerPopover(cur, 'settings-button'));
                   }}
                   title={isZh ? '确认策略、工作模式与画面比例' : 'Confirmation, workflow mode & ratio'}
                   aria-label={isZh ? '确认策略、工作模式与画面比例' : 'Confirmation, workflow mode & ratio'}
@@ -1256,7 +1259,7 @@ export function HomeView() {
                         type="button"
                         className="otv-picker-row"
                         onClick={() => {
-                          setMentionOpen(false);
+                          setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
                           trackUiClick('home_composer', 'attach_files', { trigger: 'mention_popover' });
                           attachFilesInputRef.current?.click();
                         }}
@@ -1271,7 +1274,7 @@ export function HomeView() {
                         type="button"
                         className="otv-picker-row"
                         onClick={() => {
-                          setMentionOpen(false);
+                          setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
                           trackUiClick('home_composer', 'attach_folder', { trigger: 'mention_popover' });
                           attachFolderInputRef.current?.click();
                         }}
@@ -1359,6 +1362,7 @@ export function HomeView() {
                       onClick={() => {
                         trackUiClick('home_composer', 'toggle_permission', { option_value: 'on-request' });
                         setPermissionMode('on-request');
+                        closeSettingsPopover();
                       }}
                     >
                       {t.agentStatus.step}
@@ -1371,6 +1375,7 @@ export function HomeView() {
                       onClick={() => {
                         trackUiClick('home_composer', 'toggle_permission', { option_value: 'auto' });
                         setPermissionMode('auto');
+                        closeSettingsPopover();
                       }}
                     >
                       {t.agentStatus.auto}
@@ -1408,6 +1413,7 @@ export function HomeView() {
                         onClick={() => {
                           trackUiClick('home_composer', 'switch_agent_mode', { option_value: item.id });
                           setExecutionMode(item.id);
+                          closeSettingsPopover();
                         }}
                       >
                         {item.label}
@@ -1431,6 +1437,7 @@ export function HomeView() {
                         onClick={() => {
                           trackUiClick('home_composer', 'select_aspect_ratio', { option_value: ratio });
                           setAspectRatio(ratio);
+                          closeSettingsPopover();
                         }}
                       >
                         {ratio}
