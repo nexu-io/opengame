@@ -614,6 +614,38 @@ export interface DispatchPilotTvOptions {
 }
 
 /**
+ * Normalizes ergonomic TV Kernel v2 arguments before strict JSON Schema validation
+ * (e.g. stringified `params`, numeric `expectedRevision` / `batchId`).
+ */
+export function normalizeTvKernelArgs(rawArgs: Args): Args {
+  const next: Args = { ...rawArgs };
+  if (typeof next.expectedRevision === 'number' && Number.isFinite(next.expectedRevision)) {
+    next.expectedRevision = String(Math.trunc(next.expectedRevision));
+  }
+  let paramsObj: Args | undefined;
+  if (isPlainRecord(next.params)) {
+    paramsObj = { ...next.params };
+  } else if (typeof next.params === 'string' && next.params.trim().startsWith('{')) {
+    try {
+      const decoded = JSON.parse(next.params) as unknown;
+      if (isPlainRecord(decoded)) paramsObj = { ...decoded };
+    } catch {
+      // fail-open: leave invalid JSON string untouched so schema validation surfaces a clear error
+    }
+  }
+  if (paramsObj) {
+    if (typeof paramsObj.expectedRevision === 'number' && Number.isFinite(paramsObj.expectedRevision)) {
+      paramsObj.expectedRevision = String(Math.trunc(paramsObj.expectedRevision));
+    }
+    if (typeof paramsObj.batchId === 'number' && Number.isFinite(paramsObj.batchId)) {
+      paramsObj.batchId = String(Math.trunc(paramsObj.batchId));
+    }
+    next.params = paramsObj;
+  }
+  return next;
+}
+
+/**
  * Dispatches any `studio === 'tv'` Kernel v2 tool call with full safety,
  * billing, read-projection, and feature-flag enforcement.
  */
@@ -899,7 +931,18 @@ export async function dispatchPilotTvTool(
 
     case 'opendesign_studio_action': {
       const action = String(rawArgs.action ?? '');
-      const params = isPlainRecord(rawArgs.params) ? rawArgs.params : {};
+      let parsedParams: Args = {};
+      if (isPlainRecord(rawArgs.params)) {
+        parsedParams = rawArgs.params;
+      } else if (typeof rawArgs.params === 'string' && rawArgs.params.trim().startsWith('{')) {
+        try {
+          const decoded = JSON.parse(rawArgs.params) as unknown;
+          if (isPlainRecord(decoded)) parsedParams = decoded;
+        } catch {
+          // fail-open: treat malformed JSON string params as empty object so validation reports missing fields cleanly
+        }
+      }
+      const params = parsedParams;
       const projectId = typeof rawArgs.projectId === 'string' ? rawArgs.projectId.trim() : '';
       const requestId =
         (typeof rawArgs.requestId === 'string' && rawArgs.requestId.trim())
@@ -930,24 +973,45 @@ export async function dispatchPilotTvTool(
 
       if (action === 'canvas_author') {
         requireTvScopes(auth, ['projects:write']);
-        const graph = isPlainRecord(params.graph) ? (params.graph as unknown as TvCanvasGraphDocument) : undefined;
-        const operations = Array.isArray(params.operations) ? (params.operations as TvInternalAuthorOperation[]) : undefined;
+        const explicitGraph = isPlainRecord(params.graph)
+          ? (params.graph as unknown as TvCanvasGraphDocument)
+          : undefined;
+        const shorthandNodes =
+          !explicitGraph && Array.isArray(params.nodes) && params.nodes.length > 0
+            ? (params.nodes as unknown as TvCanvasGraphNode[])
+            : undefined;
+        const graph: TvCanvasGraphDocument | undefined = explicitGraph ?? (
+          shorthandNodes
+            ? {
+                ...(typeof params.aspectRatio === 'string' && params.aspectRatio.trim()
+                  ? { aspectRatio: params.aspectRatio.trim() }
+                  : {}),
+                nodes: shorthandNodes,
+                edges: Array.isArray(params.edges) ? (params.edges as unknown as TvCanvasGraphEdge[]) : [],
+              }
+            : undefined
+        );
+        const operations = Array.isArray(params.operations)
+          ? (params.operations as TvInternalAuthorOperation[])
+          : undefined;
+        const hasPayload = Boolean(graph || (operations && operations.length > 0));
+        const rawRevision = params.expectedRevision ?? params.revision ?? rawArgs.expectedRevision;
         const hasRevisionInput =
-          (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
-          || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
-        const missingFields: string[] = [];
-        if (!projectId) missingFields.push('projectId');
-        if (!requestId) missingFields.push('requestId');
-        if (!hasRevisionInput) missingFields.push('params.expectedRevision');
-        if (!graph && (!operations || operations.length === 0)) missingFields.push('params.graph or non-empty params.operations');
-        if (missingFields.length > 0) {
+          (typeof rawRevision === 'string' && rawRevision.trim().length > 0)
+          || (typeof rawRevision === 'number' && Number.isFinite(rawRevision));
+
+        if (!projectId || !hasPayload) {
+          const missingFields: string[] = [];
+          if (!projectId) missingFields.push('projectId');
+          if (!requestId) missingFields.push('requestId');
+          if (!hasRevisionInput) missingFields.push('params.expectedRevision');
+          if (!hasPayload) missingFields.push('params.graph or non-empty params.operations');
           throw new ToolInputError(
             `Missing required canvas_author field(s): ${missingFields.join(', ')}. ${TV_CANVAS_AUTHOR_HINT}`,
             missingFields[0].replace(/^params\./, ''),
             'missing',
           );
         }
-        const expectedRevision = assertTvRevision(params.expectedRevision);
 
         // HARD GUARD: Reject ANY attempt to write AI-generated media output slots before touching the backend.
         const forbiddenOutputs = findForbiddenTvOutputSlotWrites(params);
@@ -970,12 +1034,29 @@ export async function dispatchPilotTvTool(
         assertNoSocialUrlsInPayload(params);
 
         const port = requireTvPort(tvPort);
-        const canvasId =
+        let canvasId =
           (typeof params.canvasId === 'string' && params.canvasId.trim())
           || (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
           || undefined;
+        let expectedRevision: string;
+        if (hasRevisionInput) {
+          expectedRevision = assertTvRevision(rawRevision);
+        } else {
+          // Ergonomic first-turn authoring (OPEND-8040): when the caller supplies a valid graph/operations
+          // payload without expectedRevision, resolve the live canvas revision once instead of bouncing the turn.
+          const current = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+          expectedRevision = assertTvRevision(current.revision);
+          canvasId = canvasId ?? current.canvasId;
+        }
+        const effectiveRequestId = requestId || (
+          'tv-author-' +
+          createHash('sha256')
+            .update(JSON.stringify([projectId, canvasId ?? '', expectedRevision, graph ?? null, operations ?? null]))
+            .digest('hex')
+            .slice(0, 24)
+        );
         const authored = await port.authorCanvas(actor, {
-          requestId,
+          requestId: effectiveRequestId,
           workspaceId: actor.workspaceId,
           memberId: actor.memberId,
           projectId,

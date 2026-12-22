@@ -216,6 +216,9 @@ describe('OPEND-8454: Prism/desktop template model adaptation & actionable prici
     const pricedModels: string[] = [];
     const fakeDb = {
       async query(sql: string) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: ACTOR.memberId, visibility: 'team' }], rowCount: 1 };
+        }
         if (sql.includes('FROM tv_canvases')) {
           return { rows: [{ graph: JSON.stringify(legacyGraph), revision: '1' }], rowCount: 1 };
         }

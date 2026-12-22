@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { CloudEnv } from '../../auth/session.ts';
 import { readCanvas } from '../../db/index.ts';
+import type { Media } from '../../pilot/media.ts';
 import { redis } from '../../runtime.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { transport, type Transport } from '../../workers/gen/queue.ts';
@@ -12,6 +13,7 @@ import { normalizeGeneratedAssetId, signed, stores } from '../assets/media.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
 import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from './common.ts';
+import { handleCloudRunReview } from './run-review.ts';
 
 const positions = z.record(z.string().min(1), z.strictObject({ x: z.number(), y: z.number() }));
 const revision = z.string().regex(/^[1-9]\d{0,18}$/).refine(s => s.length < 19 || s <= '9223372036854775807');
@@ -27,6 +29,7 @@ export interface CanvasRouteOptions {
   env?: NodeJS.ProcessEnv;
   stitchQueue?: StitchQueueLike;
   bus?: Transport;
+  cloudMedia?: Pick<Media, 'catalog'>;
 }
 
 type CanvasNodeLike = {
@@ -342,6 +345,14 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     if (access === 'hidden') return c.notFound();
     const canvas = await readCanvas(db, actor.workspaceId, projectId, c.req.param('canvas'));
     return canvas ? c.json({ id: c.req.param('canvas'), ...canvas }) : c.notFound();
+  });
+
+  app.post(`${item}/run-review`, async c => {
+    const actor = c.get('actor');
+    const projectId = c.req.param('project');
+    const access = await checkProjectAccess(actor.workspaceId, projectId, actor.workspaceType, actor.memberId);
+    if (access === 'hidden') return c.notFound();
+    return handleCloudRunReview(c, db, projectId, c.req.param('canvas'), opts.cloudMedia);
   });
 
   app.post(`${item}/duplicate`, async c => {

@@ -1824,4 +1824,74 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       writable: false,
     });
   });
+
+  it('OPEND-8040: pilotTurnKernelTools exposes typed params properties on opendesign_studio_action and canvas_author resolves omitted revision/requestId & shorthand nodes', async () => {
+    const { pilotTurnKernelTools } = await import('../../src/mcp/pilot-game-kernel.ts');
+    const studioActionTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_studio_action');
+    assert.ok(studioActionTool, 'opendesign_studio_action must be present in pilotTurnKernelTools');
+    const paramsSchema = (studioActionTool.inputSchema.properties as Record<string, Record<string, unknown>>).params;
+    assert.equal(paramsSchema?.type, 'object');
+    assert.equal(paramsSchema?.additionalProperties, true);
+    const paramProps = paramsSchema?.properties as Record<string, unknown> | undefined;
+    assert.ok(paramProps && typeof paramProps === 'object', 'params.properties must be declared so LLMs populate canvas_author fields');
+    assert.ok('expectedRevision' in paramProps);
+    assert.ok('graph' in paramProps);
+    assert.ok('operations' in paramProps);
+
+    const mock = createMockTvPort();
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // First-turn authoring with graph only (omitted requestId & expectedRevision) auto-resolves live revision & deterministic requestId
+    const graphOnly = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(graphOnly.isError, true, JSON.stringify(graphOnly.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 1);
+
+    // Shorthand params.nodes + params.edges without graph wrapper or requestId/expectedRevision
+    const shorthand = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: {
+          aspectRatio: '9:16',
+          nodes: [
+            { id: 's1', type: 'script', data: { label: 'Opening', prompt: 'Neon rain over harbor' } },
+            { id: 'i1', type: 'image', data: { label: 'Hero', prompt: 'Cinematic keyframe', model: 'nano-banana-3' } },
+          ],
+          edges: [{ id: 'e1', source: 's1', target: 'i1' }],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(shorthand.isError, true, JSON.stringify(shorthand.structuredContent));
+    assert.equal(mock.calls.authorCanvas, 2);
+
+    // HARD GUARD still fires with 0 backend calls on shorthand params.nodes containing outputAssets
+    const forbidden = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'canvas_author',
+        params: {
+          nodes: [{ id: 'i-forged', type: 'image', data: { label: 'Forged', outputAssets: [{ id: 'fake' }] } }],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(forbidden.isError, true);
+    assert.equal((forbidden.structuredContent?.error as { code?: string })?.code, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
+    assert.equal(mock.calls.authorCanvas, 2);
+  });
 });

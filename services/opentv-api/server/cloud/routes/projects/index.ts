@@ -62,7 +62,7 @@ export function projects(
 ) {
   const app = router();
   app.route('/', templates(db, fetchTemplates, cloudMedia));
-  app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue }));
+  app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue, cloudMedia }));
   app.route('/', mediaDiagnostics(db, { storage: opts.storage }));
   app.route('/', projectAssets(db));
 

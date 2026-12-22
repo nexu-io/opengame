@@ -789,6 +789,9 @@ export const api = {
     projectId: string,
     input: { text: string; canvasId?: string; nodeId?: string; createCharacterNodes?: boolean },
   ): Promise<{ entities: StoryEntity[]; project?: ProjectMetadata; canvas?: CanvasDocument }> {
+    if (isCloud() && !cloudEnabled('CanvasDirector')) {
+      throw new ApiError('Entity extraction is handled through SuperAgent in cloud mode.', 403);
+    }
     return requestJob(`/projects/${encodeURIComponent(projectId)}/extract-entities`, {
       method: 'POST',
       body: JSON.stringify(input),

@@ -40,7 +40,7 @@ import {
   normalizeMotionKernelArgs,
   preparePilotMotionOperation,
 } from './pilot-motion-kernel.ts';
-import { dispatchPilotTvTool, type PilotTvPort } from './pilot-tv-kernel.ts';
+import { dispatchPilotTvTool, normalizeTvKernelArgs, type PilotTvPort } from './pilot-tv-kernel.ts';
 import { gameToolAnnotations } from '../../shared/game-tools.ts';
 import {
   finalVideoTool,
@@ -759,11 +759,12 @@ export class McpToolDispatcher {
         }
 
         if (argsObj.studio === 'tv' && name !== 'opendesign_publish') {
-          validateInput(pilotToolDef.inputSchema, argsObj);
+          const tvInput = normalizeTvKernelArgs(argsObj);
+          validateInput(pilotToolDef.inputSchema, tvInput);
           accepted = true;
           const { result: rawResult, workId } = await dispatchPilotTvTool(
             name,
-            argsObj,
+            tvInput,
             ctx.auth,
             this.ports.pilotTv,
           );
