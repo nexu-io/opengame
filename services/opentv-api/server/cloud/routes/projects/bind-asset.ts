@@ -7,7 +7,11 @@ import {
   isUnsafeExternalAssetRef,
   type TvInternalBindNodeAssetResponse,
 } from '../../../../../../packages/opentv-contracts/index.ts';
-import { normalizeGeneratedAssetId } from '../assets/media.ts';
+import {
+  INTERNAL_ADAPT_PROJECT_ID,
+  extractCanvasAssetMetadata,
+  normalizeGeneratedAssetId,
+} from '../assets/media.ts';
 import { applyNodeMutationWithDownstreamStale } from './canvas-mutations.ts';
 import { transaction } from './common.ts';
 
@@ -28,15 +32,17 @@ export const bindNodeAssetInputSchema = z.object({
 export type BindNodeAssetInput = z.infer<typeof bindNodeAssetInputSchema>;
 
 type NodeMediaKind = 'image' | 'video' | 'audio';
+type ClassifiedMediaKind = NodeMediaKind | 'unsupported';
 
-function inferAssetKindFromHint(hint: string | undefined, fallback?: NodeMediaKind): NodeMediaKind | undefined {
-  if (hint) {
-    const lower = hint.toLowerCase();
-    if (/\.(?:png|jpe?g|webp|gif)(?:$|[?#])/.test(lower)) return 'image';
-    if (/\.(?:mp4|webm|mov)(?:$|[?#])/.test(lower)) return 'video';
-    if (/\.(?:mp3|wav|m4a|aac|ogg|flac)(?:$|[?#])/.test(lower)) return 'audio';
-  }
-  return fallback;
+function classifyAssetHint(hint: string | undefined): ClassifiedMediaKind | undefined {
+  if (!hint) return undefined;
+  const clean = hint.split(/[?#]/)[0]?.toLowerCase() ?? '';
+  if (/\.(?:png|jpe?g|webp|gif)$/.test(clean)) return 'image';
+  if (/\.(?:mp4|webm|mov)$/.test(clean)) return 'video';
+  if (/\.(?:mp3|wav|m4a|aac|ogg|flac)$/.test(clean)) return 'audio';
+  // Any other explicit file extension (e.g. .svg, .txt, .json, .srt, .glb) is not bindable to image/video/audio slots.
+  if (/\.[a-z0-9]{1,8}$/.test(clean)) return 'unsupported';
+  return undefined;
 }
 
 function inferExtFromHints(hints: Array<string | undefined>, kind: NodeMediaKind): string {
@@ -81,6 +87,17 @@ export async function bindVerifiedWorkspaceAssetToNode(
   },
   input: BindNodeAssetInput,
 ): Promise<BindNodeAssetOutcome> {
+  if (scope.projectId === INTERNAL_ADAPT_PROJECT_ID) {
+    return { ok: false, status: 404, error: 'CANVAS_NOT_FOUND' };
+  }
+  if (input.sourceProjectId === INTERNAL_ADAPT_PROJECT_ID) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'WORKSPACE_ASSET_NOT_FOUND',
+      details: { message: 'Referenced asset was not found in this workspace.' },
+    };
+  }
   if (input.assetId && isUnsafeExternalAssetRef(input.assetId)) {
     return {
       ok: false,
@@ -139,6 +156,7 @@ export async function bindVerifiedWorkspaceAssetToNode(
     const expectedKind = nodeType as NodeMediaKind;
 
     // 2. Verify asset exists in this workspace (`tv_project_assets`, `tv_materials`, or `tv_workspace_blobs`)
+    let resolvedSourceProjectId: string | null = null;
     let resolvedSourceAssetId: string | null = null;
     let resolvedSourceName: string | undefined;
     let resolvedBlobSha256: string | null = null;
@@ -156,14 +174,16 @@ export async function bindVerifiedWorkspaceAssetToNode(
         `SELECT project_id, asset_id, blob_sha256, remote_cdn_url
          FROM tv_project_assets
          WHERE workspace_id = $1
+           AND project_id <> $6
            AND ($2::text IS NULL OR project_id = $2)
            AND (asset_id = $3 OR asset_id = $4)
          ORDER BY (project_id = $5) DESC, (asset_id = $3) DESC
          LIMIT 1`,
-        [scope.workspaceId, input.sourceProjectId ?? null, leaf, normalized, scope.projectId],
+        [scope.workspaceId, input.sourceProjectId ?? null, leaf, normalized, scope.projectId, INTERNAL_ADAPT_PROJECT_ID],
       );
       if (assetLookup.rows.length) {
         const hit = assetLookup.rows[0];
+        resolvedSourceProjectId = hit.project_id;
         resolvedSourceAssetId = hit.asset_id;
         resolvedBlobSha256 = hit.blob_sha256;
         resolvedRemoteCdnUrl = hit.remote_cdn_url;
@@ -211,21 +231,92 @@ export async function bindVerifiedWorkspaceAssetToNode(
       };
     }
 
-    // 3. Validate media kind matches target node type
-    const detectedKind =
-      input.kind
-      ?? inferAssetKindFromHint(input.name)
-      ?? inferAssetKindFromHint(resolvedSourceName)
-      ?? inferAssetKindFromHint(input.assetId)
-      ?? inferAssetKindFromHint(resolvedSourceAssetId)
-      ?? inferAssetKindFromHint(resolvedRemoteCdnUrl ?? undefined)
-      ?? expectedKind;
-    if (detectedKind !== expectedKind) {
+    // 3. Validate media kind from verified server metadata BEFORE trusting caller hints.
+    let verifiedKind: ClassifiedMediaKind | undefined;
+    if (resolvedSourceProjectId) {
+      const sourceCanvases = await client.query<{
+        projectId: string;
+        canvasId: string;
+        graph: Record<string, unknown> | null;
+      }>(
+        `SELECT project_id AS "projectId", canvas_id AS "canvasId", graph
+         FROM tv_canvases
+         WHERE workspace_id = $1 AND project_id = $2`,
+        [scope.workspaceId, resolvedSourceProjectId],
+      );
+      const metaIndex = extractCanvasAssetMetadata(sourceCanvases.rows);
+      const normId = normalizeGeneratedAssetId(resolvedSourceAssetId);
+      const meta =
+        metaIndex.get(`${resolvedSourceProjectId}:${resolvedSourceAssetId}`)
+        ?? metaIndex.get(`${resolvedSourceProjectId}:${normId}`);
+      if (meta) {
+        if (meta.kind === 'image' || meta.kind === 'video' || meta.kind === 'audio') {
+          verifiedKind = meta.kind;
+        } else if (meta.kind !== 'other') {
+          verifiedKind = 'unsupported';
+        }
+      }
+    }
+    const serverHintKind =
+      verifiedKind
+      ?? classifyAssetHint(resolvedSourceName)
+      ?? classifyAssetHint(resolvedSourceAssetId)
+      ?? classifyAssetHint(resolvedRemoteCdnUrl ?? undefined);
+    const callerHintKind =
+      classifyAssetHint(input.name)
+      ?? classifyAssetHint(input.assetId);
+
+    if (serverHintKind === 'unsupported' || callerHintKind === 'unsupported') {
       return {
         ok: false,
         status: 400,
         error: 'ASSET_KIND_MISMATCH',
-        details: { expectedKind, actualKind: detectedKind },
+        details: { expectedKind, actualKind: 'unsupported' },
+      };
+    }
+    if (serverHintKind && input.kind && input.kind !== serverHintKind) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'ASSET_KIND_MISMATCH',
+        details: { expectedKind, actualKind: serverHintKind, requestedKind: input.kind },
+      };
+    }
+    if (serverHintKind && callerHintKind && callerHintKind !== serverHintKind) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'ASSET_KIND_MISMATCH',
+        details: { expectedKind, actualKind: serverHintKind, requestedKind: callerHintKind },
+      };
+    }
+    if (input.kind && callerHintKind && input.kind !== callerHintKind) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'ASSET_KIND_MISMATCH',
+        details: { expectedKind, actualKind: callerHintKind, requestedKind: input.kind },
+      };
+    }
+
+    const resolvedKind = serverHintKind ?? input.kind ?? callerHintKind;
+    if (!resolvedKind) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'ASSET_KIND_UNKNOWN',
+        details: {
+          expectedKind,
+          message: 'Could not verify asset media kind from workspace metadata; provide an explicit kind or media filename extension.',
+        },
+      };
+    }
+    if (resolvedKind !== expectedKind) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'ASSET_KIND_MISMATCH',
+        details: { expectedKind, actualKind: resolvedKind },
       };
     }
 

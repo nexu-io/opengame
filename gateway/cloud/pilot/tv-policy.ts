@@ -288,12 +288,16 @@ export function isTvStageProduceCall(
   return action === 'stage_produce';
 }
 
-const STANDALONE_AUDIO_HINT_RE = /^(?:audio|music|sound[-_ ]?effects?|sfx|speech|tts|voice|voiceover|audio_(?:music|sound_effects|speech))$/i;
+const STANDALONE_AUDIO_HINT_RE = /^(?:audio|music|sound[-_ ]?effects?|sfx|speech|tts|voice|voiceover|asr|transcribe|audio_(?:music|sound_effects|speech))$/i;
+const STANDALONE_AUDIO_MODE_RE = /^(?:text[-_ ]?to[-_ ]?(?:audio|speech|music|sfx|sound[-_ ]?effects?)|audio|speech|tts|music|sfx|asr|transcribe)$/i;
+const STANDALONE_AUDIO_CAPABILITY_RE = /^(?:sound[-_ ]?effects?|music|speech|tts|asr(?:[-_ ].*)?|transcribe(?:[-_ ].*)?|audio[-_ ].+|.+[-_ ](?:audio|speech|tts|sfx|music))$/i;
+const STANDALONE_VISUAL_HINT_RE = /^(?:image|video|3d|3d[-_ ].*|world|mesh|character|text[-_ ]?to[-_ ]?(?:image|video)|image[-_ ]?(?:to[-_ ]?video|edit)|camera[-_ ]?control|multi[-_ ]?shot)$/i;
 const STANDALONE_AUDIO_FILE_RE = /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i;
 
 /**
  * True when a direct paid media call (`generate_media` / `opendesign_capability_run`) targets
- * standalone audio only (e.g. standalone ambient SFX), rather than visual image/video generation.
+ * standalone audio/ASR only (e.g. standalone ambient SFX, speech, music, or ASR transcription),
+ * rather than visual image/video generation.
  */
 export function isDirectStandaloneAudioOnlyMediaCall(
   toolName: string,
@@ -302,18 +306,26 @@ export function isDirectStandaloneAudioOnlyMediaCall(
   const clean = normalizePilotToolName(toolName);
   if (clean !== 'generate_media' && clean !== 'opendesign_capability_run') return false;
   if (!args) return false;
-  const hints = [
-    nonEmptyString(args.modality),
-    nonEmptyString(args.capabilityId),
-    nonEmptyString(args.capability),
-    nonEmptyString(args.kind),
-    nonEmptyString(args.type),
-  ].filter((v): v is string => Boolean(v));
-  if (hints.length > 0 && hints.every(h => STANDALONE_AUDIO_HINT_RE.test(h))) {
+  const modality = nonEmptyString(args.modality);
+  const kind = nonEmptyString(args.kind);
+  const type = nonEmptyString(args.type);
+  const mode = nonEmptyString(args.mode);
+  const capability = nonEmptyString(args.capabilityId) ?? nonEmptyString(args.capability);
+  const allHints = [modality, kind, type, mode, capability].filter((v): v is string => Boolean(v));
+  if (allHints.some(h => STANDALONE_VISUAL_HINT_RE.test(h))) {
+    return false;
+  }
+  if (
+    (modality && STANDALONE_AUDIO_HINT_RE.test(modality))
+    || (kind && STANDALONE_AUDIO_HINT_RE.test(kind))
+    || (type && STANDALONE_AUDIO_HINT_RE.test(type))
+    || (mode && STANDALONE_AUDIO_MODE_RE.test(mode))
+    || (capability && STANDALONE_AUDIO_CAPABILITY_RE.test(capability))
+  ) {
     return true;
   }
   const filename = nonEmptyString(args.filename) ?? nonEmptyString(args.path) ?? nonEmptyString(args.outputPath);
-  if (hints.length === 0 && filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
+  if (allHints.length === 0 && filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
     return true;
   }
   return false;

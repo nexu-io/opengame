@@ -39,7 +39,8 @@ export async function file(c: Context<CloudEnv>, db: Pool, media?: Media) {
   return target ? c.redirect(target.url) : c.body(null, 404);
 }
 
-const internalProjectId = 'adapt-studio';
+export const INTERNAL_ADAPT_PROJECT_ID = 'adapt-studio';
+const internalProjectId = INTERNAL_ADAPT_PROJECT_ID;
 const generatedAssetExtRe = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|png|jpe?g|webp|mp3|wav|m4a)$/i;
 
 export function normalizeGeneratedAssetId(assetId: string) {
@@ -130,7 +131,7 @@ function normalizeAssetKind(value: unknown): CloudAssetMetadata['kind'] | undefi
   return undefined;
 }
 
-function extractCanvasAssetMetadata(
+export function extractCanvasAssetMetadata(
   rows: Array<{ projectId: string; canvasId: string; graph: Record<string, unknown> | null }>,
 ): Map<string, CloudAssetMetadata> {
   const index = new Map<string, CloudAssetMetadata>();

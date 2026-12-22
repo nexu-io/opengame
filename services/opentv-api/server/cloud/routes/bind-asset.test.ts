@@ -103,11 +103,22 @@ function createBindAssetMockDb(init?: {
         return { rows: [], rowCount: 0 };
       }
       if (text.includes('SELECT project_id, asset_id, blob_sha256, remote_cdn_url FROM tv_project_assets')) {
-        const [ws, srcProj, leaf, normalized, targetProj] = params as [string, string | null, string, string, string];
+        const [ws, srcProj, leaf, normalized, targetProj, excludedProj] = params as [string, string | null, string, string, string, string];
         const hits = assets
-          .filter(a => a.workspace_id === ws && (!srcProj || a.project_id === srcProj) && (a.asset_id === leaf || a.asset_id === normalized))
+          .filter(a =>
+            a.workspace_id === ws
+            && a.project_id !== excludedProj
+            && (!srcProj || a.project_id === srcProj)
+            && (a.asset_id === leaf || a.asset_id === normalized))
           .sort((a, b) => Number(b.project_id === targetProj) - Number(a.project_id === targetProj));
         return { rows: hits.slice(0, 1), rowCount: Math.min(1, hits.length) };
+      }
+      if (text.includes('SELECT project_id AS "projectId", canvas_id AS "canvasId", graph FROM tv_canvases')) {
+        const [ws, proj] = params as [string, string];
+        if (ws === 'ws_test' && proj === 'proj_1') {
+          return { rows: [{ projectId: 'proj_1', canvasId: 'canvas_1', graph: storedGraph }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
       }
       if (text.includes('SELECT blob_sha256, remote_cdn_url FROM tv_project_assets')) {
         const [ws, proj, aid] = params as [string, string, string];
@@ -329,4 +340,75 @@ test('OPEND-8432: internal Contract ② bind-asset route resolves tv_materials &
   assert.equal(resolveNodeOutputAssetId(charData)?.assetId, body.assetId);
   const firstOut = (charData.outputAssets as Array<Record<string, unknown>>)[0];
   assert.equal(firstOut.relativePath, `${body.assetId}.jpg`);
+});
+
+test('OPEND-8432 hardening: rejects bare-UUID video-on-image spoofing, unsupported .svg/.txt materials, unknown bare blob kind, and hidden adapt-studio assets', async () => {
+  const sha = 'd'.repeat(64);
+  const videoUuid = '11111111-1111-4111-8111-111111111111'; // owned by video node shot_1 on proj_1 canvas
+  const bareUnknownUuid = '55555555-5555-4555-8555-555555555555';
+  const adaptUuid = '66666666-6666-4666-8666-666666666666';
+  const mock = createBindAssetMockDb({
+    assets: [
+      { workspace_id: 'ws_test', project_id: 'proj_1', asset_id: videoUuid, blob_sha256: sha, remote_cdn_url: null },
+      { workspace_id: 'ws_test', project_id: 'proj_other', asset_id: bareUnknownUuid, blob_sha256: sha, remote_cdn_url: null },
+      { workspace_id: 'ws_test', project_id: 'adapt-studio', asset_id: adaptUuid, blob_sha256: sha, remote_cdn_url: null },
+    ],
+    materials: [
+      { workspace_id: 'ws_test', material_id: 'mat_svg', blob_sha256: sha, name: 'diagram.svg' },
+    ],
+  });
+  const app = createActorApp();
+  app.route('/projects', canvases(mock.db));
+
+  // 1. Bare UUID known on canvas as video CANNOT be spoofed onto image node even with kind:'image'
+  const spoofRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: videoUuid, kind: 'image' }),
+  });
+  assert.equal(spoofRes.status, 400);
+  assert.equal(((await spoofRes.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
+
+  // 2. Unsupported material extension (.svg) rejected even if caller passes kind:'image'
+  const svgRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: 'mat_svg', kind: 'image' }),
+  });
+  assert.equal(svgRes.status, 400);
+  assert.equal(((await svgRes.json()) as Record<string, unknown>).error, 'ASSET_KIND_MISMATCH');
+
+  // 3. Bare UUID with no verified canvas metadata and no extension/kind hint rejected with ASSET_KIND_UNKNOWN
+  const unknownRes = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: bareUnknownUuid }),
+  });
+  assert.equal(unknownRes.status, 400);
+  assert.equal(((await unknownRes.json()) as Record<string, unknown>).error, 'ASSET_KIND_UNKNOWN');
+
+  // 4. Hidden adapt-studio asset excluded from unscoped AND explicit sourceProjectId lookup
+  const adaptUnscoped = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: adaptUuid, kind: 'image' }),
+  });
+  assert.equal(adaptUnscoped.status, 404);
+  assert.equal(((await adaptUnscoped.json()) as Record<string, unknown>).error, 'WORKSPACE_ASSET_NOT_FOUND');
+
+  const adaptExplicit = await app.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: adaptUuid, sourceProjectId: 'adapt-studio', kind: 'image' }),
+  });
+  assert.equal(adaptExplicit.status, 404);
+  assert.equal(((await adaptExplicit.json()) as Record<string, unknown>).error, 'WORKSPACE_ASSET_NOT_FOUND');
+
+  // 5. Public route rejects adapt-studio as target project
+  const adaptTarget = await app.request('/projects/adapt-studio/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ assetId: videoUuid, kind: 'video' }),
+  });
+  assert.equal(adaptTarget.status, 404);
 });

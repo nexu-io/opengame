@@ -5,6 +5,7 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  hasTvCanvasProject,
   isTvPilotConversation,
   pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
@@ -2549,6 +2550,63 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     askBypassEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('stage_produce')),
     'must emit localized canvas bypass guard notice',
   );
+
+  // 7. OPEND-8432: explicit audio/ASR capabilities and text-to-audio modes pass in ask-mode TV canvas chats,
+  //    while any fallback after stage_produce is blocked (and canvas-free TV chats still allow standalone media)
+  const freshTvChat = { messages: [{ role: 'user' as const, mode: 'tv' as const, text: '5s rain sfx' }] };
+  assert.equal(isTvPilotConversation(freshTvChat), true);
+  assert.equal(hasTvCanvasProject(freshTvChat), false);
+  assert.equal(hasTvCanvasProject({ ...freshTvChat, remote: { hasTvProject: true } }), true);
+
+  const audioAllowedReasons: string[] = [];
+  const audioTranslator = createPilotEventTranslator(async () => {}, 'turn-ask-audio-asr', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { audioAllowedReasons.push(reason); },
+  });
+  await audioTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'au-1',
+      type: 'assistant',
+      text: 'Running ASR and audio calls',
+      calls: [
+        { id: 'au-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'sound-effects', modality: 'audio', dryRun: false } },
+        { id: 'au-c2', name: 'opendesign_capability_run', arguments: { capabilityId: 'asr-transcribe', modality: 'audio', dryRun: false } },
+        { id: 'au-c3', name: 'opendesign_capability_run', arguments: { mode: 'text-to-audio', model: 'elevenlabs-v3', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(audioAllowedReasons, [], 'standalone SFX, ASR transcribe, and text-to-audio must not trigger canvas bypass');
+
+  const postQuoteReasons: string[] = [];
+  const postQuoteTranslator = createPilotEventTranslator(async () => {}, 'turn-post-quote', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { postQuoteReasons.push(reason); },
+  });
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-1',
+      type: 'assistant',
+      text: 'Trying stage_produce first',
+      calls: [
+        { id: 'pq-sp', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'p1', params: { dryRun: true } } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  await postQuoteTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', text: 'Fallback media' }],
+  } as unknown as StreamUpdate);
+  assert.deepEqual(postQuoteReasons, ['standalone_media_fallback_after_stage_produce']);
 });
 
 test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {
