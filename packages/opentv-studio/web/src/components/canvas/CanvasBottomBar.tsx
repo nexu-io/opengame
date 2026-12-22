@@ -28,6 +28,7 @@ import { useAppStore, type CanvasToolMode, type ViewMode } from '@/store/useAppS
 import { trackUiClick } from '@/tracking/tracert';
 import { useI18n } from '@/store/useI18n';
 import type { CanvasInputMode } from '@/utils/canvasInput';
+import { isCanvasWorkflowRunning } from './canvasRunState';
 import { useCanvasInteraction } from './CanvasInteractionContext';
 
 interface CanvasBottomBarProps {
@@ -58,6 +59,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
   const viewMode = useAppStore((s) => s.viewMode);
   const setViewMode = useAppStore((s) => s.setViewMode);
   const canvas = useAppStore((s) => s.getActiveCanvas());
+  const jobs = useAppStore((s) => s.jobs);
   const minimapVisible = useAppStore((s) => s.minimapVisible);
   const toggleMinimap = useAppStore((s) => s.toggleMinimap);
   const runWorkflow = useAppStore((s) => s.runWorkflow);
@@ -79,8 +81,11 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
 
   const copy = getInteractiveStudioCopy(locale).toolbar;
   const nodeCount = canvas?.nodes.length ?? 0;
-  const isWorkflowRunning = Boolean(
-    canvas?.nodes.some((n) => n.data.status === 'running' || n.data.status === 'queued'),
+  const isWorkflowRunning = isCanvasWorkflowRunning(
+    canvas?.nodes,
+    jobs,
+    activeProjectId,
+    activeCanvasId,
   );
   const currentIds = directorBranches ? [...directorBranches.current] : undefined;
   const workflowDisabledReason = currentIds?.length === 0
@@ -458,7 +463,8 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
               )
             }
             onClick={() => handleRun(currentIds ? { nodeIds: currentIds } : { all: true })}
-            aria-label={runLabel}
+            aria-label={isWorkflowRunning ? copy.running : runLabel}
+            aria-busy={isWorkflowRunning || undefined}
             aria-describedby={workflowDisabledReason && !isWorkflowRunning && !anyMenuOpen ? 'canvas-run-reason' : undefined}
             title={workflowDisabledReason ?? (currentIds
               ? copy.runCurrentHint

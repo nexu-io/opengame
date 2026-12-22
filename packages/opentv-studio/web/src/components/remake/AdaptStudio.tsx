@@ -59,6 +59,12 @@ import { useI18n } from '../../store/useI18n';
 import { isApiMounted } from '../../api/transport';
 import { useLinkPreview } from './useLinkPreview';
 import { classifyVideoLink, storyLimits, validateVideo } from './adapt-input';
+import {
+  cacheRemakePlatformImport,
+  getCachedRemakePlatformImport,
+  resolveRemakeCapabilitiesState,
+  type RemakeCapabilityResolution,
+} from './remakeCapabilities';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { clearSourceDraft, sourceDraftStore, type SourceTab } from './source-draft';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -1130,21 +1136,43 @@ export function AdaptStudio() {
 
   const scrape = cloudEnabled('YtDlpScrape');
   const scope = cloudScope();
-  const [platformGeneration, setPlatformGeneration] = useState<number>();
+  const cloudGeneration = scope?.generation ?? null;
+  const [capabilitiesResolution, setCapabilitiesResolution] = useState<RemakeCapabilityResolution | null>(
+    () => getCachedRemakePlatformImport(cloudGeneration),
+  );
   useEffect(() => {
-    if (!scope) return;
+    if (cloudGeneration === null || scrape) return;
+    const cached = getCachedRemakePlatformImport(cloudGeneration);
+    if (cached) {
+      setCapabilitiesResolution(cached);
+      return;
+    }
     const controller = new AbortController();
     void remakeApi.platformImport(controller.signal).then(result => {
-      if (!controller.signal.aborted && result.platformImport === true) setPlatformGeneration(scope.generation);
+      if (!controller.signal.aborted) {
+        setCapabilitiesResolution(cacheRemakePlatformImport(cloudGeneration, result.platformImport === true));
+      }
     }).catch(() => {
-      // Older cloud deployments support direct video URLs only.
+      if (!controller.signal.aborted) {
+        // Older cloud deployments or transient errors settle cleanly without caching transient failure.
+        setCapabilitiesResolution({ generation: cloudGeneration, platformImport: false });
+      }
     });
     return () => controller.abort();
-  }, [scope]);
-  const platform = !!scope && platformGeneration === scope.generation;
-  const mode = scrape ? 'local' : platform ? 'platform' : 'direct';
-  const { link, issue: linkIssue } = useMemo(() => classifyVideoLink(videoUrl, mode), [videoUrl, mode]);
-  const linkLabel = scrape || platform ? t.kind.url : cloud.directTab;
+  }, [cloudGeneration, scrape]);
+  const capabilityState = resolveRemakeCapabilitiesState({
+    scrape,
+    cloudGeneration,
+    resolved: capabilitiesResolution,
+  });
+  const capabilitiesLoading = capabilityState.loading;
+  const platform = capabilityState.platform;
+  const mode = capabilityState.validationMode;
+  const { link, issue: linkIssue } = useMemo(
+    () => (capabilitiesLoading ? { link: null, issue: null } as const : classifyVideoLink(videoUrl, mode)),
+    [capabilitiesLoading, videoUrl, mode],
+  );
+  const linkLabel = capabilityState.directOnlyConfirmed ? cloud.directTab : t.kind.url;
   const allowPreview = !isApiMounted() && scrape;
   const videoLink = useLinkPreview(allowPreview && !analysis && sourceTab === 'link' ? link : null);
   const needsPreview = allowPreview && sourceTab === 'link' && !videoLink.preview;
@@ -1277,7 +1305,7 @@ export function AdaptStudio() {
     : storyLength > max ? formatCopy(t.over, { count: storyLength - max, max })
     : formatCopy(t.count, { count: storyLength, max });
   const canAnalyze = !busy && !videoLink.loading && (
-    sourceTab === 'link' ? Boolean(link) :
+    sourceTab === 'link' ? !capabilitiesLoading && Boolean(link) :
     sourceTab === 'story' ? storyLength >= min && storyLength <= max :
     Boolean(videoFile)
   );
@@ -1791,7 +1819,7 @@ export function AdaptStudio() {
             <h1 id="adp-hub-title" className="adp-hub-title">
               {t.title}
             </h1>
-            <p className="adp-hub-sub">{scrape || platform ? t.subtitle : cloud.adaptIntro}</p>
+            <p className="adp-hub-sub">{capabilityState.directOnlyConfirmed ? cloud.adaptIntro : t.subtitle}</p>
           </div>
 
           <div className="adp-composer">
@@ -1846,7 +1874,7 @@ export function AdaptStudio() {
                       if (reuseMatch) void reuseSource();
                       else void handleAnalyze();
                     }}
-                    placeholder={scrape ? t.urlHint : platform ? cloud.platformHint : cloud.direct}
+                    placeholder={scrape ? t.urlHint : capabilityState.directOnlyConfirmed ? cloud.direct : cloud.platformHint}
                     aria-label={linkLabel}
                     aria-invalid={invalidLink}
                     aria-describedby={reuseMatch ? undefined : 'adp-source-status'}
@@ -2012,7 +2040,7 @@ export function AdaptStudio() {
                       variant="primary"
                       size="md"
                       disabled={!canAnalyze}
-                      loading={analyzing || videoLink.loading}
+                      loading={analyzing || videoLink.loading || (sourceTab === 'link' && capabilitiesLoading && Boolean(videoUrl.trim()))}
                       onClick={() => void handleAnalyze()}
                       data-testid="adapt-analyze-btn"
                     >
