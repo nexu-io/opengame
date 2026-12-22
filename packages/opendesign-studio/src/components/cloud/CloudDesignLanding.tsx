@@ -279,7 +279,7 @@ export function CloudDesignLanding({
   const zh = locale.startsWith('zh');
   const copy = catalogCopy(locale);
   const labels = sceneCopy(zh);
-  const hasTrashTab = !isGuest && Boolean(renderTrashedProject);
+  const hasTrashTab = !catalogOnly && !isGuest && Boolean(renderTrashedProject);
   const [scene, setScene] = useState<Scene>(() => (
     activeScenario && (categories as readonly string[]).includes(activeScenario)
       ? (activeScenario as Scene)

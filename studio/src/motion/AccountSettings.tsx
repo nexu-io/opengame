@@ -3,7 +3,7 @@ import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { formatPlanDisplayName, isUltraPlanTier } from './yearEndFlagships';
 import { openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
@@ -1123,7 +1123,7 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
               <div className={cloud ? "om-account-balance-main" : "om-account-metric-summary"}>
                 <div className={cloud ? "om-account-balance-meta" : undefined}>
                   <span className="om-muted">{t('Current plan')}</span>
-                  <h3 className="om-title">{signedIn && account.plan ? account.plan === 'free' ? t('Free plan') : account.plan : '—'}</h3>
+                  <h3 className="om-title">{signedIn && account.plan ? account.plan.trim().toLowerCase() === 'free' ? t('Free plan') : formatPlanDisplayName(account.plan) : '—'}</h3>
                   <p className="om-muted">{t(signedIn ? 'Managed by OpenDesign' : 'Sign in to view your plan')}</p>
                 </div>
                 {cloud && signedIn && account.signupGrantUsage?.enabled && !isUltraPlanTier(account.plan) && <Button variant="plain" type="button" className="om-button om-account-topup-btn"

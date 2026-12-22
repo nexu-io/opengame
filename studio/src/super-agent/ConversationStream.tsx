@@ -46,6 +46,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { GameRemixChatNote } from './GameRemixChatNote';
 import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
+import type { TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
@@ -460,6 +461,7 @@ export function ConversationStream({
   onResourcesUploaded,
   onAttachmentsChange,
   onOpenArtifactId,
+  onFocusTvCanvasNodes,
   onOpenChangedFile,
   onPreviewAttachment,
   onOpenFilePath,
@@ -618,6 +620,7 @@ export function ConversationStream({
   onResourcesUploaded?: () => void;
   onAttachmentsChange: (next: SuperAgentResourceAttachment[]) => void;
   onOpenArtifactId: (artifactId: string) => void;
+  onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -3694,6 +3697,7 @@ export function ConversationStream({
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
+              onFocusTvCanvasNodes={onFocusTvCanvasNodes}
               onOpenChangedFile={onOpenChangedFile}
               onPreviewAttachment={onPreviewAttachment}
               onOpenFilePath={onOpenFilePath}

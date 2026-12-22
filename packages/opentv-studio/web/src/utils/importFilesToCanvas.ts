@@ -6,6 +6,12 @@ import {
   type DroppedAssetClassification,
 } from '@shared/asset-drop';
 import { useAppStore } from '@/store/useAppStore';
+import {
+  buildInPlaceMediaFillPatch,
+  buildInPlaceUploadFailurePatch,
+  isCompatibleInPlaceDropNode,
+  isInPlaceMediaKind,
+} from './inPlaceNodeAssetFill';
 import { clearUploadPreviewUrl, setUploadPreviewUrl } from './uploadPreviewCache';
 
 export interface SpawnLocalFilesOptions {
@@ -47,10 +53,11 @@ export async function spawnLocalFilesToCanvas(
     return { createdCount: 0 };
   }
 
-  const targetStageNode =
+  const targetNode =
     validEntries.length === 1 && targetNodeId
-      ? store.getActiveCanvas()?.nodes.find((n) => n.id === targetNodeId && n.type === 'stage3d')
+      ? store.getActiveCanvas()?.nodes.find((n) => n.id === targetNodeId)
       : undefined;
+  const targetStageNode = targetNode?.type === 'stage3d' ? targetNode : undefined;
 
   const positions = computeDropPositions(flowOrigin, validEntries.length);
   const createdNodeIds: string[] = [];
@@ -184,6 +191,79 @@ export async function spawnLocalFilesToCanvas(
               uploadState: 'error',
               errorMessage: message,
             });
+          }
+          useAppStore.getState().pushToast(message, 'error');
+        }
+      });
+      continue;
+    }
+
+    // OPEND-8432 FE slice: fill an existing compatible image/video/audio node in place, preserving edges and prompt.
+    if (
+      validEntries.length === 1
+      && targetNode
+      && isInPlaceMediaKind(cls.assetKind)
+      && isCompatibleInPlaceDropNode(targetNode, cls.assetKind)
+    ) {
+      const targetId = targetNode.id;
+      const priorStatus = targetNode.data?.status ?? 'idle';
+      useAppStore.getState().updateNode(targetId, { uploadState: 'uploading' }, false, false);
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        try {
+          setUploadPreviewUrl(targetId, URL.createObjectURL(file));
+        } catch {
+          // Ignore object URL errors
+        }
+      }
+      uploadTasks.push(async () => {
+        try {
+          const uploaded = await useAppStore.getState().uploadAsset(projectId, file);
+          clearUploadPreviewUrl(targetId);
+          const current = useAppStore.getState();
+          if (current.activeProjectId !== projectId || current.activeCanvasId !== canvasId) return;
+          const latestTarget = current.getActiveCanvas()?.nodes.find((n) => n.id === targetId);
+          if (latestTarget && isCompatibleInPlaceDropNode(latestTarget, cls.assetKind)) {
+            const patch = buildInPlaceMediaFillPatch(latestTarget, uploaded);
+            current.updateNode(targetId, patch, true, true);
+            const nodeLabel = latestTarget.data?.label?.trim() || latestTarget.type;
+            current.pushToast(
+              isZh
+                ? `已将「${file.name}」填入节点「${nodeLabel}」（保留全部连线）`
+                : `Filled "${nodeLabel}" with "${file.name}" (edges preserved)`,
+              'success',
+            );
+          } else {
+            // Node was deleted or started running mid-upload; fall back safely to creating a new node.
+            if (latestTarget) {
+              current.updateNode(targetId, { uploadState: undefined }, false, false);
+            }
+            const inferredAr = inferAspectRatioFromDimensions(uploaded.width, uploaded.height);
+            current.addNode(cls.nodeType, {
+              position,
+              data: {
+                label: cls.label,
+                status: 'completed',
+                outputAssets: [uploaded],
+                ...(inferredAr ? { aspectRatio: inferredAr } : {}),
+                ...(uploaded.durationSec ? { durationSec: uploaded.durationSec } : {}),
+              },
+            });
+          }
+        } catch (err) {
+          clearUploadPreviewUrl(targetId);
+          const message = err instanceof Error ? err.message : 'Upload failed';
+          const current = useAppStore.getState();
+          if (current.activeProjectId === projectId && current.activeCanvasId === canvasId) {
+            const latestTarget = current.getActiveCanvas()?.nodes.find((n) => n.id === targetId);
+            if (latestTarget) {
+              // Always clear uploading flag; only restore prior status if unchanged and still compatible.
+              current.updateNode(
+                targetId,
+                buildInPlaceUploadFailurePatch(latestTarget, cls.assetKind, priorStatus),
+                false,
+                false,
+              );
+            }
           }
           useAppStore.getState().pushToast(message, 'error');
         }

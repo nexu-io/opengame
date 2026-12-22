@@ -8,6 +8,7 @@ import type { Storage } from '../../storage/index.ts';
 import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
 import { body, name, router, transaction } from './common.ts';
 import { exportCloudProjectBundle, type CloudProjectExportOptions } from './export.ts';
+import { mediaDiagnostics } from './media-diagnostics.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
 import { recoverCloudVideoOrder } from './video-orders.ts';
 
@@ -51,6 +52,7 @@ export function projects(
   const app = router();
   app.route('/', templates(db, fetchTemplates, cloudMedia));
   app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue }));
+  app.route('/', mediaDiagnostics(db, { storage: opts.storage }));
   app.route('/', projectAssets(db));
 
   app.get('/', async c => {

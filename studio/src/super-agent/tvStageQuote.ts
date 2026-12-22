@@ -1,0 +1,550 @@
+/**
+ * Pure parser, validator, and same-origin confirmation client for TV Studio
+ * staged quote cards returned by `stage_produce(dryRun=true)` inside SuperAgent turns.
+ */
+import type { SuperAgentArtifact, SuperAgentMessage, SuperAgentToolEvent } from '../../../shared/super-agent';
+import {
+  parseTvCanvasArtifactUrl,
+  readValidTvWorkspaceId,
+  tvCanvasEmbedPath,
+} from '../../../shared/tv-studio-host';
+
+const TV_QUOTE_ID_RE = /^[0-9a-f]{128}$/;
+const TV_REVISION_RE = /^[1-9]\d{0,18}$/;
+const TV_NON_NEGATIVE_INT_RE = /^\d+$/;
+const TV_SAFE_ID_RE = /^[\w-]{1,128}$/;
+const TV_WORKSPACE_HEADER = 'x-od-workspace-id';
+
+export interface TvStageQuoteCardData {
+  /** Stable render key for this quote card. */
+  id: string;
+  /** 128-char hex quoteId (64-char fingerprint + 64-char HMAC). Empty when truncated beyond recovery. */
+  quoteId: string;
+  projectId?: string;
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  stage?: string;
+  baselineCost: string;
+  retakeCap: string;
+  retakeCapPercent?: number;
+  nodeId?: string;
+  nodeIds?: string[];
+  pricedNodeIds: string[];
+  /** True when the quote payload was truncated (e.g., subset `nodeIds` cut off) or lacks `projectId`, so confirmation must fail closed to the canvas. */
+  canConfirmInChat: boolean;
+  /** True when a later tool call in the same chat already executed this quote. */
+  alreadyExecutedInChat: boolean;
+  /** Matching TV canvas artifact in the conversation, if present. */
+  canvasArtifactId?: string;
+  /** Workspace ID embedded in the matching TV canvas artifact URL, if present. */
+  canvasWorkspaceId?: string;
+}
+
+export interface TvQuoteConfirmRequestBody {
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  nodeId?: string;
+  nodeIds?: string[];
+}
+
+export type TvQuoteConfirmErrorKind = 'balance' | 'expired_or_conflict' | 'auth' | 'generic';
+
+export type TvQuoteConfirmResult =
+  | { ok: true; executedRunId: string }
+  | { ok: false; kind: TvQuoteConfirmErrorKind; status: number; code?: string; message: string };
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function normalizeToolName(name: unknown): string {
+  if (typeof name !== 'string') return '';
+  return name.trim().toLowerCase().replace(/^mcp__(?:(?!__).)+__/, '');
+}
+
+function readValidString(value: unknown, pattern: RegExp): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return pattern.test(trimmed) ? trimmed : undefined;
+}
+
+function readValidRevision(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) {
+    const s = String(value);
+    return TV_REVISION_RE.test(s) ? s : undefined;
+  }
+  return readValidString(value, TV_REVISION_RE);
+}
+
+function readValidIdList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const out: string[] = [];
+  for (const item of value) {
+    const valid = readValidString(item, TV_SAFE_ID_RE);
+    if (!valid) return undefined;
+    out.push(valid);
+  }
+  return out;
+}
+
+function extractClosedJsonString(raw: string, key: string): string | undefined {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`"${escaped}"\\s*:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`).exec(raw);
+  if (!match?.[1]) return undefined;
+  try {
+    const parsed = JSON.parse(`"${match[1]}"`);
+    return typeof parsed === 'string' ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractClosedJsonNumber(raw: string, key: string): number | undefined {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`"${escaped}"\\s*:\\s*(\\d+(?:\\.\\d+)?)\\s*[,}\\n]`).exec(raw);
+  if (!match?.[1]) return undefined;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function extractClosedJsonStringArray(raw: string, key: string): { present: boolean; closed: boolean; values?: string[] } {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const keyMatch = new RegExp(`"${escaped}"\\s*:\\s*\\[`).exec(raw);
+  if (!keyMatch) return { present: false, closed: false };
+  const startIdx = keyMatch.index + keyMatch[0].length - 1;
+  const endIdx = raw.indexOf(']', startIdx);
+  if (endIdx === -1) return { present: true, closed: false };
+  const slice = raw.slice(startIdx, endIdx + 1);
+  try {
+    const parsed = JSON.parse(slice);
+    const values = readValidIdList(parsed);
+    return values ? { present: true, closed: true, values } : { present: true, closed: false };
+  } catch {
+    return { present: true, closed: false };
+  }
+}
+
+function extractProjectIdFromInput(inputPreview?: string): string | undefined {
+  if (!inputPreview) return undefined;
+  try {
+    const parsed = asRecord(JSON.parse(inputPreview));
+    if (parsed) {
+      const params = asRecord(parsed.params);
+      return (
+        readValidString(parsed.projectId, TV_SAFE_ID_RE)
+        ?? readValidString(parsed.id, TV_SAFE_ID_RE)
+        ?? readValidString(params?.projectId, TV_SAFE_ID_RE)
+      );
+    }
+  } catch {
+    // Fall through to closed-field regex extraction when inputPreview is truncated.
+  }
+  return (
+    readValidString(extractClosedJsonString(inputPreview, 'projectId'), TV_SAFE_ID_RE)
+    ?? readValidString(extractClosedJsonString(inputPreview, 'id'), TV_SAFE_ID_RE)
+  );
+}
+
+function extractStageFromInput(inputPreview?: string): string | undefined {
+  if (!inputPreview) return undefined;
+  try {
+    const parsed = asRecord(JSON.parse(inputPreview));
+    const params = asRecord(parsed?.params);
+    if (typeof params?.stage === 'string' && params.stage.trim()) return params.stage.trim();
+  } catch {
+    // Fallback below.
+  }
+  const stage = extractClosedJsonString(inputPreview, 'stage')?.trim();
+  return stage || undefined;
+}
+
+function extractWorkspaceIdFromCanvasUrl(url?: string | null): string | undefined {
+  const embedPath = tvCanvasEmbedPath(url);
+  if (!embedPath) return undefined;
+  const qIndex = embedPath.indexOf('?');
+  if (qIndex === -1) return undefined;
+  const params = new URLSearchParams(embedPath.slice(qIndex + 1));
+  return readValidTvWorkspaceId(params.get('workspaceId'));
+}
+
+function findMatchingTvArtifact(
+  canvasId: string,
+  artifacts: readonly SuperAgentArtifact[] | undefined,
+): { artifactId?: string; projectId?: string; workspaceId?: string } {
+  if (!canvasId || !artifacts?.length) return {};
+  for (const artifact of artifacts) {
+    if (artifact.kind !== 'web' || !artifact.url) continue;
+    const parsed = parseTvCanvasArtifactUrl(artifact.url);
+    if (!parsed || parsed.canvasId !== canvasId) continue;
+    const workspaceId = extractWorkspaceIdFromCanvasUrl(artifact.url);
+    return { artifactId: artifact.id, projectId: parsed.projectId, workspaceId };
+  }
+  return {};
+}
+
+/**
+ * Parses a TV `stage_produce` dry-run quote card from a persisted `SuperAgentToolEvent`.
+ * Fails closed (`canConfirmInChat = false`) whenever `outputPreview` truncates subset `nodeIds`
+ * or any strict confirmation field cannot be verified.
+ */
+export function parseTvStageQuoteFromToolEvent(
+  toolEvent: SuperAgentToolEvent | undefined,
+  artifacts?: readonly SuperAgentArtifact[],
+  confirmedQuoteIds?: ReadonlySet<string>,
+): TvStageQuoteCardData | null {
+  if (!toolEvent || toolEvent.status !== 'completed') return null;
+  const cleanTool = normalizeToolName(toolEvent.tool);
+  if (cleanTool !== 'opendesign_studio_action' && cleanTool !== 'stage_produce') return null;
+  const rawOutput = typeof toolEvent.outputPreview === 'string' ? toolEvent.outputPreview.trim() : '';
+  if (!rawOutput) return null;
+
+  // Quick prefilter before JSON parsing.
+  if (!rawOutput.includes('"stage_produce"') || !rawOutput.includes('"quoteId"')) return null;
+
+  const inputStage = extractStageFromInput(toolEvent.inputPreview);
+  const inputProjectId = extractProjectIdFromInput(toolEvent.inputPreview);
+
+  // 1. Preferred path: full untruncated JSON parse.
+  try {
+    const root = asRecord(JSON.parse(rawOutput));
+    if (
+      root
+      && root.studio === 'tv'
+      && root.action === 'stage_produce'
+      && root.dryRun === true
+      && root.confirmationRequired !== false
+    ) {
+      const quote = asRecord(root.quote);
+      if (!quote) return null;
+      const quoteId = readValidString(quote.quoteId, TV_QUOTE_ID_RE);
+      const canvasId = readValidString(quote.canvasId, TV_SAFE_ID_RE);
+      const expectedRevision = readValidRevision(quote.expectedRevision);
+      const batchId = readValidString(quote.batchId, TV_SAFE_ID_RE);
+      const baselineCost = readValidString(quote.baselineCost, TV_NON_NEGATIVE_INT_RE);
+      const retakeCap = readValidString(quote.retakeCap, TV_NON_NEGATIVE_INT_RE);
+      if (!quoteId || !canvasId || !expectedRevision || !batchId || !baselineCost || !retakeCap) {
+        return null;
+      }
+
+      const rawNodeId = quote.nodeId !== undefined ? readValidString(quote.nodeId, TV_SAFE_ID_RE) : undefined;
+      const rawNodeIds = quote.nodeIds !== undefined ? readValidIdList(quote.nodeIds) : undefined;
+      // Reject malformed nodeId / nodeIds cleanly.
+      if (quote.nodeId !== undefined && !rawNodeId) return null;
+      if (quote.nodeIds !== undefined && !rawNodeIds) return null;
+
+      const pricedNodeIds = readValidIdList(quote.pricedNodeIds)
+        ?? (rawNodeIds ? [...rawNodeIds] : rawNodeId ? [rawNodeId] : []);
+      const artifactMatch = findMatchingTvArtifact(canvasId, artifacts);
+      const projectId =
+        readValidString(root.projectId, TV_SAFE_ID_RE)
+        ?? readValidString(quote.projectId, TV_SAFE_ID_RE)
+        ?? inputProjectId
+        ?? artifactMatch.projectId;
+      const retakeCapPercent =
+        typeof root.retakeCapPercent === 'number' && Number.isFinite(root.retakeCapPercent)
+          ? root.retakeCapPercent
+          : 20;
+      const alreadyConfirmed = quote.confirmed === true || Boolean(confirmedQuoteIds?.has(quoteId));
+
+      return {
+        id: quoteId,
+        quoteId,
+        projectId,
+        canvasId,
+        expectedRevision,
+        batchId,
+        stage: (typeof quote.stage === 'string' && quote.stage.trim()) || inputStage,
+        baselineCost,
+        retakeCap,
+        retakeCapPercent,
+        ...(rawNodeId && !rawNodeIds ? { nodeId: rawNodeId } : {}),
+        ...(rawNodeIds && rawNodeIds.length > 1 ? { nodeIds: rawNodeIds } : rawNodeIds?.length === 1 ? { nodeId: rawNodeIds[0] } : {}),
+        pricedNodeIds,
+        canConfirmInChat: Boolean(projectId),
+        alreadyExecutedInChat: alreadyConfirmed,
+        canvasArtifactId: artifactMatch.artifactId,
+        canvasWorkspaceId: artifactMatch.workspaceId,
+      };
+    }
+    return null;
+  } catch {
+    // Continue to strict truncated fallback below.
+  }
+
+  // 2. Truncated outputPreview fallback (previewJson caps at 2,400 chars).
+  // Require explicit tv + stage_produce + dryRun: true signals.
+  if (
+    extractClosedJsonString(rawOutput, 'studio') !== 'tv'
+    || extractClosedJsonString(rawOutput, 'action') !== 'stage_produce'
+    || !/"dryRun"\s*:\s*true\b/.test(rawOutput)
+  ) {
+    return null;
+  }
+
+  const quoteId = readValidString(extractClosedJsonString(rawOutput, 'quoteId'), TV_QUOTE_ID_RE);
+  const canvasId = readValidString(extractClosedJsonString(rawOutput, 'canvasId'), TV_SAFE_ID_RE);
+  const expectedRevision = readValidRevision(extractClosedJsonString(rawOutput, 'expectedRevision'));
+  const batchId = readValidString(extractClosedJsonString(rawOutput, 'batchId'), TV_SAFE_ID_RE);
+  const baselineCost = readValidString(extractClosedJsonString(rawOutput, 'baselineCost'), TV_NON_NEGATIVE_INT_RE);
+  const retakeCap = readValidString(extractClosedJsonString(rawOutput, 'retakeCap'), TV_NON_NEGATIVE_INT_RE);
+  if (!canvasId || !baselineCost) return null;
+
+  const nodeIdsInfo = extractClosedJsonStringArray(rawOutput, 'nodeIds');
+  const pricedInfo = extractClosedJsonStringArray(rawOutput, 'pricedNodeIds');
+  const nodeIdRaw = extractClosedJsonString(rawOutput, 'nodeId');
+  const nodeId = nodeIdRaw ? readValidString(nodeIdRaw, TV_SAFE_ID_RE) : undefined;
+  const retakeCapPercent = extractClosedJsonNumber(rawOutput, 'retakeCapPercent') ?? 20;
+
+  // Fail closed if `nodeIds` appeared but was truncated (cannot reconstruct HMAC scope safely),
+  // or if any mandatory strict confirm field is missing.
+  const subsetTruncated = nodeIdsInfo.present && !nodeIdsInfo.closed;
+  const artifactMatch = findMatchingTvArtifact(canvasId, artifacts);
+  const projectId = inputProjectId ?? artifactMatch.projectId;
+  const hasCompleteConfirmFields = Boolean(
+    quoteId
+    && expectedRevision
+    && batchId
+    && retakeCap
+    && projectId
+    && !subsetTruncated,
+  );
+  const parsedNodeIds = nodeIdsInfo.closed ? nodeIdsInfo.values : undefined;
+
+  return {
+    id: quoteId ?? `${canvasId}:${batchId ?? toolEvent.callId}`,
+    quoteId: quoteId ?? '',
+    projectId,
+    canvasId,
+    expectedRevision: expectedRevision ?? '',
+    batchId: batchId ?? '',
+    stage: inputStage,
+    baselineCost,
+    retakeCap: retakeCap ?? '0',
+    retakeCapPercent,
+    ...(nodeId && !parsedNodeIds ? { nodeId } : {}),
+    ...(parsedNodeIds && parsedNodeIds.length > 1 ? { nodeIds: parsedNodeIds } : parsedNodeIds?.length === 1 ? { nodeId: parsedNodeIds[0] } : {}),
+    pricedNodeIds: pricedInfo.closed && pricedInfo.values
+      ? pricedInfo.values
+      : parsedNodeIds ?? (nodeId ? [nodeId] : []),
+    canConfirmInChat: hasCompleteConfirmFields,
+    alreadyExecutedInChat: Boolean(quoteId && confirmedQuoteIds?.has(quoteId)),
+    canvasArtifactId: artifactMatch.artifactId,
+    canvasWorkspaceId: artifactMatch.workspaceId,
+  };
+}
+
+/** Collects quoteIds that were already executed by a non-dryRun `stage_produce` call in the chat. */
+export function collectExecutedTvQuoteIds(messages: readonly SuperAgentMessage[] | undefined): Set<string> {
+  const executed = new Set<string>();
+  if (!messages?.length) return executed;
+  for (const message of messages) {
+    const ev = message.toolEvent;
+    if (!ev || ev.status !== 'completed') continue;
+    const cleanTool = normalizeToolName(ev.tool);
+    if (cleanTool !== 'opendesign_studio_action' && cleanTool !== 'stage_produce') continue;
+    const raw = typeof ev.outputPreview === 'string' ? ev.outputPreview.trim() : '';
+    if (!raw || !raw.includes('"stage_produce"') || raw.includes('"dryRun": true')) continue;
+    try {
+      const parsed = asRecord(JSON.parse(raw));
+      if (parsed?.studio === 'tv' && parsed.action === 'stage_produce' && parsed.dryRun !== true) {
+        const qid = readValidString(parsed.quoteId, TV_QUOTE_ID_RE);
+        if (qid) executed.add(qid);
+      }
+    } catch {
+      const qid = readValidString(extractClosedJsonString(raw, 'quoteId'), TV_QUOTE_ID_RE);
+      if (qid && !/"dryRun"\s*:\s*true\b/.test(raw)) executed.add(qid);
+    }
+  }
+  return executed;
+}
+
+/** Extracts deduplicated TV stage quote cards for a turn, keeping only the latest per `(canvasId, batchId)`. */
+export function extractTurnTvStageQuotes(
+  workItems: readonly SuperAgentMessage[],
+  artifacts: readonly SuperAgentArtifact[] | undefined,
+  executedQuoteIds: ReadonlySet<string>,
+): TvStageQuoteCardData[] {
+  const byScope = new Map<string, TvStageQuoteCardData>();
+  for (const item of workItems) {
+    const parsed = parseTvStageQuoteFromToolEvent(item.toolEvent, artifacts, executedQuoteIds);
+    if (!parsed) continue;
+    const scopeKey = `${parsed.canvasId}:${parsed.batchId || parsed.id}`;
+    byScope.delete(scopeKey);
+    byScope.set(scopeKey, parsed);
+  }
+  return [...byScope.values()];
+}
+
+/**
+ * Builds the exact `z.strictObject` payload accepted by
+ * `POST /api/opentv/projects/:project/quote-confirmations/:quoteId/confirm`.
+ */
+export function buildTvQuoteConfirmRequestBody(card: TvStageQuoteCardData): TvQuoteConfirmRequestBody {
+  const body: TvQuoteConfirmRequestBody = {
+    canvasId: card.canvasId,
+    expectedRevision: card.expectedRevision,
+    batchId: card.batchId,
+  };
+  if (card.nodeIds && card.nodeIds.length > 1) {
+    body.nodeIds = card.nodeIds;
+  } else if (card.nodeId) {
+    body.nodeId = card.nodeId;
+  }
+  return body;
+}
+
+export function resolveTvQuoteWorkspaceId(
+  card: Pick<TvStageQuoteCardData, 'canvasWorkspaceId'>,
+  accountWorkspaceId?: string | null,
+): string | undefined {
+  return readValidTvWorkspaceId(card.canvasWorkspaceId) ?? readValidTvWorkspaceId(accountWorkspaceId);
+}
+
+const confirmedTvQuoteKeys = new Set<string>();
+const pendingTvQuoteStatusRequests = new Map<string, Promise<'confirmed' | 'unconfirmed' | 'unknown'>>();
+
+function tvQuoteCacheKey(workspaceId: string, quoteId: string): string {
+  return `${workspaceId}:${quoteId}`;
+}
+
+export function isTvQuoteConfirmedCached(quoteId: string, workspaceId?: string | null): boolean {
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!validWorkspaceId || !TV_QUOTE_ID_RE.test(quoteId)) return false;
+  return confirmedTvQuoteKeys.has(tvQuoteCacheKey(validWorkspaceId, quoteId));
+}
+
+export function resetTvQuoteConfirmationCacheForTest(): void {
+  confirmedTvQuoteKeys.clear();
+  pendingTvQuoteStatusRequests.clear();
+}
+
+/** Checks server-side quote confirmation status via `GET /api/opentv/quotes/:quoteId`. */
+export async function fetchTvQuoteConfirmationStatus(
+  quoteId: string,
+  workspaceId: string,
+  signal?: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+): Promise<'confirmed' | 'unconfirmed' | 'unknown'> {
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!TV_QUOTE_ID_RE.test(quoteId) || !validWorkspaceId) return 'unknown';
+
+  const useSharedCache = fetchImpl === fetch;
+  const cacheKey = tvQuoteCacheKey(validWorkspaceId, quoteId);
+  if (useSharedCache) {
+    if (confirmedTvQuoteKeys.has(cacheKey)) return 'confirmed';
+    const existing = pendingTvQuoteStatusRequests.get(cacheKey);
+    if (existing) return existing;
+  }
+
+  const runRequest = async (): Promise<'confirmed' | 'unconfirmed' | 'unknown'> => {
+    try {
+      const response = await fetchImpl(`/api/opentv/quotes/${encodeURIComponent(quoteId)}`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
+        ...(useSharedCache ? {} : { signal }),
+      });
+      if (response.status === 200) {
+        if (useSharedCache) confirmedTvQuoteKeys.add(cacheKey);
+        return 'confirmed';
+      }
+      if (response.status === 404) return 'unconfirmed';
+      return 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
+
+  if (!useSharedCache) return runRequest();
+  const promise = runRequest().finally(() => {
+    pendingTvQuoteStatusRequests.delete(cacheKey);
+  });
+  pendingTvQuoteStatusRequests.set(cacheKey, promise);
+  return promise;
+}
+
+/** Confirms a TV stage quote card via the same-origin OpenTV API, immediately enqueueing canvas execution. */
+export async function confirmTvStageQuote(
+  card: TvStageQuoteCardData,
+  workspaceId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<TvQuoteConfirmResult> {
+  if (!card.canConfirmInChat || !card.projectId || !TV_QUOTE_ID_RE.test(card.quoteId)) {
+    return { ok: false, kind: 'generic', status: 400, message: 'Quote details are incomplete.' };
+  }
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!validWorkspaceId) {
+    return { ok: false, kind: 'auth', status: 403, message: 'Workspace context is unavailable.' };
+  }
+  const url =
+    `/api/opentv/projects/${encodeURIComponent(card.projectId)}`
+    + `/quote-confirmations/${encodeURIComponent(card.quoteId)}/confirm`;
+  try {
+    const response = await fetchImpl(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        [TV_WORKSPACE_HEADER]: validWorkspaceId,
+      },
+      body: JSON.stringify(buildTvQuoteConfirmRequestBody(card)),
+    });
+    const text = await response.text().catch(() => '');
+    let payload: Record<string, unknown> | null = null;
+    if (text) {
+      try {
+        payload = asRecord(JSON.parse(text));
+      } catch {
+        payload = null;
+      }
+    }
+    if (response.ok) {
+      if (fetchImpl === fetch) {
+        confirmedTvQuoteKeys.add(tvQuoteCacheKey(validWorkspaceId, card.quoteId));
+      }
+      const executedRunId = typeof payload?.executedRunId === 'string' ? payload.executedRunId : card.quoteId.slice(0, 64);
+      return { ok: true, executedRunId };
+    }
+    const rawCode =
+      (typeof payload?.code === 'string' && payload.code)
+      || (typeof payload?.error === 'string' && payload.error)
+      || '';
+    const upperCode = rawCode.toUpperCase();
+    const detail =
+      (typeof payload?.message === 'string' && payload.message)
+      || (typeof payload?.detail === 'string' && payload.detail)
+      || rawCode
+      || `HTTP ${response.status}`;
+
+    if (response.status === 402 || upperCode.includes('INSUFFICIENT_BALANCE') || upperCode.includes('PAYMENT_REQUIRED')) {
+      return { ok: false, kind: 'balance', status: response.status, code: rawCode || 'INSUFFICIENT_BALANCE', message: detail };
+    }
+    if (
+      response.status === 409
+      && (upperCode.includes('REVISION_CONFLICT') || upperCode.includes('QUOTE_CHANGED') || upperCode.includes('QUOTE_EXPIRED'))
+    ) {
+      return { ok: false, kind: 'expired_or_conflict', status: response.status, code: rawCode, message: detail };
+    }
+    if (response.status === 409 && upperCode.includes('BATCH_ALREADY_CONFIRMED')) {
+      if (fetchImpl === fetch) {
+        confirmedTvQuoteKeys.add(tvQuoteCacheKey(validWorkspaceId, card.quoteId));
+      }
+      return { ok: true, executedRunId: card.quoteId.slice(0, 64) };
+    }
+    if (response.status === 401 || response.status === 403 || upperCode.includes('SESSION')) {
+      return { ok: false, kind: 'auth', status: response.status, code: rawCode || undefined, message: detail };
+    }
+    return { ok: false, kind: 'generic', status: response.status, code: rawCode || undefined, message: detail };
+  } catch (err) {
+    return {
+      ok: false,
+      kind: 'generic',
+      status: 0,
+      message: err instanceof Error ? err.message : 'Network error while confirming quote.',
+    };
+  }
+}

@@ -85,6 +85,20 @@ import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
 import { OPENTV_ASSET_MIME, OPENTV_NODE_TYPE_MIME, OPENTV_PRESET_MIME } from '@/utils/canvasDrop';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
+import {
+  buildInPlaceMediaFillPatch,
+  inferDraggedKindForHover,
+  isCompatibleInPlaceDropNode,
+  isInPlaceMediaKind,
+  mergeCopiedAssetMetadata,
+  setDraggedInternalAssetKind,
+} from '@/utils/inPlaceNodeAssetFill';
+import {
+  consumeHostFocusRequest,
+  diffRemoteFocusNodeIds,
+  selectFocusTargetNodeIds,
+  subscribeHostFocusRequests,
+} from '@/utils/remoteCanvasFocus';
 import { spawnLocalFilesToCanvas } from '@/utils/importFilesToCanvas';
 import { LIBTV_NODE_MENU } from '../drawers/AddNodeDrawer';
 import { requestAssetDrawerTab } from '../drawers/AssetLibraryDrawer';
@@ -252,6 +266,9 @@ const CanvasInner: React.FC = () => {
   const modelsStatus = useAppStore((s) => s.modelsStatus);
   const modelWarnings = useAppStore((s) => s.modelWarnings);
   const canvas = useAppStore((s) => s.getActiveCanvas());
+  const remoteCanvasSyncSeq = useAppStore((s) => s.remoteCanvasSyncSeq);
+  const lastRemoteCanvasSyncKey = useAppStore((s) => s.lastRemoteCanvasSyncKey);
+  const jobs = useAppStore((s) => s.jobs);
   const activeEntities = useAppStore((s) => s.getActiveProject()?.entities);
   const canvasMediaHealth = useAppStore((s) =>
     activeProjectId && activeCanvasId
@@ -317,6 +334,11 @@ const CanvasInner: React.FC = () => {
 
   const dragDepthRef = useRef(0);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [dropTargetNodeId, setDropTargetNodeId] = useState<string | null>(null);
+  const lastManualViewportAtRef = useRef<number>(0);
+  const markManualViewport = useCallback(() => {
+    lastManualViewportAtRef.current = Date.now();
+  }, []);
   const [spacePanning, setSpacePanning] = useState(false);
   const activeTool = spacePanning ? 'pan' : canvasToolMode;
   const [dimsTick, setDimsTick] = useState(0);
@@ -625,8 +647,9 @@ const CanvasInner: React.FC = () => {
         data: (n.data && typeof n.data === 'object' ? n.data : {}) as CanvasNodeData,
         selected: selectedNodeIds.includes(n.id),
         measured: measuredRef.current[n.id],
+        ...(dropTargetNodeId === n.id ? { className: 'otv-drop-target-node' } : {}),
       })),
-    [canvasNodes, selectedNodeIds, dimsTick],
+    [canvasNodes, selectedNodeIds, dimsTick, dropTargetNodeId],
   );
 
   const runningIds = useMemo(
@@ -1212,14 +1235,19 @@ const CanvasInner: React.FC = () => {
       const dropProjectId = activeProjectId;
       const dropCanvasId = activeCanvasId;
       let asset = source;
-      if (source.projectId !== dropProjectId && !isExternalAssetUrl(source.url)) {
+      if (source.projectId && source.projectId !== dropProjectId) {
         try {
-          asset = await api.copyAsset(dropProjectId, source.projectId, source.relativePath);
+          const copied = await api.copyAsset(dropProjectId, source.projectId, source.relativePath);
+          asset = mergeCopiedAssetMetadata(source, copied);
+          void refreshProjectAssets(dropProjectId);
         } catch (err) {
-          pushToast(err instanceof Error ? err.message : 'Asset copy failed', 'error');
-          return;
+          if (!isExternalAssetUrl(source.url)) {
+            pushToast(err instanceof Error ? err.message : 'Asset copy failed', 'error');
+            return;
+          }
+          // Synthetic/non-project external catalog items may 404 on copyAsset; fall back to source.
+          asset = source;
         }
-        void refreshProjectAssets(dropProjectId);
         const current = useAppStore.getState();
         if (current.activeProjectId !== dropProjectId || current.activeCanvasId !== dropCanvasId) return;
       }
@@ -1286,6 +1314,40 @@ const CanvasInner: React.FC = () => {
         return;
       }
 
+      // OPEND-8432 FE slice: drop onto an existing compatible image/video/audio node fills it in place.
+      const latestCanvas = useAppStore.getState().getActiveCanvas();
+      const targetMediaNode = targetNodeId
+        ? latestCanvas?.nodes.find((n) => n.id === targetNodeId)
+        : undefined;
+      if (
+        targetMediaNode
+        && isInPlaceMediaKind(asset.kind)
+        && isCompatibleInPlaceDropNode(targetMediaNode, asset.kind)
+      ) {
+        const patch = buildInPlaceMediaFillPatch(targetMediaNode, asset);
+        updateNode(targetMediaNode.id, patch, true, true);
+        const nodeLabel = displayNodeLabel(targetMediaNode.data) || targetMediaNode.type;
+        const hasDownstreamEdges = Boolean(
+          latestCanvas?.edges.some((edge) => edge.source === targetMediaNode.id),
+        );
+        if (isCloud() && !source.projectId && isExternalAssetUrl(asset.url) && hasDownstreamEdges) {
+          pushToast(
+            isZh
+              ? `已填入节点「${nodeLabel}」，但外部链接素材如需供下游云端生成建议先上传至资产库`
+              : `Filled "${nodeLabel}"; upload external URL assets to the project library if needed by downstream cloud runs`,
+            'info',
+          );
+        } else {
+          pushToast(
+            isZh
+              ? `已将「${asset.name}」填入节点「${nodeLabel}」（保留全部连线）`
+              : `Filled "${nodeLabel}" with "${asset.name}" (edges preserved)`,
+            'success',
+          );
+        }
+        return;
+      }
+
       const nodeType: NodeType =
         asset.kind === 'video' ? 'video' : asset.kind === 'audio' ? 'audio' : 'image';
       const inferredAr = inferAspectRatioFromDimensions(asset.width, asset.height);
@@ -1333,8 +1395,15 @@ const CanvasInner: React.FC = () => {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
       if (!isDragOver) setIsDragOver(true);
+      const dropNodeEl = (e.target as HTMLElement | null)?.closest('.react-flow__node') as HTMLElement | null;
+      const hoveredId = dropNodeEl?.getAttribute('data-id') ?? null;
+      const draggedKind = inferDraggedKindForHover(e.dataTransfer);
+      const compatibleTarget = hoveredId && draggedKind
+        ? canvasNodes.find((n) => n.id === hoveredId && isCompatibleInPlaceDropNode(n, draggedKind))?.id ?? null
+        : null;
+      setDropTargetNodeId((prev) => (prev === compatibleTarget ? prev : compatibleTarget));
     },
-    [hasSupportedDragPayload, isDragOver],
+    [hasSupportedDragPayload, isDragOver, canvasNodes],
   );
 
   const handleCanvasDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
@@ -1344,6 +1413,7 @@ const CanvasInner: React.FC = () => {
     if (dragDepthRef.current === 0 || !e.currentTarget.contains(e.relatedTarget as globalThis.Node | null)) {
       dragDepthRef.current = 0;
       setIsDragOver(false);
+      setDropTargetNodeId(null);
     }
   }, []);
 
@@ -1351,6 +1421,8 @@ const CanvasInner: React.FC = () => {
     (e: React.DragEvent<HTMLDivElement>) => {
       dragDepthRef.current = 0;
       setIsDragOver(false);
+      setDropTargetNodeId(null);
+      setDraggedInternalAssetKind(null);
       if (!hasSupportedDragPayload(e.dataTransfer)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -1664,6 +1736,7 @@ const CanvasInner: React.FC = () => {
 
       e.preventDefault();
       e.stopPropagation();
+      markManualViewport();
       dismissCanvasMenus();
 
       const vp = reactFlow.getViewport();
@@ -1704,6 +1777,7 @@ const CanvasInner: React.FC = () => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.nowheel')) return;
       e.preventDefault();
+      markManualViewport();
       dismissCanvasMenus();
       lastGestureScale = (e as unknown as { scale?: number }).scale ?? 1;
     };
@@ -1712,6 +1786,7 @@ const CanvasInner: React.FC = () => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.nowheel')) return;
       e.preventDefault();
+      markManualViewport();
       const ge = e as unknown as { scale?: number; clientX?: number; clientY?: number };
       const scale = ge.scale ?? 1;
       const factor = lastGestureScale > 0 ? scale / lastGestureScale : 1;
@@ -1739,7 +1814,7 @@ const CanvasInner: React.FC = () => {
       el.removeEventListener('gesturestart', onGestureStart);
       el.removeEventListener('gesturechange', onGestureChange);
     };
-  }, [reactFlow, canvasInputMode, clientPlatform, classifyWheel, dismissCanvasMenus]);
+  }, [reactFlow, canvasInputMode, clientPlatform, classifyWheel, dismissCanvasMenus, markManualViewport]);
 
   const openSpawnPickerAt = (clientX: number, clientY: number) => {
     if (!stageRef.current) return;
@@ -1981,6 +2056,193 @@ const CanvasInner: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [dockAnchor.needsRoom, selectedHeight, viewport]);
 
+  // OPEND-8433: auto-focus active remote stage nodes (applyRemoteCanvas diffs, running jobs, and host confirm focus)
+  // while respecting manual pan/zoom gestures and active dock positioning.
+  const remoteFocusStateRef = useRef<{
+    canvasKey: string | null;
+    prevNodes: CanvasNode[] | undefined;
+    runningJobIds: Set<string>;
+    queuedIds: Set<string>;
+    timer: number | null;
+    raf1: number | null;
+    raf2: number | null;
+  }>({
+    canvasKey: null,
+    prevNodes: undefined,
+    runningJobIds: new Set(),
+    queuedIds: new Set(),
+    timer: null,
+    raf1: null,
+    raf2: null,
+  });
+
+  const activeCanvasCompositeKey = activeProjectId && activeCanvasId
+    ? `${activeProjectId}:${activeCanvasId}`
+    : null;
+
+  const executeSmartNodeFocus = React.useEffectEvent((rawIds: readonly string[], force: boolean) => {
+    const currentCanvas = useAppStore.getState().getActiveCanvas();
+    if (!currentCanvas || rawIds.length === 0) return;
+    if (!force) {
+      if (focusNodeId || dockAnchor.needsRoom) return;
+      if (Date.now() - lastManualViewportAtRef.current < 12_000) return;
+    }
+    const targetIds = selectFocusTargetNodeIds(rawIds, currentCanvas.nodes, currentCanvas.edges);
+    if (targetIds.length === 0) return;
+    const st = remoteFocusStateRef.current;
+    if (st.raf1 !== null) cancelAnimationFrame(st.raf1);
+    if (st.raf2 !== null) cancelAnimationFrame(st.raf2);
+    // Defer 2 animation frames so newly authored remote nodes finish measuring in ReactFlow before fitView.
+    st.raf1 = requestAnimationFrame(() => {
+      st.raf1 = null;
+      st.raf2 = requestAnimationFrame(() => {
+        st.raf2 = null;
+        if (!force && Date.now() - lastManualViewportAtRef.current < 12_000) return;
+        const latestCanvas = useAppStore.getState().getActiveCanvas();
+        if (!latestCanvas) return;
+        const presentNodes = targetIds
+          .filter((id) => latestCanvas.nodes.some((n) => n.id === id))
+          .map((id) => ({ id }));
+        if (presentNodes.length === 0) return;
+        void reactFlow.fitView({
+          nodes: presentNodes,
+          padding: 0.28,
+          minZoom: 0.35,
+          maxZoom: 1.0,
+          duration: 360,
+        });
+      });
+    });
+  });
+
+  const queueSmartNodeFocus = React.useEffectEvent((ids: readonly string[], force: boolean) => {
+    if (ids.length === 0) return;
+    const st = remoteFocusStateRef.current;
+    if (force) {
+      if (st.timer !== null) {
+        window.clearTimeout(st.timer);
+        st.timer = null;
+      }
+      st.queuedIds.clear();
+      executeSmartNodeFocus(ids, true);
+      return;
+    }
+    for (const id of ids) st.queuedIds.add(id);
+    if (st.timer !== null) window.clearTimeout(st.timer);
+    st.timer = window.setTimeout(() => {
+      st.timer = null;
+      const batched = [...st.queuedIds];
+      st.queuedIds.clear();
+      executeSmartNodeFocus(batched, false);
+    }, 260);
+  });
+
+  // Reset diff baselines whenever switching active canvas, and flush any buffered host focus request.
+  useEffect(() => {
+    const st = remoteFocusStateRef.current;
+    if (st.timer !== null) {
+      window.clearTimeout(st.timer);
+      st.timer = null;
+    }
+    if (st.raf1 !== null) {
+      cancelAnimationFrame(st.raf1);
+      st.raf1 = null;
+    }
+    if (st.raf2 !== null) {
+      cancelAnimationFrame(st.raf2);
+      st.raf2 = null;
+    }
+    st.queuedIds.clear();
+    st.canvasKey = activeCanvasCompositeKey;
+    st.prevNodes = canvas?.nodes;
+    st.runningJobIds = new Set(
+      jobs
+        .filter((j) => j.projectId === activeProjectId && j.canvasId === activeCanvasId && j.status === 'running')
+        .map((j) => j.id),
+    );
+    return () => {
+      if (st.timer !== null) {
+        window.clearTimeout(st.timer);
+        st.timer = null;
+      }
+      if (st.raf1 !== null) {
+        cancelAnimationFrame(st.raf1);
+        st.raf1 = null;
+      }
+      if (st.raf2 !== null) {
+        cancelAnimationFrame(st.raf2);
+        st.raf2 = null;
+      }
+    };
+    // Intentionally keyed on canvas identity switch only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCanvasCompositeKey]);
+
+  // Flush any host `opentv:focus-nodes` request once the target canvas has matching nodes hydrated.
+  useEffect(() => {
+    if (!activeProjectId || !activeCanvasId || !canvas?.nodes.length) return;
+    const pending = consumeHostFocusRequest(activeProjectId, activeCanvasId, canvas.nodes);
+    if (pending) {
+      queueSmartNodeFocus(pending.nodeIds, pending.force !== false);
+    }
+  }, [activeProjectId, activeCanvasId, canvas?.nodes]);
+
+  // Listen for live host `opentv:focus-nodes` messages (e.g. immediately after confirming a chat quote card).
+  useEffect(() => {
+    return subscribeHostFocusRequests((req) => {
+      if (!activeProjectId || !activeCanvasId) return;
+      if (req.projectId && req.projectId !== activeProjectId) return;
+      if (req.canvasId && req.canvasId !== activeCanvasId) return;
+      const currentNodes = useAppStore.getState().getActiveCanvas()?.nodes;
+      if (!currentNodes?.length) return;
+      const consumed = consumeHostFocusRequest(activeProjectId, activeCanvasId, currentNodes);
+      if (consumed) {
+        queueSmartNodeFocus(consumed.nodeIds, consumed.force !== false);
+      }
+    });
+  }, [activeProjectId, activeCanvasId]);
+
+  // Trigger focus on remote `applyRemoteCanvas` node diffs (new nodes, completed nodes, new outputs).
+  useEffect(() => {
+    if (!activeCanvasCompositeKey || !canvas) return;
+    const st = remoteFocusStateRef.current;
+    if (st.canvasKey !== activeCanvasCompositeKey) {
+      st.canvasKey = activeCanvasCompositeKey;
+      st.prevNodes = canvas.nodes;
+      return;
+    }
+    if (remoteCanvasSyncSeq === 0 || lastRemoteCanvasSyncKey !== activeCanvasCompositeKey) {
+      st.prevNodes = canvas.nodes;
+      return;
+    }
+    const changed = diffRemoteFocusNodeIds(st.prevNodes, canvas.nodes);
+    st.prevNodes = canvas.nodes;
+    if (changed.length > 0) {
+      queueSmartNodeFocus(changed, false);
+    }
+  }, [activeCanvasCompositeKey, canvas, remoteCanvasSyncSeq, lastRemoteCanvasSyncKey]);
+
+  // Trigger focus when cloud jobs transition into `running` on the active canvas.
+  useEffect(() => {
+    if (!activeProjectId || !activeCanvasId) return;
+    const st = remoteFocusStateRef.current;
+    const newlyRunningNodeIds: string[] = [];
+    const currentRunningIds = new Set<string>();
+    for (const job of jobs) {
+      if (job.projectId !== activeProjectId || job.canvasId !== activeCanvasId) continue;
+      if (job.status === 'running') {
+        currentRunningIds.add(job.id);
+        if (!st.runningJobIds.has(job.id) && job.nodeId) {
+          newlyRunningNodeIds.push(job.nodeId);
+        }
+      }
+    }
+    st.runningJobIds = currentRunningIds;
+    if (newlyRunningNodeIds.length > 0) {
+      queueSmartNodeFocus(newlyRunningNodeIds, false);
+    }
+  }, [activeProjectId, activeCanvasId, jobs]);
+
   const directorBranches = useMemo(
     () => getDirectorBranches(canvasNodes, canvasEdges),
     [canvasNodes, canvasEdges],
@@ -2127,7 +2389,10 @@ const CanvasInner: React.FC = () => {
           onConnectStart={handleConnectStart}
           onConnectEnd={handleConnectEnd}
           onMoveStart={(event) => {
-            if (event) dismissCanvasMenus();
+            if (event) {
+              markManualViewport();
+              dismissCanvasMenus();
+            }
           }}
           connectOnClick={false}
           connectionDragThreshold={5}

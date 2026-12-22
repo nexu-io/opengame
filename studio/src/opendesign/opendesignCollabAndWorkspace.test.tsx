@@ -1542,6 +1542,11 @@ describe('OPEND-7909 Cloud Design Trash tab and restore/delete lifecycle', () =>
       expect(trashTab?.getAttribute('aria-pressed')).toBe('true');
       expect(container.querySelectorAll('[data-testid="cloud-trashed-project-card"]')).toHaveLength(2);
       expect(container.textContent).toContain('Aster Atelier');
+      // Formatted human-readable timestamp instead of raw PostgreSQL microsecond +00 string (OPEND-8532).
+      const firstTime = container.querySelector('[data-testid="cloud-trashed-project-card"] time');
+      expect(firstTime?.getAttribute('dateTime')).toBe(deletedStamp);
+      expect(firstTime?.textContent).not.toContain('123456+00');
+      expect(firstTime?.textContent).toContain('2026');
 
       // Restore first trashed project with exact PostgreSQL microsecond deletedAt timestamp.
       const restoreBtn = container.querySelector<HTMLButtonElement>('[data-testid="cloud-trash-restore"]')!;
@@ -1565,6 +1570,55 @@ describe('OPEND-7909 Cloud Design Trash tab and restore/delete lifecycle', () =>
     } finally {
       window.history.replaceState(null, '', originalUrl);
     }
+  });
+
+  it('hides the Trash tab and skips /api/design/trash when mounted in catalogOnly mode on /design (OPEND-8532)', async () => {
+    let trashFetched = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'https://studio.test');
+      if (url.pathname === '/api/design/trash') {
+        trashFetched = true;
+        return new Response(JSON.stringify({ projects: [{ projectId: 'p1', workspaceId: 'ws_1', title: 'Old', deletedAt: '2026-12-22 07:30:12.123456+00', canManageProject: true }] }), { status: 200 });
+      }
+      if (url.pathname === '/api/design/templates') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.pathname === '/api/design/workspaces/ws_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    const { CloudWorkspace } = await import('../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace');
+    const { OpenDesignRouterProvider } = await import('../../../packages/opendesign-studio/src/router');
+    const { container } = mount(
+      <OpenDesignLocaleProvider locale="zh-CN">
+        <OpenDesignRouterProvider route={{ kind: 'home', view: 'studio' }} onNavigate={() => {}}>
+          <CloudWorkspace
+            context={{
+              workspaceId: 'ws_1', workspaceName: 'Personal', workspaceType: 'personal',
+              workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+              lifecycleState: 'active', effectiveWriteAccess: 'writable',
+              permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+            }}
+            workspaceMemberId="mem_1"
+            authenticated
+            catalogOnly
+            pilotEnabled={false}
+            select={async () => {}}
+            logout={async () => {}}
+            refreshSession={async () => {}}
+          />
+        </OpenDesignRouterProvider>
+      </OpenDesignLocaleProvider>,
+    );
+    await flushUi();
+    await flushUi();
+
+    const trashTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'))
+      .find(btn => btn.textContent?.includes('回收站'));
+    expect(trashTab).toBeUndefined();
+    expect(trashFetched).toBe(false);
   });
 });
 

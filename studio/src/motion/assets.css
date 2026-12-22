@@ -27,6 +27,8 @@
   .om-asset-gallery-toolbar, .om-asset-gallery-tools { flex-wrap: wrap; }
 }
 .om-asset-gallery-clear { flex-basis: 100%; }
+.om-asset-results { transition: opacity var(--motion-duration-fast) ease; }
+.om-asset-results[inert] { opacity: .45; }
 .om-assets-main .om-asset-results > p { margin-bottom: var(--motion-space-12); }
 .om-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap: var(--motion-space-20); }
 /* Virtualized rows are absolutely positioned against this block, so it reserves their total height. */

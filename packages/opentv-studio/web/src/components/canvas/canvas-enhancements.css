@@ -2041,3 +2041,9 @@
     display: none;
   }
 }
+
+/* Highlight ring when dragging a compatible asset/file over an existing node for in-place fill (OPEND-8432). */
+.react-flow__node.otv-drop-target-node .otv-node {
+  box-shadow: 0 0 0 2px var(--otv-accent), 0 0 0 6px color-mix(in srgb, var(--otv-accent) 18%, transparent);
+  transition: box-shadow 120ms ease;
+}

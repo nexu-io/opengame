@@ -606,3 +606,20 @@ it('hides the Year-End top banner for Ultra subscribers', async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
 });
+
+it('suppresses the Year-End top banner on Cloud Web while account hydration is still pending (OPEND-8532)', async () => {
+  setCachedCloudDisklessMode(true);
+  accountSummaryHook.account = null;
+  accountSummaryHook.error = false;
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="zh-CN"><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></I18nProvider>);
+  });
+  expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
+
+  // Once account resolves as signed-out guest, the banner renders cleanly.
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'oidc' };
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="zh-CN"><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></I18nProvider>);
+  });
+  expect(container.querySelector('[data-bf-top-banner]')).not.toBeNull();
+});

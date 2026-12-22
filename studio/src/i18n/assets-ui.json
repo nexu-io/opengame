@@ -531,7 +531,7 @@
     "Design type": "设计子类型",
     "Visibility": "可见范围",
     "Team": "团队",
-    "Private": "私有",
+    "Private": "仅自己可见",
     "All scope": "全部范围",
     "Team shared": "团队共享",
     "View": "视图模式",
