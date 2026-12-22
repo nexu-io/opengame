@@ -233,4 +233,130 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     });
     expect(onChatIdChange).not.toHaveBeenCalled();
   });
+
+  it('captures pointer and marks workspace data-resizing while dragging vertical split resizer over TV iframe', async () => {
+    const now = Date.now();
+    const tvChat = {
+      id: 'chat-tv-resize',
+      title: 'Seedance 2.6 · 深海巨蛇',
+      intent: 'tv',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      approvals: [],
+      activeArtifactId: 'tv:tv-proj-resize',
+      artifacts: [
+        {
+          id: 'tv:tv-proj-resize',
+          kind: 'tv-project',
+          title: 'Seedance 2.6 · 深海巨蛇',
+          projectId: 'tv-proj-resize',
+          canvasId: 'tv-canvas-resize',
+          embedPath: '/opentv-app/projects/tv-proj-resize/canvas/tv-canvas-resize?cloud=1&embed=studio',
+          updatedAt: now,
+        },
+      ],
+    };
+
+    const { container, root } = mountTvCompanionTest(async (url) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-resize') {
+        return Response.json({ project: { id: 'tv-proj-resize', name: 'Seedance 2.6 · 深海巨蛇', activeCanvasId: 'tv-canvas-resize' } });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/chat-tv-resize')) {
+        return Response.json({ conversation: tvChat });
+      }
+      if (url.pathname.endsWith('/super-agent/chats')) {
+        return Response.json({ conversations: [{ ...tvChat, artifactCount: 1 }], externalTasks: [] });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId="chat-tv-resize"
+            requestedMode="tv"
+            requestedTvCanvas={{ projectId: 'tv-proj-resize', canvasId: 'tv-canvas-resize', workspaceId: 'ws-1' }}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.om-sa-resizer')).not.toBeNull();
+      expect(container.querySelector('.om-sa-iframe-frame iframe')).not.toBeNull();
+    });
+
+    const workspace = container.querySelector<HTMLElement>('.om-super-agent')!;
+    const resizer = container.querySelector<HTMLElement>('.om-sa-resizer')!;
+    const viewerSlot = container.querySelector<HTMLElement>('.om-sa-viewer-slot')!;
+    Object.defineProperty(workspace, 'clientWidth', { configurable: true, value: 1440 });
+    vi.spyOn(viewerSlot, 'getBoundingClientRect').mockReturnValue({
+      width: 720, height: 800, top: 0, left: 720, right: 1440, bottom: 800, x: 720, y: 0, toJSON: () => ({}),
+    });
+
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    resizer.setPointerCapture = setPointerCapture;
+    resizer.hasPointerCapture = vi.fn(() => true);
+    resizer.releasePointerCapture = releasePointerCapture;
+
+    const PointerEvt = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+
+    await act(async () => {
+      resizer.dispatchEvent(new PointerEvt('pointerdown', {
+        bubbles: true, button: 0, clientX: 720, pointerId: 7, isPrimary: true,
+      } as PointerEventInit));
+    });
+
+    expect(setPointerCapture).toHaveBeenCalledWith(7);
+    expect(workspace.getAttribute('data-resizing')).toBe('vertical');
+
+    // Drag rapidly right by 200px (shrinking the right TV iframe pane from 720px to 520px)
+    await act(async () => {
+      resizer.dispatchEvent(new PointerEvt('pointermove', {
+        bubbles: true, clientX: 920, pointerId: 7, isPrimary: true,
+      } as PointerEventInit));
+    });
+    expect(viewerSlot.style.width).toBe('520px');
+
+    // Drag left by 100px from start (growing viewer to 820px)
+    await act(async () => {
+      resizer.dispatchEvent(new PointerEvt('pointermove', {
+        bubbles: true, clientX: 620, pointerId: 7, isPrimary: true,
+      } as PointerEventInit));
+    });
+    expect(viewerSlot.style.width).toBe('820px');
+
+    await act(async () => {
+      resizer.dispatchEvent(new PointerEvt('pointerup', {
+        bubbles: true, clientX: 620, pointerId: 7, isPrimary: true,
+      } as PointerEventInit));
+    });
+
+    expect(releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(workspace.hasAttribute('data-resizing')).toBe(false);
+
+    // Subsequent pointer moves after release must not resize
+    await act(async () => {
+      window.dispatchEvent(new PointerEvt('pointermove', {
+        bubbles: true, clientX: 1000, pointerId: 7, isPrimary: true,
+      } as PointerEventInit));
+    });
+    expect(viewerSlot.style.width).toBe('820px');
+  });
 });

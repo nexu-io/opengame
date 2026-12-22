@@ -3391,9 +3391,11 @@
 /* Split resizer: 1px hairline with wider invisible hit target */
 .om-sa-resizer {
   position: relative;
+  z-index: 6;
   width: 1px;
   flex: 0 0 1px;
   cursor: col-resize;
+  touch-action: none;
   background: var(--motion-border-subtle);
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
@@ -3401,9 +3403,31 @@
 .om-sa-resizer::after {
   content: '';
   position: absolute;
-  inset: 0 -4px;
+  inset: 0 -5px;
   cursor: col-resize;
-  z-index: 5;
+  z-index: 6;
+}
+
+.om-super-agent[data-resizing] {
+  user-select: none;
+}
+
+.om-super-agent[data-resizing='vertical'] {
+  cursor: col-resize;
+}
+
+.om-super-agent[data-resizing='horizontal'] {
+  cursor: row-resize;
+}
+
+/* Prevent embedded Studio iframes (OpenTV / Game / Design preview) from swallowing pointer events during drag. */
+.om-super-agent[data-resizing] .om-sa-viewer-slot,
+.om-super-agent[data-resizing] iframe {
+  pointer-events: none;
+}
+
+.om-super-agent[data-resizing] .om-sa-resizer {
+  background: var(--motion-accent);
 }
 
 .om-sa-resizer:hover,
