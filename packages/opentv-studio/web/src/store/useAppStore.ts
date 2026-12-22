@@ -3594,6 +3594,7 @@ function createAppStore(
         category: input.category ?? 'custom',
         aspectRatio: project?.aspectRatio ?? get().defaultAspectRatio,
         tags: input.tags,
+        sourceProjectId: canvas.projectId,
         nodes: canvas.nodes,
         edges: canvas.edges,
       });

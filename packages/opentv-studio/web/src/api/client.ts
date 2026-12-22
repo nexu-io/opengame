@@ -826,6 +826,7 @@ export const api = {
     category?: WorkflowTemplate['category'];
     aspectRatio?: AspectRatio;
     tags?: string[];
+    sourceProjectId?: string;
     nodes: CanvasNode[];
     edges: CanvasEdge[];
   }): Promise<WorkflowTemplate> {

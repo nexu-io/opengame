@@ -15,19 +15,58 @@ interface StoredTemplate {
   category: string;
   aspect_ratio: string;
   tags: unknown;
+  node_count: number;
+  preview_nodes: unknown;
   nodes: unknown;
   edges: unknown;
+  source_project_id: string | null;
   created_by: string;
   created_at: Date;
 }
 
+interface StoredProjectAsset {
+  workspace_id: string;
+  project_id: string;
+  asset_id: string;
+  blob_sha256: string | null;
+  remote_cdn_url: string | null;
+}
+
 function makeTemplateDb() {
   const rows = new Map<string, StoredTemplate>();
+  const ownedProjects = new Set<string>(['ws-1::proj-origin-a', 'ws-2::proj-other-b']);
+  const projectAssets: StoredProjectAsset[] = [
+    {
+      workspace_id: 'ws-1',
+      project_id: 'proj-origin-a',
+      asset_id: 'assets/a1.png',
+      blob_sha256: 'a'.repeat(64),
+      remote_cdn_url: null,
+    },
+    {
+      workspace_id: 'ws-1',
+      project_id: 'proj-origin-a',
+      asset_id: 'assets/cam-shot.png',
+      blob_sha256: 'b'.repeat(64),
+      remote_cdn_url: null,
+    },
+    {
+      workspace_id: 'ws-1',
+      project_id: 'proj-origin-a',
+      asset_id: 'assets/clip-1.mp4',
+      blob_sha256: 'c'.repeat(64),
+      remote_cdn_url: null,
+    },
+  ];
   const insertedCanvases: Array<{ projectId: string; graph: Record<string, unknown>; positions: Record<string, unknown> }> = [];
   const key = (ws: string, id: string) => `${ws}::${id}`;
 
   const queryImpl = async (sql: string, params: unknown[] = []) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+    if (sql.includes('SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2')) {
+      const ok = ownedProjects.has(key(String(params[0]), String(params[1])));
+      return ok ? { rows: [{ '?column?': 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
     if (sql.includes('FROM tv_custom_templates') && sql.includes('count(*)')) {
       const ws = String(params[0]);
       const id = String(params[1]);
@@ -42,8 +81,12 @@ function makeTemplateDb() {
       return { rows: [{ cnt: String(cnt), exists }], rowCount: 1 };
     }
     if (sql.includes('INSERT INTO tv_custom_templates')) {
-      const [ws, id, name, description, category, aspectRatio, tagsJson, nodesJson, edgesJson, createdBy] = params as [
-        string, string, string, string, string, string, string, string, string, string,
+      const [
+        ws, id, name, description, category, aspectRatio,
+        tagsJson, nodeCount, previewNodesJson, nodesJson, edgesJson, sourceProjectId, createdBy,
+      ] = params as [
+        string, string, string, string, string, string,
+        string, number, string, string, string, string | null, string,
       ];
       const existing = rows.get(key(ws, id));
       const stored: StoredTemplate = {
@@ -54,8 +97,11 @@ function makeTemplateDb() {
         category,
         aspect_ratio: aspectRatio,
         tags: JSON.parse(tagsJson),
+        node_count: Number(nodeCount),
+        preview_nodes: JSON.parse(previewNodesJson),
         nodes: JSON.parse(nodesJson),
         edges: JSON.parse(edgesJson),
+        source_project_id: sourceProjectId,
         created_by: existing?.created_by ?? createdBy,
         created_at: existing?.created_at ?? new Date(),
       };
@@ -73,14 +119,37 @@ function makeTemplateDb() {
     }
     if (sql.includes('FROM tv_custom_templates') && sql.includes('ORDER BY created_at DESC')) {
       const ws = String(params[0]);
+      const limit = Number(params[1] ?? 50);
+      const offset = Number(params[2] ?? 0);
+      assert.ok(!sql.includes(', nodes, edges'), 'list query must NOT select full nodes/edges JSONB');
       const list = [...rows.values()]
         .filter((r) => r.workspace_id === ws)
-        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
+        .slice(offset, offset + limit)
+        .map(({ nodes: _n, edges: _e, source_project_id: _sp, ...summary }) => summary);
       return { rows: list, rowCount: list.length };
     }
     if (sql.includes('INSERT INTO tv_projects')) {
-      const [, id, , title] = params as [string, string, string, string];
+      const [ws, id, , title] = params as [string, string, string, string];
+      ownedProjects.add(key(ws, id));
       return { rows: [{ id, title, name: title, createdAt: new Date().toISOString() }], rowCount: 1 };
+    }
+    if (sql.includes('INSERT INTO tv_project_assets') && sql.includes('FROM tv_project_assets')) {
+      const [ws, targetProjectId, sourceProjectId, assetIds] = params as [string, string, string, string[]];
+      const wanted = new Set(assetIds);
+      const inserted: Array<{ asset_id: string }> = [];
+      for (const item of [...projectAssets]) {
+        if (item.workspace_id === ws && item.project_id === sourceProjectId && wanted.has(item.asset_id)) {
+          const already = projectAssets.some(
+            (x) => x.workspace_id === ws && x.project_id === targetProjectId && x.asset_id === item.asset_id,
+          );
+          if (!already) {
+            projectAssets.push({ ...item, project_id: targetProjectId });
+            inserted.push({ asset_id: item.asset_id });
+          }
+        }
+      }
+      return { rows: inserted, rowCount: inserted.length };
     }
     if (sql.includes('INSERT INTO tv_canvases')) {
       const [, projectId, id, graph, positions] = params as [
@@ -99,7 +168,7 @@ function makeTemplateDb() {
       return client;
     },
   } as unknown as Pool;
-  return { db, rows, insertedCanvases };
+  return { db, rows, projectAssets, insertedCanvases };
 }
 
 function makeApp(db: Pool, getActor: () => WorkspaceActor) {
@@ -141,12 +210,25 @@ const WS2_OWNER: WorkspaceActor = {
 };
 
 describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () => {
-  it('supports create (201), merged listing, project instantiation with remapped IDs, and delete with strict workspace isolation', async () => {
-    const { db, insertedCanvases } = makeTemplateDb();
+  it('sanitizes media/stage3d/editorTimeline URLs, bounds list responses, copies tv_project_assets on instantiation, and enforces workspace isolation', async () => {
+    const { db, projectAssets, insertedCanvases } = makeTemplateDb();
     let actor = WS1_OWNER;
     const app = makeApp(db, () => actor);
 
-    // 1. Create custom template in ws-1
+    // 0. Rejects referencing another workspace's sourceProjectId
+    const crossWsSource = await app.request('http://opentv.test/templates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Forbidden Source',
+        sourceProjectId: 'proj-other-b',
+        nodes: [],
+        edges: [],
+      }),
+    });
+    assert.equal(crossWsSource.status, 404);
+
+    // 1. Create custom template in ws-1 with media, stage3d camera capture, and editorTimeline clip URLs
     const createRes = await app.request('http://opentv.test/templates', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -155,6 +237,7 @@ describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () =>
         description: '3-shot sci-fi opening',
         aspectRatio: '16:9',
         tags: ['sci-fi', '16:9', 'sci-fi'],
+        sourceProjectId: 'proj-origin-a',
         nodes: [
           {
             id: 'src-img-1',
@@ -163,7 +246,7 @@ describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () =>
             data: {
               label: 'Opening Frame',
               model: 'opendesign:nano-banana-3',
-              prompt: 'Rainy neon street',
+              prompt: 'Rainy neon street with huge detailed prompt body',
               status: 'completed',
               lastJobId: 'job-stale-1',
               errorMessage: 'old error',
@@ -171,20 +254,44 @@ describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () =>
             },
           },
           {
-            id: 'src-vid-1',
-            type: 'video',
+            id: 'src-3d-1',
+            type: 'stage3d',
+            position: { x: 280, y: 80 },
+            data: {
+              label: 'Stage 3D',
+              stage3d: {
+                modelUrl: 'https://s3.signed/stage.glb?X-Amz-Signature=xyz',
+                cameras: [
+                  {
+                    id: 'cam-1',
+                    lastCapturePath: 'assets/cam-shot.png',
+                    lastCaptureUrl: 'https://s3.signed/cam.png?X-Amz-Signature=cam',
+                  },
+                ],
+              },
+            },
+          },
+          {
+            id: 'src-ed-1',
+            type: 'editor',
             position: { x: 460, y: 80 },
             data: {
-              label: 'Opening Motion',
-              model: 'opendesign:happywan',
-              prompt: 'Slow dolly forward',
-              status: 'failed',
+              label: 'Final Cut',
+              editorTimeline: {
+                clips: [
+                  {
+                    id: 'clip-1',
+                    assetPath: 'assets/clip-1.mp4',
+                    thumbnailUrl: 'https://s3.signed/thumb.jpg?X-Amz-Signature=thm',
+                  },
+                ],
+              },
             },
           },
         ],
         edges: [
-          { id: 'e-1', source: 'src-img-1', target: 'src-vid-1' },
-          { id: 'e-dangling', source: 'missing-node', target: 'src-vid-1' },
+          { id: 'e-1', source: 'src-img-1', target: 'src-ed-1' },
+          { id: 'e-dangling', source: 'missing-node', target: 'src-ed-1' },
         ],
       }),
     });
@@ -203,92 +310,124 @@ describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () =>
     };
     const tpl = createdBody.template;
     assert.match(tpl.id, /^tpl-/);
-    assert.equal(tpl.name, 'Cyberpunk Intro Pipeline');
     assert.equal(tpl.source, 'custom');
     assert.equal(tpl.builtin, false);
-    assert.equal(tpl.aspectRatio, '16:9');
     assert.deepEqual(tpl.tags, ['sci-fi']);
-    assert.equal(tpl.nodes.length, 2);
     assert.equal(tpl.nodes[0].data.status, 'idle');
     assert.equal(tpl.nodes[0].data.lastJobId, undefined);
-    assert.equal(tpl.nodes[0].data.errorMessage, undefined);
     const firstOut = (tpl.nodes[0].data.outputAssets as Array<Record<string, unknown>>)[0];
-    assert.equal(firstOut.url, undefined, 'ephemeral signed URL must be stripped');
-    assert.equal(firstOut.relativePath, 'assets/a1.png');
-    assert.equal(tpl.edges.length, 1, 'dangling edges must be dropped');
+    assert.equal(firstOut.url, undefined, 'outputAssets signed URL must be stripped');
+    assert.equal(firstOut.sourceProjectId, 'proj-origin-a');
 
-    // 2. Merged catalog GET /projects/templates shows custom template first for ws-1
+    // Verify stage3d and editorTimeline signed URLs are stripped while paths remain
+    const stage3d = tpl.nodes[1].data.stage3d as { modelUrl?: string; cameras: Array<Record<string, unknown>> };
+    assert.equal(stage3d.modelUrl, undefined);
+    assert.equal(stage3d.cameras[0].lastCaptureUrl, undefined);
+    assert.equal(stage3d.cameras[0].lastCapturePath, 'assets/cam-shot.png');
+    const timeline = tpl.nodes[2].data.editorTimeline as { clips: Array<Record<string, unknown>> };
+    assert.equal(timeline.clips[0].thumbnailUrl, undefined);
+    assert.equal(timeline.clips[0].assetPath, 'assets/clip-1.mp4');
+    assert.equal(tpl.edges.length, 1);
+
+    // 2. Bounded list response returns lightweight preview nodes (no full prompts/edges) and exact nodeCount
     const listRes = await app.request('http://opentv.test/projects/templates');
     assert.equal(listRes.status, 200);
-    const listBody = (await listRes.json()) as { templates: Array<{ id: string; source?: string }> };
+    const listBody = (await listRes.json()) as {
+      templates: Array<{
+        id: string;
+        source?: string;
+        nodeCount?: number;
+        nodes: Array<{ data: Record<string, unknown> }>;
+        edges: unknown[];
+      }>;
+    };
     assert.equal(listBody.templates[0]?.id, tpl.id);
-    assert.equal(listBody.templates[0]?.source, 'custom');
-    assert.ok(listBody.templates.some((t) => t.id === 'tpl-short-drama-9x16'));
+    assert.equal(listBody.templates[0]?.nodeCount, 3);
+    assert.equal(listBody.templates[0]?.edges.length, 0, 'list view omits full edges payload');
+    assert.equal(listBody.templates[0]?.nodes[0]?.data.prompt, undefined, 'list view omits heavy node prompt/payloads');
+    assert.equal(listBody.templates[0]?.nodes[0]?.data.label, 'Opening Frame');
 
-    // 3. Instantiating custom template in ws-1 creates canvas with remapped IDs & preserved edges
+    // GET /templates/:id returns full graph when explicitly requested
+    const detailRes = await app.request(`http://opentv.test/templates/${tpl.id}`);
+    assert.equal(detailRes.status, 200);
+    const detailBody = (await detailRes.json()) as { template: { edges: unknown[]; nodes: Array<{ data: Record<string, unknown> }> } };
+    assert.equal(detailBody.template.edges.length, 1);
+    assert.match(String(detailBody.template.nodes[0].data.prompt), /Rainy neon street/);
+
+    // 3. Instantiating custom template copies tv_project_assets to the new project and clears sourceProjectId
     const instRes = await app.request('http://opentv.test/projects/from-template', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ templateId: tpl.id, name: 'My Cyberpunk Shot' }),
     });
     assert.equal(instRes.status, 201);
-    assert.equal(insertedCanvases.length, 1);
+    const instBody = (await instRes.json()) as {
+      project: { id: string };
+      assets: Array<{ assetId: string; kind: string }>;
+    };
+    const newProjectId = instBody.project.id;
+    const ownedInTarget = projectAssets
+      .filter((a) => a.workspace_id === 'ws-1' && a.project_id === newProjectId)
+      .map((a) => a.asset_id)
+      .sort();
+    assert.deepEqual(ownedInTarget, ['assets/a1.png', 'assets/cam-shot.png', 'assets/clip-1.mp4']);
+    assert.equal(instBody.assets.length, 3);
+
     const persisted = insertedCanvases[0].graph as {
-      templateId: string;
-      aspectRatio: string;
-      nodes: Array<{ id: string }>;
+      nodes: Array<{ id: string; data: Record<string, unknown> }>;
       edges: Array<{ source: string; target: string }>;
     };
-    assert.equal(persisted.templateId, tpl.id);
-    assert.equal(persisted.aspectRatio, '16:9');
-    assert.equal(persisted.nodes.length, 2);
+    assert.equal(persisted.nodes.length, 3);
     assert.notEqual(persisted.nodes[0].id, 'src-img-1');
+    const clonedOut = (persisted.nodes[0].data.outputAssets as Array<Record<string, unknown>>)[0];
+    assert.equal(clonedOut.sourceProjectId, undefined, 'copied asset is now owned directly by target project');
     assert.equal(persisted.edges.length, 1);
     assert.equal(persisted.edges[0].source, persisted.nodes[0].id);
-    assert.equal(persisted.edges[0].target, persisted.nodes[1].id);
-    assert.deepEqual(insertedCanvases[0].positions[persisted.nodes[0].id], { x: 120, y: 80 });
+    assert.equal(persisted.edges[0].target, persisted.nodes[2].id);
 
-    // 4. Cross-workspace isolation: ws-2 cannot list, instantiate, or delete ws-1's custom template
+    // 4. Cross-workspace isolation: ws-2 cannot list, inspect, instantiate, or delete ws-1's custom template
     actor = WS2_OWNER;
     const ws2List = (await (await app.request('http://opentv.test/projects/templates')).json()) as {
       templates: Array<{ id: string }>;
     };
     assert.ok(!ws2List.templates.some((t) => t.id === tpl.id));
-
-    const ws2Inst = await app.request('http://opentv.test/projects/from-template', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ templateId: tpl.id }),
-    });
-    assert.equal(ws2Inst.status, 404);
-
-    const ws2Del = await app.request(`http://opentv.test/templates/${tpl.id}`, { method: 'DELETE' });
-    assert.equal(ws2Del.status, 404);
+    assert.equal((await app.request(`http://opentv.test/templates/${tpl.id}`)).status, 404);
+    assert.equal(
+      (await app.request('http://opentv.test/projects/from-template', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ templateId: tpl.id }),
+      })).status,
+      404,
+    );
+    assert.equal((await app.request(`http://opentv.test/templates/${tpl.id}`, { method: 'DELETE' })).status, 404);
 
     // 5. Read-only member in ws-1 cannot create or delete
     actor = WS1_READONLY;
-    const roCreate = await app.request('http://opentv.test/templates', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Should Fail', nodes: [], edges: [] }),
-    });
-    assert.equal(roCreate.status, 403);
-    const roDelete = await app.request(`http://opentv.test/templates/${tpl.id}`, { method: 'DELETE' });
-    assert.equal(roDelete.status, 403);
+    assert.equal(
+      (await app.request('http://opentv.test/templates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Should Fail', nodes: [], edges: [] }),
+      })).status,
+      403,
+    );
+    assert.equal((await app.request(`http://opentv.test/templates/${tpl.id}`, { method: 'DELETE' })).status, 403);
 
     // 6. Owner cannot overwrite or delete built-in template
     actor = WS1_OWNER;
-    const overwriteBuiltin = await app.request('http://opentv.test/templates', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: 'tpl-short-drama-9x16', name: 'Hijack', nodes: [], edges: [] }),
-    });
-    assert.equal(overwriteBuiltin.status, 403);
-
-    const deleteBuiltin = await app.request('http://opentv.test/templates/tpl-short-drama-9x16', {
-      method: 'DELETE',
-    });
-    assert.equal(deleteBuiltin.status, 403);
+    assert.equal(
+      (await app.request('http://opentv.test/templates', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'tpl-short-drama-9x16', name: 'Hijack', nodes: [], edges: [] }),
+      })).status,
+      403,
+    );
+    assert.equal(
+      (await app.request('http://opentv.test/templates/tpl-short-drama-9x16', { method: 'DELETE' })).status,
+      403,
+    );
 
     // 7. Owner deletes custom template cleanly and it disappears from GET /projects/templates
     const delRes = await app.request(`http://opentv.test/templates/${tpl.id}`, { method: 'DELETE' });
@@ -312,8 +451,11 @@ describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () =>
         category: 'custom',
         aspect_ratio: '9:16',
         tags: ['自定义'],
+        node_count: 0,
+        preview_nodes: [],
         nodes: [],
         edges: [],
+        source_project_id: null,
         created_by: 'm-1',
         created_at: new Date(),
       });

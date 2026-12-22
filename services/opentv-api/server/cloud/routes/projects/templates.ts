@@ -21,8 +21,10 @@ import { blobKey, type Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
 import {
   cloneCustomTemplateGraph,
+  copyCustomTemplateProjectAssets,
   getWorkspaceCustomTemplate,
   listWorkspaceCustomTemplates,
+  type WorkspaceCustomTemplate,
 } from '../templates/index.ts';
 import { body, name, router, transaction } from './common.ts';
 import { canvasFields } from './canvases.ts';
@@ -301,7 +303,21 @@ export async function createCanvas(
     return { canvas: firstCanvas, assets: persistedAssets };
   }
 
-  const remapped = template?.source === 'custom' ? cloneCustomTemplateGraph(template) : undefined;
+  const isCustom = template?.source === 'custom';
+  const copiedCustomAssets = isCustom
+    ? await copyCustomTemplateProjectAssets(
+        client,
+        workspace,
+        project,
+        template as WorkspaceCustomTemplate,
+        template.nodes,
+      )
+    : [];
+  const remapped = isCustom
+    ? cloneCustomTemplateGraph(template, {
+        copiedAssetIds: new Set(copiedCustomAssets.map((a) => a.assetId)),
+      })
+    : undefined;
   const templateNodes = remapped ? remapped.nodes : template?.nodes;
   const templateEdges = remapped ? remapped.edges : template?.edges;
   const { nodes, positions } = templateNodes
@@ -328,7 +344,7 @@ export async function createCanvas(
   const canvas = rows[0];
   // Only trusted publication URLs survive the shared mapper. Never fetch media in the API
   // when instantiating lightweight CDN-only catalog entries without a zip bundle.
-  const assets = [];
+  const assets = [...copiedCustomAssets];
   for (const [kind, url] of Object.entries({
     cover: template?.coverImageUrl, preview: template?.previewVideoUrl, bundle: template?.bundleUrl,
   })) {
