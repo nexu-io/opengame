@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { cloudFeatures } from '../../packages/opentv-shared/cloud-features.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
-import { validateInput } from '../../shared/phase1-tools.ts';
+import { normalizeToolInput, validateInput } from '../../shared/phase1-tools.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import {
@@ -269,5 +269,22 @@ describe('Unified External Streamable HTTP MCP for OpenTV (Option B)', () => {
     validateInput(writeTool.inputSchema, { studio: 'tv', action: 'create', title: 'TV Drama', requestId: 'r1', aspectRatio: '16:9' });
     assert.throws(() => validateInput(readTool.inputSchema, { studio: 'motion', action: 'list' }));
     assert.throws(() => validateInput(writeTool.inputSchema, { studio: 'tv', action: 'create', title: 'Bad', requestId: 'r2', scenario: 'deck' }));
+
+    // Regression: multi-value studio enums on game/design read branches preserve normalization and exact field errors
+    const normalized = normalizeToolInput(readTool.inputSchema, {
+      studio: ' game ',
+      action: ' list ',
+      projectId: null,
+    });
+    assert.deepEqual(normalized, { studio: 'game', action: 'list' });
+    validateInput(readTool.inputSchema, normalized);
+
+    assert.throws(
+      () => validateInput(readTool.inputSchema, { studio: 'game', action: 'get' }),
+      (err: unknown) => err instanceof Error && err.message.includes('projectId') && !err.message.includes('must match one action'),
+    );
+
+    // Unknown TV field `view` is rejected instead of silently ignored
+    assert.throws(() => validateInput(readTool.inputSchema, { studio: 'tv', action: 'get', projectId: 'tv-1', view: 'jobs' }));
   });
 });

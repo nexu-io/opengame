@@ -156,8 +156,14 @@ function selectVariant(variants: readonly any[], key: string, command: unknown, 
   // Optional fields belonging to another form may be sent explicitly as null.
   const fields = input as Record<string, unknown>;
   if (key !== 'studio' && typeof fields.studio === 'string') {
-    const byStudio = matches.filter(v => v.properties?.studio?.enum?.length === 1 && v.properties.studio.enum[0] === fields.studio);
+    const studioVal = fields.studio.trim();
+    const byStudio = matches.filter(
+      v => Array.isArray(v.properties?.studio?.enum) && v.properties.studio.enum.includes(studioVal),
+    );
     if (byStudio.length === 1) return byStudio[0];
+    if (byStudio.length === 0 && matches.every(v => Array.isArray(v.properties?.studio?.enum))) {
+      return matches[0];
+    }
   }
   const indicated = matches.filter(v => v.required?.some((field: string) =>
     Object.hasOwn(fields, field) && fields[field] != null && !matches.every(other => other.required?.includes(field))));
