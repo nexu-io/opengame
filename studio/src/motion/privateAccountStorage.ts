@@ -13,6 +13,7 @@ export const HANDOFF_PRODUCTS_STORAGE_KEY = 'om.studio.products.handoff.v1';
 
 const PRIVATE_PREFIXES = [
   READ_TASK_RESULT_PREFIX,
+  'motion.home.draft.v1:',
   'motion.conversation.draft.v1:',
   'opendesign.artifact-browser.v1:',
   'hf-studio-hidden-renders:',

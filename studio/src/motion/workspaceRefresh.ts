@@ -20,6 +20,7 @@ export function watchWorkspaceRead(
   signal: AbortSignal,
   read: () => Promise<number>,
   settled: (error: string) => void,
+  initialDelay = 0,
 ) {
   let timer: ReturnType<typeof setTimeout>;
   let due = Infinity;
@@ -64,7 +65,7 @@ export function watchWorkspaceRead(
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('online', resume);
   }, { once: true });
-  if (canRead()) void run();
-  else schedule(0);
+  if (canRead() && !initialDelay) void run();
+  else schedule(initialDelay);
   return schedule;
 }

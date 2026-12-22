@@ -11,6 +11,8 @@ import {
 } from '../../../shared/draft-carry';
 import { applyDraftCarry, expectDraftCarry, mergedHostReturnTo, takeCarriedProducts } from './draftCarry';
 import { safeLocalStorage, safeSessionStorage } from './safeStorage';
+import { guestHomeDraft } from '../motion/legacyComposerDrafts';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { savePersistedStudioDraft, matchesAuthReturnPath, readAuthPendingDraft, readPersistedStudioDrafts } from '../motion/authRecoveryStore';
 
 const PENDING = 'openmotion.auth.pending-draft.v1';
@@ -21,6 +23,7 @@ const CONVERSATION_A = 'motion.conversation.draft.v1:11111111-1111-4111-8111-111
 const CONVERSATION_B = 'motion.conversation.draft.v1:22222222-2222-4222-8222-222222222222';
 const SCOPE = 'om:swr:v1:private-scope';
 const ACCOUNT = 'user-1:workspace-1';
+const owned = (key: string) => key + ':' + encodeURIComponent(ACCOUNT);
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>();
@@ -141,9 +144,17 @@ describe('draft carry collector', () => {
     if (reason === 'switched') host.localStorage.setItem(SCOPE, 'other:workspace');
     if (reason === 'logout') host.localStorage.setItem('om:studio-logout-revision', 'new');
     const expectedScope = reason === 'handoff mismatch' ? 'other:workspace' : host.localStorage.getItem(SCOPE)!;
-    const payload = decodeDraftCarry(collectDraftCarry(host, { expectedScope }).value)!;
-    expect(payload.drafts[STUDIO]).toBeUndefined();
-    expect(payload.drafts[HOME]).toBeTruthy();
+    expect(collectDraftCarry(host, { expectedScope }).value).toBe('');
+  });
+
+  it('carries only the matching scoped home and conversation drafts', () => {
+    const host = oldHost();
+    host.localStorage.setItem(SCOPE, ACCOUNT);
+    host.localStorage.setItem(owned(HOME), 'Own prompt');
+    host.localStorage.setItem(owned(CONVERSATION_A), 'Own reply');
+    host.localStorage.setItem(CONVERSATION_B + ':other', 'Other reply');
+    const payload = decodeDraftCarry(collectDraftCarry(host).value)!;
+    expect(payload.drafts).toEqual({ [SCOPE]: ACCOUNT, [HOME]: 'Own prompt', [CONVERSATION_A]: 'Own reply' });
   });
 
   it('carries reference images as asset references only and strips inline image data', () => {
@@ -233,9 +244,9 @@ describe('draft carry write-back on the merged host', () => {
     expect(result.written.sort()).toEqual([SCOPE, CONVERSATION_A, CONVERSATION_B, HOME, STUDIO, GUEST, PENDING].sort());
     expect(local().getItem(SCOPE)).toBe(ACCOUNT);
 
-    expect(local().getItem(HOME)).toBe('A short film about tea');
-    expect(local().getItem(CONVERSATION_A)).toBe('Make the intro slower');
-    expect(local().getItem(CONVERSATION_B)).toBe('Add captions');
+    expect(local().getItem(owned(HOME))).toBe('A short film about tea');
+    expect(local().getItem(owned(CONVERSATION_A))).toBe('Make the intro slower');
+    expect(local().getItem(owned(CONVERSATION_B))).toBe('Add captions');
     expect(local().getItem('unrelated.preference')).toBeNull();
     expect(readPersistedStudioDrafts()).toEqual(studioDrafts());
     expect(JSON.parse(session().getItem(GUEST)!)).toEqual(guestDraft());
@@ -287,12 +298,13 @@ describe('draft carry write-back on the merged host', () => {
 
   it('never replaces a newer value already on the merged host', () => {
     addMeta();
-    session().setItem(PENDING, JSON.stringify(pendingDraft({ idempotencyKey: 'idem-new-host', savedAt: NOW - 60_000 })));
-    session().setItem(GUEST, JSON.stringify({ text: 'Typed on the new host', example: false, gameTemplate: null }));
     local().setItem(SCOPE, ACCOUNT);
+    session().setItem('om:studio-draft-owner', JSON.stringify([ACCOUNT, ACCOUNT, null]));
+    session().setItem(GUEST, JSON.stringify({ text: 'Typed on the new host', example: false, gameTemplate: null }));
     savePersistedStudioDraft('image:default', { modality: 'image', prompt: 'New host prompt', references: [] });
-    local().setItem(HOME, 'New host home draft');
-    local().setItem(CONVERSATION_A, 'New host reply');
+    session().setItem(PENDING, JSON.stringify(pendingDraft({ idempotencyKey: 'idem-new-host', savedAt: NOW - 60_000 })));
+    local().setItem(owned(HOME), 'New host home draft');
+    local().setItem(owned(CONVERSATION_A), 'New host reply');
 
     const host = fillOldHost();
     host.sessionStorage.setItem(STUDIO, JSON.stringify({ ...studioDrafts(), 'video:default': { modality: 'video', prompt: 'Old host video', references: [] } }));
@@ -302,9 +314,9 @@ describe('draft carry write-back on the merged host', () => {
     expect(result.skipped.sort()).toEqual([CONVERSATION_A, HOME, GUEST, PENDING].sort());
     expect(readAuthPendingDraft(NOW)!.idempotencyKey).toBe('idem-new-host');
     expect(JSON.parse(session().getItem(GUEST)!).text).toBe('Typed on the new host');
-    expect(local().getItem(HOME)).toBe('New host home draft');
-    expect(local().getItem(CONVERSATION_A)).toBe('New host reply');
-    expect(local().getItem(CONVERSATION_B)).toBe('Add captions');
+    expect(local().getItem(owned(HOME))).toBe('New host home draft');
+    expect(local().getItem(owned(CONVERSATION_A))).toBe('New host reply');
+    expect(local().getItem(owned(CONVERSATION_B))).toBe('Add captions');
     const studio = readPersistedStudioDrafts<{ prompt: string }>();
     expect(studio['image:default']!.prompt).toBe('New host prompt');
     expect(studio['video:default']!.prompt).toBe('Old host video');
@@ -329,13 +341,14 @@ describe('draft carry write-back on the merged host', () => {
     expect(local().getItem(CONVERSATION_A)).toBeNull();
     expect(local().getItem(SCOPE)).toBe('user-2:workspace-9');
     expect(session().getItem(STUDIO)).toBeNull();
-    expect(result.skipped).toContain(STUDIO);
-    expect(local().getItem(HOME)).toBe('A short film about tea');
+    expect(result.skipped).toEqual(expect.arrayContaining([STUDIO, HOME, PENDING]));
+    expect(local().getItem(HOME)).toBeNull();
 
     local().clear();
     const unscoped = fillOldHost();
     unscoped.localStorage.removeItem(SCOPE);
-    land(`/studio/explore#og_carry=${collectDraftCarry(unscoped).value}`);
+    expect(collectDraftCarry(unscoped).value).toBe('');
+    land(`/studio/explore#og_carry=${encode({ v: 1, drafts: { [CONVERSATION_A]: 'first', [CONVERSATION_B]: 'second' } })}`);
     result = applyDraftCarry({ now: NOW });
     expect(result.skipped).toEqual(expect.arrayContaining([CONVERSATION_A, CONVERSATION_B]));
     expect(local().getItem(SCOPE)).toBeNull();
@@ -354,6 +367,7 @@ describe('draft carry write-back on the merged host', () => {
   it('skips an expired pending draft and a pending draft without an idempotency key', () => {
     addMeta();
     const host = oldHost();
+    host.sessionStorage.setItem('om:studio-draft-owner', JSON.stringify([null, null, null]));
     host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ savedAt: NOW - 31 * 60_000 })));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
     expect(applyDraftCarry({ now: NOW }).skipped).toEqual([PENDING]);
@@ -378,7 +392,9 @@ describe('draft carry write-back on the merged host', () => {
     expect(mergedHostReturnTo('/agent\u007f', base)).toBe('/');
 
     addMeta();
+    setPrivateSwrIdentity(null);
     const host = oldHost();
+    host.sessionStorage.setItem('om:studio-draft-owner', JSON.stringify([null, null, null]));
     host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ returnTo: '//evil.example/x' })));
     host.sessionStorage.setItem(GUEST, JSON.stringify(guestDraft({ returnTo: 'https://apps.example.test/studios/game' })));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
@@ -411,7 +427,9 @@ describe('draft carry write-back on the merged host', () => {
 
   it('never lets a carried pending draft resume on its own', () => {
     addMeta();
+    setPrivateSwrIdentity(null);
     const host = oldHost();
+    host.sessionStorage.setItem('om:studio-draft-owner', JSON.stringify([null, null, null]));
     host.sessionStorage.setItem(PENDING, JSON.stringify(pendingDraft({ action: 'create_project', autoResume: true, returnTo: '/explore' })));
     land(`/studio/explore#og_carry=${collectDraftCarry(host).value}`);
     applyDraftCarry({ now: NOW });
@@ -460,4 +478,27 @@ describe('draft carry write-back on the merged host', () => {
     const imports = [...entrySource.matchAll(/^import\s+(?:[^'"]+from\s+)?['"]([^'"]+)['"]/gm)].map(match => match[1]);
     expect(imports.slice(0, 2)).toEqual(['./publicBaseBoot', './draftCarryBoot']);
   });
+});
+
+it.each([true, false])('marks a carried guest home draft for exactly one first login (with session draft: %s)', withSession => {
+  setPrivateSwrIdentity(null);
+  addMeta();
+  const drafts = { ...(withSession ? { [GUEST]: JSON.stringify(guestDraft()) } : {}), [HOME]: 'guest home' };
+  land('/studio/explore#og_carry=' + encode({ v: 1, drafts }));
+  try {
+    expect(applyDraftCarry({ now: NOW }).written).toContain(HOME);
+    expect(guestHomeDraft(local())).toBe('guest home');
+    const first = { userId: 'user-1', workspaceId: 'workspace-1' };
+    setPrivateSwrIdentity(first);
+    expect(local().getItem(owned(HOME))).toBe('guest home');
+    expect(local().getItem(HOME)).toBeNull();
+    local().setItem(owned(HOME), 'edited');
+    setPrivateSwrIdentity(first);
+    expect(local().getItem(owned(HOME))).toBe('edited');
+    setPrivateSwrIdentity({ ...first, userId: 'other' });
+    expect(local().getItem(HOME + ':other%3Aworkspace-1')).toBeNull();
+    expect(session().getItem(GUEST)).toBeNull();
+  } finally {
+    setPrivateSwrIdentity(null);
+  }
 });

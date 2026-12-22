@@ -1,6 +1,7 @@
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
-import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
+import { getPrivateAccountLeaveEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
 import { modelCatalogAvailable } from '../gameHostBoundary/availability';
@@ -768,9 +769,8 @@ export function SuperAgentWorkspace({
   const studio: DraftStudio | null = !active || chatId ? null
     : requestedMode === 'game' || requestedMode === 'motion' || requestedMode === 'design' ? requestedMode
     : requestedMode ? null : 'create';
-  // Account refreshes and guest-to-signed-in hydration keep live and parked studio drafts.
-  // Retire drafts only when leaving a verified account/workspace (sign-out or workspace switch).
-  const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${getPrivateAccountLeaveEpoch()}`;
+  const leaveEpoch = useSyncExternalStore(subscribePrivateStorageInvalidation, getPrivateAccountLeaveEpoch, () => 0);
+  const draftOwner = chatOwner === 'local' ? 'local' : `cloud:${leaveEpoch}`;
   const composerScopeRef = useRef({ chatId, homeVisit, blankResetSeq, studio, active, draftOwner, key: 0 });
   const prev = composerScopeRef.current;
   // A mode-picker switch or Clear mode within feature modes keeps the current editor.

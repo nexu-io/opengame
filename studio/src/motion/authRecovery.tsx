@@ -4,6 +4,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateSwrIdentity } from './swrCache';
 import { buildLoginUrl } from './AccountSettings';
 import * as tracking from './pageTracking';
 import {
@@ -75,27 +76,29 @@ export function AuthRecoveryNotice({
         setPendingDraft(detail.draft);
       }
     };
-    const onAccountChanged = () => {
-      setRecovery(null);
-      const draft = readAuthPendingDraft();
-      restoreHomeDraftIfMissing(draft);
-      setPendingDraft(draft);
-    };
-    const onLocationChanged = () => {
-      setRecovery(null);
-      setPendingDraft(readAuthPendingDraft());
-    };
     const onPendingDraftChanged = () => {
       const draft = readAuthPendingDraft();
       restoreHomeDraftIfMissing(draft);
       setPendingDraft(draft);
     };
+    const onAccountChanged = () => {
+      setRecovery(null);
+      onPendingDraftChanged();
+    };
+    const onLocationChanged = () => {
+      setRecovery(null);
+      setPendingDraft(readAuthPendingDraft());
+    };
+    const unsubscribeOwner = subscribePrivateSwrIdentity(onAccountChanged);
+    // Activity disconnects effects while private content is hidden.
+    onAccountChanged();
     window.addEventListener(AUTH_RECOVERY_EVENT, onRecovery);
     window.addEventListener('motion:account-changed', onAccountChanged);
     window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, onPendingDraftChanged);
     window.addEventListener(WORKSPACE_LOCATION_CHANGED, onLocationChanged);
     window.addEventListener('popstate', onLocationChanged);
     return () => {
+      unsubscribeOwner();
       window.removeEventListener(AUTH_RECOVERY_EVENT, onRecovery);
       window.removeEventListener('motion:account-changed', onAccountChanged);
       window.removeEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, onPendingDraftChanged);
@@ -138,10 +141,12 @@ export function AuthRecoveryNotice({
 
   const handleResumeDraft = useCallback(async () => {
     if (!pendingDraft || resuming || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
+    const epoch = getPrivateStorageEpoch();
+    if (!isCurrentPrivateStorageEpoch(epoch) || readAuthPendingDraft()?.idempotencyKey !== pendingDraft.idempotencyKey) return;
     setResuming(true);
     try {
       const ok = onResumePendingDraft ? await onResumePendingDraft(pendingDraft) : true;
-      if (ok) {
+      if (ok && isCurrentPrivateStorageEpoch(epoch) && readAuthPendingDraft()?.idempotencyKey === pendingDraft.idempotencyKey) {
         clearAuthPendingDraft();
         setPendingDraft(null);
       }

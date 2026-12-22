@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { Activity, act } from 'react';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
@@ -354,4 +355,58 @@ describe('authRecovery (A01 / A03)', () => {
       capabilityOptions: { camera: 'fpv' },
     });
   });
+});
+
+it.each(['same', 'switch', 'logout'])('rechecks the pending Continue action when an Activity resumes (%s)', async result => {
+  const owner = { userId: 'a', workspaceId: 'w' };
+  setPrivateSwrIdentity(owner);
+  const draft = saveAuthPendingDraft({ action: 'create_project', instruction: 'A private draft' });
+  const resume = vi.fn(async () => true);
+  const render = (hidden: boolean) => root.render(
+    <Activity mode={hidden ? 'hidden' : 'visible'}>
+      <I18nProvider initialLocale="en"><AuthRecoveryNotice onResumePendingDraft={resume} /></I18nProvider>
+    </Activity>,
+  );
+  try {
+    act(() => render(false));
+    expect(host.textContent).toContain('Continue');
+    act(() => dispatchPrivateAccountChanged(false, true));
+    expect(host.textContent).not.toContain('Continue');
+    act(() => render(true));
+    act(() => { setPrivateSwrIdentity(result === 'logout' ? null : result === 'same' ? owner : { ...owner, userId: 'b' }); });
+    act(() => render(false));
+    if (result === 'same') {
+      const button = [...host.querySelectorAll('button')].find(item => item.textContent === 'Continue');
+      expect(button).toBeDefined();
+      await act(async () => button!.click());
+      expect(resume).toHaveBeenCalledWith(draft);
+      expect(resume).toHaveBeenCalledOnce();
+    } else {
+      expect(host.textContent).not.toContain('Continue');
+      expect(resume).not.toHaveBeenCalled();
+    }
+    expect(readAuthPendingDraft()).toBeNull();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('does not delete a replacement draft when Continue finishes after an account switch', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const resume = vi.fn(() => pending.promise);
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'w' });
+  const first = saveAuthPendingDraft({ action: 'create_project', instruction: 'A' });
+  try {
+    act(() => root.render(<I18nProvider initialLocale="en"><AuthRecoveryNotice onResumePendingDraft={resume} /></I18nProvider>));
+    act(() => [...host.querySelectorAll('button')].find(item => item.textContent === 'Continue')!.click());
+    expect(resume).toHaveBeenCalledWith(first);
+    act(() => {
+      setPrivateSwrIdentity({ userId: 'b', workspaceId: 'w' });
+      saveAuthPendingDraft({ action: 'create_project', instruction: 'B', idempotencyKey: first.idempotencyKey });
+    });
+    await act(async () => pending.resolve(true));
+    expect(readAuthPendingDraft()?.instruction).toBe('B');
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
 });

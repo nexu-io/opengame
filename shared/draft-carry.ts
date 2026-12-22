@@ -155,17 +155,23 @@ export const DRAFT_CARRY_COLLECTOR_SOURCE = `function collectOgCarry(win, option
     dropped.push(key);
   }
   add(${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}, text(read('localStorage', ${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)})));
-  add(${JSON.stringify(CARRY_PENDING_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_PENDING_DRAFT_KEY)})));
-  add(${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)})));
   // The session may have missed an account change while the tab was away.
   var scope = drafts[${JSON.stringify(CARRY_PRIVATE_SCOPE_KEY)}] || null;
   var revision = read('localStorage', ${JSON.stringify(STUDIO_LOGOUT_REVISION)});
   var owner = read('sessionStorage', ${JSON.stringify(STUDIO_DRAFT_OWNER_KEY)});
   var matchesAccount = !scope || !opts.expectedScope || scope === opts.expectedScope;
-  if (matchesAccount && owner === JSON.stringify([scope, scope, revision])) {
+  var legacyOwner = owner === JSON.stringify([scope, scope, revision]);
+  var bound = legacyOwner || owner === JSON.stringify([scope, scope, revision, 'scoped']);
+  if (matchesAccount && bound) {
+    add(${JSON.stringify(CARRY_PENDING_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_PENDING_DRAFT_KEY)})));
+    add(${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_GUEST_SEND_DRAFT_KEY)})));
     add(${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)}, json(read('sessionStorage', ${JSON.stringify(CARRY_STUDIO_DRAFTS_KEY)})));
   }
-  add(${JSON.stringify(CARRY_HOME_DRAFT_KEY)}, text(read('localStorage', ${JSON.stringify(CARRY_HOME_DRAFT_KEY)})));
+  var suffix = scope ? ':' + encodeURIComponent(scope) : '';
+  function localDraft(key) {
+    return (suffix && text(read('localStorage', key + suffix))) || (legacyOwner ? text(read('localStorage', key)) : null);
+  }
+  if (matchesAccount) add(${JSON.stringify(CARRY_HOME_DRAFT_KEY)}, localDraft(${JSON.stringify(CARRY_HOME_DRAFT_KEY)}));
   if (Array.isArray(opts.products) && opts.products.length) {
     payload.products = opts.products.slice();
     while (payload.products.length && !fits()) dropped.push('products[' + (payload.products.length - 1) + ']'), payload.products.pop();
@@ -175,11 +181,12 @@ export const DRAFT_CARRY_COLLECTOR_SOURCE = `function collectOgCarry(win, option
   try {
     for (var k = 0; k < win.localStorage.length; k++) {
       var key = win.localStorage.key(k);
-      if (key && key.indexOf(conversationPrefix) === 0 && conversationId.test(key.slice(conversationPrefix.length))) conversationKeys.push(key);
+      if (key && suffix && key.endsWith(suffix)) key = key.slice(0, -suffix.length);
+      if (matchesAccount && key && key.indexOf(conversationPrefix) === 0 && conversationId.test(key.slice(conversationPrefix.length))) conversationKeys.push(key);
     }
   } catch (e) { conversationKeys = []; }
   conversationKeys.sort();
-  for (var c = 0; c < conversationKeys.length; c++) add(conversationKeys[c], text(read('localStorage', conversationKeys[c])));
+  for (var c = 0; c < conversationKeys.length; c++) add(conversationKeys[c], localDraft(conversationKeys[c]));
   var value = hasContent ? encode(payload) : '';
   return { value: value, dropped: dropped.length, droppedKeys: dropped, bytes: value.length };
 }`;

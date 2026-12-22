@@ -1,3 +1,5 @@
+import { CARRY_GUEST_SEND_DRAFT_KEY } from '../../../shared/draft-carry';
+import { studioSessionStorage } from '../motion/authRecoveryStore';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 export type Area = 'local' | 'session';
@@ -7,18 +9,18 @@ function storageFor(area: Area): Storage | null {
   return area === 'local' ? safeLocalStorage() : safeSessionStorage();
 }
 
-function browserStorage(area: Area): Storage {
-  const storage = storageFor(area);
+function browserStorage(area: Area, key?: string): Storage {
+  const storage = area === 'session' && key === CARRY_GUEST_SEND_DRAFT_KEY ? studioSessionStorage() : storageFor(area);
   if (!storage) throw new DOMException('Storage unavailable', 'SecurityError');
   return storage;
 }
 
 export function readStorage(area: Area, key: string): string | null {
-  return browserStorage(area).getItem(key);
+  return browserStorage(area, key).getItem(key);
 }
 
 export function writeStorage(area: Area, key: string, value: string | null): void {
-  const storage = browserStorage(area);
+  const storage = browserStorage(area, key);
   if (value === null) storage.removeItem(key);
   else storage.setItem(key, value);
 }

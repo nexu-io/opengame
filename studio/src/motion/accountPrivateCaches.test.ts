@@ -5,9 +5,9 @@ import {
   peekCachedAssetHistory, peekCachedAssetList, runCachedAssetHistory, runCachedAssetList, saveCachedAssetHistory,
 } from './assetCache';
 import {
-  clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
+  clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache,
 } from './swrCache';
-import { armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
+import { readAuthPendingDraft, restoreHomeDraftIfMissing, saveAuthPendingDraft, armGuestStudioAutoSubmit, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { getHostedAccountState, signOutHostedAccount } from './AccountSettings';
 import { loadCoveredTemplates } from './useCoveredTemplates';
@@ -294,12 +294,70 @@ describe('private account cache invalidation', () => {
     window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue: value, storageArea: localStorage }));
   }
 
+  it.each(['same', 'switch', 'logout'])('hides drafts without erasing them while verifying a console notice (%s)', async result => {
+    const saved = saveAuthPendingDraft({ action: 'create_brief', instruction: 'A draft' });
+    const epoch = getPrivateStorageEpoch();
+    dispatchPrivateAccountChanged(false, true);
+    expect(readAuthPendingDraft()).toBeNull();
+    expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+    await expect(motionApi('/sessions', { method: 'POST' })).rejects.toMatchObject({ name: 'AbortError' });
+    saveAuthPendingDraft({ action: 'create_brief', instruction: 'Stale draft' });
+    const pendingKey = 'openmotion.auth.pending-draft.v1';
+    expect(JSON.parse(safeSessionStorage()!.getItem(pendingKey)!)).toEqual(saved);
+    setPrivateSwrIdentity(result === 'logout' ? null : {
+      userId: result === 'same' ? 'user-a' : 'user-b', workspaceId: 'workspace-a',
+    });
+    if (result === 'same') {
+      expect(readAuthPendingDraft()?.instruction).toBe('A draft');
+      expect(isCurrentPrivateStorageEpoch(epoch)).toBe(true);
+    } else {
+      expect(readAuthPendingDraft()).toBeNull();
+      expect(safeSessionStorage()?.getItem(pendingKey)).toBeNull();
+      expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+    }
+  });
+
+  it('retires private drafts after a confirmed remote scope clear', () => {
+    const old = saveAuthPendingDraft({ action: 'create_brief', instruction: 'private draft', homeDraftSnapshot: 'private A' });
+    expect(readAuthPendingDraft()?.instruction).toBe('private draft');
+    const storage = safeLocalStorage()!;
+    sendStorage(PRIVATE_SCOPE_STORAGE_KEY, null);
+    expect(getPrivateSwrIdentity()).toBeNull();
+    expect(readAuthPendingDraft()).toBeNull();
+    setPrivateSwrIdentity({ userId: 'b', workspaceId: 'w' });
+    restoreHomeDraftIfMissing(old);
+    expect(storage.getItem('motion.home.draft.v1:b%3Aw')).toBeNull();
+    expect(readAuthPendingDraft()).toBeNull();
+    expect(safeSessionStorage()?.getItem('openmotion.auth.pending-draft.v1')).toBeNull();
+  });
+
+  it('retires the old owner if the shared scope becomes unreadable during a switch', () => {
+    const storage = safeLocalStorage()!;
+    const epoch = getPrivateStorageEpoch();
+    const original = storage.getItem.bind(storage);
+    const read = vi.spyOn(storage, 'getItem').mockImplementation(key => {
+      if (key === PRIVATE_SCOPE_STORAGE_KEY) throw new Error('blocked');
+      return original(key);
+    });
+    try {
+      expect(isCurrentPrivateStorageEpoch(epoch)).toBe(false);
+      sendStorage('om:account-change', '{}');
+      expect(getPrivateSwrIdentity()).toBeNull();
+      expect(getPrivateStorageEpoch()).toBeGreaterThan(epoch);
+    } finally {
+      read.mockRestore();
+      storage.clear();
+    }
+  });
+
   it.each(['switch', 'logout', 'queued logout after re-login', 'queued switch back'])('drops Studio drafts and intent on remote %s without a mounted workspace', mode => {
     const key = 'design/text-to-image';
     savePersistedStudioDraft(key, { modality: 'image', prompt: 'private A', references: [] });
     armGuestStudioAutoSubmit(key);
     expect(hasPendingGuestStudioAutoSubmit(key)).toBe(true);
+    const editorEpoch = getPrivateAccountLeaveEpoch();
     sendStorage(PRIVATE_SCOPE_STORAGE_KEY, mode.includes('switch') ? 'user-b:workspace-b' : null, mode.startsWith('queued'));
+    expect(getPrivateAccountLeaveEpoch()).toBeGreaterThan(editorEpoch);
     expect(readPersistedStudioDrafts()[key]).toBeUndefined();
     expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
   });

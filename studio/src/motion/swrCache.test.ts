@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { STUDIO_DRAFT_OWNER_KEY, STUDIO_LOGOUT_REVISION } from '../../../shared/draft-carry';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { readProducts, saveProduct } from '../scenario/productLibrary';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -132,11 +134,13 @@ describe('swrCache', () => {
 
   it('preserves intentional home draft and upgrade handoff from a guest signing in', () => {
     setPrivateSwrIdentity(null);
+    safeSessionStorage()?.setItem(STUDIO_DRAFT_OWNER_KEY, JSON.stringify([null, null, safeLocalStorage()?.getItem(STUDIO_LOGOUT_REVISION)]));
     localStorage.setItem('motion.home.draft.v1', 'guest request');
     localStorage.setItem('opengame.upgradeIntent.v1', 'guest upgrade');
     clearPrivateSwrCache();
     setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
-    expect(localStorage.getItem('motion.home.draft.v1')).toBe('guest request');
+    expect(localStorage.getItem('motion.home.draft.v1')).toBeNull();
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:user-a%3Aworkspace-a')).toBe('guest request');
     expect(localStorage.getItem('opengame.upgradeIntent.v1')).toBe('guest upgrade');
   });
 
@@ -195,4 +199,20 @@ describe('swrCache', () => {
       unsubscribe();
     }
   });
+});
+
+it('does not claim an unknown home draft on initial hydration or a placeholder identity', () => {
+  const storage = safeLocalStorage()!;
+  setPrivateSwrIdentity(null);
+  storage.clear();
+  safeSessionStorage()?.clear();
+  storage.setItem('motion.home.draft.v1', 'Unknown user');
+  setPrivateSwrIdentity({ userId: 'alice', workspaceId: 'w' });
+  expect(storage.getItem('motion.home.draft.v1:alice%3Aw')).toBeNull();
+  setPrivateSwrIdentity(null);
+  safeSessionStorage()?.setItem(STUDIO_DRAFT_OWNER_KEY, JSON.stringify([null, null, storage.getItem(STUDIO_LOGOUT_REVISION)]));
+  storage.setItem('motion.home.draft.v1', 'Visitor');
+  setPrivateSwrIdentity({ userId: 'signed-in', workspaceId: 'default' });
+  expect(storage.getItem('motion.home.draft.v1:signed-in%3Adefault')).toBeNull();
+  setPrivateSwrIdentity(null);
 });

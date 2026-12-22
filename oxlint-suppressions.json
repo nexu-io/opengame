@@ -7778,9 +7778,6 @@
     }
   },
   "studio/src/motion/ProjectConversation.tsx": {
-    "od/no-raw-storage": {
-      "count": 3
-    },
     "od/no-swallowed-catch": {
       "count": 2
     }
@@ -8278,10 +8275,10 @@
   },
   "studio/src/motion/authRecoveryStore.ts": {
     "od/no-product-token": {
-      "count": 2
+      "count": 1
     },
     "od/no-raw-storage": {
-      "count": 12
+      "count": 3
     },
     "od/no-swallowed-catch": {
       "count": 16
@@ -9407,7 +9404,7 @@
       "count": 2
     },
     "od/no-swallowed-catch": {
-      "count": 14
+      "count": 13
     },
     "od/no-window-bus": {
       "count": 2

@@ -1,4 +1,5 @@
-import { useStudioDraftBoundary } from './useStudioDraftBoundary';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from './swrCache';
+import { useWorkspaceOwner, useStudioDraftBoundary, useOwnerVerification } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
@@ -29,7 +30,7 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
+import { Activity, Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
@@ -132,15 +133,11 @@ type WorkspaceFrameProps = {
 };
 
 export function WorkspaceFrame(props: WorkspaceFrameProps) {
+  const owner = useWorkspaceOwner(props.projectId);
   const inRouter = useInRouterContext();
-  if (!inRouter) {
-    return (
-      <StudioRouterProvider>
-        <WorkspaceFrameInner {...props} />
-      </StudioRouterProvider>
-    );
-  }
-  return <WorkspaceFrameInner {...props} />;
+  if (owner === null) return null;
+  const frame = <WorkspaceFrameInner key={owner} {...props} />;
+  return inRouter ? frame : <StudioRouterProvider>{frame}</StudioRouterProvider>;
 }
 
 function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
@@ -526,7 +523,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     // Opening existing work is not generation; only creation actions report `studio_generate`.
     const hookId: EntitlementHookId = intent.hookId
       ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
-    const persistDraft = () => saveAuthPendingDraft({
+    const epoch = getPrivateStorageEpoch();
+    const persistDraft = () => isCurrentPrivateStorageEpoch(epoch) && saveAuthPendingDraft({
       action: intent.action,
       templateId: intent.templateId,
       instruction: intent.instruction,
@@ -659,7 +657,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     autoResumeRef.current = attempt;
     // A finished chain must not block a later sign-in that re-saves the same intent and key.
     const release = () => { if (autoResumeRef.current === attempt) autoResumeRef.current = null; };
+    const epoch = getPrivateStorageEpoch();
     void resumePendingDraft(pending).then(ok => {
+      if (!isCurrentPrivateStorageEpoch(epoch)) return release();
       const latest = readAuthPendingDraft();
       if (!latest || latest.idempotencyKey !== pending.idempotencyKey) {
         release();
@@ -1381,8 +1381,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   useEffect(() => {
     if ((!magi2Suppressed || magi2SeenParam) && !magi2Activated) setMagi2Activated(true);
   }, [magi2Suppressed, magi2SeenParam, magi2Activated]);
-
-  return <AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
+  const checkingOwner = useOwnerVerification(refreshHostedAccount);
+  return <Activity mode={checkingOwner ? 'hidden' : 'visible'}><AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <V2RouteContext.Provider value={v2RouteContextValue}>
     <WorkspaceChromeContext.Provider value={value}>
     {cloudWeb && <WorkspaceGoogleOneTap
@@ -1592,7 +1592,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     )}
   </WorkspaceChromeContext.Provider>
   </V2RouteContext.Provider>
-  </AgentTasksProvider>;
+  </AgentTasksProvider></Activity>;
 }
 
 function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery, onNavigate, openSettings, openTemplates }: {

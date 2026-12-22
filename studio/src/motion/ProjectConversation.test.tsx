@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { CARRY_PRIVATE_SCOPE_KEY } from '../../../shared/draft-carry';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -71,4 +74,85 @@ it('submits a selected Motion template with the request instead of opening it du
   expect(container.querySelector('.motion-selected-template')!.textContent).toContain('Product Promo');
   type('A 12 second launch'); await submit();
   expect(state.create).toHaveBeenCalledWith('A 12 second launch', 'product-promo');
+});
+
+it('moves the guest prompt into the first signed-in owner before rendering the composer', async () => {
+  setPrivateSwrIdentity(null);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    type('Guest request');
+    act(() => { setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('Guest request');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1')).toBeNull();
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:a%3Ashared')).toBe('Guest request');
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('never adopts an unscoped prompt on a direct account switch', async () => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' });
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    safeLocalStorage()?.setItem('motion.home.draft.v1', 'Old account prompt');
+    act(() => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:b%3Ashared')).toBeNull();
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1')).toBeNull();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('isolates a mounted home draft across private workspace owners', async () => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' });
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    type('Private request');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:a%3Ashared')).toBe('Private request');
+    await act(async () => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('');
+    await submit();
+    expect(state.create).not.toHaveBeenCalled();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('blocks old writes and sends before processing a queued account change', async () => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'shared' });
+  try {
+    await mount();
+    type('Private A');
+    const storage = safeLocalStorage()!;
+    storage.setItem(CARRY_PRIVATE_SCOPE_KEY, 'b:shared');
+    type('Stale edit');
+    await submit();
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+    expect(storage.getItem('motion.conversation.draft.v1:project:a%3Ashared')).toBe('Private A');
+    expect(storage.getItem('motion.conversation.draft.v1:project:b%3Ashared')).toBeNull();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
+});
+
+it('restores a hidden draft only after verifying the same owner', async () => {
+  const owner = { userId: 'a', workspaceId: 'shared' };
+  setPrivateSwrIdentity(owner);
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en"><HomeComposer onClear={vi.fn()} /></I18nProvider>));
+    type('A only');
+    act(() => dispatchPrivateAccountChanged(false, true));
+    expect(container.querySelector('textarea')!.value).toBe('');
+    await submit();
+    expect(state.create).not.toHaveBeenCalled();
+    act(() => { setPrivateSwrIdentity(owner); });
+    expect(container.querySelector('textarea')!.value).toBe('A only');
+    act(() => dispatchPrivateAccountChanged(false, true));
+    act(() => { setPrivateSwrIdentity({ userId: 'b', workspaceId: 'shared' }); });
+    expect(container.querySelector('textarea')!.value).toBe('');
+    expect(safeLocalStorage()?.getItem('motion.home.draft.v1:b%3Ashared')).toBeNull();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+  }
 });
