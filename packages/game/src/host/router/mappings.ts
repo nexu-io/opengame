@@ -6,6 +6,14 @@ export default [
   {
     from: "studio/src/motion/superAgentHandoff.ts",
     to: "./handoff.ts",
-    exports: ["queueSuperAgentHandoff", "holdSuperAgentHandoff", "consumeSuperAgentHandoff", "subscribeSuperAgentHandoff"],
+    exports: [
+      "queueSuperAgentHandoff",
+      "holdSuperAgentHandoff",
+      "consumeSuperAgentHandoff",
+      "consumeSuperAgentHandoffEntry",
+      "isOptimisticAutoSendHandoff",
+      "subscribeSuperAgentHandoff",
+      "usePendingSuperAgentHandoff",
+    ],
   },
 ] as const satisfies readonly HostMapping[];

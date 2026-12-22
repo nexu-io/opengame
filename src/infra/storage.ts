@@ -401,10 +401,7 @@ export class StorageService implements StoragePort {
     if (options.textRevisionDb) this.revisions = new TextRevisionStorage(options.textRevisionDb, this);
     this.internalClient = buildS3Client(options, options.endpoint);
     const signerEndpoint = options.publicEndpoint ?? options.endpoint;
-    this.signerClient =
-      signerEndpoint === options.endpoint
-        ? this.internalClient
-        : buildS3Client(options, signerEndpoint);
+    this.signerClient = signerEndpoint === options.endpoint ? this.internalClient : buildS3Client(options, signerEndpoint);
     this.defaultPresignPutTtlSec = options.defaultPresignPutTtlSec ?? 900;
     this.defaultPresignGetTtlSec = options.defaultPresignGetTtlSec ?? 300;
     this.defaultPresignCacheWindowSec =
@@ -720,6 +717,7 @@ export class StorageService implements StoragePort {
       Bucket: this.bucket,
       Key: key,
       ContentType: options.contentType,
+      ...(options.createOnly ? { IfNoneMatch: '*' } : {}),
       ...(options.contentLength !== undefined ? { ContentLength: options.contentLength } : {}),
     });
     return getSignedUrl(this.signerClient, command, {

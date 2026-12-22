@@ -1,7 +1,8 @@
 import type { NodeLensClient } from '@powerformer/lens/node';
+import type { ArchiveUploads } from '../services/archive-uploads.ts';
 import type { Logger } from '../infra/logger.ts';
 import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
-import { archiveImportTiming } from './archive-import-timing.ts';
+import { archiveImportTiming, type ImportProgress } from './archive-import-timing.ts';
 import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -28,6 +29,8 @@ import type { ProductRouteVariables } from './projects.ts';
 export interface ArchivesRouterDeps {
   readonly logger?: Logger;
   readonly lens?: NodeLensClient;
+  readonly uploads?: ArchiveUploads;
+  readonly enforceExpanded?: boolean;
   readonly archives: ProjectArchiveService;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
@@ -173,10 +176,44 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
     }
   });
 
+  const controlLimit = bodyLimit({
+    maxSize: 4096, onError: (c) => c.json({ code: 'INVALID_ARGUMENT', error: 'Upload request too large.' }, 413),
+  });
+  app.post('/motion-api/project-archives/uploads', controlLimit, async (c) => {
+    const auth = await requireAuth(c, deps, WRITE_REQ);
+    if (!deps.uploads) return c.notFound();
+    const body = await c.req.json().catch(() => {
+      throw new CloudError('INVALID_ARGUMENT', 'Expected a JSON upload request.', { status: 400, applied: false });
+    });
+    c.header('Cache-Control', 'no-store');
+    return c.json(await deps.uploads.prepare(auth, body?.bytes, body?.requestId));
+  });
+
+  app.post('/motion-api/project-archives/complete', controlLimit, archiveImportTiming(deps), async (c) => {
+    const auth = await requireAuth(c, deps, WRITE_REQ);
+    if (!deps.uploads) return c.notFound();
+    const body = await c.req.json().catch(() => {
+      throw new CloudError('INVALID_ARGUMENT', 'Expected a JSON upload request.', { status: 400, applied: false });
+    });
+    return deps.uploads.complete(auth, body?.id, c.req.raw.signal, (zip, requestId, signal) =>
+      runImport(c, auth, zip, requestId, signal));
+  });
+
   // POST /motion-api/project-archives/import — Import a ZIP archive (multipart form or raw ZIP body).
   app.post(
     '/motion-api/project-archives/import',
     archiveImportTiming(deps),
+    async (c, next) => {
+      if (!deps.uploads) return next();
+      const auth = await requireAuth(c, deps, WRITE_REQ);
+      return deps.uploads.admit(auth, c.req.raw.signal, async (signal) => {
+        const request = c.req.raw;
+        const init: RequestInit & { duplex: 'half' } = { signal, duplex: 'half' };
+        if (request.body) init.body = request.body.pipeThrough(new TransformStream(), { signal });
+        c.req.raw = new Request(request, init);
+        await next();
+      });
+    },
     bodyLimit({
       maxSize: PROJECT_ARCHIVE_LIMITS.bytes,
       onError: (c) => c.json({ code: 'INVALID_ARGUMENT', error: 'Project archive exceeds 500 MB limit.' }, 413),
@@ -210,63 +247,70 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
         filename = c.req.query('filename') ?? undefined;
       }
 
-      const progress = c.get('archiveProgress')!;
-      if (!c.req.header('content-length')) progress.bytes = zipBytes.byteLength;
-      progress.phase('hash');
-      const result = await deps.archives.importProjects(auth, {
-        onPhase: progress.phase,
-        requestId,
-        zipBytes,
-        filename,
-      });
-      progress.files = result.totalFiles;
-      progress.expandedBytes = result.totalBytes;
-      if (!result.replayed) {
-        const caller: V2Caller =
-          auth.authMethod === 'pilot_turn'
-            ? 'own_agent'
-            : auth.authMethod === 'oauth_bearer' || auth.entry === 'mcp'
-              ? 'external_client'
-              : 'user';
-        const clientApp =
-          caller === 'external_client'
-            ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
-            : undefined;
-        const accountId = auth.appUserId ?? auth.userId;
-        const traceId = sanitizeV2EntityId(requestId);
-        for (const importedProject of result.imported) {
-          observeArchiveImport(() => deps.workUsableMilestones?.recordWorkCreated({
-            workId: importedProject.projectId,
-            workType: 'motion',
-            studio: 'motion',
-            authorAccountId: accountId,
-            workspaceId: auth.externalWorkspaceId ?? null,
-            createMode: 'import',
-          }));
-          observeArchiveImport(() => deps.cloudTracking?.trackWorkCreated(
-            {
-              accountId,
-              workspaceId: auth.externalWorkspaceId ?? null,
-              workspaceType: auth.workspaceType ?? 'personal',
-              email: auth.email ?? null,
-              studio: 'motion',
-              workType: 'motion',
-              surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
-              traceId: traceId ?? importedProject.projectId,
-            },
-            {
-              work_id: importedProject.projectId,
-              create_mode: 'import',
-              ...(importedProject.sessionId ? { chat_id: importedProject.sessionId } : {}),
-              caller,
-              ...(clientApp ? { client_app: clientApp } : {}),
-            },
-          ));
-        }
-      }
-      return c.json(result, result.replayed ? 200 : 201);
+      return runImport(c, auth, zipBytes, requestId, c.req.raw.signal, filename);
     },
   );
+
+  async function runImport(
+    c: Context<{ Variables: ProductRouteVariables & { archiveProgress?: ImportProgress } }>,
+    auth: AuthContext, zipBytes: Buffer, requestId: string, signal: AbortSignal, filename?: string,
+  ) {
+    const progress = c.get('archiveProgress')!;
+    progress.bytes = zipBytes.byteLength;
+    progress.phase('hash');
+    const result = await deps.archives.importProjects(auth, {
+      onPhase: progress.phase, requestId, zipBytes, filename, signal,
+      enforceExpanded: deps.enforceExpanded,
+      onExpanded: bytes => observeArchiveImport(() => deps.logger?.warn('Archive exceeded expanded threshold', { bytes })),
+    });
+    progress.files = result.totalFiles;
+    progress.expandedBytes = result.totalBytes;
+    if (!result.replayed) {
+      const caller: V2Caller =
+        auth.authMethod === 'pilot_turn'
+          ? 'own_agent'
+          : auth.authMethod === 'oauth_bearer' || auth.entry === 'mcp'
+            ? 'external_client'
+            : 'user';
+      const clientApp =
+        caller === 'external_client'
+          ? normalizeClientApp(resolveAuthClientAppRaw(auth)).clientApp
+          : undefined;
+      const accountId = auth.appUserId ?? auth.userId;
+      const traceId = sanitizeV2EntityId(requestId);
+      for (const importedProject of result.imported) {
+        observeArchiveImport(() => deps.workUsableMilestones?.recordWorkCreated({
+          workId: importedProject.projectId,
+          workType: 'motion',
+          studio: 'motion',
+          authorAccountId: accountId,
+          workspaceId: auth.externalWorkspaceId ?? null,
+          createMode: 'import',
+        }));
+        observeArchiveImport(() => deps.cloudTracking?.trackWorkCreated(
+          {
+            accountId,
+            workspaceId: auth.externalWorkspaceId ?? null,
+            workspaceType: auth.workspaceType ?? 'personal',
+            email: auth.email ?? null,
+            studio: 'motion',
+            workType: 'motion',
+            surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
+            traceId: traceId ?? importedProject.projectId,
+          },
+          {
+            work_id: importedProject.projectId,
+            create_mode: 'import',
+            ...(importedProject.sessionId ? { chat_id: importedProject.sessionId } : {}),
+            caller,
+            ...(clientApp ? { client_app: clientApp } : {}),
+          },
+        ));
+      }
+    }
+    return c.json(result, result.replayed ? 200 : 201);
+  }
+
 
   // GET & HEAD /motion-api/project-archives/:archiveId/file
   // Hono v4 dispatches HEAD via GET; answer HEAD directly via headArchive without redirecting HEAD!

@@ -813,7 +813,7 @@
   border: 0;
 }
 
-.om-sa-stream-title:hover:not(:disabled) {
+button.om-sa-stream-title:hover:not(:disabled) {
   background: var(--motion-hover);
 }
 

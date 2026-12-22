@@ -1,4 +1,5 @@
 /** Portable source packages, separate from rendered-video exports. */
+export const WEB_ZIP_LIMIT_BYTES = 200_000_000;
 export const PROJECT_ARCHIVE_LIMITS = { bytes: 500_000_000, files: 5000, projects: 100 } as const;
 export const PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE = 'PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE';
 export type ProjectArchiveInput = {

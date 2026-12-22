@@ -12,6 +12,7 @@ import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
@@ -317,20 +318,15 @@ export function ScenarioHub({
 
     if (chrome?.openInSuperAgent) {
       setHeroSubmitting(true);
+      chrome.preloadSurface?.('agent');
+      preloadSuperAgentHandoffTargets();
       try {
         const scenarioDef = findScenario(targetId);
-        const visiblePrompt =
-          trimmed || t('Create a "{channel}" marketing kit based on this product photo', { channel: activeChannelLabel });
+        const visiblePrompt = trimmed || t('Create a "{channel}" marketing kit based on this product photo', { channel: activeChannelLabel });
         const cleanPhotoLabel = sanitizePhotoTitle(heroPhoto?.name);
-        const chatTitleSource =
-          ideaPart
-          || (urlPart ? urlPart.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] : '')
-          || cleanPhotoLabel
-          || activeChannelLabel;
+        const chatTitleSource = ideaPart || (urlPart ? urlPart.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] : '') || cleanPhotoLabel || activeChannelLabel;
         const chatTitle = chatTitleSource.slice(0, 60);
-        const requestToken = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const requestToken = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
         const skippedSteps = resolveSkippedStepsForChannel(activeHeroChannel.id, targetId);
 

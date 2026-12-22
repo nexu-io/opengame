@@ -9,7 +9,7 @@ Project ZIPs contain editable source, local media, fonts and their licenses, and
 Already have an editable HyperFrames project? Import its ZIP into OpenMotion, then continue editing in Studio or with your connected Agent. You can reuse the existing composition, timing and local assets to get started without rebuilding the project.
 
 1. **Prepare the project folder.** Include `index.html` and the local assets referenced by the composition. Include the project configuration when one exists. Keep relative paths intact, including CSS, JavaScript, images, video, audio, fonts and their licenses.
-2. **Compress it as a ZIP.** In Finder, right-click the project folder and choose **Compress**; on Windows, use **Compress to ZIP file**. Include one project, either directly at the ZIP root or inside one enclosing folder. The hosted web app accepts ZIPs up to 99,000,000 bytes to leave room below its 100 MB upload limit. See [Contents and limits](#contents-and-limits) for other clients and expanded sizes.
+2. **Compress it as a ZIP.** In Finder, right-click the project folder and choose **Compress**; on Windows, use **Compress to ZIP file**. Include one project, either directly at the ZIP root or inside one enclosing folder. The hosted web app uploads ZIPs up to 200 MB directly to storage. See [Contents and limits](#contents-and-limits) for other clients and expanded sizes.
 3. **Import into OpenMotion.** Open **All projects** at the bottom of the sidebar, choose **Import projects**, and select the ZIP. The sidebar's **Import projects** button uses the same flow. Cloud import checks the ZIP, paths, duplicate names, manifest when present, package limits and the presence of `index.html` in each project. It saves an independent copy without parsing HTML or running composition checks.
 4. **Open the imported project.** Select the new copy from the list, play the preview, and check media, fonts and sound. Continue editing in Studio or ask your connected Agent to make changes. The original folder and existing OpenMotion projects remain unchanged. Use **Export** for a finished video or **Export project** for another editable ZIP.
 
@@ -67,8 +67,8 @@ Each file is located under its project's root, with exact byte counts and SHA-25
 
 ## Contents and limits
 
-- The hosted web app accepts up to 99,000,000 bytes per upload. Split larger archives into smaller groups of projects. The server, local app and desktop app retain a ZIP size limit of 500,000,000 bytes.
-- Expanded files together must fit within 500,000,000 bytes. Each operation allows up to 5,000 files including the manifest and up to 100 projects.
+- The hosted web app accepts up to 200,000,000 bytes per upload. Each account can have one queued or running import. After uploading, a request can wait up to 60 seconds for processing. Split larger archives into smaller groups of projects. The raw upload API, local app and desktop app retain a ZIP size limit of 500,000,000 bytes.
+- Expanded files together must fit within 500,000,000 bytes. The cloud importer reads project manifests up to 16 MiB and skips larger optional title hints. Each operation allows up to 5,000 files including the manifest and up to 100 projects.
 - Common web source, data, media, model, font, subtitle and license files are included. The maintained extension allowlist is `portableProjectFile` in [the archive service](../project-archive.ts).
 - Hidden files, `node_modules`, `renders`, `dist`, `output`, macOS metadata and OpenMotion's project/asset bookkeeping are excluded. Only `.hyperframes/studio-manual-edits.json` and `.hyperframes/studio-motion.json` are retained from hidden directories. Raw native imports discard excluded files; OpenMotion manifests must list only supported files.
 - Workspace provider credentials, chat records, export jobs, caches and version histories are not bundled. Authored source is shared as written; do not put private keys or private content in source files intended for sharing.

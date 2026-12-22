@@ -260,11 +260,16 @@ export function putBlobWithProgress(
   body: Blob,
   onLoadedBytes?: (loaded: number) => void,
   signal?: AbortSignal,
+  createOnly = false,
 ): Promise<{ ok: boolean; status: number; etag: string | null }> {
-  if (typeof XMLHttpRequest === "undefined") {
+  if (createOnly || typeof XMLHttpRequest === "undefined") {
     return fetch(uploadUrl, {
       method,
-      headers: contentType ? { "Content-Type": contentType } : undefined,
+      headers: {
+        ...(contentType ? { "Content-Type": contentType } : {}),
+        ...(createOnly ? { "If-None-Match": "*" } : {}),
+      },
+      ...(createOnly ? { credentials: "omit", redirect: "error" } : {}),
       body,
       signal,
     }).then((res) => {

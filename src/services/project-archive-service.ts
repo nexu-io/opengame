@@ -21,6 +21,7 @@ import {
 } from '../../shared/project-validation.ts';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { buildContentDisposition, getMimeType, sha256Hex } from '../studio/etag.ts';
+import { archiveDigest } from './archive-bytes.ts';
 import { claimImport, lookupImport } from './archive-import-receipts.ts';
 import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { lintProjectInMemory } from '../studio/engine/lint-project.ts';
@@ -30,6 +31,7 @@ import {
   assertValidUuid,
   canonicalInputHash,
   isBinaryBuffer,
+  MAX_TEXT_FILE_BYTES,
   loadProjectOrThrow,
   type ProjectFilesService,
 } from './project-files-service.ts';
@@ -83,6 +85,9 @@ export interface ArchiveImportInput {
   readonly onPhase?: (phase: ArchiveImportPhase) => void;
   readonly requestId: string;
   readonly zipBytes: Buffer;
+  readonly signal?: AbortSignal;
+  readonly enforceExpanded?: boolean;
+  readonly onExpanded?: (bytes: number) => void;
   readonly filename?: string;
 }
 
@@ -667,10 +672,6 @@ export class ProjectArchiveService {
     return result;
   }
 
-  /**
-   * Import an OpenMotion project archive OR standalone Hyperframes composition ZIP purely
-   * from memory into S3 CAS + PostgreSQL as independent new projects (never overwriting existing ones).
-   */
   async importProjects(ctx: AuthContext, input: ArchiveImportInput): Promise<ArchiveImportResult> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     let requestId: string;
@@ -683,9 +684,8 @@ export class ProjectArchiveService {
       });
     }
 
-    const zipSha = sha256Hex(input.zipBytes);
+    const zipSha = await archiveDigest(input.zipBytes, input.signal);
     const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
-
     const phase = (name: ArchiveImportPhase) => observeArchiveImport(() => input.onPhase?.(name));
     phase('lookup');
     const key = { workspaceId: ctx.workspaceId, userId: ctx.userId, requestId, inputHash, leaseMs: this.pendingImportLeaseMs };
@@ -699,13 +699,11 @@ export class ProjectArchiveService {
     phase('unzip');
     let rawFiles: Map<string, Buffer>;
     try {
-      rawFiles = readProjectZip(input.zipBytes);
+      rawFiles = await readProjectZip(input.zipBytes, input);
     } catch (error) {
-      throw new CloudError(
-        'INVALID_ARGUMENT',
-        error instanceof Error ? error.message : 'Invalid or unsupported project archive ZIP.',
-        { status: 400, applied: false },
-      );
+      input.signal?.throwIfAborted();
+      const message = error instanceof Error ? error.message : 'Invalid or unsupported project archive ZIP.';
+      throw new CloudError('INVALID_ARGUMENT', message, { status: 400, applied: false });
     }
 
     phase('validate');
@@ -717,7 +715,6 @@ export class ProjectArchiveService {
       throw new ArchiveValidationError('projects', `Archive contains more than ${PROJECT_ARCHIVE_LIMITS.projects} projects.`);
     }
 
-    // Validate every project before writing anything to S3/PG.
     let totalFiles = 0;
     let totalBytes = 0;
     for (const proj of extractedProjects) {
@@ -746,9 +743,8 @@ export class ProjectArchiveService {
       requireArchiveEntry(proj.title, proj.files);
     }
 
-    // Claim the idempotency receipt atomically with a unique lease token before creating any
-    // projects so overlapping upload retries cannot create duplicate projects while an active
-    // import periodically refreshes its lease, whereas a genuinely quiet/crashed claim can be reclaimed.
+    // A unique lease fences overlapping retries while allowing recovery after a crash.
+    input.signal?.throwIfAborted();
     phase('create');
     const leaseToken = randomUUID();
     const claimed = await claimImport(this.db, key, leaseToken);
@@ -985,6 +981,7 @@ export class ProjectArchiveService {
   }> {
     const manifestBuf = rawFiles.get(ARCHIVE_MANIFEST_NAME);
     if (manifestBuf) {
+      if (manifestBuf.length > MAX_TEXT_FILE_BYTES) throw new ArchiveValidationError('manifest', 'Archive manifest too large.');
       let manifest: ArchiveManifest;
       try {
         manifest = JSON.parse(manifestBuf.toString('utf8')) as ArchiveManifest;
@@ -995,6 +992,9 @@ export class ProjectArchiveService {
         throw new ArchiveValidationError('manifest', 'openmotion-projects.json missing projects array.');
       }
 
+      if (manifest.projects.length > PROJECT_ARCHIVE_LIMITS.projects) {
+        throw new ArchiveValidationError('projects', 'Too many projects.');
+      }
       return manifest.projects.map((entry) => {
         const prefix = `${entry.folder.replace(/^\/+|\/+$/g, '')}/`;
         const files = new Map<string, Buffer>();
@@ -1045,7 +1045,7 @@ export class ProjectArchiveService {
   private inferStandaloneTitle(files: ReadonlyMap<string, Buffer>, fallback?: string): string {
     for (const marker of ['motion-project.json', 'hyperframes.json', 'project.json', 'meta.json']) {
       const buf = files.get(marker);
-      if (!buf) continue;
+      if (!buf || buf.length > MAX_TEXT_FILE_BYTES) continue;
       try {
         const parsed = JSON.parse(buf.toString('utf8')) as { title?: unknown; name?: unknown };
         const candidate = typeof parsed.title === 'string' ? parsed.title : typeof parsed.name === 'string' ? parsed.name : null;

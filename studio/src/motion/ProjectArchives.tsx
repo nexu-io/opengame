@@ -13,17 +13,43 @@ import { Popover } from '../components/ui/Popover';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
 import { Skeleton } from '../components/ui/Skeleton';
 import { StudioToastViewport } from '../components/StudioToastViewport';
+import { putBlobWithProgress } from '../hooks/cloudDirectUpload';
 import { useToast } from '../hooks/useToast';
 import { SettingsDialog } from './settingsPrimitives';
 import { motionApi, type useWorkspace } from './useWorkspace';
 import { apiUrl } from '../../../shared/api-paths';
 import { apiPath, readPublicBase } from '../../../shared/public-base';
-import { PROJECT_ARCHIVE_LIMITS, PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE } from '../../../shared/project-archive';
+import { WEB_ZIP_LIMIT_BYTES, PROJECT_ARCHIVE_LIMITS, PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE } from '../../../shared/project-archive';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { ProjectLocation, ProjectManagementInput } from '../../../shared/project-management';
 
-// Leave headroom under the web gateway's 100 MB request limit.
-const WEB_ZIP_LIMIT_BYTES = 99_000_000;
+async function uploadArchive(file: File, requestId: string, legacyLimitMessage: string) {
+  const post = (body: object) => ({
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const fallback = (error: unknown) => {
+    const failure = error as { status?: number; code?: string; errorCode?: string } | undefined;
+    if (failure?.status !== 404 || failure.code || failure.errorCode) throw error;
+    if (file.size > 99_000_000) throw new Error(legacyLimitMessage);
+    return uploadRawArchive(file, requestId);
+  };
+  let upload: { id: string; url: string };
+  try {
+    upload = await motionApi('/project-archives/uploads', post({ bytes: file.size, requestId }));
+  } catch (error) {
+    return fallback(error);
+  }
+  const response = await putBlobWithProgress(upload.url, 'PUT', 'application/zip', file, undefined, undefined, true);
+  if (!response.ok) throw new Error('ZIP upload failed.');
+  return motionApi<ImportResult>('/project-archives/complete', post({ id: upload.id })).catch(fallback);
+}
+
+type ImportResult = { imported: { projectId: string }[] };
+
+function uploadRawArchive(file: File, requestId: string) {
+  return motionApi<ImportResult>('/project-archives/import?requestId=' + requestId,
+    { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
+}
 
 type Workspace = ReturnType<typeof useWorkspace>;
 type ExportResult = { archiveId: string; downloadUrl: string; filename: string; projects: { projectId: string }[] };
@@ -104,18 +130,18 @@ export function useProjectArchives(
   async function importProject(file: File, requestId = crypto.randomUUID()) {
     if (acting.current || disabled) return;
     if (cloudWeb && file.size > WEB_ZIP_LIMIT_BYTES) {
-      toast.showToast(t('Use a smaller ZIP to stay within the web app’s 100 MB upload limit. Export fewer projects at a time and import them separately.'), 'error', 'feedback');
+      toast.showToast(t('Use a smaller ZIP to stay within the web app’s 200 MB upload limit. Export fewer projects at a time and import them separately.'), 'error', 'feedback');
       return;
     }
     if (!file.name.toLowerCase().endsWith('.zip') || file.size > PROJECT_ARCHIVE_LIMITS.bytes) {
-      toast.showToast(cloudWeb ? t('Choose a ZIP file up to 100 MB.') : t('Choose a ZIP file up to 500 MB.'), 'error', 'feedback');
+      toast.showToast(cloudWeb ? t('Choose a ZIP file up to 200 MB.') : t('Choose a ZIP file up to 500 MB.'), 'error', 'feedback');
       return;
     }
     acting.current = true; setBusy('import');
     try {
-      type ImportedProjects = { projectId: string }[];
-      const result = await motionApi<{ imported: ImportedProjects }>('/project-archives/import?requestId=' + requestId,
-        { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file });
+      const result = cloudWeb
+        ? await uploadArchive(file, requestId, t('Direct upload is temporarily unavailable. Retry later or choose a ZIP up to 99 MB.'))
+        : await uploadRawArchive(file, requestId);
       const imported = result.imported;
       workspace.retryConnection();
       tracking.reportProjectManage('import', 'success', imported.length);
@@ -269,7 +295,7 @@ export function useProjectArchives(
               trigger={<IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RemixIcon name="question-line" size={18} />} />}>
               <h3 className="om-subtitle">{t('Start with a HyperFrames project')}</h3>
               <p className="om-muted">{t('Zip your HyperFrames project folder with its source and local assets, then choose Import projects to continue editing in OpenMotion.')}</p>
-              <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to {limit} MB. Local assets are included; linked online resources still need the internet.', { limit: cloudWeb ? 100 : 500 })}</p>
+              <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to {limit} MB. Local assets are included; linked online resources still need the internet.', { limit: cloudWeb ? 200 : 500 })}</p>
             </Popover>
           </div>}
         </div>

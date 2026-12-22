@@ -96,6 +96,7 @@ export interface PresignGetOptions {
 }
 
 export interface PresignPutOptions {
+  createOnly?: boolean;
   contentType: string;
   contentLength?: number;
   expiresInSec?: number;

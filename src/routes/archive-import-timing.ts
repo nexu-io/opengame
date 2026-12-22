@@ -35,7 +35,7 @@ function readClock(): number {
   }
 }
 
-interface ImportProgress {
+export interface ImportProgress {
   phase: (next: ArchiveImportPhase) => void;
   bytes: number;
   files: number;

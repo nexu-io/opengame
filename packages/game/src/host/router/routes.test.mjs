@@ -5,7 +5,14 @@ import { productApiPrefix } from "@opendesignai/contracts";
 import { currentReturnToPath } from "../account/index.ts";
 import { bindGameHost } from "../binding.ts";
 import { gameArtifactPath, gamePortalRoot, replaceGameUrl, focusRunningTask, notifyGameBuild } from "../chrome/boundary.ts";
-import { consumeSuperAgentHandoff, holdSuperAgentHandoff, queueSuperAgentHandoff, subscribeSuperAgentHandoff } from "./handoff.ts";
+import {
+  consumeSuperAgentHandoff,
+  consumeSuperAgentHandoffEntry,
+  holdSuperAgentHandoff,
+  isOptimisticAutoSendHandoff,
+  queueSuperAgentHandoff,
+  subscribeSuperAgentHandoff,
+} from "./handoff.ts";
 import { openWorkspaceLink, resolveWorkspaceLink } from "./workspaceLink.ts";
 import { createGameRoute, gamePage, knownPage, legacyGameRedirect, navigateShell, updateGamePage } from "./routes.ts";
 
@@ -99,6 +106,15 @@ test("handoffs are consumed once and expire on account change or remount", (t) =
   assert.equal(next.mock.callCount(), 1);
   assert.equal(consumeSuperAgentHandoff(), payload);
   assert.equal(consumeSuperAgentHandoff(), null);
+  queueSuperAgentHandoff({ prompt: "staged", autoSend: true, newChat: true }, { announce: false });
+  assert.equal(next.mock.callCount(), 1);
+  const staged = consumeSuperAgentHandoffEntry();
+  assert.ok(staged);
+  assert.equal(isOptimisticAutoSendHandoff(staged.payload), true);
+  holdSuperAgentHandoff(staged);
+  const restored = consumeSuperAgentHandoffEntry();
+  assert.equal(restored?.id, staged.id);
+  assert.equal(restored?.queuedAt, staged.queuedAt);
   holdSuperAgentHandoff(payload);
   account.subscribe.mock.calls[0].arguments[0]();
   assert.equal(consumeSuperAgentHandoff(), null);

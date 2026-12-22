@@ -23,6 +23,7 @@ import {
   type ProjectType,
   type SessionMessageRole,
 } from '../db/schema/projects.ts';
+import { archiveDigest, uploadArchiveBlob } from './archive-bytes.ts';
 import { observeArchiveImport } from '../infra/archive-import-telemetry.ts';
 import { projectCompThumbsPrefix, workspaceBlobKey } from '../infra/storage.ts';
 import { validateInstruction, type SessionMessage } from '../../shared/conversation.ts';
@@ -362,7 +363,6 @@ export class WorkspaceService {
     return toProjectSummaryDetail(row);
   }
 
-  /** Upload the project's workspace blobs to S3 CAS before starting the PostgreSQL transaction. */
   async createProject(
     ctx: AuthContext, input: CreateProjectInput = {},
     archive?: { onPhase?: (phase: 'storage' | 'create') => void; checkpoint(tx: DbTransaction, project: CreatedProjectResult): Promise<void> },
@@ -408,10 +408,10 @@ export class WorkspaceService {
         });
       } else {
         const buffer = file.data !== undefined ? file.data : Buffer.from(file.content ?? '', 'utf8');
-        const sha256 = sha256Hex(buffer);
+        const sha256 = archive ? await archiveDigest(buffer) : sha256Hex(buffer);
         const mimeType = file.mimeType ?? getMimeType(safePath);
         const isText = file.isText ?? (file.content !== undefined || isTextProjectPath(safePath));
-        const textContent = file.content !== undefined ? file.content : isText ? buffer.toString('utf8') : undefined;
+        const textContent = file.content ?? (isText && (!archive || buffer.length <= MAX_TEXT_FILE_BYTES) ? buffer.toString('utf8') : undefined);
         if (!toUpload.has(sha256)) {
           toUpload.set(sha256, {
             s3Key: workspaceBlobKey(ctx.workspaceId, sha256),
@@ -446,9 +446,9 @@ export class WorkspaceService {
 
     observeArchiveImport(() => archive?.onPhase?.('storage'));
     for (const upload of toUpload.values()) {
-      await this.storage.putBlobIfAbsent(upload.s3Key, upload.buffer, upload.mimeType);
+      if (archive) await uploadArchiveBlob(this.storage, upload.s3Key, upload.buffer, upload.mimeType);
+      else await this.storage.putBlobIfAbsent(upload.s3Key, upload.buffer, upload.mimeType);
     }
-
     observeArchiveImport(() => archive?.onPhase?.('create'));
     const result = await this.db.transaction(async (tx) => {
       if (input.requestId && inputHash) {

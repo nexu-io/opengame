@@ -319,3 +319,17 @@ test('archive import rejects a source that would block without a writer', { skip
     assert.ok(Date.now() - started < 5000, 'a FIFO source must be rejected without waiting for a writer');
   } finally { await rm(directory, { recursive: true, force: true }); }
 }));
+
+test('async archive decoding validates actual deflate output, CRC and cancellation', async () => {
+  const data = Buffer.alloc(600_000, 65);
+  const archive = zip([{ name: 'index.html', data }], { deflate: true });
+  assert.deepEqual(await readProjectZip(archive, {}), readProjectZip(archive));
+  const directory = archive.readUInt32LE(archive.length - 6);
+  for (const [field, central, value] of [[22, 24, 1], [22, 24, data.length + 1], [14, 16, 0]]) {
+    const corrupt = Buffer.from(archive);
+    corrupt.writeUInt32LE(value, field);
+    corrupt.writeUInt32LE(value, directory + central);
+    await assert.rejects(readProjectZip(corrupt, {}), /INVALID_PROJECT_ARCHIVE/);
+  }
+  await assert.rejects(readProjectZip(archive, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+});

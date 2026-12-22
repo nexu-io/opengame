@@ -134,6 +134,7 @@ const rawConfigSchema = z.object({
   S3_ENDPOINT: optionalUrl,
   S3_PUBLIC_ENDPOINT: optionalUrl,
   S3_REGION: z.string().min(1).default('us-east-1'),
+  ARCHIVE_ENFORCE_EXPANDED_LIMIT: booleanEnv.default(false),
   S3_BUCKET: z.string().min(1).default('openmotion'),
   S3_ACCESS_KEY_ID: optionalNonEmptyString,
   S3_SECRET_ACCESS_KEY: optionalNonEmptyString,

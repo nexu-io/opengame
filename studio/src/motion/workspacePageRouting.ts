@@ -527,3 +527,31 @@ export function workspacePageHref(
   if (template) url.searchParams.set('template', template);
   return url.pathname + url.search + url.hash;
 }
+
+/**
+ * Whether `openInSuperAgent` should stage a handoff without firing its synchronous
+ * announce event before `navigatePage` commits.
+ *
+ * When `SuperAgentWorkspace` is already active on a routed chat or a vertical
+ * studio landing (`game`, `motion`, `design`), navigating to the target `/agent`
+ * route bumps `composerScopeKey`. Announcing synchronously on the outgoing route
+ * would tag the queued auto-send with the old scope key, causing the post-navigation
+ * render to reject and drop it (flashing Creation Home or discarding `createChat`).
+ */
+export function shouldDeferSuperAgentHandoffAnnounce(params: {
+  page: WorkspacePage;
+  templatesPage: boolean;
+  gameStudioEnabled: boolean;
+  targetChatId: string | null;
+}): boolean {
+  const { page, templatesPage, gameStudioEnabled, targetChatId } = params;
+  if (templatesPage || page.settings) return false;
+  const gameStudioActive = Boolean(gameStudioEnabled && page.specialty?.id === 'game' && !page.skills);
+  const superAgentActive = Boolean(page.superAgent);
+  if (!superAgentActive && !gameStudioActive) return false;
+  const currentChatId = gameStudioActive ? null : page.superAgentChat;
+  if (currentChatId !== targetChatId) return true;
+  if (gameStudioActive) return true;
+  return !page.superAgentChat
+    && (page.superAgentMode === 'game' || page.superAgentMode === 'motion' || page.superAgentMode === 'design');
+}
