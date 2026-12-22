@@ -1390,6 +1390,7 @@ export function internalSuperAgentRoutes(
     if (!rows.length) return c.json({ error: 'QUOTE_NOT_FOUND' }, 404);
     const row = rows[0];
     const baseline = BigInt(row.baseline_cost);
+    const scopedIds = parseQuoteNodeScope(row.node_id);
     const card: TvInternalQuoteCard = {
       quoteId: row.quote_id,
       inputFingerprint: row.input_fingerprint,
@@ -1402,7 +1403,8 @@ export function internalSuperAgentRoutes(
       canvasId: row.canvas_id ?? '',
       expectedRevision: row.revision ?? '',
       batchId: row.batch_id,
-      ...(row.node_id ? { nodeId: row.node_id } : {}),
+      ...(scopedIds && scopedIds.length === 1 ? { nodeId: scopedIds[0] } : {}),
+      ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
       expiresAt: row.expires_at.toISOString(),
     };
     return c.json(card);

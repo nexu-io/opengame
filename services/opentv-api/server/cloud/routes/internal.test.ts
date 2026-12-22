@@ -1307,6 +1307,24 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
         if (sql.includes('FROM tv_canvases') && sql.includes('FOR SHARE')) {
           return { rows: [{ graph: activeGraph, graph_text: activeGraphText, revision }], rowCount: 1 };
         }
+        if (sql.includes('FROM tv_quote_confirmations q') && sql.includes('LEFT JOIN tv_dag_runs')) {
+          if (!confirmedFp) return { rows: [], rowCount: 0 };
+          return {
+            rows: [{
+              quote_id: String(params[2]),
+              batch_id: 'b-subset',
+              node_id: confirmedScope,
+              input_fingerprint: confirmedFp,
+              baseline_cost: String(confirmedBaseline),
+              reserved_cost: String(reservedCost),
+              revoked_at: null,
+              expires_at: new Date(Date.now() + 3600_000),
+              canvas_id: 'c1',
+              revision,
+            }],
+            rowCount: 1,
+          };
+        }
         if (sql.includes('FROM tv_quote_confirmations') && sql.includes('FOR UPDATE')) {
           if (!confirmedFp) return { rows: [], rowCount: 0 };
           return {
@@ -1446,6 +1464,17 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     confirmedScope = 'subset:shot-1,shot-2';
     confirmedFp = subsetCard.inputFingerprint;
     confirmedBaseline = 100n;
+
+    // GET quote status must decode subset:shot-1,shot-2 into nodeIds without leaking raw scope in nodeId
+    const statusRes = await app.request(
+      `/projects/p1/quotes/${subsetCard.quoteId}?workspaceId=ws-1&memberId=m-1`,
+      { headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token } },
+    );
+    assert.equal(statusRes.status, 200);
+    const statusCard = (await statusRes.json()) as { nodeId?: string; nodeIds?: string[]; confirmed?: boolean };
+    assert.equal(statusCard.confirmed, true);
+    assert.equal(statusCard.nodeId, undefined, 'subset quote status must not leak subset:... into nodeId');
+    assert.deepEqual(statusCard.nodeIds, ['shot-1', 'shot-2']);
 
     // Tampered subset on produce -> 409 QUOTE_FINGERPRINT_MISMATCH, 0 jobs
     const tamperedSubsetRes = await app.request('/projects/p1/produce', {

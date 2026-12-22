@@ -29,8 +29,12 @@ type Batch = z.infer<typeof batch>;
 const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
 
-export function hasPricedModel(node: { data?: Record<string, unknown> }): boolean {
-  return typeof node.data?.model === 'string' && node.data.model.trim().length > 0;
+const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
+
+export function hasPricedModel(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  return !rawKind || GENERATABLE_QUOTED_NODE_TYPES.has(rawKind);
 }
 
 export function canonicalQuoteNodeScope(

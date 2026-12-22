@@ -579,6 +579,119 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     );
   });
 
+  it('T1-07b: whole-canvas quote confirmation excludes director nodes in built-in tpl-short-drama-9x16', async () => {
+    const { BUILTIN_WORKFLOW_TEMPLATES } = await import('../../../../../packages/opentv-shared/builtin-workflow-templates.ts');
+    const { adaptWorkflowTemplateForCloud } = await import('../pilot/media.ts');
+    const tpl = BUILTIN_WORKFLOW_TEMPLATES.find((t) => t.id === 'tpl-short-drama-9x16');
+    assert.ok(tpl, 'tpl-short-drama-9x16 must exist');
+    const adapted = adaptWorkflowTemplateForCloud(tpl, []);
+    const graphText = JSON.stringify({ nodes: adapted.nodes, edges: adapted.edges });
+    const queuedNodes: string[] = [];
+    const stagedNodes: string[] = [];
+
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('FROM tv_canvases c JOIN tv_auth_sessions')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        if (sql.includes('INSERT INTO tv_quote_confirmations')) return { rows: [], rowCount: 1 };
+        if (sql.includes('SELECT 1 FROM tv_quote_confirmations')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        if (sql.includes('INSERT INTO tv_dag_runs')) return { rows: [], rowCount: 1 };
+        if (sql.includes('INSERT INTO tv_jobs')) {
+          queuedNodes.push(...(params[4] as string[]));
+          return { rows: [], rowCount: (params[4] as string[]).length };
+        }
+        if (sql.includes('SELECT job_id, node_id FROM tv_jobs')) {
+          return { rows: queuedNodes.map((n, i) => ({ job_id: `job-${i}`, node_id: n })), rowCount: queuedNodes.length };
+        }
+        if (sql.includes('SELECT COALESCE(max(order_seq)')) return { rows: [{ seq: '0' }], rowCount: 1 };
+        if (sql.includes('INSERT INTO tv_video_orders')) {
+          stagedNodes.push(String(params[3]));
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT 1 FROM tv_dag_runs')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs r')) {
+          return {
+            rows: queuedNodes.map((n, i) => ({
+              id: `job-${i}`,
+              runId: 'r1',
+              projectId: 'p1',
+              canvasId: 'c1',
+              nodeId: n,
+              status: 'queued',
+            })),
+            rowCount: queuedNodes.length,
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+    const db = {
+      async connect() {
+        return mockClient;
+      },
+      async query(sql: string) {
+        if (sql.includes('SELECT graph::text, revision::text FROM tv_canvases')) {
+          return { rows: [{ graph: graphText, revision: '1' }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT auth_user_id FROM tv_auth_sessions')) {
+          return { rows: [{ auth_user_id: 'auth-u-1' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Pool;
+    const amrStub = {
+      async membership() {
+        return TEST_ACTOR;
+      },
+    } as unknown as Amr;
+    const mediaStub = {
+      async models() {
+        return [];
+      },
+      async catalog() {
+        return [];
+      },
+      async estimate() {
+        return 10n;
+      },
+    };
+    let savedPlanSteps = 0;
+    const busStub = {
+      async save(_ws: string, _run: string, plan: { steps: unknown[] }) {
+        savedPlanSteps = plan.steps.length;
+      },
+      async load() {
+        return { sessionHash: 's', steps: [] };
+      },
+      async enqueue() {},
+      queue: { async remove() {} },
+      client: { async publish() {} },
+    };
+
+    const app = withActor(new Hono<CloudEnv>(), 'browser-session-cookie');
+    app.route('/', quotes(db, amrStub, mediaStub, 'quote-secret', () => busStub as never));
+
+    const previewRes = await app.request('/projects/p1/quote-confirmations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b-tpl' }),
+    });
+    assert.equal(previewRes.status, 200);
+    const card = (await previewRes.json()) as { quoteId: string; pricedNodeIds: string[] };
+    assert.ok(!card.pricedNodeIds.includes('n-director'), 'director node must be excluded from whole-canvas quote');
+    assert.ok(card.pricedNodeIds.length > 0, 'template must still price real media generation nodes');
+
+    const confirmRes = await app.request(`/projects/p1/quote-confirmations/${card.quoteId}/confirm`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b-tpl' }),
+    });
+    assert.equal(confirmRes.status, 200);
+    assert.ok(!stagedNodes.includes('n-director'), 'director node must not be staged as a generation order');
+    assert.equal(savedPlanSteps, card.pricedNodeIds.length);
+  });
+
   it('T1-08: generation SSE stream emits graceful event: reconnect before expiry', async () => {
     class FakeSubscriber extends EventEmitter {
       async psubscribe() {}
