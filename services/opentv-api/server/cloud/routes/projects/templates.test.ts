@@ -79,9 +79,32 @@ function makeFakeDb() {
     async query(sql: string, params: unknown[] = []) {
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
       if (sql.includes('INSERT INTO tv_projects')) {
-        const [, id, , title] = params as [string, string, string, string];
+        const [, id, , title, aspectRatio, kind] = params as [
+          string,
+          string,
+          string,
+          string,
+          string | undefined,
+          string | undefined,
+        ];
         insertedProjects.push({ id, title });
-        return { rows: [{ id, title, name: title, createdAt: '2026-12-21T00:00:00.000Z' }], rowCount: 1 };
+        return {
+          rows: [
+            {
+              id,
+              title,
+              name: title,
+              activeCanvasId: null,
+              aspectRatio: aspectRatio ?? null,
+              kind: kind ?? null,
+              createdAt: '2026-12-21T00:00:00.000Z',
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('UPDATE tv_projects') && sql.includes('SET active_canvas_id')) {
+        return { rows: [], rowCount: 1 };
       }
       if (sql.includes('INSERT INTO tv_workspace_blobs')) {
         return { rows: [], rowCount: 1 };

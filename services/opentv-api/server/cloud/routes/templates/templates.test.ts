@@ -130,9 +130,32 @@ function makeTemplateDb() {
       return { rows: list, rowCount: list.length };
     }
     if (sql.includes('INSERT INTO tv_projects')) {
-      const [ws, id, , title] = params as [string, string, string, string];
+      const [ws, id, , title, aspectRatio, kind] = params as [
+        string,
+        string,
+        string,
+        string,
+        string | undefined,
+        string | undefined,
+      ];
       ownedProjects.add(key(ws, id));
-      return { rows: [{ id, title, name: title, createdAt: new Date().toISOString() }], rowCount: 1 };
+      return {
+        rows: [
+          {
+            id,
+            title,
+            name: title,
+            activeCanvasId: null,
+            aspectRatio: aspectRatio ?? null,
+            kind: kind ?? null,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes('UPDATE tv_projects') && sql.includes('SET active_canvas_id')) {
+      return { rows: [], rowCount: 1 };
     }
     if (sql.includes('INSERT INTO tv_project_assets') && sql.includes('FROM tv_project_assets')) {
       const [ws, targetProjectId, sourceProjectId, assetIds] = params as [string, string, string, string[]];
