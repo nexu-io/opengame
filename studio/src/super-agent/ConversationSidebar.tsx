@@ -11,6 +11,7 @@ import {
   type SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
+import { SettingsDialog } from '../motion/settingsPrimitives';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
@@ -171,6 +172,7 @@ export function ConversationSidebar({
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<SuperAgentChatSummary | null>(null);
   const cancelRenameRef = useRef(false);
   const chatListRef = useRef<HTMLDivElement>(null);
   const scrollTimerRef = useRef<number | null>(null);
@@ -378,7 +380,7 @@ export function ConversationSidebar({
             </span>
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => onDelete(item.id)}>
+          <MenuItem onClick={() => setPendingDeleteItem(item)}>
             <span className="om-menu-label om-sa-danger-label">
               <RemixIcon name="delete-bin-line" size={15} />
               {t('Delete conversation')}
@@ -582,6 +584,34 @@ export function ConversationSidebar({
           <RemixIcon name="settings-3-line" size={14} />
         </Button>
       </div>
+      {pendingDeleteItem && (
+        <SettingsDialog
+          onClose={() => setPendingDeleteItem(null)}
+          title={t('Delete conversation')}
+        >
+          <div className="om-asset-action-dialog">
+            <p className="om-muted">
+              {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteItem.title })}
+            </p>
+            <div className="om-asset-action-dialog-foot">
+              <Button type="button" variant="ghost" onClick={() => setPendingDeleteItem(null)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  const targetId = pendingDeleteItem.id;
+                  setPendingDeleteItem(null);
+                  onDelete(targetId);
+                }}
+              >
+                {t('Delete')}
+              </Button>
+            </div>
+          </div>
+        </SettingsDialog>
+      )}
     </aside>
   );
 }

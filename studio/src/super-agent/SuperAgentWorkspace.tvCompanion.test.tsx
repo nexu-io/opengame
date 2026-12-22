@@ -33,6 +33,13 @@ function mountTvCompanionTest(fetchHandler: (url: URL, init?: RequestInit) => Pr
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), location.href);
+    if (url.pathname.endsWith('/account/summary')) {
+      return Response.json({
+        authenticated: true,
+        user: { id: 'tv-user', email: 'tv@example.test' },
+        activeWorkspace: { id: 'ws-1', externalWorkspaceId: 'ws-1' },
+      });
+    }
     return await fetchHandler(url, init);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -129,6 +136,14 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
       expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-1/canvas/tv-canvas-1');
       expect(iframe?.src).toContain('pane=1');
     });
+
+    // Must render Design-aligned companion empty state (not the creation home landing hero).
+    await vi.waitFor(() => {
+      const empty = container.querySelector('.om-sa-viewer-empty');
+      expect(empty?.textContent).toContain('Neon Rain Short Drama');
+      expect(empty?.textContent).toContain('Describe what you want Super Agent to change');
+    });
+    expect(container.querySelector('.om-sa-home')).toBeNull();
   });
 
   it('reuses an existing SuperAgent conversation bound to the TV project instead of creating duplicates', async () => {
@@ -173,5 +188,49 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
 
     await vi.waitFor(() => expect(onChatIdChange).toHaveBeenCalledWith('sa-existing-tv-2', true));
     expect(createBodies).toHaveLength(0);
+  });
+
+  it('clears the TV companion loading state when chat creation fails so fallback preview stays usable', async () => {
+    const onChatIdChange = vi.fn();
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-err') {
+        return Response.json({ project: { id: 'tv-proj-err', name: 'Offline TV Project', activeCanvasId: 'tv-canvas-err' } });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && (!init?.method || init.method === 'GET')) {
+        return Response.json({ conversations: [], externalTasks: [] });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ error: 'temporary failure' }), { status: 500 });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={null}
+            requestedMode="tv"
+            requestedTvCanvas={{ projectId: 'tv-proj-err', canvasId: 'tv-canvas-err' }}
+            onChatIdChange={onChatIdChange}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.om-sa-loading')).toBeNull();
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-err/canvas/tv-canvas-err');
+    });
+    expect(onChatIdChange).not.toHaveBeenCalled();
   });
 });

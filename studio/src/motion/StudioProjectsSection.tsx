@@ -1,12 +1,13 @@
 import { Button } from 'open-design-ui/button';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { DesignProject } from '../../../shared/design-project';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { designPreviewHref, type DesignProject } from '../../../shared/design-project';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { designClient } from '../design/designClient';
+import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
-import { isKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { workspacePageHref } from './workspacePageRouting';
 import { projectHref } from './workspaceRouting';
@@ -122,8 +123,14 @@ function useCloudProjectList<T>(active: boolean, load: () => Promise<T[]>): { pr
         setProjects(list);
         setError(false);
       })
-      .catch(() => {
+      .catch(err => {
         if (cancelled) return;
+        const status = err && typeof err === 'object' && 'status' in err ? (err as { status?: number }).status : undefined;
+        if (status === 401) {
+          setProjects([]);
+          setError(false);
+          return;
+        }
         setError(true);
       });
     return () => { cancelled = true; };
@@ -176,6 +183,7 @@ export function DesignProjectsGrid({
   isTeamWorkspace = false,
   sort,
   viewMode,
+  active = true,
 }: {
   data: MyDesignProjects;
   query: string;
@@ -184,6 +192,7 @@ export function DesignProjectsGrid({
   isTeamWorkspace?: boolean;
   sort: string;
   viewMode: AssetLibraryViewMode;
+  active?: boolean;
 }) {
   const { t } = useI18n();
   const shown = useMemo(() => {
@@ -270,29 +279,166 @@ export function DesignProjectsGrid({
   return (
     <div className="om-asset-grid" aria-label={t('Design projects')}>
       {shown.map(project => (
-        <DesignProjectTile key={project.id} project={project} isTeamWorkspace={isTeamWorkspace} t={t} />
+        <DesignProjectTile key={project.id} project={project} isTeamWorkspace={isTeamWorkspace} active={active} t={t} />
       ))}
     </div>
+  );
+}
+
+const motionThumbStateCache = new Map<string, 'ready' | 'missing'>();
+const MOTION_THUMB_RETRY_DELAYS_MS = [1500, 2500, 4000, 6000, 8000];
+
+function MotionProjectThumb({
+  project,
+  active = true,
+}: {
+  project: SavedProject;
+  active?: boolean;
+}) {
+  const cloudWeb = getCachedCloudDisklessMode();
+  const cacheKey = `${project.id}:${project.revision ?? ''}`;
+  const thumbUrl = useMemo(() => {
+    const params = new URLSearchParams({ w: '640', h: '360', t: '1.2' });
+    if (project.revision) params.set('rev', project.revision);
+    return `/api/projects/${encodeURIComponent(project.id)}/thumbnail?${params.toString()}`;
+  }, [project.id, project.revision]);
+  const hostRef = useRef<HTMLSpanElement>(null);
+  const [inView, setInView] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'pending' | 'ready' | 'missing'>(() => {
+    if (!cloudWeb) return 'missing';
+    return motionThumbStateCache.get(cacheKey) ?? 'idle';
+  });
+
+  useEffect(() => {
+    if (!cloudWeb) {
+      setStatus('missing');
+      return;
+    }
+    setStatus(motionThumbStateCache.get(cacheKey) ?? 'idle');
+  }, [cloudWeb, cacheKey]);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!cloudWeb || !el || !active) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setInView(true);
+      },
+      { rootMargin: '160px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [cloudWeb, active]);
+
+  useEffect(() => {
+    if (!cloudWeb || !active || !inView || status === 'ready' || status === 'missing') return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const pollHead = async (attempt: number) => {
+      try {
+        const res = await fetch(thumbUrl, { method: 'HEAD', credentials: 'include' });
+        if (cancelled) return;
+        if (res.ok) {
+          motionThumbStateCache.set(cacheKey, 'ready');
+          setStatus('ready');
+          return;
+        }
+        if (res.status === 401 || res.status === 403 || res.status >= 500) {
+          setStatus('missing');
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+        setStatus('missing');
+        return;
+      }
+      if (attempt < MOTION_THUMB_RETRY_DELAYS_MS.length) {
+        timer = setTimeout(() => { void pollHead(attempt + 1); }, MOTION_THUMB_RETRY_DELAYS_MS[attempt]);
+      } else {
+        setStatus('missing');
+      }
+    };
+    const trigger = async () => {
+      try {
+        const res = await fetch(thumbUrl, { method: 'GET', credentials: 'include', redirect: 'manual' });
+        if (cancelled) return;
+        if (res.type === 'opaqueredirect' || res.status === 302 || res.status === 200) {
+          motionThumbStateCache.set(cacheKey, 'ready');
+          setStatus('ready');
+          return;
+        }
+        if (res.status === 202) {
+          setStatus('pending');
+          timer = setTimeout(() => { void pollHead(0); }, MOTION_THUMB_RETRY_DELAYS_MS[0]);
+          return;
+        }
+        setStatus('missing');
+      } catch {
+        if (!cancelled) setStatus('missing');
+      }
+    };
+    void trigger();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [cloudWeb, active, inView, status, thumbUrl, cacheKey]);
+
+  return (
+    <span ref={hostRef} className="om-asset-preview om-media-surface" data-kind="motion">
+      {status === 'ready' ? (
+        <img
+          src={thumbUrl}
+          alt=""
+          className="om-asset-motion-thumb"
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            motionThumbStateCache.set(cacheKey, 'missing');
+            setStatus('missing');
+          }}
+        />
+      ) : (
+        <RemixIcon name="film-line" size={30} />
+      )}
+    </span>
   );
 }
 
 function DesignProjectTile({
   project,
   isTeamWorkspace,
+  active = true,
   t,
 }: {
   project: DesignProject;
   isTeamWorkspace: boolean;
+  active?: boolean;
   t: Translate;
 }) {
   const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
   const typeLabel = designScenarioLabel(project.scenario, t);
   const isTeamItem = (project as DesignProject & { visibility?: string }).visibility === 'team';
+  const previewSrc = designPreviewHref(project, project.entry);
   return (
     <div className="om-asset-tile om-card">
       <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openDesignProject(project.id)}>
         <span className="om-asset-preview om-media-surface" data-kind="design">
-          <RemixIcon name="layout-2-line" size={30} />
+          {previewSrc ? (
+            <ScaledPreviewThumb
+              src={previewSrc}
+              title={project.title}
+              active={active}
+              viewport={project.scenario === 'deck' ? { width: 1280, height: 720 } : undefined}
+              className="om-asset-design-thumb"
+            />
+          ) : (
+            <RemixIcon name="layout-2-line" size={30} />
+          )}
         </span>
         <span className="om-asset-tile-caption">
           <strong title={project.title}>{project.title}</strong>
@@ -315,19 +461,19 @@ function DesignProjectTile({
 function MotionProjectTile({
   project,
   badge,
+  active = true,
   t,
 }: {
   project: SavedProject;
   badge: string;
+  active?: boolean;
   t: Translate;
 }) {
   const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, t);
   return (
     <div className="om-asset-tile om-card">
       <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => navigateToMotionProject(project.id)}>
-        <span className="om-asset-preview om-media-surface" data-kind="motion">
-          <RemixIcon name="film-line" size={30} />
-        </span>
+        <MotionProjectThumb project={project} active={active} />
         <span className="om-asset-tile-caption">
           <strong title={project.title}>{project.title}</strong>
           <span className="om-muted">{`Motion Studio${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
@@ -502,11 +648,13 @@ export function MotionProjectsGrid({
   query,
   sort,
   viewMode,
+  active = true,
 }: {
   data: MyMotionProjects;
   query: string;
   sort: string;
   viewMode: AssetLibraryViewMode;
+  active?: boolean;
 }) {
   const { t } = useI18n();
   const shown = useMemo(() => {
@@ -576,7 +724,7 @@ export function MotionProjectsGrid({
   return (
     <div className="om-asset-grid" aria-label={t('Motion projects')}>
       {shown.map(project => (
-        <MotionProjectTile key={project.id} project={project} badge={badge} t={t} />
+        <MotionProjectTile key={project.id} project={project} badge={badge} active={active} t={t} />
       ))}
     </div>
   );

@@ -7,7 +7,12 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { useCallback, useEffect, useState } from 'react';
-import type { DesignExportFormat } from '../../../shared/design-project';
+import {
+  DESIGN_PREVIEW_TOKEN_PREFIX,
+  designPreviewHref,
+  designRoutes,
+  type DesignExportFormat,
+} from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
 import { isPlayableAdArtifact, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { WebPublishTargetKind } from '../../../shared/web-publish';
@@ -15,6 +20,7 @@ import { Menu, MenuItem } from '../components/ui/Menu';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
 import { designClient } from '../design/designClient';
+import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
@@ -22,8 +28,13 @@ import { isMediaArtifact } from './assetPresentation';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
+import {
+  createDesignCloudClient,
+  resolveDesignCloudRuntime,
+} from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import {
   formatAudioClock,
   isInlineAudioArtifact,
@@ -392,6 +403,7 @@ export type ArtifactDeliverableCardProps = {
   previewGallery?: SuperAgentArtifact[];
   chatId?: string | null;
   layout?: 'default' | 'hero';
+  generating?: boolean;
   isActiveInViewer?: boolean;
   onOpenArtifactId: (artifactId: string) => void;
   onCopyText?: (text: string) => void;
@@ -402,6 +414,83 @@ export type ArtifactDeliverableCardProps = {
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
 };
+
+const cachedCloudDesignPreviewUrls = new Map<string, { previewBase: string; entry: string; expiresAt: number }>();
+
+function parseSignedPreviewExpMs(url?: string | null): number | null {
+  const segment = url?.match(/\/~t\/([^/?#]+)\//)?.[1];
+  if (!segment) return null;
+  try {
+    const token = decodeURIComponent(segment);
+    if (!token.startsWith(DESIGN_PREVIEW_TOKEN_PREFIX)) return null;
+    const payload = token.slice(DESIGN_PREVIEW_TOKEN_PREFIX.length).split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/');
+    const claims = JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4))) as { exp?: unknown };
+    return typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+function appendPreviewRev(baseUrl: string, revision?: string): string {
+  const clean = baseUrl.split('#')[0] ?? baseUrl;
+  if (!revision) return clean;
+  if (/[?&]rev=/.test(clean)) return clean.replace(/([?&]rev=)[^&]*/, `$1${encodeURIComponent(revision)}`);
+  return `${clean}${clean.includes('?') ? '&' : '?'}rev=${encodeURIComponent(revision)}`;
+}
+
+function useDesignArtifactPreviewUrl(
+  artifact: SuperAgentArtifact,
+  enabled: boolean,
+  cloud: boolean,
+): string | null {
+  const projectId = artifact.kind === 'design-project' ? artifact.projectId : undefined;
+  const entry = artifact.entry || 'index.html';
+  const revision = artifact.revision || (artifact.updatedAt ? String(artifact.updatedAt) : undefined);
+
+  const computeSync = (): string | null => {
+    if (!enabled || !projectId) return null;
+    if (!cloud) {
+      return appendPreviewRev(designRoutes.raw(projectId, entry), revision);
+    }
+    const expMs = parseSignedPreviewExpMs(artifact.url);
+    if (artifact.url && expMs && expMs > Date.now() + 30_000) {
+      return appendPreviewRev(artifact.url, revision);
+    }
+    const cached = cachedCloudDesignPreviewUrls.get(projectId);
+    if (cached && cached.expiresAt > Date.now() + 30_000) {
+      return appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision);
+    }
+    return null;
+  };
+
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(computeSync);
+
+  useEffect(() => {
+    const sync = computeSync();
+    setResolvedUrl(sync);
+    if (!enabled || !projectId || !cloud || sync) return;
+    let cancelled = false;
+    void designClient.getProject(projectId)
+      .then(res => {
+        if (cancelled || !res?.project) return;
+        const nextHref = designPreviewHref(res.project, entry || res.project.entry || 'index.html');
+        if (!nextHref) return;
+        const expMs = parseSignedPreviewExpMs(res.project.previewBase ?? nextHref) ?? (Date.now() + 45 * 60_000);
+        if (res.project.previewBase) {
+          cachedCloudDesignPreviewUrls.set(projectId, {
+            previewBase: res.project.previewBase,
+            entry: res.project.entry || 'index.html',
+            expiresAt: expMs,
+          });
+        }
+        setResolvedUrl(appendPreviewRev(nextHref, res.project.revision || revision));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [enabled, projectId, cloud, artifact.url, entry, revision]);
+
+  return resolvedUrl;
+}
 
 /**
  * Universal post-task deliverable card inside the Super Agent conversation stream.
@@ -477,6 +566,7 @@ export function ArtifactDeliverableCard({
   previewGallery,
   chatId = null,
   layout = 'default',
+  generating = false,
   isActiveInViewer = false,
   onOpenArtifactId,
   onCopyText,
@@ -489,6 +579,7 @@ export function ArtifactDeliverableCard({
 }: ArtifactDeliverableCardProps) {
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -503,6 +594,7 @@ export function ArtifactDeliverableCard({
     ? t('The Agent stopped before finishing this game.')
     : formatArtifactCardSubtitle(artifact, t);
   const cloud = useCloudDisklessMode();
+  const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
   const cloudTarget = !unfinishedGame && (!cloud || artifact.kind === 'motion-project') ? resolveArtifactCloudTarget(artifact) : null;
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
   const publishGameId = unfinishedGame ? null : resolvePublishableGameId(artifact);
@@ -540,12 +632,18 @@ export function ArtifactDeliverableCard({
 
   const coverCandidates = buildCoverCandidates(artifact);
   const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
-  const stageVideoUrl = !thumbUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
+  const designStageUrl = useDesignArtifactPreviewUrl(
+    artifact,
+    isHero && artifact.kind === 'design-project',
+    cloud,
+  );
+  const stageVideoUrl = !thumbUrl && !designStageUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
     ? (artifact.kind === 'motion-export' && cloud
         ? resolveMotionExportPlayUrl(artifact, true)
         : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null
     : null;
-  const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl);
+  const hasVisualStage = isHero && Boolean(thumbUrl || stageVideoUrl || designStageUrl);
+  const hasDesignStageOverlayActions = Boolean(isHero && designStageUrl && artifact.kind === 'design-project' && artifact.projectId);
   const isPortraitCover = Boolean(thumbUrl && artifact.kind === 'game-project' && artifact.scenario === 'portrait');
   const isPortraitCapture = Boolean(isPortraitCover && thumbUrl && /\/assets\/cover\.png(?:$|\?)/i.test(thumbUrl));
   const isWideThumb = Boolean(thumbUrl && artifact.kind === 'game-project' && !isPortraitCover);
@@ -617,6 +715,27 @@ export function ArtifactDeliverableCard({
     if (!artifact.projectId || exportBusy) return;
     setExportBusy(true);
     try {
+      if (opendesignCloudEnabled) {
+        const runtime = await resolveDesignCloudRuntime();
+        if (!runtime?.workspaceId) {
+          throw new Error(t('Sign in to export this project'));
+        }
+        const cloudFormat = format === 'html' ? 'html' : 'zip';
+        const params = new URLSearchParams({
+          format: cloudFormat,
+          workspaceId: runtime.workspaceId,
+          ...(runtime.workspaceMemberId ? { workspaceMemberId: runtime.workspaceMemberId } : {}),
+          ...(artifact.entry ? { filePath: artifact.entry } : {}),
+        });
+        const ext = cloudFormat === 'html' ? 'html' : 'zip';
+        const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${ext}`;
+        const filename = await triggerFetchDownload(
+          `/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`,
+          fallback,
+        );
+        onNotify?.(t('Exported {name}', { name: filename }), 'info');
+        return;
+      }
       const filename = await designClient.downloadExport(artifact.projectId, {
         format,
         filePath: artifact.entry ?? null,
@@ -626,6 +745,38 @@ export function ArtifactDeliverableCard({
       onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
     } finally {
       setExportBusy(false);
+    }
+  };
+
+  const handleCloudDesignQuickShare = async () => {
+    if (!artifact.projectId || shareBusy) return;
+    setShareBusy(true);
+    try {
+      const runtime = await resolveDesignCloudRuntime();
+      if (!runtime?.workspaceId) {
+        onOpenArtifactId(artifact.id);
+        return;
+      }
+      const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+      let pub = await client.getPublication(artifact.projectId).catch(() => null);
+      if (!pub || pub.status !== 'active') {
+        pub = await client.publishProject(artifact.projectId, { requestId: crypto.randomUUID() });
+      }
+      if (pub?.url) {
+        const shareHref = new URL(pub.url, window.location.origin).href;
+        if (onCopyText) {
+          onCopyText(shareHref);
+        } else if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareHref);
+        }
+        onNotify?.(t('Share link copied'), 'info');
+      } else {
+        onOpenArtifactId(artifact.id);
+      }
+    } catch (error) {
+      onNotify?.(error instanceof Error ? error.message : t('Could not share project'), 'error');
+    } finally {
+      setShareBusy(false);
     }
   };
 
@@ -698,6 +849,73 @@ export function ArtifactDeliverableCard({
     </div>
   ) : null;
 
+  const designExportMenu = embeddedEditors && artifact.kind === 'design-project' && artifact.projectId ? (
+    <Menu
+      presentation="panel"
+      modal={false}
+      side={hasDesignStageOverlayActions ? 'bottom' : 'top'}
+      align="end"
+      aria-label={t('Export formats')}
+      trigger={
+        <Button
+          variant="plain"
+          type="button"
+          className={hasDesignStageOverlayActions ? 'om-sa-deliverable-btn om-sa-deliverable-stage-btn' : 'om-sa-deliverable-btn'}
+          disabled={exportBusy || generating}
+        >
+          <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
+          <span>{t('Export')}</span>
+          <RemixIcon name="arrow-down-s-line" size={12} />
+        </Button>
+      }
+    >
+      {designExportOptions.map(option => (
+        <MenuItem
+          key={option.format}
+          icon={<RemixIcon name={option.icon} size={14} />}
+          onClick={() => void handleDesignExport(option.format)}
+        >
+          {t(option.label)}
+        </MenuItem>
+      ))}
+    </Menu>
+  ) : null;
+
+  const designShareControl = artifact.kind === 'design-project' && artifact.projectId ? (
+    opendesignCloudEnabled ? (
+      <Button
+        variant="plain"
+        type="button"
+        className={hasDesignStageOverlayActions ? 'om-sa-deliverable-btn om-sa-deliverable-stage-btn' : 'om-sa-deliverable-btn'}
+        disabled={shareBusy || generating}
+        onClick={() => void handleCloudDesignQuickShare()}
+      >
+        <RemixIcon name={shareBusy ? 'loader-4-line' : 'share-forward-line'} size={13} className={shareBusy ? 'om-sa-deliverable-spin' : undefined} />
+        <span>{t('Share')}</span>
+      </Button>
+    ) : cloudTarget ? (
+      <WebPublishPopover
+        lazy
+        compact
+        side={hasDesignStageOverlayActions ? 'bottom' : 'top'}
+        align={hasDesignStageOverlayActions ? 'end' : 'start'}
+        targetKind={cloudTarget.targetKind}
+        targetId={cloudTarget.targetId}
+        embedUrl={cloudTarget.embedUrl}
+        revision={cloudTarget.revision}
+        pinRevision={Boolean(cloudTarget.revision)}
+        filePath={cloudTarget.filePath}
+        title={artifact.title}
+        revisionKey={artifact.revision ?? String(artifact.updatedAt)}
+        triggerLabel={t('Share')}
+        triggerIcon="share-forward-line"
+        triggerClassName={hasDesignStageOverlayActions ? 'om-sa-deliverable-btn om-sa-deliverable-stage-btn' : 'om-sa-deliverable-btn'}
+        onOpenAccount={onOpenAccountSettings}
+        onNotify={onNotify}
+      />
+    ) : null
+  ) : null;
+
   const actionsBar = (
     <div className="om-sa-deliverable-actions" role="group" aria-label={t('Artifact actions')}>
       <Button
@@ -728,7 +946,9 @@ export function ArtifactDeliverableCard({
         </Button>
       )}
 
-      {cloudTarget && (
+      {!hasDesignStageOverlayActions && artifact.kind === 'design-project' && designShareControl}
+
+      {cloudTarget && artifact.kind !== 'design-project' && (
         <WebPublishPopover
           lazy
           compact
@@ -763,37 +983,7 @@ export function ArtifactDeliverableCard({
         </Button>
       )}
 
-      {embeddedEditors && artifact.kind === 'design-project' && artifact.projectId && (
-        <Menu
-          presentation="panel"
-          modal={false}
-          side="top"
-          align="end"
-          aria-label={t('Export formats')}
-          trigger={
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn"
-              disabled={exportBusy}
-            >
-              <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
-              <span>{t('Export')}</span>
-              <RemixIcon name="arrow-down-s-line" size={12} />
-            </Button>
-          }
-        >
-          {designExportOptions.map(option => (
-            <MenuItem
-              key={option.format}
-              icon={<RemixIcon name={option.icon} size={14} />}
-              onClick={() => void handleDesignExport(option.format)}
-            >
-              {t(option.label)}
-            </MenuItem>
-          ))}
-        </Menu>
-      )}
+      {!hasDesignStageOverlayActions && designExportMenu}
 
       {mediaDownloadUrl && !isDirectExportDownload && (
         <Button
@@ -901,63 +1091,84 @@ export function ArtifactDeliverableCard({
 
         {isHero && hasVisualStage ? (
           <>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-stage"
-              data-stage-mode={isPortraitCapture ? 'portrait-frame' : 'full-bleed'}
-              data-playable={isPlayableStage || undefined}
-              aria-label={`${primaryLabel}: ${artifact.title}`}
-              onClick={handlePrimaryAction}
-            >
-              {thumbUrl ? (
-                isPortraitCapture ? (
-                  <>
-                    <img
-                      className="om-sa-deliverable-stage-backdrop"
-                      src={thumbUrl}
-                      alt=""
-                      aria-hidden="true"
-                      loading="eager"
-                      decoding="sync"
-                    />
-                    <span className="om-sa-deliverable-stage-phone" aria-hidden="true">
+            <div className="om-sa-deliverable-stage-wrap">
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-deliverable-stage"
+                data-stage-mode={isPortraitCapture ? 'portrait-frame' : 'full-bleed'}
+                data-playable={isPlayableStage || undefined}
+                aria-label={`${primaryLabel}: ${artifact.title}`}
+                onClick={handlePrimaryAction}
+              >
+                {thumbUrl ? (
+                  isPortraitCapture ? (
+                    <>
                       <img
-                        className="om-sa-deliverable-stage-phone-img"
+                        className="om-sa-deliverable-stage-backdrop"
                         src={thumbUrl}
                         alt=""
+                        aria-hidden="true"
                         loading="eager"
                         decoding="sync"
-                        onError={() => setCoverIdx(idx => idx + 1)}
                       />
-                    </span>
-                  </>
-                ) : (
-                  <img
-                    className="om-sa-deliverable-stage-img"
-                    src={thumbUrl}
-                    alt=""
-                    loading="eager"
-                    decoding="sync"
-                    onError={() => setCoverIdx(idx => idx + 1)}
+                      <span className="om-sa-deliverable-stage-phone" aria-hidden="true">
+                        <img
+                          className="om-sa-deliverable-stage-phone-img"
+                          src={thumbUrl}
+                          alt=""
+                          loading="eager"
+                          decoding="sync"
+                          onError={() => setCoverIdx(idx => idx + 1)}
+                        />
+                      </span>
+                    </>
+                  ) : (
+                    <img
+                      className="om-sa-deliverable-stage-img"
+                      src={thumbUrl}
+                      alt=""
+                      loading="eager"
+                      decoding="sync"
+                      onError={() => setCoverIdx(idx => idx + 1)}
+                    />
+                  )
+                ) : designStageUrl ? (
+                  <ScaledPreviewThumb
+                    src={designStageUrl}
+                    title={artifact.title}
+                    viewport={{ width: 1280, height: 720 }}
+                    className="om-sa-deliverable-design-thumb"
                   />
-                )
-              ) : stageVideoUrl ? (
-                <video
-                  className="om-sa-deliverable-stage-img"
-                  src={stageVideoUrl}
-                  muted
-                  playsInline
-                  preload="metadata"
-                />
-              ) : null}
-              <span className="om-sa-deliverable-stage-scrim" aria-hidden="true" />
-              {isPlayableStage && !showViewerActiveState && (
-                <span className="om-sa-deliverable-stage-play" aria-hidden="true">
-                  <RemixIcon name="play-fill" size={20} />
+                ) : stageVideoUrl ? (
+                  <video
+                    className="om-sa-deliverable-stage-img"
+                    src={stageVideoUrl}
+                    muted
+                    playsInline
+                    preload="metadata"
+                  />
+                ) : null}
+                <span className="om-sa-deliverable-stage-scrim" aria-hidden="true" />
+                {isPlayableStage && !showViewerActiveState && (
+                  <span className="om-sa-deliverable-stage-play" aria-hidden="true">
+                    <RemixIcon name="play-fill" size={20} />
+                  </span>
+                )}
+              </Button>
+              {generating && (
+                <span className="om-sa-deliverable-stage-live-badge" role="status">
+                  <RemixIcon name="loader-4-line" size={12} className="om-sa-deliverable-spin" />
+                  <span>{t('Generating…')}</span>
                 </span>
               )}
-            </Button>
+              {hasDesignStageOverlayActions && (designShareControl || designExportMenu) && (
+                <div className="om-sa-deliverable-stage-quick-actions">
+                  {designShareControl}
+                  {designExportMenu}
+                </div>
+              )}
+            </div>
             <div className="om-sa-deliverable-hero-footer">
               <Button
                 variant="plain"

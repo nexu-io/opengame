@@ -49,6 +49,7 @@ import {
   type DesignCommentRecord,
   type DesignManifestFile,
 } from '../../providers/design-cloud-client';
+import { consumePrefetchedDesignPreviewText } from '../../providers/design-cloud-cache';
 import type { PreviewCommentTarget } from '../../types';
 import type { CloudEditorProps } from '../FileViewer';
 import {
@@ -298,8 +299,14 @@ export function CloudDocument(props: Props) {
     stagedAssetsRef.current = new Map();
     setStagedAssets(stagedAssetsRef.current);
     const options = { versionId: latestVersionIdRef.current, signal: abort.signal };
-    const read = preview ? client.readPreviewFile(projectId, path, options).then((r: Response) => r.text())
-      : controller.readFileText(path, options);
+    const prefetched = preview && attempt === 0
+      ? consumePrefetchedDesignPreviewText(client.workspaceId, projectId, latestVersionIdRef.current, path)
+      : undefined;
+    const read = prefetched
+      ? prefetched.catch(() => client.readPreviewFile(projectId, path, options).then((r: Response) => r.text()))
+      : preview
+        ? client.readPreviewFile(projectId, path, options).then((r: Response) => r.text())
+        : controller.readFileText(path, options);
     void read.then((value: string) => {
       if (abort.signal.aborted) return;
       setText(value);

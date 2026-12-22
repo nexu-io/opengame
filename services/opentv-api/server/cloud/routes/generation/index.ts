@@ -5,12 +5,14 @@ import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/te
 import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
+import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
 import { channel, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { cancel, start } from './runs.ts';
 
 export interface GenerationRoutesOptions {
+  readonly media?: Pick<Media, 'catalog'>;
   /** Maximum lifetime of an SSE connection before emitting a graceful reconnect event (default 60s). */
   readonly sseMaxLifetimeMs?: number;
   /** Interval between SSE keepalive comments (default 15s). */
@@ -41,7 +43,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       if (typeof quoteId !== 'string' || !quoteId) return c.json({ error: 'Quote confirmation required' }, 402);
       const result = await start(db, bus(), actor, {
         project: c.req.param('project')!, canvas: c.req.param('canvas')!, node: c.req.param('node'),
-        quoteId, revision: body.revision, sessionHash: digest(cookie),
+        quoteId, revision: body.revision, sessionHash: digest(cookie), media: options.media,
       });
       if (!result.jobs) return c.json(result, result.code);
       const { id: jobId, runId } = result.jobs[0];

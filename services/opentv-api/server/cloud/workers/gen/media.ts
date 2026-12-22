@@ -262,7 +262,7 @@ export async function writeTextTake(
     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
     WHERE j.workspace_id=$1 AND j.job_id=$2`, [ws, job]);
   const { project_id: project, canvas_id: canvas, node_id: node } = row;
-  await cx.query(`WITH target AS (
+  const updated = await cx.query(`WITH target AS (
     SELECT (n.idx-1)::text AS idx, n.item->'data' AS data
     FROM tv_canvases c, jsonb_array_elements(c.graph->'nodes') WITH ORDINALITY n(item,idx)
     WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
@@ -271,5 +271,6 @@ export async function writeTextTake(
     t.data || jsonb_build_object('outputText', $5::text, 'activeOrderSeq', $6::bigint, 'lastJobId', $7::text, 'status', 'completed'))
     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3`,
     [ws, project, canvas, node, outputText, seq, job]);
+  if (updated.rowCount !== 1) throw new Error('Text completion target no longer exists');
   return { projectId: project, canvasId: canvas };
 }

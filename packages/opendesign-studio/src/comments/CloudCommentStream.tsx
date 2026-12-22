@@ -1,8 +1,7 @@
-import { Textarea } from '../shims/components';
+import { Dialog, Textarea } from '../shims/components';
 import { Button } from 'open-design-ui-tabs/button';
 import { CloudToolbarButton } from '../components/cloud/CloudToolbarButton';
 import { RiArrowGoBackLine, RiArrowUpLine, RiCheckboxCircleLine, RiFocus3Line, RiCloseLine, RiDeleteBinLine, RiPencilLine, RiSparklingLine } from 'open-design-ui-tabs/icons';
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from 'open-design-ui-tabs/popover';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
@@ -32,6 +31,7 @@ export interface CloudCommentStreamProps {
   canLocateFile?: (path: string) => boolean;
   canWrite: boolean;
   agentBusy?: boolean;
+  annotateMode?: boolean;
   focusedCommentId?: string | null;
   brokenAnchorIds?: ReadonlySet<string>;
   onFocusComment?: (commentId: string | null) => void;
@@ -49,6 +49,7 @@ export function CloudCommentStream({
   canLocateFile,
   canWrite,
   agentBusy = false,
+  annotateMode = false,
   focusedCommentId = null,
   brokenAnchorIds,
   onFocusComment,
@@ -73,6 +74,7 @@ export function CloudCommentStream({
   const [handoff, setHandoff] = useState<DesignCommentBatchHandoff | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [failedPreviews, setFailedPreviews] = useState<Set<string>>(() => new Set());
+  const [lightboxPreview, setLightboxPreview] = useState<{ commentId: string; url: string; label: string } | null>(null);
   const [actionError, setActionError] = useState('');
 
   const rows = comments.comments;
@@ -86,6 +88,7 @@ export function CloudCommentStream({
     setHandoff(null);
     setCopyState('idle');
     setFailedPreviews(new Set());
+    setLightboxPreview(null);
     setActionError('');
   }, [projectId]);
 
@@ -154,10 +157,25 @@ export function CloudCommentStream({
     [selectableOpenRows],
   );
 
+  // Scope batch selection actions strictly to open comments visible in the active filter tab (OPEND-8427).
+  const visibleSelectedIds = useMemo(() => {
+    if (selectedIds.size === 0) return selectedIds;
+    const visibleOpenIds = new Set(
+      visibleRows.filter(r => r.status !== 'resolved').map(r => r.commentId),
+    );
+    const next = new Set<string>();
+    selectedIds.forEach(id => {
+      if (visibleOpenIds.has(id)) next.add(id);
+    });
+    return next;
+  }, [selectedIds, visibleRows]);
+
   const allOpenSelected = selectableCapRows.length > 0
     && selectableCapRows.every(r => selectedIds.has(r.commentId));
 
-  const canCompose = editingId === undefined ? comments.canComment : editingRow?.canManage === true;
+  // When canvas annotate mode is active on HTML projects, keep the bottom sidebar composer hidden
+  // unless actively editing an existing comment so saving automatically collapses it (OPEND-8423).
+  const canCompose = editingId === undefined ? !annotateMode && comments.canComment : editingRow?.canManage === true;
   const canHandOff = canWrite && !agentBusy;
 
   function handleSelectFilter(nextFilter: FilterTab) {
@@ -193,14 +211,19 @@ export function CloudCommentStream({
   async function handleSubmitNote() {
     if (!canCompose || !draft.trim()) return;
     setActionError('');
-    const saved = await comments.mutate(editingId, 'save', draft);
+    const targetEditingId = editingId;
+    const saved = await comments.mutate(targetEditingId, 'save', draft);
     if (saved) {
-      setEditingId(undefined);
-      setDraft('');
+      if (targetEditingId !== undefined) {
+        setEditingId(undefined);
+        setEditDraft('');
+      } else {
+        setGeneralDraft('');
+      }
     }
   }
 
-  async function handleSendSelectedToAi(ids = selectedIds) {
+  async function handleSendSelectedToAi(ids = visibleSelectedIds) {
     if (!rows || ids.size === 0 || comments.pending || sendingAi || !canHandOff) return;
     const payload = buildDesignCommentBatchHandoff({
       workspaceId: comments.workspaceId ?? workspaceId,
@@ -301,9 +324,15 @@ export function CloudCommentStream({
         <p className={editorStyles.notice} role="status">{copy.agentBusyNotice}</p>
       )}
 
-      <Tabs value={filter} variant="line" size="mini" onValueChange={value => {
-        if (value === 'all' || value === 'open' || value === 'resolved') handleSelectFilter(value);
-      }}>
+      <Tabs
+        value={filter}
+        variant="line"
+        size="mini"
+        className={editorStyles.commentFilterTabs}
+        onValueChange={value => {
+          if (value === 'all' || value === 'open' || value === 'resolved') handleSelectFilter(value);
+        }}
+      >
         <TabsList aria-label={copy.title}>
           <TabsTrigger value="all">{copy.filterAll} ({counts.all})</TabsTrigger>
           <TabsTrigger value="open">{copy.filterOpen} ({counts.open})</TabsTrigger>
@@ -323,8 +352,8 @@ export function CloudCommentStream({
             <span>{copy.selectAllOpen}</span>
           </label>
           <div className={editorStyles.row}>
-            {selectedIds.size > 0 && (
-              <small>{copy.selectedCount(selectedIds.size)}</small>
+            {visibleSelectedIds.size > 0 && (
+              <small>{copy.selectedCount(visibleSelectedIds.size)}</small>
             )}
             {manageableOpenIds.length >= 2 && (
               <Button
@@ -435,24 +464,24 @@ export function CloudCommentStream({
                   previewFailed ? (
                     <small className={editorStyles.commentMeta}>{copy.previewUnavailable}</small>
                   ) : (
-                    <Popover>
-                      <PopoverTrigger render={<Button variant="plain" className={editorStyles.commentThumbBtn} />}
-                        onClick={event => event.stopPropagation()}>
-                        <img src={previewUrl} alt={copy.previewAlt} loading="lazy"
-                          onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
-                      </PopoverTrigger>
-                      <PopoverContent container={containerRef} placement="left" className={editorStyles.commentPreviewModal}
-                        collisionPadding={{ top: 64, right: 12, bottom: 12, left: 12 }}
-                        aria-label={copy.previewAlt} onClick={event => event.stopPropagation()}>
-                        <div className={editorStyles.visualHeader}>
-                          <bdi>{meta.label || row.filePath || copy.previewAlt}</bdi>
-                          <PopoverClose render={<Button size="xs" variant="ghost" icon={<RiCloseLine />}
-                            aria-label={copy.closePreview} />} />
-                        </div>
-                        <img src={previewUrl} alt={copy.previewAlt}
-                          onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
-                      </PopoverContent>
-                    </Popover>
+                    <Button
+                      type="button"
+                      variant="plain"
+                      className={editorStyles.commentThumbBtn}
+                      aria-label={copy.previewAlt}
+                      data-testid={`cloud-comment-thumb-${row.commentId}`}
+                      onClick={event => {
+                        event.stopPropagation();
+                        setLightboxPreview({
+                          commentId: row.commentId,
+                          url: previewUrl,
+                          label: meta.label || row.filePath || copy.previewAlt,
+                        });
+                      }}
+                    >
+                      <img src={previewUrl} alt={copy.previewAlt} loading="lazy"
+                        onError={() => setFailedPreviews(prev => new Set(prev).add(row.commentId))} />
+                    </Button>
                   )
                 )}
                 <div className={editorStyles.commentSource}>
@@ -471,7 +500,7 @@ export function CloudCommentStream({
               </div>
 
               <div className={editorStyles.commentActions}>
-                {canWrite && row.status !== 'resolved' && selectedIds.size === 0 && (
+                {canWrite && row.status !== 'resolved' && visibleSelectedIds.size === 0 && (
                   <Button size="xs" variant="secondary" className={editorStyles.commentAi} icon={<RiSparklingLine />}
                     disabled={sendingAi || comments.pending || !canHandOff}
                     onClick={event => {
@@ -484,7 +513,7 @@ export function CloudCommentStream({
                 {row.canManage === true && !editingId && <>
                   <CloudToolbarButton icon={<RiPencilLine />} label={t('common.edit')}
                     type="button"
-                    disabled={comments.pending || Boolean(generalDraft)}
+                    disabled={comments.pending || (!annotateMode && Boolean(generalDraft))}
                     onClick={e => {
                       e.stopPropagation();
                       setEditingId(row.commentId);
@@ -554,15 +583,15 @@ export function CloudCommentStream({
         </div>
       )}
 
-      {canWrite && selectedIds.size > 0 && (
+      {canWrite && visibleSelectedIds.size > 0 && (
         <div className={editorStyles.visualFooter}>
           <Button size="xs" variant="primary"
             type="button"
             data-testid="cloud-comments-send-to-ai"
             disabled={sendingAi || Boolean(comments.pending) || !canHandOff}
-            onClick={() => void handleSendSelectedToAi()}
+            onClick={() => void handleSendSelectedToAi(visibleSelectedIds)}
           >
-            {sendingAi ? copy.sendingToAi : copy.sendToAi(selectedIds.size)}
+            {sendingAi ? copy.sendingToAi : copy.sendToAi(visibleSelectedIds.size)}
           </Button>
         </div>
       )}
@@ -608,6 +637,38 @@ export function CloudCommentStream({
         <p role="alert" className={editorStyles.visualError}>
           {actionError || comments.error}
         </p>
+      )}
+
+      {lightboxPreview && (
+        <Dialog
+          role="dialog"
+          className={editorStyles.commentPreviewDialog}
+          inertBackground
+          closeOnEscape
+          onClose={() => setLightboxPreview(null)}
+        >
+          <div className={editorStyles.commentPreviewHeader}>
+            <bdi>{lightboxPreview.label}</bdi>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              icon={<RiCloseLine />}
+              aria-label={copy.closePreview}
+              data-testid="cloud-comment-preview-close"
+              onClick={() => setLightboxPreview(null)}
+            />
+          </div>
+          <img
+            className={editorStyles.commentPreviewImg}
+            src={lightboxPreview.url}
+            alt={copy.previewAlt}
+            onError={() => {
+              setFailedPreviews(prev => new Set(prev).add(lightboxPreview.commentId));
+              setLightboxPreview(null);
+            }}
+          />
+        </Dialog>
       )}
     </div>
   );

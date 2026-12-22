@@ -142,7 +142,7 @@ export function jobs(app: Hono<CloudEnv>, db: Pool, gen?: Transport, media?: Que
     try {
       await queue().add(job.kind, job, { jobId, removeOnComplete: { age: 86400 }, removeOnFail: 100 });
     } catch (error) {
-      await db.query("UPDATE tv_jobs SET status='failed' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'",
+      await db.query("UPDATE tv_jobs SET status='failed', error_code='MEDIA_STITCH_ENQUEUE_FAILED', error_message='Could not queue media stitching.' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'",
         [workspaceId, jobId]);
       throw error;
     }

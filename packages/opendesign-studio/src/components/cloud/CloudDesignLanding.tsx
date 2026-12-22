@@ -33,6 +33,8 @@ interface Props {
   headerTools?: ReactNode;
   onAttachTemplate?(item: DesignTemplate): void;
   onAttachSystem?(item: DesignSystemSummary): void;
+  onSelectImageCategory?(): void;
+  onSelectScenarioCategory?(scenario: string): void;
   create(input: Omit<DesignTemplateProjectInput, 'requestId'>, prompt?: string): Promise<void>;
   renderProject(project: DesignProjectSummary): ReactNode;
   renderTrashedProject?(project: DesignTrashedProjectSummary): ReactNode;
@@ -267,6 +269,8 @@ export function CloudDesignLanding({
   headerTools,
   onAttachTemplate,
   onAttachSystem,
+  onSelectImageCategory,
+  onSelectScenarioCategory,
   create,
   renderProject,
   renderTrashedProject,
@@ -361,6 +365,14 @@ export function CloudDesignLanding({
       return;
     }
     attachTemplate(item);
+    if (!prompt.trim()) {
+      const desc = item.description?.trim();
+      setPrompt(
+        zh
+          ? (desc ? `基于「${item.title}」模板进行创作：${desc}` : `基于「${item.title}」模板进行创作。`)
+          : (desc ? `Adapt the "${item.title}" template: ${desc}` : `Adapt the "${item.title}" template for my project.`),
+      );
+    }
     focusPrompt();
   }
 
@@ -428,7 +440,12 @@ export function CloudDesignLanding({
   function select(next: Tab) {
     setTab(next);
     setQuery('');
-    if (next !== 'all' && next !== 'projects' && next !== 'trash' && next !== 'systems') setScene(next);
+    if (next !== 'all' && next !== 'projects' && next !== 'trash' && next !== 'systems') {
+      setScene(next);
+      onSelectScenarioCategory?.(next);
+    } else if (next === 'all') {
+      onSelectScenarioCategory?.('all');
+    }
   }
   function tabButton(id: Tab, name: string, count: number) {
     return <button key={id} aria-pressed={tab === id} onClick={() => select(id)}>{name} <small>{count}</small></button>;
@@ -534,9 +551,17 @@ export function CloudDesignLanding({
       <div className={styles.bar}>
         <CategoryRail active={tab}>
           {tabButton('all', t('pluginsHome.allCategory', { label: t('entry.tabTemplates') }), templates.length)}
-          {categories
-            .filter(id => (catalog[id]?.length ?? 0) > 0 || tab === id)
-            .map(id => tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0))}
+          {scenes.map(id => {
+            if (id === 'image') {
+              return onSelectImageCategory ? (
+                <button key="image" aria-pressed={false} onClick={onSelectImageCategory}>
+                  {labels.image[0]}
+                </button>
+              ) : null;
+            }
+            if ((catalog[id]?.length ?? 0) === 0 && tab !== id) return null;
+            return tabButton(id, labels[id][0]!, catalog[id]?.length ?? 0);
+          })}
         </CategoryRail>
         {!catalogOnly && tabButton('projects', t('entry.tabDesigns'), projects?.length ?? 0)}
         {hasTrashTab && tabButton('trash', zh ? '回收站' : 'Trash', trashedProjects?.length ?? 0)}

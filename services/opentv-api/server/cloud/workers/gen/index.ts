@@ -10,20 +10,42 @@ import { advance, queueName, transport, type Ticket } from './queue.ts';
 
 export function startWorker({ env, connectionString }: ReturnType<typeof runtime>, prefix = 'bull') {
   const db = new Pool({ connectionString });
-  const api = amr(env);
-  const monitor = metrics(env);
+  const monitor = metrics(env, { role: 'worker-gen' });
+  const tracedFetch = monitor.createFetch({ spanNamePrefix: 'amr' });
+  const api = amr(env, tracedFetch, monitor);
   const store = storage(env);
-  const bus = transport(env, prefix);
-  const services = { bus, media: media(env, store) };
+  const bus = transport(env, prefix, () => monitor.exportContext());
+  const services = {
+    bus,
+    media: media(env, store, tracedFetch),
+    withTrace: <T>(carrier: Ticket['_trace'], fn: () => Promise<T>, spanName: string) =>
+      monitor.withCarrier(carrier, fn, { spanName }),
+    onError: (err: unknown, feature: string) =>
+      monitor.captureError(err, { area: 'worker-gen', feature, failureCode: 'service_unavailable' }),
+  };
   const worker = new Worker<Ticket>(queueName, async (job, token) => {
-    const delay = await dispatch(db, api, services, job.data);
+    const delay = await monitor.withCarrier(
+      job.data._trace,
+      () => dispatch(db, api, services, job.data),
+      { spanName: 'tv-worker-gen.dispatch' },
+    );
     if (delay) {
       await job.moveToDelayed(Date.now() + delay, token);
       throw new DelayedError();
     }
   }, { prefix, connection: redis(env), concurrency: 8 });
   worker.on('error', monitor.error);
-  worker.on('failed', monitor.error);
+  worker.on('failed', (job, err) => {
+    monitor.withCarrier(
+      job?.data?._trace,
+      () => monitor.captureError(err, {
+        area: 'worker-gen',
+        feature: job?.name ?? 'dispatch',
+        failureCode: 'service_unavailable',
+      }),
+      { disableSpan: true },
+    );
+  });
   bus.queue.on('error', monitor.error);
   bus.client.on('error', monitor.error);
   db.on('error', monitor.error);

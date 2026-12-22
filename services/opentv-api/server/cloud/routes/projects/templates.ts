@@ -5,7 +5,12 @@ import { z } from 'zod';
 import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { adaptWorkflowTemplateForCloud, type CloudCatalogModelEntry, type Media } from '../../pilot/media.ts';
+import {
+  adaptCanvasNodesForCloud,
+  adaptWorkflowTemplateForCloud,
+  type CloudCatalogModelEntry,
+  type Media,
+} from '../../pilot/media.ts';
 import {
   DEFAULT_PRISM_OPENTV_RESOURCE_ID as resource, OPENTV_PRISM_PUBLIC_ORIGIN,
   mapPrismPublicationToTemplates, parsePrismTemplatePublication, prismChannelBaseUrl,
@@ -14,6 +19,13 @@ import type { CanvasDocument, CanvasNode, WorkflowTemplate } from '../../../../.
 import { archiveEntries, isSafeArchiveRelativePath, readDocument, withArchive } from '../../../projects/archive-reader.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
+import {
+  cloneCustomTemplateGraph,
+  copyCustomTemplateProjectAssets,
+  getWorkspaceCustomTemplate,
+  listWorkspaceCustomTemplates,
+  type WorkspaceCustomTemplate,
+} from '../templates/index.ts';
 import { body, name, router, transaction } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
@@ -291,15 +303,32 @@ export async function createCanvas(
     return { canvas: firstCanvas, assets: persistedAssets };
   }
 
-  const { nodes, positions } = template
-    ? splitPositions(template.nodes)
+  const isCustom = template?.source === 'custom';
+  const copiedCustomAssets = isCustom
+    ? await copyCustomTemplateProjectAssets(
+        client,
+        workspace,
+        project,
+        template as WorkspaceCustomTemplate,
+        template.nodes,
+      )
+    : [];
+  const remapped = isCustom
+    ? cloneCustomTemplateGraph(template, {
+        copiedAssetIds: new Set(copiedCustomAssets.map((a) => a.assetId)),
+      })
+    : undefined;
+  const templateNodes = remapped ? remapped.nodes : template?.nodes;
+  const templateEdges = remapped ? remapped.edges : template?.edges;
+  const { nodes, positions } = templateNodes
+    ? splitPositions(templateNodes)
     : { nodes: [], positions: {} };
   const graph = template
     ? {
         name: template.name,
         ...(template.aspectRatio ? { aspectRatio: template.aspectRatio } : {}),
         nodes,
-        edges: template.edges,
+        edges: templateEdges ?? [],
         templateId: template.id,
       }
     : {
@@ -315,7 +344,7 @@ export async function createCanvas(
   const canvas = rows[0];
   // Only trusted publication URLs survive the shared mapper. Never fetch media in the API
   // when instantiating lightweight CDN-only catalog entries without a zip bundle.
-  const assets = [];
+  const assets = [...copiedCustomAssets];
   for (const [kind, url] of Object.entries({
     cover: template?.coverImageUrl, preview: template?.previewVideoUrl, bundle: template?.bundleUrl,
   })) {
@@ -370,7 +399,7 @@ export function mergeBuiltinWithPrismTemplates(
   for (const item of prismTemplates) {
     if (!item?.id || seen.has(item.id)) continue;
     seen.add(item.id);
-    merged.push(item);
+    merged.push(adaptWorkflowTemplateForCloud(item, liveCatalog, process.env, { fallbackUnknownModels: true }));
   }
   return merged;
 }
@@ -482,6 +511,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
     }
     const { workspaceId, memberId } = c.get('actor');
+    let liveCatalog: CloudCatalogModelEntry[] | undefined;
+    if (cloudMedia) {
+      try {
+        liveCatalog = await cloudMedia.catalog(c.get('actor'));
+      } catch {
+        // fail-open: fall back to deterministic cloud model mappings when live catalog is unavailable
+        liveCatalog = undefined;
+      }
+    }
+    extracted = {
+      ...extracted,
+      canvases: extracted.canvases.map((doc) => ({
+        ...doc,
+        nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
+      })),
+    };
     const store = stores.get(db);
     if (extracted.assets.length > 0) {
       if (!store) return c.json({ error: 'storage_unavailable' }, 503);
@@ -494,12 +539,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     });
   });
 
-  app.get('/templates', async c => c.json({ templates: await catalog(c.req.query('locale'), c.get('actor')) }));
+  app.get('/templates', async c => {
+    const actor = c.get('actor');
+    const [custom, published] = await Promise.all([
+      listWorkspaceCustomTemplates(db, actor.workspaceId),
+      catalog(c.req.query('locale'), actor),
+    ]);
+    const seen = new Set(custom.map(t => t.id));
+    const templates = [...custom, ...published.filter(t => !seen.has(t.id))];
+    return c.json({ templates });
+  });
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
     const actor = c.get('actor');
     const { workspaceId, memberId } = actor;
-    const template = (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
+    const customTemplate = await getWorkspaceCustomTemplate(db, workspaceId, input.templateId);
+    const template = customTemplate ?? (await catalog(input.locale, actor)).find(t => t.id === input.templateId);
     if (!template) return c.notFound();
 
     const store = stores.get(db);
@@ -507,7 +562,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     if (template.bundleUrl && store) {
       const zipBytes = await downloadBundle(template, request);
       if (zipBytes) {
-        extracted = await extractTemplateBundle(zipBytes, input.name ?? template.name);
+        let liveCatalog: CloudCatalogModelEntry[] | undefined;
+        if (cloudMedia) {
+          try {
+            liveCatalog = await cloudMedia.catalog(actor);
+          } catch {
+            liveCatalog = undefined;
+          }
+        }
+        const rawExtracted = await extractTemplateBundle(zipBytes, input.name ?? template.name);
+        extracted = {
+          ...rawExtracted,
+          canvases: rawExtracted.canvases.map((doc) => ({
+            ...doc,
+            nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
+          })),
+        };
         await uploadBundleBlobs(store, workspaceId, extracted.assets);
       }
     }

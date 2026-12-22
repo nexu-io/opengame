@@ -85,6 +85,7 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
     projectId: 'proj-1',
     canvasId: 'can-1',
     nodeId: 'vid-1',
+    modality: 'video',
     idempotencyKey: 'idem-1',
     requestBodySha256: 'a'.repeat(64),
     taskId: null as string | null,
@@ -124,6 +125,13 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
   // 1. Unknown order -> 404
   const notFoundRes = await app.request('/projects/proj-1/video-orders/missing/recover', { method: 'POST', body: '{}' });
   assert.equal(notFoundRes.status, 404);
+
+  currentOrder.modality = 'text';
+  const chat = await app.request('/projects/proj-1/video-orders/idem-1/recover', { method: 'POST', body: '{}' });
+  assert.equal(chat.status, 400);
+  assert.equal(receiptCalled, 0);
+  assert.ok(!executedSql.some(sql => sql.includes('UPDATE tv_video_orders')));
+  currentOrder.modality = 'video';
 
   // 2. Submitting order reconciled via AMR receipt -> 200 running + task_id bound
   const recRes = await app.request('/projects/proj-1/video-orders/idem-1/recover', { method: 'POST', body: '{}' });

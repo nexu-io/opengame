@@ -1,4 +1,4 @@
-import { ExportCancel, downloadExport, exportStage } from '../common/ExportJobActions';
+import { ExportCancel, downloadProjectAsset, exportStage } from '../common/ExportJobActions';
 import { use, useEffect, useId, useRef, useState } from 'react';
 import { BRAND } from '@shared/brand';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
@@ -193,7 +193,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
       }
       setResult(asset);
       if (local) {
-        downloadExport(url(asset), file);
+        void downloadProjectAsset(project.id, asset, file);
       }
     } finally {
       setBusy(false);
@@ -278,12 +278,17 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                           ? (zh ? '已请求下载' : 'Download requested')
                           : (zh ? `已更新画布节点「${editorLabel}」` : `Updated canvas node “${editorLabel}”`)}</span>
                         <span className="otv-muted">MP4 · {result.width} × {result.height} · 24 fps</span>
-                        <a className={buttonClasses('secondary', buttonSizes.sm)} data-odui-component="link-button"
-                          data-testid="export-download" href={url(result)} download={local ? file : result.name}>
+                        <button
+                          type="button"
+                          className={buttonClasses('secondary', buttonSizes.sm)}
+                          data-odui-component="link-button"
+                          data-testid="export-download"
+                          onClick={() => void downloadProjectAsset(project.id, result, local ? file : result.name)}
+                        >
                           <RiDownload2Line size={14} aria-hidden="true" /> {local
                             ? (zh ? '重新下载' : 'Download again')
                             : (zh ? '下载 MP4' : 'Download MP4')}
-                        </a>
+                        </button>
                         {showFirstExportUpgrade && (
                           <div
                             className="otv-card otv-card-pad"
@@ -529,7 +534,15 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                             <div className="otv-form-row" key={asset.id}>
                               <span className="otv-tab-label" title={title}>{asset.name}</span>
                               {badge && <span className="otv-export-version">{badge}</span>}
-                              <a href={url(asset)} download={download} aria-label={`${t.review.download} ${title}`}>{t.review.download}</a>
+                              <a
+                                href={url(asset)}
+                                download={download}
+                                aria-label={`${t.review.download} ${title}`}
+                                onClick={event => {
+                                  event.preventDefault();
+                                  void downloadProjectAsset(project.id, asset, download);
+                                }}
+                              >{t.review.download}</a>
                             </div>
                           );
                         })}

@@ -18,14 +18,79 @@ export function exportStage(job: WorkflowJob | undefined, copy: TranslationDict[
   return copy.preparing;
 }
 
-export function downloadExport(url: string, filename: string) {
+function isCrossOriginHttpUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return false;
+  if (typeof window === 'undefined' || !window.location?.origin) return false;
+  try {
+    return new URL(url).origin !== window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function triggerAnchorDownload(href: string, filename: string, openInNewTab = false) {
   const link = document.createElement('a');
-  link.href = url;
+  link.href = href;
   link.download = filename;
-  link.rel = 'noopener';
+  link.rel = 'noopener noreferrer';
+  if (openInNewTab) link.target = '_blank';
   document.body.appendChild(link);
   link.click();
   link.remove();
+}
+
+/**
+ * Triggers a file download without navigating or unloading the Studio iframe (OPEND-8372).
+ * - Same-origin URLs, `blob:`/`data:` URLs, and server-signed S3 attachment URLs
+ *   (`attachmentReady: true`, carrying `ResponseContentDisposition: attachment`) download
+ *   natively without buffering large MP4s in browser memory.
+ * - Cross-origin HTTP(S) URLs without server attachment disposition (e.g. CDN-only template
+ *   assets) fall back to Blob download (or `target="_blank"` if CORS disallows fetch).
+ */
+export function downloadExport(
+  url: string,
+  filename: string,
+  options?: { attachmentReady?: boolean },
+) {
+  if (options?.attachmentReady || !isCrossOriginHttpUrl(url)) {
+    triggerAnchorDownload(url, filename);
+    return;
+  }
+  void fetch(url)
+    .then(res => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.blob();
+    })
+    .then(blob => {
+      const objectUrl = URL.createObjectURL(blob);
+      triggerAnchorDownload(objectUrl, filename);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    })
+    .catch(() => {
+      triggerAnchorDownload(url, filename, true);
+    });
+}
+
+/**
+ * Resolves a workspace-authenticated download URL via `api.resolveAssetDownloadUrl`
+ * and initiates a safe, iframe-preserving download (OPEND-8372).
+ */
+export async function downloadProjectAsset(
+  projectId: string | null | undefined,
+  asset: Parameters<typeof api.resolveAssetDownloadUrl>[1],
+  filename: string,
+) {
+  try {
+    const resolved = await api.resolveAssetDownloadUrl(projectId, asset, filename);
+    if (resolved.url) {
+      downloadExport(resolved.url, filename, { attachmentReady: resolved.attachmentReady });
+      return;
+    }
+  } catch {
+    // Fall back to existing file URL via safe cross-origin Blob/new-tab handler.
+  }
+  const fallback = api.getAssetFileUrl(projectId, asset);
+  if (fallback) downloadExport(fallback, filename);
 }
 
 export function ExportCancel({ job }: { job?: WorkflowJob }) {
@@ -68,7 +133,8 @@ export function ExportJobActions({ job }: { job: WorkflowJob }) {
         const video = retry ? await api.stitchCanvas(job.projectId, job.canvasId, options) : result;
         if (!video.asset) throw new Error(copy.unavailable);
         if (!retry || options?.downloadName || !job.nodeId) {
-          downloadExport(api.getAssetFileUrl(job.projectId, video.asset), options?.downloadName || result.downloadName || video.asset.name);
+          const filename = options?.downloadName || result.downloadName || video.asset.name;
+          await downloadProjectAsset(job.projectId, video.asset, filename);
         }
       }
     } catch (err) {

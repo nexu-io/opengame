@@ -16,7 +16,7 @@ export async function checkFilm(db: Pool, env: NodeJS.ProcessEnv, actor: Workspa
       const response = await fetch(new URL('/v1/chat/completions', base), {
         method: 'POST', redirect: 'error', signal, headers: {
           'x-internal-token': env.AMR_INTERNAL_TOKEN!, 'x-workspace-team-id': actor.workspaceId,
-          'x-workspace-member-id': actor.memberId, 'x-workspace-role': actor.role,
+          'x-workspace-member-id': actor.memberId,
           'Idempotency-Key': 'film-review-' + assetId, 'Content-Type': 'application/json',
         },
         body: JSON.stringify({

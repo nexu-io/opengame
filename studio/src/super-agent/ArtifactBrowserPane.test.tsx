@@ -2163,4 +2163,57 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
       tracker.cleanup();
     }
   });
+
+  it('never exposes Surprise me or hides session tabs for non-game image artifacts even when gameFeed is provided (OPEND-8471)', async () => {
+    const sample = bundledGames[0]!;
+    const imageArtifact: SuperAgentArtifact = {
+      id: 'asset:houyi-img',
+      kind: 'asset-image',
+      title: 'houyi-shoots-the-suns.png',
+      url: 'https://example.test/houyi-shoots-the-suns.png',
+      createdAt: 1000,
+      updatedAt: 1000,
+      presentedAt: 1000,
+    };
+    const trialArtifact: SuperAgentArtifact = {
+      id: `game:${sample.id}`,
+      kind: 'game-project',
+      projectId: sample.id,
+      title: sample.title,
+      url: sample.playUrl,
+      createdAt: 1001,
+      updatedAt: 1001,
+    };
+    const feedBridge: GameFeedPaneBridge = {
+      currentGame: sample,
+      canGoPrevious: false,
+      totalPoolCount: 1,
+      transitionDirection: null,
+      cycledNotice: false,
+      onNextGame: vi.fn(),
+      onPreviousGame: vi.fn(),
+      onSurpriseMe: vi.fn(),
+    };
+
+    // 1. Pure image artifact must not show Surprise me button or GameFeedStage.
+    await renderViewer([imageArtifact], imageArtifact.id, {
+      chatId: 'chat-houyi-image',
+      studioMode: 'default',
+      gameFeed: feedBridge,
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).toBeNull();
+    expect(container.querySelector('[data-browser-game-surprise]')).toBeNull();
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')).not.toBeNull();
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')?.textContent).toContain('houyi-shoots-the-suns.png');
+
+    // 2. Even if a trial game tab is active in the same chat alongside the image tab, the horizontal
+    // artifact tab bar stays visible so the user can always click back to the image tab.
+    await renderViewer([imageArtifact, trialArtifact], trialArtifact.id, {
+      chatId: 'chat-houyi-image',
+      studioMode: 'game',
+      gameFeed: feedBridge,
+    });
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')).not.toBeNull();
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')?.textContent).toContain('houyi-shoots-the-suns.png');
+  });
 });

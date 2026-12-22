@@ -31,7 +31,7 @@
         "label": "漫剧分镜脚本",
         "nodeType": "script",
         "status": "idle",
-        "model": "deepseek-ai/deepseek-v4.1-flash",
+        "model": "deepseek-v4.1-flash",
         "prompt": "赛博长安夜幕，剑客沈清立于全息朱雀门下，青铜光纹佩剑出鞘震散无人机群。",
         "presets": {
           "styleId": "style-guofeng-cyber-comic",

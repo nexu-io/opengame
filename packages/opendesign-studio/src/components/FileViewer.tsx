@@ -691,6 +691,7 @@ export function CloudFileViewer(props: CloudEditorProps) {
             canLocateFile={target => manifest.some((file: DesignManifestFile) => file.path === target && /\.html?$/i.test(target))}
             canWrite={capabilities.canWrite}
             agentBusy={agentBusy}
+            annotateMode={canAnnotateHtml && !source && !revoked}
             focusedCommentId={focusedCommentId}
             brokenAnchorIds={brokenAnchorIds}
             onFocusComment={setFocusedCommentId}

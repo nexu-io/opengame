@@ -1,6 +1,6 @@
 import type { DesignTemplate } from '../../providers/design-cloud-client';
 
-export const categories = ['prototype', 'mobile-app', 'deck', 'document', 'poster', 'web-clone', 'live-artifact', 'webgl'] as const;
+export const categories = ['prototype', 'mobile-app', 'deck', 'web-clone', 'live-artifact', 'document', 'poster', 'webgl'] as const;
 type Category = typeof categories[number];
 export type Scene = Category | 'image';
 export const scenes: Scene[] = ['prototype', 'image', 'mobile-app', 'deck', 'web-clone', 'live-artifact', 'document', 'poster', 'webgl'];

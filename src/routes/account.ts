@@ -5,12 +5,13 @@ import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
 import { syncAmrPilotSessionWorkspaceCache } from '../auth/amr-pilot-auth.ts';
+import type { AmrIdentityClient } from '../auth/amr-identity.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
 import { sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { Logger } from '../infra/logger.ts';
-import { isCloudError } from '../contracts/errors.ts';
+import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import {
@@ -23,6 +24,7 @@ export interface AccountRoutesDeps {
   config: AppConfig;
   authStore: AuthStore;
   gateway: PlatformModelGateway;
+  amrIdentity?: AmrIdentityClient;
   cache?: AuthKeyValueCache;
   logger?: Logger;
   upgradeHandoffEnabled?: boolean;
@@ -55,12 +57,35 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
         deps.authStore.findUserById(auth.userId),
         deps.authStore.findWorkspaceById(auth.workspaceId),
-        deps.authStore.listUserWorkspaces(auth.userId),
+        deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity
+          ? deps.amrIdentity.syncAndListLiveWorkspaces(deps.authStore, auth, { bypassCache: true })
+          : deps.authStore.listUserWorkspaces(auth.userId),
         deps.gateway.getBillingSummary
           ? deps.gateway.getBillingSummary(gatewayCtx, { refresh })
           : Promise.resolve(null),
         deps.gateway.listMediaModels(gatewayCtx, { refresh }).catch(() => null),
       ]);
+
+      let resolvedActiveWorkspace = activeWorkspace;
+      let resolvedRole = auth.role;
+      if (
+        deps.config.AUTH_MODE === 'oidc' &&
+        deps.amrIdentity &&
+        workspaces.length > 0 &&
+        !workspaces.some((ws) => ws.id === auth.workspaceId)
+      ) {
+        const fallbackWs = workspaces.find((ws) => ws.workspaceType !== 'team') ?? workspaces[0]!;
+        if (auth.authMethod === 'session_cookie' && auth.sessionId) {
+          await deps.authStore.updateSessionWorkspace(auth.sessionId, fallbackWs.id, auth.workspaceId).catch(() => {});
+          const sessionTokenHash = c.get('sessionTokenHash');
+          if (deps.cache && sessionTokenHash) {
+            await deps.cache.del(sessionCacheKey(sessionTokenHash)).catch(() => {});
+            await syncAmrPilotSessionWorkspaceCache(deps.cache, sessionTokenHash, fallbackWs.externalWorkspaceId);
+          }
+        }
+        resolvedActiveWorkspace = (await deps.authStore.findWorkspaceById(fallbackWs.id)) ?? activeWorkspace;
+        resolvedRole = fallbackWs.role;
+      }
 
       if (hasSpendableWalletBalance(billing)) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
@@ -81,20 +106,20 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           avatarUrl: user?.avatarUrl ?? null,
           planTier: billing?.plan ?? user?.planTier ?? null,
         },
-        activeWorkspace: activeWorkspace
+        activeWorkspace: resolvedActiveWorkspace
           ? {
-              id: activeWorkspace.id,
-              slug: activeWorkspace.slug,
-              name: activeWorkspace.name,
-              role: auth.role,
-              externalWorkspaceId: activeWorkspace.externalWorkspaceId,
-              workspaceType: activeWorkspace.workspaceType === 'team' ? 'team' : 'personal',
+              id: resolvedActiveWorkspace.id,
+              slug: resolvedActiveWorkspace.slug,
+              name: resolvedActiveWorkspace.name,
+              role: resolvedRole,
+              externalWorkspaceId: resolvedActiveWorkspace.externalWorkspaceId,
+              workspaceType: resolvedActiveWorkspace.workspaceType === 'team' ? 'team' : 'personal',
             }
           : {
               id: auth.workspaceId,
               slug: 'workspace',
               name: 'Workspace',
-              role: auth.role,
+              role: resolvedRole,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
               workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
             },
@@ -136,12 +161,24 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   });
 
   app.get('/workspaces', async (c) => {
-    const auth = getAuthContext(c);
-    const workspaces = await deps.authStore.listUserWorkspaces(auth.userId);
-    return c.json({
-      activeWorkspaceId: auth.workspaceId,
-      workspaces,
-    });
+    try {
+      const auth = getAuthContext(c);
+      c.header('Cache-Control', 'private, no-store');
+      c.header('Vary', 'Cookie, Authorization');
+      const workspaces =
+        deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity
+          ? await deps.amrIdentity.syncAndListLiveWorkspaces(deps.authStore, auth, { bypassCache: true })
+          : await deps.authStore.listUserWorkspaces(auth.userId);
+      return c.json({
+        activeWorkspaceId: auth.workspaceId,
+        workspaces,
+      });
+    } catch (error) {
+      if (isCloudError(error)) {
+        return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 404 | 500 | 503);
+      }
+      throw error;
+    }
   });
 
   app.post('/workspaces/switch', async (c) => {
@@ -162,12 +199,56 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       return c.json({ code: 'INVALID_ARGUMENT', error: 'workspaceId must be a valid UUID' }, 400);
     }
 
-    const membership = await deps.authStore.findMembership(workspaceId, auth.userId);
+    let membership = await deps.authStore.findMembership(workspaceId, auth.userId);
     if (!membership) {
       return c.json(
         { code: 'WORKSPACE_FORBIDDEN', error: 'You do not belong to the requested workspace.' },
         403,
       );
+    }
+
+    // Re-verify target membership live against AMR in OIDC mode so stale local projections
+    // for removed team workspaces can never be switched into (OPEND-7962).
+    if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity && membership.workspace.externalWorkspaceId) {
+      const targetExternalId = membership.workspace.externalWorkspaceId;
+      try {
+        const verified = await deps.amrIdentity.verifyAndEnrichAuthContext(deps.authStore, auth, {
+          requestedExternalWorkspaceId: targetExternalId,
+          bypassCache: true,
+          validateIdentity(data) {
+            if (
+              data.status !== 'active' ||
+              data.authUserId !== auth.authUserId ||
+              (auth.appUserId && data.appUserId !== auth.appUserId) ||
+              data.workspace?.workspaceId !== targetExternalId
+            ) {
+              throw new CloudError('WORKSPACE_FORBIDDEN', 'You do not belong to the requested workspace.', {
+                status: 403,
+              });
+            }
+          },
+        });
+        const refreshed = await deps.authStore.findMembership(verified.workspaceId, auth.userId);
+        if (!refreshed) {
+          return c.json(
+            { code: 'WORKSPACE_FORBIDDEN', error: 'You do not belong to the requested workspace.' },
+            403,
+          );
+        }
+        membership = { ...refreshed, role: verified.role };
+      } catch (error) {
+        if (isCloudError(error)) {
+          if (error.code === 'PROJECT_NOT_FOUND' || error.code === 'WORKSPACE_FORBIDDEN') {
+            await deps.amrIdentity.syncAndListLiveWorkspaces(deps.authStore, auth, { bypassCache: true }).catch(() => {});
+            return c.json(
+              { code: 'WORKSPACE_FORBIDDEN', error: 'You do not belong to the requested workspace.' },
+              403,
+            );
+          }
+          return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 404 | 500 | 503);
+        }
+        throw error;
+      }
     }
 
     await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId);

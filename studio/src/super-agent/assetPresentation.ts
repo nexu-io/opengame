@@ -157,53 +157,122 @@ export function collapseSupersededProjectArtifacts(artifacts: readonly SuperAgen
 
 function normalizedMediaStem(value?: string | null): string {
   if (!value) return '';
-  const base = value.split('/').pop() ?? value;
+  const cleaned = value.split(/[?#]/)[0] ?? value;
+  const base = cleaned.split('/').pop() ?? cleaned;
   return base.replace(/\.[a-z0-9]{2,5}$/i, '').trim().toLowerCase();
 }
 
+function mediaArtifactStems(item: SuperAgentArtifact): string[] {
+  const stems: string[] = [];
+  const push = (raw?: string | null) => {
+    const stem = normalizedMediaStem(raw);
+    if (stem && !stems.includes(stem)) stems.push(stem);
+  };
+  push(item.filePath);
+  push(item.title);
+  if (item.url && !item.url.startsWith('data:') && !item.url.startsWith('blob:')) {
+    push(item.url);
+  }
+  return stems;
+}
+
+function looksLikeRawFilenameTitle(title?: string | null): boolean {
+  const trimmed = title?.trim() ?? '';
+  if (!trimmed) return true;
+  return /^[a-z0-9][a-z0-9._-]*$/i.test(trimmed) && (trimmed.includes('-') || trimmed.includes('_') || trimmed === trimmed.toLowerCase());
+}
+
 /**
- * Collapses a temporary workspace `pilot-asset:` media card when the same turn also
- * archived that exact file into the Assets Library (`asset:<assetId>:...`), keeping the
- * persistent library card (with previewUrl fallback) so single-image turns render as one
- * hero preview card instead of two duplicate compact cards.
+ * Collapses temporary workspace `pilot-asset:` media cards when an archived Assets Library
+ * card (`asset:<assetId>:...`) exists for the same media asset (matched by `assetId` or any
+ * shared normalized filename/title stem), returning both the merged artifact list and a
+ * `replaced` ID map so open preview tabs redirect onto the single canonical library tab
+ * instead of showing duplicate localized-title and filename tabs (OPEND-8473, OPEND-8466).
  */
-export function dedupeArchivedPilotMediaArtifacts(
+export function collapseArchivedPilotMediaArtifacts(
   artifacts: readonly SuperAgentArtifact[],
-): SuperAgentArtifact[] {
-  if (artifacts.length < 2) return [...artifacts];
+): {
+  artifacts: SuperAgentArtifact[];
+  replaced: Map<string, string>;
+} {
+  const replaced = new Map<string, string>();
+  if (artifacts.length < 2) return { artifacts: [...artifacts], replaced };
+
+  const archivedByAssetId = new Map<string, SuperAgentArtifact>();
   const archivedByKindAndStem = new Map<string, SuperAgentArtifact>();
-  const pilotByKindAndStem = new Map<string, SuperAgentArtifact>();
+  const pilotMatchedArchived = new Map<string, SuperAgentArtifact>();
+  const pilotByArchivedId = new Map<string, SuperAgentArtifact>();
+
   for (const item of artifacts) {
     if (!isMediaArtifact(item.kind)) continue;
     if (item.assetId && item.id.startsWith('asset:')) {
-      const stem = normalizedMediaStem(item.title || item.filePath);
-      if (stem) archivedByKindAndStem.set(`${item.kind}:${stem}`, item);
-    } else if (item.id.startsWith('pilot-asset:')) {
-      const stem = normalizedMediaStem(item.filePath || item.title);
-      if (stem) pilotByKindAndStem.set(`${item.kind}:${stem}`, item);
+      archivedByAssetId.set(`${item.kind}:${item.assetId}`, item);
+      for (const stem of mediaArtifactStems(item)) {
+        archivedByKindAndStem.set(`${item.kind}:${stem}`, item);
+      }
     }
   }
-  if (archivedByKindAndStem.size === 0 || pilotByKindAndStem.size === 0) return [...artifacts];
+  if (archivedByAssetId.size === 0 && archivedByKindAndStem.size === 0) {
+    return { artifacts: [...artifacts], replaced };
+  }
+
+  for (const item of artifacts) {
+    if (!isMediaArtifact(item.kind) || !item.id.startsWith('pilot-asset:')) continue;
+    let matched: SuperAgentArtifact | undefined;
+    if (item.assetId) {
+      matched = archivedByAssetId.get(`${item.kind}:${item.assetId}`);
+    }
+    if (!matched) {
+      for (const stem of mediaArtifactStems(item)) {
+        matched = archivedByKindAndStem.get(`${item.kind}:${stem}`);
+        if (matched) break;
+      }
+    }
+    if (matched) {
+      replaced.set(item.id, matched.id);
+      pilotMatchedArchived.set(item.id, matched);
+      if (!pilotByArchivedId.has(matched.id)) {
+        pilotByArchivedId.set(matched.id, item);
+      }
+    }
+  }
+  if (replaced.size === 0) return { artifacts: [...artifacts], replaced };
 
   const out: SuperAgentArtifact[] = [];
   for (const item of artifacts) {
-    if (isMediaArtifact(item.kind) && item.id.startsWith('pilot-asset:')) {
-      const stem = normalizedMediaStem(item.filePath || item.title);
-      if (stem && archivedByKindAndStem.has(`${item.kind}:${stem}`)) {
-        continue;
-      }
-    }
-    if (isMediaArtifact(item.kind) && item.assetId && item.id.startsWith('asset:')) {
-      const stem = normalizedMediaStem(item.title || item.filePath);
-      const pairedPilot = stem ? pilotByKindAndStem.get(`${item.kind}:${stem}`) : undefined;
-      if (pairedPilot && !item.previewUrl && pairedPilot.previewUrl) {
-        out.push({ ...item, previewUrl: pairedPilot.previewUrl });
+    if (pilotMatchedArchived.has(item.id)) continue;
+    const pairedPilot = pilotByArchivedId.get(item.id);
+    if (pairedPilot) {
+      const nextPreviewUrl = item.previewUrl || pairedPilot.previewUrl;
+      const nextFilePath = item.filePath || pairedPilot.filePath;
+      const preferPilotTitle = Boolean(
+        pairedPilot.title?.trim()
+        && looksLikeRawFilenameTitle(item.title)
+        && !looksLikeRawFilenameTitle(pairedPilot.title),
+      );
+      if (
+        nextPreviewUrl !== item.previewUrl
+        || nextFilePath !== item.filePath
+        || preferPilotTitle
+      ) {
+        out.push({
+          ...item,
+          ...(nextPreviewUrl ? { previewUrl: nextPreviewUrl } : {}),
+          ...(nextFilePath ? { filePath: nextFilePath } : {}),
+          ...(preferPilotTitle ? { title: pairedPilot.title } : {}),
+        });
         continue;
       }
     }
     out.push(item);
   }
-  return out;
+  return { artifacts: out, replaced };
+}
+
+export function dedupeArchivedPilotMediaArtifacts(
+  artifacts: readonly SuperAgentArtifact[],
+): SuperAgentArtifact[] {
+  return collapseArchivedPilotMediaArtifacts(artifacts).artifacts;
 }
 
 /**
@@ -242,7 +311,11 @@ export function dedupeTurnProjectArtifacts(artifacts: readonly SuperAgentArtifac
 
 export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
   const { artifacts: withoutSupersededProjects, replaced } = collapseSupersededProjectArtifacts(artifacts);
-  const motionExports = withoutSupersededProjects.filter((item): item is SuperAgentArtifact & { projectId: string } =>
+  const { artifacts: dedupedMedia, replaced: replacedMedia } = collapseArchivedPilotMediaArtifacts(withoutSupersededProjects);
+  for (const [oldId, nextId] of replacedMedia) {
+    replaced.set(oldId, nextId);
+  }
+  const motionExports = dedupedMedia.filter((item): item is SuperAgentArtifact & { projectId: string } =>
     item.kind === 'motion-export' && Boolean(item.projectId && item.downloadUrl));
   const latestByProject = new Map<string, SuperAgentArtifact>();
   for (const item of motionExports) {
@@ -256,7 +329,7 @@ export function presentChatArtifacts(artifacts: SuperAgentArtifact[]) {
     if (latest && latest.id !== item.id) replaced.set(item.id, latest.id);
   }
   return {
-    artifacts: replaced.size ? artifacts.filter(item => !replaced.has(item.id)) : artifacts,
+    artifacts: replaced.size ? dedupedMedia.filter(item => !replaced.has(item.id)) : dedupedMedia,
     replaced,
   };
 }

@@ -3,11 +3,13 @@ import test from 'node:test';
 import { Hono } from 'hono';
 import JSZip from 'jszip';
 import type { Pool } from 'pg';
+import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CloudEnv } from '../auth/session.ts';
+import { requireWorkspace, sessionCookie } from '../auth/session.ts';
 import type { Storage } from '../storage/index.ts';
 import type { MediaJob } from '../workers/media/jobs.ts';
 import { assets } from './assets/index.ts';
-import { listAssets, stores } from './assets/media.ts';
+import { formatAttachmentDisposition, listAssets, stores } from './assets/media.ts';
 import { projects } from './projects/index.ts';
 
 function createActorApp() {
@@ -435,15 +437,25 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
 
   const cloudMedia = media(
     { AMR_API_INTERNAL_URL: 'https://amr.internal', AMR_INTERNAL_TOKEN: 'secret-token' },
-    async () =>
-      Response.json({
+    async input => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get('include_audio'), 'true');
+      assert.equal(url.searchParams.get('expand'), 'schema');
+      return Response.json({
         models: [
-          { model: 'byteplus-tts-2', kind: 'audio', display_name: 'byteplus-tts-2' },
+          { model: 'byteplus-tts-2', kind: 'audio', voices: [{ id: 'vv' }, { voice_id: 'second' }] },
+          { model: 'elevenlabs-v3', kind: 'audio_speech', input_schema: {
+            properties: { voice: { enum: ['first', 'second', 'first', ' ', null] } },
+          } },
+          { model: 'other-tts', kind: 'audio_speech', parameters: { voice: { enum: ['third'] } } },
+          { model: 'google/gemini-3.8-flash' },
+          { model: 'deepseek-v4.1-flash', kind: 'chat' },
           { model: 'seed-audio-1.5', kind: 'audio', display_name: 'Doubao Seed Audio 1.5' },
           { model: 'elevenlabs-music-v2', kind: 'audio', display_name: 'ElevenLabs Music v2' },
           { model: 'elevenlabs-sound-effects-v3', kind: 'audio', display_name: 'ElevenLabs SFX v3' },
         ],
-      }),
+      });
+    },
   );
   const catalog = await cloudMedia.catalog({
     workspaceId: 'ws_test',
@@ -453,6 +465,22 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
     writable: true,
   });
   const ids = catalog.map(m => m.id);
+  assert.deepEqual(catalog.filter(m => m.modality === 'text').map(m => m.id), ['gemini-3.8-flash', 'deepseek-v4.1-flash']);
+  assert.deepEqual(catalog.find(m => m.id === 'opendesign:elevenlabs-v3')?.voices, ['first', 'second']);
+  assert.deepEqual(catalog.find(m => m.id === 'opendesign:byteplus-tts-2')?.voices, ['vv', 'second']);
+  const voice = (model: string, voiceId?: string, models = catalog) => {
+    const [step] = planSteps({ nodes: [{ id: 'a', type: 'audio', data: { model, prompt: 'Test', voiceId } } as never] }, 'a', models);
+    return JSON.parse(step.body).voice;
+  };
+  assert.equal(voice('opendesign:elevenlabs-v3'), 'first');
+  assert.equal(voice('elevenlabs-v3', '  '), 'first');
+  assert.equal(voice('elevenlabs-v3', ' second '), 'second');
+  assert.equal(voice('elevenlabs-v3', 'zh_female_vv_uranus_bigtts'), 'first');
+  assert.equal(voice('elevenlabs-v3', 'zh_female_vv_uranus_bigtts', []), '21m00Tcm4TlvDq8ikWAM');
+  assert.equal(voice('elevenlabs-v3', 'custom', []), 'custom');
+  assert.equal(voice('byteplus-tts-2'), 'vv');
+  assert.equal(voice('other-tts'), 'third');
+  assert.throws(() => voice('other-tts', undefined, []), /supported speech voice/);
   assert.ok(ids.includes('opendesign:byteplus-tts-2'));
   assert.ok(ids.includes('opendesign:elevenlabs-music-v2'));
   assert.ok(ids.includes('opendesign:elevenlabs-sound-effects-v3'));
@@ -478,6 +506,7 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
   const voStep = steps.find(s => s.nodeId === 'vo-1')!;
   const sfxStep = steps.find(s => s.nodeId === 'sfx-1')!;
   assert.equal(JSON.parse(voStep.body).parameters.text, '别回头。');
+  assert.equal(JSON.parse(voStep.body).voice, 'zh_female_vv_uranus_bigtts');
   assert.deepEqual(JSON.parse(sfxStep.body), {
     model: 'elevenlabs-sound-effects-v3',
     parameters: { text: 'temple bell ringing', duration_seconds: 5 },
@@ -496,4 +525,122 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
   await api.submit(actor, 'k-sfx', sfxStep.body, 'audio');
   assert.match(seenPaths[0], /\/v1\/media\/audio\/speech$/);
   assert.match(seenPaths[1], /\/v1\/media\/audio\/sound-effects$/);
+});
+
+test('OPEND-8372: cloud download-url & file?download=1 enforce requireWorkspace, handle surrogate pairs, sign S3 attachment disposition, and flag CDN-only assets safely', async () => {
+  // 1. Filename sanitization & UTF-16 surrogate-pair boundary safety (never throws URIError)
+  const safeHeader = formatAttachmentDisposition('../evil\r\n"第1集成片.mp4"');
+  assert.equal(safeHeader.includes('\r'), false);
+  assert.equal(safeHeader.includes('\n'), false);
+  assert.match(safeHeader, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
+  assert.ok(safeHeader.includes(encodeURIComponent('第1集成片.mp4')));
+
+  const emojiBoundary = formatAttachmentDisposition('a'.repeat(179) + '😀.mp4');
+  assert.match(emojiBoundary, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
+  assert.ok(emojiBoundary.includes(encodeURIComponent('😀')));
+
+  const loneSurrogate = formatAttachmentDisposition('clip-\uD800-end.mp4');
+  assert.match(loneSurrogate, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
+
+  const assetUuid = '44444444-4444-4444-8444-444444444444';
+  const cdnAssetId = 'tpl-cover.mp4';
+  const sha = 'e'.repeat(64);
+  const signCalls: Array<{ key: string; options?: { responseContentDisposition?: string } }> = [];
+  const db = {
+    async query(sql: string, params?: unknown[]) {
+      if (sql.includes('FROM tv_auth_sessions')) {
+        const ws = params?.[1];
+        return ws === 'ws_test'
+          ? { rows: [{ auth_user_id: 'auth_1', app_user_id: 'usr_test' }], rowCount: 1 }
+          : { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('FROM tv_project_assets')) {
+        const requested = String(params?.[2] ?? '');
+        if (requested === cdnAssetId) {
+          return { rows: [{ blob_sha256: null, remote_cdn_url: 'https://cdn.example.test/tpl-cover.mp4', size_bytes: null, exact: true }], rowCount: 1 };
+        }
+        return { rows: [{ blob_sha256: sha, remote_cdn_url: null, size_bytes: '1024', exact: true }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+  const mockStore = {
+    async signGet(key: string, options?: { responseContentDisposition?: string }) {
+      signCalls.push({ key, options });
+      const qs = new URLSearchParams({ 'X-Amz-Expires': '900' });
+      if (options?.responseContentDisposition) {
+        qs.set('response-content-disposition', options.responseContentDisposition);
+      }
+      return `https://s3.example.test/${key}?${qs.toString()}`;
+    },
+  } as unknown as Storage;
+  stores.set(db, mockStore);
+
+  // Mount behind real requireWorkspace middleware (header-fallback path + read-only viewer check)
+  const app = new Hono<CloudEnv>();
+  app.use(
+    '*',
+    requireWorkspace(db, {
+      async membership(authUserId: string, workspaceId: string) {
+        if (authUserId === 'auth_1' && workspaceId === 'ws_test') {
+          return { workspaceId: 'ws_test', appUserId: 'usr_test', memberId: 'mem_1', role: 'viewer', writable: false };
+        }
+        return null;
+      },
+    }),
+  );
+  app.route('/projects', projects(db));
+
+  // 2. Missing workspace header is rejected with 403 by requireWorkspace
+  const unauthRes = await app.request(
+    `/projects/proj_1/assets/download-url?path=${assetUuid}.mp4&filename=out.mp4`,
+    { headers: { cookie: `${sessionCookie}=sess-token` } },
+  );
+  assert.equal(unauthRes.status, 403);
+
+  // 3. Authenticated GET /download-url (even for read-only viewer) returns attachmentReady: true with S3 Content-Disposition
+  const authHeaders = { [workspaceHeader]: 'ws_test', cookie: `${sessionCookie}=sess-token` };
+  const dlJsonRes = await app.request(
+    `/projects/proj_1/assets/download-url?path=${assetUuid}.mp4&filename=${encodeURIComponent('第1集成片.mp4')}`,
+    { headers: authHeaders },
+  );
+  assert.equal(dlJsonRes.status, 200);
+  const dlBody = (await dlJsonRes.json()) as { url: string; attachmentReady: boolean; filename: string };
+  assert.equal(dlBody.attachmentReady, true);
+  assert.equal(dlBody.filename, '第1集成片.mp4');
+  assert.ok(dlBody.url.includes('response-content-disposition=attachment'));
+  assert.equal(signCalls.length, 1);
+  assert.ok(signCalls[0].options?.responseContentDisposition?.includes(encodeURIComponent('第1集成片.mp4')));
+
+  // 4. CDN-only template asset (blob_sha256 = null) reports attachmentReady: false on /download-url and 422 on /file?download=1
+  const cdnJsonRes = await app.request(
+    `/projects/proj_1/assets/download-url?path=${cdnAssetId}&filename=cover.mp4`,
+    { headers: authHeaders },
+  );
+  assert.equal(cdnJsonRes.status, 200);
+  const cdnBody = (await cdnJsonRes.json()) as { url: string; attachmentReady: boolean };
+  assert.equal(cdnBody.attachmentReady, false);
+  assert.equal(cdnBody.url, 'https://cdn.example.test/tpl-cover.mp4');
+
+  const cdnDirectDl = await app.request(
+    `/projects/proj_1/assets/file?path=${cdnAssetId}&download=1&filename=cover.mp4`,
+    { headers: authHeaders, redirect: 'manual' },
+  );
+  assert.equal(cdnDirectDl.status, 422);
+  assert.equal(((await cdnDirectDl.json()) as Record<string, unknown>).error, 'REMOTE_ASSET_ATTACHMENT_UNAVAILABLE');
+
+  // 5. Direct /file?download=1 for S3 blob redirects with attachment; inline preview omits responseContentDisposition
+  const dlRes = await app.request(
+    `/projects/proj_1/assets/file?path=${assetUuid}.mp4&download=1&filename=${encodeURIComponent('第1集成片.mp4')}`,
+    { headers: authHeaders, redirect: 'manual' },
+  );
+  assert.equal(dlRes.status, 302);
+  assert.ok((dlRes.headers.get('location') ?? '').includes('response-content-disposition=attachment'));
+
+  const inlineRes = await app.request(
+    `/projects/proj_1/assets/file?path=${assetUuid}.mp4`,
+    { headers: authHeaders, redirect: 'manual' },
+  );
+  assert.equal(inlineRes.status, 302);
+  assert.equal(signCalls[signCalls.length - 1].options, undefined);
 });

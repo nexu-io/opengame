@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { body, digest, name, router } from '../projects/common.ts';
-import { assetFile, listAssets } from './media.ts';
+import { assetDownloadUrl, assetFile, listAssets } from './media.ts';
 
 export function projectAssets(db: Pool) {
   const app = router();
@@ -40,6 +40,9 @@ export function projectAssets(db: Pool) {
       [c.get('actor').workspaceId, sourceProjectId, assetId, targetProject, id]);
     return rowCount ? c.json({ assetId: id }, 201) : c.notFound();
   });
+
+  app.get(base + '/download-url', c =>
+    assetDownloadUrl(c, db, c.req.param('project')!, c.req.query('path'), c.req.query('filename')));
 
   app.on('GET', [base + '/:asset/file', base + '/:asset/thumb', base + '/file', base + '/thumb'],
     c => assetFile(c, db, c.req.param('project')!, c.req.param('asset') ?? c.req.query('path')));

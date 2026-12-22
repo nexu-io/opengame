@@ -348,8 +348,35 @@ function loadTemplateIndex(rootDir: string | null) {
       if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name.startsWith('_')) continue;
       if (!validCatalogId(entry.name) || byId.has(entry.name)) continue;
       const dir = path.join(rootDir, entry.name);
-      const htmlPath = path.join(dir, 'example.html');
-      if (!existsSync(htmlPath)) continue;
+      type OpenDesignManifestMeta = {
+        title?: string;
+        description?: string;
+        tags?: string[];
+        od?: {
+          mode?: string;
+          scenario?: string;
+          preview?: { entry?: string };
+        };
+      };
+      let odMeta: OpenDesignManifestMeta | null = null;
+      const odJsonRaw = readUtf8(path.join(dir, 'open-design.json'));
+      if (odJsonRaw) {
+        try {
+          odMeta = JSON.parse(odJsonRaw) as OpenDesignManifestMeta;
+        } catch {
+          odMeta = null;
+        }
+      }
+      const previewEntry = odMeta?.od?.preview?.entry?.trim().replace(/^\.\//, '');
+      const candidateHtmlPaths = [
+        path.join(dir, 'example.html'),
+        ...(previewEntry && !previewEntry.includes('..') && !path.isAbsolute(previewEntry)
+          ? [path.join(dir, previewEntry)]
+          : []),
+        path.join(dir, 'index.html'),
+      ];
+      const htmlPath = candidateHtmlPaths.find(p => existsSync(p));
+      if (!htmlPath) continue;
 
       const skillRaw = readUtf8(path.join(dir, 'SKILL.md')) ?? '';
       const fm = parseSkillFrontmatter(skillRaw);
@@ -364,9 +391,21 @@ function loadTemplateIndex(rootDir: string | null) {
         }
       }
 
-      const title = tplMeta?.name?.trim() || titleFromSlug(entry.name);
-      const description = tplMeta?.tagline?.trim() || fm.description?.slice(0, 220);
-      const tags = [...new Set([...(tplMeta?.mood ?? []), ...(tplMeta?.occasion ?? []), ...fm.tags])].slice(0, 8);
+      const mode = fm.mode || odMeta?.od?.mode?.trim() || undefined;
+      const scenario = fm.scenario || odMeta?.od?.scenario?.trim() || undefined;
+      const title = tplMeta?.name?.trim() || odMeta?.title?.trim() || titleFromSlug(entry.name);
+      const description =
+        tplMeta?.tagline?.trim()
+        || fm.description?.slice(0, 220)
+        || odMeta?.description?.trim().slice(0, 220);
+      const tags = [
+        ...new Set([
+          ...(tplMeta?.mood ?? []),
+          ...(tplMeta?.occasion ?? []),
+          ...fm.tags,
+          ...(Array.isArray(odMeta?.tags) ? odMeta.tags.filter((t): t is string => typeof t === 'string') : []),
+        ]),
+      ].slice(0, 8);
       const baked = bakedPreviews.get(`example-${entry.name}`) ?? bakedPreviews.get(entry.name);
       const record: BundledTemplateRecord = {
         summary: {
@@ -374,9 +413,9 @@ function loadTemplateIndex(rootDir: string | null) {
           title,
           entryPath: 'index.html',
           ...(description ? { description } : {}),
-          category: categoryForTemplate(entry.name, fm.scenario, fm.mode),
-          ...(fm.mode ? { mode: fm.mode } : {}),
-          ...(fm.scenario ? { scenario: fm.scenario } : {}),
+          category: categoryForTemplate(entry.name, scenario, mode),
+          ...(mode ? { mode } : {}),
+          ...(scenario ? { scenario } : {}),
           ...(tags.length ? { tags } : {}),
           ...(baked ?? {}),
           builtIn: true,

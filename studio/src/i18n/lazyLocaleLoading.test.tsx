@@ -340,8 +340,8 @@ describe('per-locale lazy i18n loading', () => {
     expect(translate('zh-CN', 'Prototype')).toBe('交互原型');
     expect(translate('zh-CN', 'Mobile App')).toBe('移动应用');
     expect(translate('zh-CN', 'Website clone')).toBe('网页复刻');
-    expect(translate('zh-CN', 'Live artifact')).toBe('动态数据看板');
-    expect(translate('zh-CN', 'WebGL')).toBe('WebGL 交互');
+    expect(translate('zh-CN', 'Live artifact')).toBe('数据看板');
+    expect(translate('zh-CN', 'WebGL')).toBe('WebGL');
   });
 
   it('localizes poster scenario copy in Design and Super Agent routes across all non-English locales', async () => {

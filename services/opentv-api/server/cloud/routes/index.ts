@@ -3,7 +3,8 @@ import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import type * as oidc from 'openid-client';
 import type { Pool } from 'pg';
 import { OPENTV_INTERNAL_PREFIX, OPENTV_PREVIEW_PREFIX } from '../../../../../packages/opentv-contracts/index.ts';
@@ -15,21 +16,25 @@ import type { Amr } from '../auth/amr.ts';
 import { createOpengameSessionResolver, type IdentityResolver } from '../auth/identityResolver.ts';
 import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
+import { mapStatusToFailureCode, metrics, type CloudMonitor, type OpenTvMcpCallerSource } from '../metrics.ts';
 import { pilot } from '../pilot/index.ts';
 import { media } from '../pilot/media.ts';
 import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { assets } from './assets/index.ts';
-import { handleCloudRouteError } from './error-handler.ts';
+import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
 import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
+import { modelEstimateRoutes } from './models-estimate.ts';
 import { adapt } from './adapt/index.ts';
 import { interactive, preview, projectInteractive } from './interactive/index.ts';
 import { internalSuperAgentRoutes } from './internal.ts';
 import { mcp } from './mcp/index.ts';
 import { quotes as quoteStatus } from './pilot/index.ts';
+import { promptRoutes } from './prompt/index.ts';
 import { sculta } from './sculta/index.ts';
+import { customTemplates } from './templates/index.ts';
 
 // Cookies are scoped to hostnames, independent of the port.
 const hostname = (url: URL) => url.hostname.replace(/\.$/, '');
@@ -50,8 +55,16 @@ export function cloudApp(
   env: NodeJS.ProcessEnv,
   oidcOptions?: oidc.DiscoveryRequestOptions,
   redisProbe?: { ping(): Promise<string> },
+  monitor?: CloudMonitor,
+  upstreamFetch?: typeof fetch,
 ) {
   const app = new Hono<CloudEnv>();
+  const activeMonitor =
+    monitor ?? metrics(env, { role: 'api', listen: false, collectDefaultMetrics: false });
+  const tracedFetch = activeMonitor.createFetch({
+    spanNamePrefix: 'opentv-upstream',
+    ...(upstreamFetch ? { fetchImpl: upstreamFetch } : {}),
+  });
   const publicUrl = new URL(env.APP_PUBLIC_ORIGIN!);
   const previewUrl = new URL(env.INTERACTIVE_PREVIEW_PUBLIC_ORIGIN!);
   const previewHost = hostname(previewUrl);
@@ -73,11 +86,29 @@ export function cloudApp(
         allowedOrigins: [publicUrl.origin],
         sessionSecretKey: env.SESSION_SECRET,
         amr,
+        fetchImpl: tracedFetch,
       }),
     );
   }
 
-  app.onError((error, c) => handleCloudRouteError(error, c));
+  app.use('*', activeMonitor.honoMiddleware());
+  const silentErrorLogger = { warn() {}, error() {} };
+  app.onError((error, c) => {
+    const classified = classifyCloudRouteError(error);
+    const failureCode = mapStatusToFailureCode(classified.status, classified.body.code);
+    c.set('failureCode', failureCode);
+    if (classified.status >= 500) {
+      const rootError = error instanceof HTTPException && error.cause !== undefined ? error.cause : error;
+      activeMonitor.captureError(rootError, {
+        area: 'cloud_api',
+        method: c.req.method,
+        route: c.req.path,
+        callerSource: c.get('callerSource'),
+        failureCode,
+      });
+    }
+    return handleCloudRouteError(error, c, silentErrorLogger);
+  });
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store');
     const host = c.req.header('host');
@@ -97,19 +128,59 @@ export function cloudApp(
 
   // Handshake-aligned probes (`/api/health/live`, `/api/health/ready`) + legacy `/api/opentv/health/*`.
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
-  const readyHandler = async (c: { text: (s: string) => Response }) => {
-    await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
-    if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
-      throw new Error('Redis not ready');
+  const readyHandler = async (c: { text: (s: string) => Response; json: (body: unknown, status: 503) => Response }) => {
+    try {
+      await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
+      if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
+        throw new Error('Redis not ready');
+      }
+      return c.text('ok');
+    } catch (error) {
+      throw new HTTPException(503, {
+        res: c.json({ error: 'Service unavailable' }, 503),
+        cause: error,
+      });
     }
-    return c.text('ok');
   };
   app.get('/api/health/live', liveHandler);
   app.get('/api/health/ready', readyHandler);
 
+  const accountMcp = (
+    callerSource: OpenTvMcpCallerSource,
+    shouldAccount: (c: { req: { method: string; path: string } }) => boolean,
+  ): MiddlewareHandler<CloudEnv> => async (c, next) => {
+    if (!shouldAccount(c)) {
+      await next();
+      return;
+    }
+    c.set('callerSource', callerSource);
+    c.set('mcpAccounted', true);
+    try {
+      await next();
+    } finally {
+      const override = c.get('mcpOutcome');
+      const status = c.res?.status ?? 500;
+      const explicitFailure = c.get('failureCode');
+      const outcome = override?.outcome ?? (status < 400 ? 'ok' : 'error');
+      const failureCode = override?.failureCode ??
+        (outcome === 'ok'
+          ? 'none'
+          : explicitFailure && explicitFailure !== 'none'
+            ? explicitFailure
+            : mapStatusToFailureCode(status));
+      activeMonitor.recordMcpRequest({ callerSource, outcome, failureCode });
+    }
+  };
+
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
-    const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN ? media(env) : undefined;
+    const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
+      ? media(env, tracedFetch, activeMonitor, 'internal_pilot')
+      : undefined;
+    app.use(
+      `${OPENTV_INTERNAL_PREFIX}/*`,
+      accountMcp('internal_pilot', (c) => c.req.path !== `${OPENTV_INTERNAL_PREFIX}/health`),
+    );
     app.route(
       OPENTV_INTERNAL_PREFIX,
       internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
@@ -136,6 +207,8 @@ export function cloudApp(
     );
   }
 
+  app.use(`${cloudPrefix}/mcp`, accountMcp('external_mcp', (c) => c.req.method === 'POST'));
+  app.use(`${cloudPrefix}/pilot/sessions/:session/turns`, accountMcp('internal_pilot', (c) => c.req.method === 'POST'));
   app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));
   app.get(cloudPrefix + '/health/live', liveHandler);
   app.get(cloudPrefix + '/health/ready', readyHandler);
@@ -163,13 +236,15 @@ export function cloudApp(
   app.get(cloudPrefix + '/pilot/status', c =>
     c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
-  const cloudMedia = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN ? media(env) : undefined;
+  const cloudMedia = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
+    ? media(env, tracedFetch, activeMonitor, 'web')
+    : undefined;
   let sharedGenBus: Transport | undefined;
   const getGenBus = (): Transport | null => {
     if (sharedGenBus) return sharedGenBus;
     if (!env.REDIS_URL) return null;
     try {
-      sharedGenBus = transport(env);
+      sharedGenBus = transport(env, 'bull', () => activeMonitor.exportContext());
       const opened = sharedGenBus;
       process.once('SIGTERM', () => {
         void opened.close();
@@ -197,6 +272,7 @@ export function cloudApp(
       return c.json({ models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message: 'AMR model catalog temporarily unavailable' }] });
     }
   });
+  app.route(cloudPrefix + '/models', modelEstimateRoutes(cloudMedia));
 
   app.get(cloudPrefix + '/account/status', c => {
     const actor = c.get('actor');
@@ -213,14 +289,16 @@ export function cloudApp(
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env, amr }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
-  app.route(cloudPrefix + '/generation', generation(db));
+  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);
   app.route(cloudPrefix + '/3d/sculta', sculta(db));
+  app.route(cloudPrefix + '/templates', customTemplates(db));
+  app.route(cloudPrefix + '/prompt', promptRoutes(amr, env));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
-  app.route(cloudPrefix, mcp(db, env));
-  app.route(cloudPrefix, pilot(db, amr, env, getGenBus));
+  app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
+  app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
   return app;
 }

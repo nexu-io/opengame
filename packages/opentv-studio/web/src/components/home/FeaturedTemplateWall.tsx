@@ -411,8 +411,8 @@ export function FeaturedTemplateWall({
                 ` · ${zh ? `共 ${featuredItems.length} 套` : `${featuredItems.length} total`}`}
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
-            <div className="otv-search-wrap" style={{ width: 'min(240px, 100%)', maxWidth: '100%' }}>
+          <div className="otv-featured-page-actions">
+            <div className="otv-search-wrap">
               <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
               <input
                 type="text"

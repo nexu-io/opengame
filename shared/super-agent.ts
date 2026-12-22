@@ -359,6 +359,7 @@ export type SuperAgentResourceAttachment = {
   publishChinaStore?: boolean;
   title: string;
   subtitle?: string;
+  prompt?: string;
   playableAd?: boolean;
   modality?: 'image' | 'video' | 'audio' | '3d';
   assetId?: string;

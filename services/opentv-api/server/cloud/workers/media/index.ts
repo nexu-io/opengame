@@ -16,7 +16,7 @@ const db = new Pool({ connectionString, connectionTimeoutMillis: 10000, statemen
 const store = storage(env, {
   requestHandler: { connectionTimeout: 10000, socketTimeout: 30000 },
 });
-const monitor = metrics(env);
+const monitor = metrics(env, { role: 'worker-media' });
 const blobs = objects(store, env.S3_BUCKET!);
 const conn = redis(env);
 const events = new Redis(conn.url, { password: conn.password, maxRetriesPerRequest: 1 });
@@ -106,7 +106,13 @@ const worker = new Worker<MediaJob | { workspaceId: string; uploadId: string }>(
   lockDuration: config.lockDuration,
 });
 worker.on('error', monitor.error);
-worker.on('failed', monitor.error);
+worker.on('failed', (job, err) => {
+  monitor.captureError(err, {
+    area: 'worker-media',
+    feature: job?.name ?? 'media',
+    failureCode: 'service_unavailable',
+  });
+});
 db.on('error', monitor.error);
 process.once('SIGTERM', async () => {
   try {

@@ -204,6 +204,7 @@ function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
     title: row.title,
     ...(row.titleKey === 'OpenMotion Sample Video' ? { titleKey: 'OpenMotion Sample Video' as const } : {}),
     ...(row.templateId ? { templateId: row.templateId } : {}),
+    ...(row.revision?.trim() ? { revision: row.revision.trim() } : {}),
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     ...(row.trashedAt ? { trashedAt: row.trashedAt.getTime() } : {}),

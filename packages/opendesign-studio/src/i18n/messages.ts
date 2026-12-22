@@ -155,7 +155,7 @@ export const OPEN_DESIGN_MESSAGES: Record<Locale, Record<string, string>> = {
     "entry.navNewProject": "新建项目",
     "chat.plus.designSystem": "设计系统",
     "chat.send": "发送",
-    "pluginsHome.allCategory": "全部 {label}",
+    "pluginsHome.allCategory": "全部{label}",
     "entry.tabTemplates": "模板",
     "entry.tabDesigns": "我的设计",
     "entry.tabDesignSystems": "设计体系",
