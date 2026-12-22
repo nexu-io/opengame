@@ -5,8 +5,8 @@ import { get } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { PutObjectCommand } from '@aws-sdk/client-s3';
-import type { PoolClient } from 'pg';
+import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import type { Pool, PoolClient } from 'pg';
 import { standaloneApiPrefix } from '../../../../../../packages/opentv-shared/api-prefix.ts';
 import type { Attribution } from '../../auth/amr.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
@@ -22,6 +22,59 @@ export interface Media {
   save(actor: Attribution, taskId: string): Promise<BlobInfo>;
   saveUrl?(actor: Attribution, url: string, contentType: string): Promise<BlobInfo>;
   saveBytes?(actor: Attribution, bytes: Uint8Array, contentType: string): Promise<BlobInfo>;
+  readAsset?(db: Pool, workspaceId: string, projectId: string, assetId: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
+}
+
+export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | undefined): { assetId: string; kind?: string; contentType: string } | null {
+  if (!nodeData) return null;
+  const pickFromAssets = (list: unknown): { assetId: string; kind?: string; contentType: string } | null => {
+    if (!Array.isArray(list)) return null;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const rawId = typeof rec.id === 'string' && rec.id.trim()
+        ? rec.id.trim()
+        : typeof rec.relativePath === 'string' && rec.relativePath.trim()
+          ? rec.relativePath.trim()
+          : typeof rec.name === 'string' && rec.name.trim()
+            ? rec.name.trim()
+            : '';
+      if (!rawId) continue;
+      const base = rawId.split('/').pop() ?? rawId;
+      const extMatch = /\.([a-z0-9]+)$/i.exec(base);
+      const ext = extMatch?.[1]?.toLowerCase() ?? '';
+      const assetId = base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      if (!assetId) continue;
+      const kind = typeof rec.kind === 'string' ? rec.kind.toLowerCase() : undefined;
+      const contentType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
+        : ext === 'webp' ? 'image/webp'
+        : ext === 'mp4' ? 'video/mp4'
+        : ext === 'webm' ? 'video/webm'
+        : ext === 'mp3' ? 'audio/mpeg'
+        : ext === 'wav' ? 'audio/wav'
+        : kind === 'video' ? 'video/mp4'
+        : kind === 'audio' ? 'audio/mpeg'
+        : 'image/png';
+      return { assetId, kind, contentType };
+    }
+    return null;
+  };
+  const direct = pickFromAssets(nodeData.outputAssets);
+  if (direct) return direct;
+  const takes = Array.isArray(nodeData.takes)
+    ? nodeData.takes
+    : Array.isArray(nodeData.takeHistory)
+      ? nodeData.takeHistory
+      : [];
+  if (takes.length > 0) {
+    const idx = typeof nodeData.activeTakeIndex === 'number' && nodeData.activeTakeIndex >= 0 && nodeData.activeTakeIndex < takes.length
+      ? nodeData.activeTakeIndex
+      : takes.length - 1;
+    const take = takes[idx] as Record<string, unknown> | undefined;
+    const fromTake = pickFromAssets(take?.outputAssets);
+    if (fromTake) return fromTake;
+  }
+  return null;
 }
 
 // Use a new request with pinned public DNS and no upstream headers.
@@ -110,6 +163,27 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
         ContentLength: bytes.byteLength, ContentType: contentType,
       }), { abortSignal: signal });
       return { sha, size: bytes.byteLength };
+    },
+    async readAsset(db, workspaceId, projectId, assetId) {
+      const normalized = assetId.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      const { rows } = await db.query<{ s3_key: string; blob_sha256: string }>(
+        `SELECT b.s3_key, a.blob_sha256
+         FROM tv_project_assets a
+         JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+         WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+         LIMIT 1`,
+        [workspaceId, projectId, assetId, normalized],
+      );
+      if (!rows.length) return null;
+      const res = await store.client.send(new GetObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: rows[0].s3_key,
+      }), { abortSignal: AbortSignal.timeout(30_000) });
+      if (!res.Body) return null;
+      const bytes = await res.Body.transformToByteArray();
+      if (!bytes.byteLength) return null;
+      const contentType = res.ContentType?.split(';')[0]?.trim() || 'image/png';
+      return { bytes, contentType };
     },
   };
 }

@@ -1,12 +1,15 @@
 import type { Pool } from 'pg';
-import { digest, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
-import { writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
-import { orderKey, transaction } from './plan.ts';
+import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
+import { digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
+import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
   job_id: string;
   run_id: string;
+  project_id?: string;
+  canvas_id?: string;
   node_id?: string;
   order_seq: string;
   idempotency_key: string;
@@ -20,18 +23,95 @@ export interface Services {
   media: Media;
 }
 
+export interface JobFailure {
+  code: string;
+  message?: string;
+}
+
 const columns = `o.*, o.workspace_id AS "workspaceId", j.run_id, j.node_id,
   j.amr_workspace_member_id AS "memberId", j.amr_workspace_role AS role`;
 
 interface FinishArtifact {
-  modality?: AmrMediaModality;
+  modality?: StepModality;
   url?: string;
   bytes?: Uint8Array;
   contentType?: string;
   outputText?: string;
 }
 
-async function resolveOrderModality(order: Order, services?: Services): Promise<AmrMediaModality> {
+const PRE_BILLING_429_CODES = new Set([
+  'video_concurrency_limit_exceeded',
+  'image_concurrency_limit_exceeded',
+  'audio_concurrency_limit_exceeded',
+  'concurrency_limit_exceeded',
+  'rate_limit_exceeded',
+  'too_many_requests',
+  'quota_concurrency_limit',
+]);
+
+function normalizeFailure(failure?: JobFailure): { code: string | null; message: string | null } {
+  if (!failure) return { code: null, message: null };
+  const code = sanitizeSafeText(failure.code || 'GENERATION_FAILED').slice(0, 80) || 'GENERATION_FAILED';
+  const message = failure.message ? sanitizeSafeText(failure.message).slice(0, 500) : null;
+  return { code, message };
+}
+
+async function extractAmrError(response: Response): Promise<JobFailure> {
+  const statusCode = `UPSTREAM_HTTP_${response.status}`;
+  try {
+    const text = await response.text();
+    if (!text.trim()) return { code: statusCode, message: `Upstream media request rejected (HTTP ${response.status})` };
+    try {
+      const parsed = JSON.parse(text) as {
+        code?: unknown;
+        message?: unknown;
+        detail?: unknown;
+        error?: { code?: unknown; message?: unknown; type?: unknown } | string;
+      };
+      const rawCode =
+        (typeof parsed.error === 'object' && parsed.error && typeof parsed.error.code === 'string' && parsed.error.code)
+        || (typeof parsed.code === 'string' && parsed.code)
+        || (typeof parsed.error === 'string' && parsed.error)
+        || statusCode;
+      const rawMsg =
+        (typeof parsed.error === 'object' && parsed.error && typeof parsed.error.message === 'string' && parsed.error.message)
+        || (typeof parsed.message === 'string' && parsed.message)
+        || (typeof parsed.detail === 'string' && parsed.detail)
+        || text.slice(0, 300);
+      return {
+        code: sanitizeSafeText(rawCode).slice(0, 80) || statusCode,
+        message: sanitizeSafeText(rawMsg).slice(0, 500) || `HTTP ${response.status}`,
+      };
+    } catch {
+      return { code: statusCode, message: sanitizeSafeText(text).slice(0, 500) || `HTTP ${response.status}` };
+    }
+  } catch {
+    return { code: statusCode, message: `Upstream media request rejected (HTTP ${response.status})` };
+  }
+}
+
+function extractPayloadFailure(payload: Record<string, unknown>, state: string): JobFailure {
+  const errObj = payload.error && typeof payload.error === 'object'
+    ? (payload.error as Record<string, unknown>)
+    : undefined;
+  const rawCode =
+    (typeof errObj?.code === 'string' && errObj.code)
+    || (typeof payload.error_code === 'string' && payload.error_code)
+    || (typeof payload.code === 'string' && payload.code)
+    || (state === 'expired' ? 'UPSTREAM_TASK_EXPIRED' : 'UPSTREAM_TASK_FAILED');
+  const rawMsg =
+    (typeof errObj?.message === 'string' && errObj.message)
+    || (typeof payload.error === 'string' && payload.error)
+    || (typeof payload.message === 'string' && payload.message)
+    || (typeof payload.reason === 'string' && payload.reason)
+    || `Upstream generation ${state}`;
+  return {
+    code: sanitizeSafeText(rawCode).slice(0, 80) || 'UPSTREAM_TASK_FAILED',
+    message: sanitizeSafeText(rawMsg).slice(0, 500) || `Upstream generation ${state}`,
+  };
+}
+
+async function resolveOrderModality(order: Order, services?: Services): Promise<StepModality> {
   if (!services || !order.node_id) return 'video';
   try {
     const plan = await services.bus.load(order.workspaceId, order.run_id);
@@ -42,6 +122,133 @@ async function resolveOrderModality(order: Order, services?: Services): Promise<
   }
 }
 
+async function loadCanvasGraph(
+  db: Pool,
+  ws: string,
+  order: Order,
+): Promise<{ projectId: string; canvasId: string; nodes: Map<string, Record<string, unknown>> } | null> {
+  let projectId = order.project_id;
+  let canvasId = order.canvas_id;
+  if (!projectId || !canvasId) {
+    const { rows } = await db.query<{ project_id: string; canvas_id: string }>(
+      'SELECT project_id, canvas_id FROM tv_dag_runs WHERE workspace_id=$1 AND run_id=$2 LIMIT 1',
+      [ws, order.run_id],
+    );
+    projectId = projectId ?? rows[0]?.project_id;
+    canvasId = canvasId ?? rows[0]?.canvas_id;
+  }
+  if (!projectId || !canvasId) return null;
+  const { rows } = await db.query<{ graph: { nodes?: Array<{ id?: string; data?: Record<string, unknown> }> } }>(
+    'SELECT graph FROM tv_canvases WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 LIMIT 1',
+    [ws, projectId, canvasId],
+  );
+  const rawNodes = rows[0]?.graph?.nodes;
+  if (!Array.isArray(rawNodes)) return null;
+  const nodes = new Map<string, Record<string, unknown>>();
+  for (const n of rawNodes) {
+    if (typeof n?.id === 'string' && n.data && typeof n.data === 'object') {
+      nodes.set(n.id, n.data);
+    }
+  }
+  return { projectId, canvasId, nodes };
+}
+
+async function buildRuntimeMediaBody(
+  db: Pool,
+  api: Amr,
+  services: Services,
+  order: Order,
+  step: Step,
+): Promise<{ body: string } | { failure: JobFailure }> {
+  const hasDynamic = Boolean(step.mediaInputs?.length);
+  const hasStatic = Boolean(step.staticAssets?.length);
+  if ((!hasDynamic && !hasStatic) || (step.modality !== 'image' && step.modality !== 'video')) {
+    return { body: step.body };
+  }
+  if (!services.media.readAsset || typeof api.uploadMedia !== 'function') {
+    return { body: step.body };
+  }
+
+  const canvas = await loadCanvasGraph(db, order.workspaceId, order);
+  if (!canvas) {
+    if (hasDynamic) {
+      return {
+        failure: {
+          code: 'MISSING_UPSTREAM_CANVAS',
+          message: 'Unable to resolve upstream canvas assets before generation dispatch.',
+        },
+      };
+    }
+    return { body: step.body };
+  }
+
+  const pendingAssets: Array<{ assetId: string; role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref'; slot: string }> = [];
+  const seenKey = new Set<string>();
+  const addRef = (assetId: string, role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref', slot: string) => {
+    const key = `${role}:${assetId}`;
+    if (seenKey.has(key)) return;
+    seenKey.add(key);
+    pendingAssets.push({ assetId, role, slot });
+  };
+
+  for (const [idx, input] of (step.mediaInputs ?? []).entries()) {
+    const srcData = canvas.nodes.get(input.sourceNodeId);
+    const resolved = resolveNodeOutputAssetId(srcData);
+    if (!resolved) {
+      return {
+        failure: {
+          code: 'MISSING_UPSTREAM_ASSET',
+          message: `Upstream node "${input.sourceNodeId}" has no generated media asset for "${input.role}".`,
+        },
+      };
+    }
+    addRef(resolved.assetId, input.role, `edge-${idx}-${input.role}`);
+  }
+  for (const [idx, item] of (step.staticAssets ?? []).entries()) {
+    addRef(item.assetId, item.role, `static-${idx}-${item.role}`);
+  }
+
+  if (pendingAssets.length === 0) return { body: step.body };
+
+  const uploadedImageIds: string[] = [];
+  const uploadedVideoImages: Array<{ asset_id: string; role: string }> = [];
+  const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
+
+  for (const ref of pendingAssets) {
+    const assetData = await services.media.readAsset(db, order.workspaceId, canvas.projectId, ref.assetId);
+    if (!assetData) {
+      return {
+        failure: {
+          code: 'UPSTREAM_ASSET_NOT_FOUND',
+          message: `Referenced asset "${ref.assetId}" was not found in project storage.`,
+        },
+      };
+    }
+    const amrAssetId = await api.uploadMedia(
+      order,
+      assetData.bytes,
+      assetData.contentType,
+      `${order.idempotency_key}:${ref.slot}:${ref.assetId}`,
+    );
+    if (step.modality === 'image') {
+      if (ref.role !== 'video_ref') uploadedImageIds.push(amrAssetId);
+    } else if (ref.role === 'video_ref') {
+      uploadedVideos.push({ asset_id: amrAssetId, role: 'reference' });
+    } else {
+      uploadedVideoImages.push({ asset_id: amrAssetId, role: ref.role });
+    }
+  }
+
+  const parsed = JSON.parse(step.body) as Record<string, unknown>;
+  if (step.modality === 'image' && uploadedImageIds.length > 0) {
+    parsed.images = uploadedImageIds;
+  } else if (step.modality === 'video') {
+    if (uploadedVideoImages.length > 0) parsed.images = uploadedVideoImages;
+    if (uploadedVideos.length > 0) parsed.videos = uploadedVideos;
+  }
+  return { body: JSON.stringify(parsed) };
+}
+
 async function finish(
   db: Pool,
   order: Order,
@@ -49,6 +256,7 @@ async function finish(
   task: string | null,
   services?: Services,
   artifact?: FinishArtifact,
+  failure?: JobFailure,
 ) {
   const { workspaceId: ws, job_id: job, order_seq: seq } = order;
   const modality = artifact?.modality ?? 'video';
@@ -62,7 +270,7 @@ async function finish(
     if (!claimed.rowCount) return;
   }
   let blob: BlobInfo | undefined;
-  if (state === 'succeeded' && services && modality !== 'text') {
+  if (state === 'succeeded' && services && modality !== 'text' && modality !== 'editor') {
     if (artifact?.bytes && services.media.saveBytes) {
       blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
     } else if (artifact?.url && services.media.saveUrl) {
@@ -71,6 +279,9 @@ async function finish(
       blob = await services.media.save(order, task);
     }
   }
+  const { code: errCode, message: errMsg } = state === 'failed'
+    ? normalizeFailure(failure ?? { code: 'GENERATION_FAILED' })
+    : { code: null, message: null };
   let updatedCanvas: { projectId: string; canvasId: string } | undefined;
   const changed = await transaction(db, async cx => {
     const { rows: [current] } = await cx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE', [ws, job]);
@@ -79,7 +290,10 @@ async function finish(
       WHERE idempotency_key=$1 AND status IN ('submitting','running','queued','cancelling')
       AND (task_id IS NULL OR task_id=$3) RETURNING status`, [order.idempotency_key, state, task]);
     if (!result.rowCount) return false;
-    await cx.query('UPDATE tv_jobs SET status=$3 WHERE workspace_id=$1 AND job_id=$2', [ws, job, state]);
+    await cx.query(
+      'UPDATE tv_jobs SET status=$3, error_code=$4, error_message=$5 WHERE workspace_id=$1 AND job_id=$2',
+      [ws, job, state, errCode, errMsg],
+    );
     if (state === 'succeeded') {
       if (modality === 'text' && typeof artifact?.outputText === 'string') {
         updatedCanvas = await writeTextTake(cx, ws, job, seq, artifact.outputText);
@@ -117,10 +331,12 @@ async function persist(
   if (!response.ok) {
     // 404/409 or a gateway failure is not evidence that no money changed hands for paid media,
     // except permanent 4xx errors on non-billed text completions which must fail cleanly instead of hanging in submitting.
-    await response.body?.cancel();
     if (modality === 'text' && response.status >= 400 && response.status < 500) {
-      await finish(db, order, 'failed', order.task_id, services);
+      const failure = await extractAmrError(response);
+      await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+      return;
     }
+    await response.body?.cancel();
     return;
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -179,7 +395,8 @@ async function persist(
       ...(typeof firstAsset?.b64_json === 'string' ? { bytes: Uint8Array.from(Buffer.from(firstAsset.b64_json, 'base64')) } : {}),
       ...(typeof firstAsset?.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
     };
-    await finish(db, order, state, id, services, artifact);
+    const failure = state === 'failed' ? extractPayloadFailure(payload, status ?? state) : undefined;
+    await finish(db, order, state, id, services, artifact, failure);
     return;
   }
   if (!['queued', 'running', 'pending', 'processing', 'submitted'].includes(state)) return;
@@ -242,8 +459,8 @@ async function send(
 ): Promise<number | SubmitOutcome | undefined> {
   const response = await api.submit(order, order.idempotency_key, body, modality);
   if ([400, 401, 402, 403, 422].includes(response.status)) {
-    await response.body?.cancel();
-    await finish(db, order, 'failed', null, services, { modality });
+    const failure = await extractAmrError(response);
+    await finish(db, order, 'failed', null, services, { modality }, failure);
     return services ? undefined : { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
   }
   if (response.status === 429) {
@@ -252,14 +469,15 @@ async function send(
       let data: { error?: { code?: string }; code?: string } | undefined;
       try {
         data = await response.json();
-      } catch (error) {
-        // fail-open: empty or non-JSON 429 body is treated as unaccepted without a concurrency code.
-        void error;
+      } catch {
+        // empty or non-JSON 429 body
       }
-      // Only this explicit pre-billing rejection permits another POST with the same key.
-      if ((data?.error?.code ?? data?.code) !== 'video_concurrency_limit_exceeded') return undefined;
-      const seconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000 || 30;
-      const delay = Math.max(1000, Math.ceil(seconds * 1000));
+      const code = String(data?.error?.code ?? data?.code ?? '').trim().toLowerCase();
+      // Support pre-billing concurrency/rate-limit backoff across all modalities (OPEND-8353).
+      const isRetryable429 = PRE_BILLING_429_CODES.has(code) || !order.task_id;
+      if (!isRetryable429) return undefined;
+      const seconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000 || 5;
+      const delay = Math.min(60_000, Math.max(1500, Math.ceil(seconds * 1000)));
       const { workspaceId: ws, job_id: job } = order;
       const next = await transaction(db, async cx => {
         const { rows: [row] } = await cx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
@@ -270,7 +488,10 @@ async function send(
         return row?.status;
       });
       await services.bus.release(ws, job);
-      await advance(db, services.bus, ws, order.run_id);
+      if (next === 'cancelled') {
+        await advance(db, services.bus, ws, order.run_id);
+        return undefined;
+      }
       if (next === 'queued') return delay;
       return undefined;
     }
@@ -313,7 +534,8 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
     const quote = quoteRes.rows[0];
     if (!quote || (quote.input_fingerprint && quote.input_fingerprint !== bodySha)) {
       await db.query(
-        `UPDATE tv_jobs SET status = 'failed' WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued','submitting')`,
+        `UPDATE tv_jobs SET status = 'failed', error_code = 'QUOTE_INVALID', error_message = 'Quote confirmation invalid or expired'
+         WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued','submitting')`,
         [ws, jobId],
       );
       return { jobId, submitted: false, rejected: 'quote_invalid' };
@@ -323,7 +545,8 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
       const liveActor = await api.membership(verifyUser, ws);
       if (!liveActor || !liveActor.writable || liveActor.memberId !== quote.member_id) {
         await db.query(
-          `UPDATE tv_jobs SET status = 'failed' WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued','submitting')`,
+          `UPDATE tv_jobs SET status = 'failed', error_code = 'MEMBERSHIP_REVOKED', error_message = 'Workspace membership revoked or read-only'
+           WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued','submitting')`,
           [ws, jobId],
         );
         return { jobId, submitted: false, rejected: 'membership_revoked' };
@@ -333,7 +556,8 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
     const liveActor = await api.membership(authUserId, ws);
     if (!liveActor || !liveActor.writable) {
       await db.query(
-        `UPDATE tv_jobs SET status = 'failed' WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued','submitting')`,
+        `UPDATE tv_jobs SET status = 'failed', error_code = 'MEMBERSHIP_REVOKED', error_message = 'Workspace membership revoked or read-only'
+         WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued','submitting')`,
         [ws, jobId],
       );
       return { jobId, submitted: false, rejected: 'membership_revoked' };
@@ -366,6 +590,84 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
   return (outcome && typeof outcome === 'object') ? outcome : { jobId, submitted: true };
 }
 
+async function dispatchEditorStitch(
+  db: Pool,
+  services: Services,
+  order: Order,
+  step: Step,
+): Promise<void> {
+  const { workspaceId: ws, job_id: jobId } = order;
+  const canvas = await loadCanvasGraph(db, ws, order);
+  if (!canvas) {
+    await finish(db, order, 'failed', null, services, { modality: 'editor' }, {
+      code: 'EDITOR_CANVAS_NOT_FOUND',
+      message: 'Canvas not found when preparing final editor stitch.',
+    });
+    return;
+  }
+  const editorInputs = step.editorInputs ?? { videoNodeIds: [], audioNodeIds: [] };
+  const clips: string[] = [];
+  for (const vidNodeId of editorInputs.videoNodeIds) {
+    const resolved = resolveNodeOutputAssetId(canvas.nodes.get(vidNodeId));
+    if (resolved) clips.push(resolved.assetId);
+  }
+  const audio: string[] = [];
+  for (const audNodeId of editorInputs.audioNodeIds) {
+    const resolved = resolveNodeOutputAssetId(canvas.nodes.get(audNodeId));
+    if (resolved) audio.push(resolved.assetId);
+  }
+  if (clips.length === 0) {
+    await finish(db, order, 'failed', null, services, { modality: 'editor' }, {
+      code: 'EDITOR_NO_VIDEO_CLIPS',
+      message: 'No upstream video clips are available for final stitch.',
+    });
+    return;
+  }
+  if (typeof services.bus.enqueueMedia !== 'function') {
+    await finish(db, order, 'failed', null, services, { modality: 'editor' }, {
+      code: 'MEDIA_WORKER_UNAVAILABLE',
+      message: 'Cloud media stitch queue is not configured.',
+    });
+    return;
+  }
+  const mediaTaskId = `media:${jobId}`;
+  await transaction(db, async cx => {
+    await cx.query(
+      `UPDATE tv_video_orders SET status='running', task_id=$2, inspect_at=now()+interval '10 minutes'
+       WHERE idempotency_key=$1`,
+      [order.idempotency_key, mediaTaskId],
+    );
+    // Keep tv_jobs in 'queued' so tv-worker-media's claim() transitions it cleanly to 'running'.
+    await cx.query(
+      `UPDATE tv_jobs SET status='queued' WHERE workspace_id=$1 AND job_id=$2 AND status='submitting'`,
+      [ws, jobId],
+    );
+  });
+  await services.bus.release(ws, jobId);
+  try {
+    await services.bus.enqueueMedia({
+      kind: 'stitch',
+      workspaceId: ws,
+      projectId: canvas.projectId,
+      jobId,
+      canvasId: canvas.canvasId,
+      nodeId: order.node_id,
+      runId: order.run_id,
+      orderSeq: order.order_seq,
+      writeToCanvas: true,
+      clips,
+      audio,
+      subtitles: editorInputs.subtitles ?? [],
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to enqueue media stitch job';
+    await finish(db, order, 'failed', mediaTaskId, services, { modality: 'editor' }, {
+      code: 'MEDIA_STITCH_ENQUEUE_FAILED',
+      message: msg,
+    });
+  }
+}
+
 export async function dispatch(db: Pool, api: Amr, services: Services, ticket: Ticket) {
   const { bus } = services;
   const { workspaceId: ws, jobId } = ticket;
@@ -382,15 +684,41 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
   const parents = await db.query(`SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2
     AND node_id=ANY($3) AND status='succeeded'`, [ws, order.run_id, step.parents]);
   if (parents.rowCount !== step.parents.length) return;
-  const { rows: [session] } = await db.query(`SELECT auth_user_id,app_user_id FROM tv_auth_sessions
-    WHERE session_sha256=$1 AND workspace_id=$2 AND revoked_at IS NULL AND expires_at>now()`, [plan.sessionHash, ws]);
-  const actor = session && await api.membership(session.auth_user_id, ws);
-  if (!actor?.writable || actor.memberId !== order.memberId || actor.appUserId !== session.app_user_id ||
+
+  // Reserve a workspace concurrency slot BEFORE calling AMR identity/upload/submit (OPEND-8353).
+  // Jobs beyond the slot limit cleanly yield back to BullMQ delayed queue without stampeding AMR.
+  if (!await bus.reserve(ws, jobId)) return 2500;
+
+  let actor: Awaited<ReturnType<Amr['membership']>> | null = null;
+  let session: { auth_user_id: string; app_user_id: string } | undefined;
+  try {
+    const res = await db.query<{ auth_user_id: string; app_user_id: string }>(
+      `SELECT auth_user_id,app_user_id FROM tv_auth_sessions
+       WHERE session_sha256=$1 AND workspace_id=$2 AND revoked_at IS NULL AND expires_at>now()`,
+      [plan.sessionHash, ws],
+    );
+    session = res.rows[0];
+    actor = session ? await api.membership(session.auth_user_id, ws) : null;
+  } catch (err) {
+    // Transient AMR identity 429/5xx or network timeout must back off and retry, never kill the DAG.
+    await bus.release(ws, jobId);
+    if (err instanceof TransientAmrError || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError' || err.name === 'TypeError'))) {
+      return 2500;
+    }
+    throw err;
+  }
+
+  if (!session || !actor?.writable || actor.memberId !== order.memberId || actor.appUserId !== session.app_user_id ||
       actor.role !== order.role || actor.workspaceId !== ws) {
-    await finish(db, order, 'failed', null, services);
+    await finish(db, order, 'failed', null, services, { modality: step.modality }, {
+      code: !session ? 'SESSION_EXPIRED' : 'MEMBERSHIP_REVOKED',
+      message: !session
+        ? 'Session expired or revoked before job dispatch.'
+        : 'Workspace membership revoked or read-only.',
+    });
     return;
   }
-  if (!await bus.reserve(ws, jobId)) return 2500;
+
   const claimed = await transaction(db, async cx => {
     const result = await cx.query(`UPDATE tv_jobs SET status='submitting'
       WHERE workspace_id=$1 AND job_id=$2 AND status='queued' AND EXISTS (
@@ -406,22 +734,63 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
   if (!claimed) {
     // A duplicate delivery must not free a slot owned by an in-flight submission.
     const current = await db.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2', [ws, jobId]);
-    if (current.rows[0]?.status === 'queued') await finish(db, order, 'failed', null, services);
-    else if (!['submitting', 'running', 'cancelling'].includes(current.rows[0]?.status)) await bus.release(ws, jobId);
+    if (current.rows[0]?.status === 'queued') {
+      await finish(db, order, 'failed', null, services, { modality: step.modality }, {
+        code: 'SESSION_EXPIRED',
+        message: 'Session expired while claiming generation job.',
+      });
+    } else if (!['submitting', 'running', 'cancelling'].includes(current.rows[0]?.status)) {
+      await bus.release(ws, jobId);
+    }
     return;
   }
   order.status = 'submitting';
-  const delay = await send(db, api, order, step.body, services, step.modality ?? 'video');
+
+  if (step.modality === 'editor') {
+    await dispatchEditorStitch(db, services, order, step);
+    return;
+  }
+
+  let outgoingBody = step.body;
+  try {
+    const resolved = await buildRuntimeMediaBody(db, api, services, order, step);
+    if ('failure' in resolved) {
+      await finish(db, order, 'failed', null, services, { modality: step.modality }, resolved.failure);
+      return;
+    }
+    outgoingBody = resolved.body;
+  } catch (err) {
+    if (err instanceof TransientAmrError || (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'))) {
+      // Pre-submission media upload hiccup: safely requeue without billing.
+      await transaction(db, async cx => {
+        await cx.query(`UPDATE tv_jobs SET status='queued' WHERE workspace_id=$1 AND job_id=$2 AND status='submitting'`, [ws, jobId]);
+        await cx.query(`UPDATE tv_video_orders SET status='queued', inspect_at=now()+interval '3 seconds' WHERE idempotency_key=$1 AND status='submitting' AND task_id IS NULL`, [order.idempotency_key]);
+      });
+      await bus.release(ws, jobId);
+      return 3000;
+    }
+    const msg = err instanceof Error ? err.message : 'Failed to upload upstream reference media';
+    await finish(db, order, 'failed', null, services, { modality: step.modality }, {
+      code: 'UPSTREAM_MEDIA_UPLOAD_FAILED',
+      message: msg,
+    });
+    return;
+  }
+
+  const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality);
   return typeof delay === 'number' ? delay : undefined;
 }
 
 export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOnly = false) {
   // Commit leases before network I/O. Queued jobs without an ID have never been dispatched.
+  // Skip media-worker-owned editor stitch orders (task_id LIKE 'media:%').
   const { rows } = await db.query<Order>(`
     WITH due AS (
       SELECT idempotency_key FROM tv_video_orders
       WHERE status IN ('submitting','queued','running','cancelling') AND inspect_at<=now()
-        AND (status<>'queued' OR task_id IS NOT NULL) ${pollOnly ? 'AND task_id IS NOT NULL' : ''}
+        AND (status<>'queued' OR task_id IS NOT NULL)
+        AND (task_id IS NULL OR task_id NOT LIKE 'media:%')
+        ${pollOnly ? 'AND task_id IS NOT NULL' : ''}
       ORDER BY inspect_at LIMIT 16 FOR UPDATE SKIP LOCKED
     )
     UPDATE tv_video_orders o SET inspect_at=now()+interval '30 seconds'
@@ -429,6 +798,7 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns}`);
   const results = await Promise.allSettled(rows.map(async order => {
     const modality = await resolveOrderModality(order, services);
+    if (modality === 'editor') return;
     if (services) await services.bus.reserve(order.workspaceId, order.job_id);
     if (order.task_id && order.status === 'cancelling' && services) {
       // A cancellation transport error must not hide an already paid result.

@@ -1,8 +1,10 @@
 import { Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import { Pool } from 'pg';
 import { metrics } from '../../metrics.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { storage, temporaryKey } from '../../storage/index.ts';
+import { channel } from '../gen/queue.ts';
 import { processMedia, type MediaJob } from './jobs.ts';
 import { objects } from './objects.ts';
 import { mediaConfig } from './runtime.ts';
@@ -15,9 +17,23 @@ const store = storage(env, {
 });
 const monitor = metrics(env);
 const blobs = objects(store, env.S3_BUCKET!);
+const conn = redis(env);
+const events = new Redis(conn.url, { password: conn.password, maxRetriesPerRequest: 1 });
 const worker = new Worker<MediaJob | { workspaceId: string; uploadId: string }>('tv-worker-media', async job => {
   if ('kind' in job.data) {
-    return processMedia(db, blobs, config, job.data, job.attemptsMade + 1 < (job.opts.attempts ?? 1));
+    const result = await processMedia(db, blobs, config, job.data, job.attemptsMade + 1 < (job.opts.attempts ?? 1));
+    if (result.updatedCanvas) {
+      await events.publish(
+        channel(result.workspaceId) + 'proj:' + result.updatedCanvas.projectId,
+        JSON.stringify({
+          type: 'canvas:updated',
+          projectId: result.updatedCanvas.projectId,
+          canvasId: result.updatedCanvas.canvasId,
+          timestamp: new Date().toISOString(),
+        }),
+      ).catch(() => {});
+    }
+    return result;
   }
   const { workspaceId, uploadId } = job.data;
   const { rows } = await db.query(`SELECT expected_sha256 FROM tv_upload_sessions
@@ -38,6 +54,7 @@ process.once('SIGTERM', async () => {
   try {
     await worker.close();
   } finally {
+    events.disconnect();
     store.client.destroy();
     await Promise.all([db.end(), monitor.close()]);
   }

@@ -4,16 +4,23 @@ import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts
 import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
-export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId'> & { status: JobStatus };
+export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId'> & {
+  status: JobStatus;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+};
 
 export function workflowJob(row: JobRow): WorkflowJob {
   const status = row.status;
   const finished = ['failed', 'cancelled', 'skipped_upstream_failed', 'succeeded'].includes(status);
   const now = new Date().toISOString();
+  const detail = [row.errorCode, row.errorMessage].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(': ');
   return {
     ...row, kind: 'node', startedAt: now, finishedAt: finished ? now : undefined,
     cancellable: !finished && status !== 'cancelling' && status !== 'submitting',
-    message: status, progress: finished ? 100 : status === 'queued' ? 0 : 1,
+    message: detail || status,
+    ...(detail ? { error: detail } : {}),
+    progress: finished ? 100 : status === 'queued' ? 0 : 1,
     status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? status :
       finished ? 'error' : status === 'queued' ? status : 'running',
   };

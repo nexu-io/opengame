@@ -689,7 +689,8 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     });
     assert.equal(confirmRes.status, 200);
     assert.ok(!stagedNodes.includes('n-director'), 'director node must not be staged as a generation order');
-    assert.equal(savedPlanSteps, card.pricedNodeIds.length);
+    assert.ok(stagedNodes.includes('n-editor'), 'wired editor node must be staged as a 0-credit final stitch step');
+    assert.equal(savedPlanSteps, card.pricedNodeIds.length + 1);
   });
 
   it('T1-08: generation SSE stream emits graceful event: reconnect before expiry', async () => {

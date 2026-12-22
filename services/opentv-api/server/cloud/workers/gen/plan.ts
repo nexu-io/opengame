@@ -3,13 +3,40 @@ import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-s
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel } from '../../pilot/media.ts';
 
-export type StepModality = AmrMediaModality;
+export type StepModality = AmrMediaModality | 'editor';
+export type StepMediaRole = 'first_frame' | 'last_frame' | 'reference' | 'video_ref';
+
+export interface StepMediaInput {
+  sourceNodeId: string;
+  role: StepMediaRole;
+  targetHandle?: string;
+}
+
+export interface StepStaticAsset {
+  assetId: string;
+  role: StepMediaRole;
+}
+
+export interface StepSubtitleCue {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface StepEditorInputs {
+  videoNodeIds: string[];
+  audioNodeIds: string[];
+  subtitles?: StepSubtitleCue[];
+}
 
 export interface Step {
   nodeId: string;
   parents: string[];
   body: string;
   modality?: StepModality;
+  mediaInputs?: StepMediaInput[];
+  staticAssets?: StepStaticAsset[];
+  editorInputs?: StepEditorInputs;
 }
 
 export interface Plan {
@@ -38,19 +65,178 @@ export function orderKey(workspace: string, job: string, seq: string) {
   return digest(JSON.stringify([workspace, job, seq]));
 }
 
+const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'media']);
+const VIDEO_SOURCE_KINDS = new Set(['video']);
+const AUDIO_SOURCE_KINDS = new Set(['audio']);
+
+function normalizeHandle(handle: unknown): string {
+  return typeof handle === 'string' ? handle.trim().toLowerCase() : '';
+}
+
+function classifyMediaRole(
+  targetKind: string,
+  targetMode: string,
+  sourceKind: string,
+  rawHandle: unknown,
+  assignedFirstFrame: boolean,
+  imageEdgeCount: number,
+): StepMediaRole | null {
+  const handle = normalizeHandle(rawHandle);
+  if (VIDEO_SOURCE_KINDS.has(sourceKind)) {
+    return targetKind === 'video' ? 'video_ref' : null;
+  }
+  if (!IMAGE_SOURCE_KINDS.has(sourceKind)) return null;
+  if (targetKind === 'image') return 'reference';
+  if (targetKind !== 'video') return null;
+
+  if (handle === 'first_frame' || handle === 'start_frame' || handle === 'firstframe' || handle === 'startframe' || handle === 'image') {
+    return 'first_frame';
+  }
+  if (handle === 'last_frame' || handle === 'end_frame' || handle === 'lastframe' || handle === 'endframe') {
+    return 'last_frame';
+  }
+  if (
+    handle === 'ref_image'
+    || handle === 'reference'
+    || handle === 'reference_image'
+    || handle === 'character'
+    || handle === 'scene'
+    || handle === 'prop'
+    || handle === 'style'
+  ) {
+    return 'reference';
+  }
+
+  // Fallback for generic/unlabelled image -> video edges
+  if (targetMode === 'reference-to-video' || targetMode === 'omni-reference') {
+    return 'reference';
+  }
+  if (!assignedFirstFrame) return 'first_frame';
+  if (targetMode === 'first-last-frame' && imageEdgeCount === 2) return 'last_frame';
+  return 'reference';
+}
+
+function extractStaticAssetId(entry: unknown): string | null {
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim();
+    if (!trimmed || /^https?:\/\//i.test(trimmed) || /^data:/i.test(trimmed)) return null;
+    const base = trimmed.split('/').pop() ?? trimmed;
+    const stripped = base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+    return /^[A-Za-z0-9_-]{4,128}$/.test(stripped) ? stripped : null;
+  }
+  if (entry && typeof entry === 'object') {
+    const rec = entry as Record<string, unknown>;
+    const candidate = rec.assetId ?? rec.id ?? rec.relativePath ?? rec.path;
+    return extractStaticAssetId(candidate);
+  }
+  return null;
+}
+
+function extractStaticAssets(targetKind: string, data: Record<string, unknown>): StepStaticAsset[] {
+  if (targetKind !== 'image' && targetKind !== 'video') return [];
+  const out: StepStaticAsset[] = [];
+  const seen = new Set<string>();
+  const push = (assetId: string | null, role: StepMediaRole) => {
+    if (!assetId) return;
+    const key = `${role}:${assetId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ assetId, role });
+  };
+  if (Array.isArray(data.inputAssets)) {
+    for (const item of data.inputAssets) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const kind = String(rec.kind ?? '').toLowerCase();
+      const assetId = extractStaticAssetId(rec);
+      if (!assetId) continue;
+      if (kind === 'video' && targetKind === 'video') {
+        push(assetId, 'video_ref');
+        continue;
+      }
+      if (kind && kind !== 'image') continue;
+      const rawRole = String(rec.role ?? '').trim().toLowerCase();
+      const role: StepMediaRole = targetKind === 'image'
+        ? 'reference'
+        : rawRole === 'end_frame' || rawRole === 'last_frame'
+          ? 'last_frame'
+          : rawRole === 'reference'
+            ? 'reference'
+            : 'first_frame';
+      push(assetId, role);
+    }
+  }
+  if (Array.isArray(data.referenceImages)) {
+    for (const item of data.referenceImages) {
+      push(extractStaticAssetId(item), 'reference');
+    }
+  }
+  return out;
+}
+
+function extractEditorSubtitles(data: Record<string, unknown>): StepSubtitleCue[] | undefined {
+  const raw = Array.isArray(data.subtitles) ? data.subtitles : Array.isArray(data.cues) ? data.cues : [];
+  const cues: StepSubtitleCue[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const start = Number(rec.start ?? rec.startMs);
+    const end = Number(rec.end ?? rec.endMs);
+    const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+    if (Number.isInteger(start) && start >= 0 && Number.isInteger(end) && end > start && text) {
+      cues.push({ start, end, text: text.slice(0, 4096) });
+    }
+  }
+  return cues.length > 0 ? cues : undefined;
+}
+
+function sortEditorSources(sources: string[], nodes: Map<string, CanvasNode>): string[] {
+  return [...sources].sort((a, b) => {
+    const na = nodes.get(a);
+    const nb = nodes.get(b);
+    const da = (na?.data ?? {}) as Record<string, unknown>;
+    const db = (nb?.data ?? {}) as Record<string, unknown>;
+    const oa = Number(da.shotIndex ?? da.order ?? da.index ?? Number.NaN);
+    const ob = Number(db.shotIndex ?? db.order ?? db.index ?? Number.NaN);
+    if (Number.isFinite(oa) && Number.isFinite(ob) && oa !== ob) return oa - ob;
+    const xa = Number(na?.position?.x ?? Number.NaN);
+    const xb = Number(nb?.position?.x ?? Number.NaN);
+    if (Number.isFinite(xa) && Number.isFinite(xb) && xa !== xb) return xa - xb;
+    return 0;
+  });
+}
+
+export function isRenderableEditorNode(
+  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
+  node: CanvasNode,
+): boolean {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
+  if (rawKind !== 'editor') return false;
+  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]));
+  for (const edge of graph.edges ?? []) {
+    if (edge?.target !== node.id) continue;
+    const src = nodeMap.get(edge.source);
+    if (!src) continue;
+    const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+    if (VIDEO_SOURCE_KINDS.has(srcKind)) return true;
+  }
+  return false;
+}
+
 // Freeze only provider inputs and dependency IDs. Never enqueue a cookie or arbitrary node metadata.
 export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, target?: string): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
   const nodes = new Map<string, CanvasNode>();
-  const inputs = new Map<string, Set<string>>();
+  const incomingEdges = new Map<string, CanvasEdge[]>();
   for (const node of graph.nodes) {
     if (typeof node?.id !== 'string' || !node.id || nodes.has(node.id) || !node.data) throw new InvalidGraph();
     nodes.set(node.id, node);
-    inputs.set(node.id, new Set());
+    incomingEdges.set(node.id, []);
   }
   for (const edge of graph.edges ?? []) {
     if (!nodes.has(edge?.source) || !nodes.has(edge.target)) throw new InvalidGraph();
-    inputs.get(edge.target)!.add(edge.source);
+    incomingEdges.get(edge.target)!.push(edge);
   }
 
   const steps: Step[] = [];
@@ -61,19 +247,61 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
     const node = nodes.get(id);
     if (!node || pending.has(id)) throw new InvalidGraph();
     pending.add(id);
-    const sources = [...inputs.get(id)!];
-    if (!target) sources.forEach(visit);
+    const edges = incomingEdges.get(id)!;
+    const uniqueSources = [...new Set(edges.map(e => e.source))];
+    if (!target) uniqueSources.forEach(visit);
     pending.delete(id);
     visited.add(id);
     const data = node.data as Record<string, unknown>;
     const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
     const isTextLike = rawKind === 'text' || rawKind === 'script';
     const hasModel = typeof data.model === 'string' && data.model.trim().length > 0;
-    // Unpriced text/script/editor/director nodes in a whole-canvas batch act as prompt/structure sources only.
-    if (!target && !hasModel && (isTextLike || rawKind === 'editor' || rawKind === 'director' || rawKind === 'stage3d')) {
+
+    // First-class cloud editor stitch step (0-credit FFmpeg stitch via tv-worker-media, OPEND-8355).
+    if (rawKind === 'editor') {
+      const videoSources: string[] = [];
+      const audioSources: string[] = [];
+      const parents: string[] = [];
+      for (const source of uniqueSources) {
+        const input = nodes.get(source)!;
+        const srcKind = String(input.type ?? (input.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+        if (VIDEO_SOURCE_KINDS.has(srcKind)) {
+          videoSources.push(source);
+        } else if (AUDIO_SOURCE_KINDS.has(srcKind)) {
+          audioSources.push(source);
+        }
+        if (!target && steps.some(s => s.nodeId === source)) {
+          parents.push(source);
+        }
+      }
+      const orderedVideos = sortEditorSources(videoSources, nodes);
+      const orderedAudio = sortEditorSources(audioSources, nodes);
+      if (orderedVideos.length === 0) {
+        // Disconnected editor placeholder in whole-canvas runs is skipped; explicit target requires video clips.
+        if (target) throw new InvalidGraph();
+        return;
+      }
+      const subtitles = extractEditorSubtitles(data);
+      const editorInputs: StepEditorInputs = {
+        videoNodeIds: orderedVideos,
+        audioNodeIds: orderedAudio,
+        ...(subtitles ? { subtitles } : {}),
+      };
+      const body = JSON.stringify({
+        kind: 'editor-stitch',
+        videoNodeIds: orderedVideos,
+        audioNodeIds: orderedAudio,
+        ...(subtitles ? { subtitles } : {}),
+      });
+      steps.push({ nodeId: id, parents, body, modality: 'editor', editorInputs });
       return;
     }
-    if (isTextLike && !target && !sources.length && !hasModel) return;
+
+    // Unpriced text/script/director/stage3d nodes in a whole-canvas batch act as prompt/structure sources only.
+    if (!target && !hasModel && (isTextLike || rawKind === 'director' || rawKind === 'stage3d')) {
+      return;
+    }
+    if (isTextLike && !target && !uniqueSources.length && !hasModel) return;
     if (!['video', 'image', 'audio', 'text', 'script'].includes(rawKind)) {
       throw new InvalidGraph();
     }
@@ -81,17 +309,68 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
 
     const parents: string[] = [];
     const prompts: string[] = [];
-    for (const source of sources) {
+    const ownPrompt = typeof data.prompt === 'string' ? data.prompt : '';
+    const hasOwnPrompt = ownPrompt.trim().length > 0;
+    const mode = String(data.mode ?? '').trim().toLowerCase();
+
+    const imageSourceEdges = edges.filter(e => {
+      const src = nodes.get(e.source)!;
+      const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+      return IMAGE_SOURCE_KINDS.has(srcKind);
+    });
+
+    const mediaInputs: StepMediaInput[] = [];
+    const seenMediaKeys = new Set<string>();
+    const seenPromptSources = new Set<string>();
+    let assignedFirstFrame = false;
+
+    for (const edge of edges) {
+      const source = edge.source;
       const input = nodes.get(source)!;
       const srcData = input.data as Record<string, unknown>;
       const srcKind = String(input.type ?? srcData.nodeType ?? '').trim().toLowerCase();
+      const handle = normalizeHandle(edge.targetHandle);
+
       if (srcKind === 'text' || srcKind === 'script') {
-        prompts.push(String(srcData.outputText ?? srcData.prompt ?? ''));
-      } else if (!target && steps.some(s => s.nodeId === source)) {
+        if (!seenPromptSources.has(source)) {
+          seenPromptSources.add(source);
+          // Prevent full-script text from polluting audio TTS dialogue/BGM cues when the audio node
+          // already specifies its own prompt (OPEND-8354), unless explicitly wired to a prompt/text handle.
+          const skipFullScriptForAudio =
+            rawKind === 'audio'
+            && srcKind === 'script'
+            && hasOwnPrompt
+            && handle !== 'prompt'
+            && handle !== 'text';
+          if (!skipFullScriptForAudio) {
+            prompts.push(String(srcData.outputText ?? srcData.prompt ?? ''));
+          }
+        }
+        if (!target && steps.some(s => s.nodeId === source) && !parents.includes(source)) {
+          parents.push(source);
+        }
+        continue;
+      }
+
+      const role = classifyMediaRole(rawKind, mode, srcKind, edge.targetHandle, assignedFirstFrame, imageSourceEdges.length);
+      if (role) {
+        if (role === 'first_frame') assignedFirstFrame = true;
+        const dedupeKey = `${source}:${role}`;
+        if (!seenMediaKeys.has(dedupeKey)) {
+          seenMediaKeys.add(dedupeKey);
+          mediaInputs.push({
+            sourceNodeId: source,
+            role,
+            ...(handle ? { targetHandle: handle } : {}),
+          });
+        }
+      }
+      if (!target && steps.some(s => s.nodeId === source) && !parents.includes(source)) {
         parents.push(source);
       }
     }
-    prompts.push(typeof data.prompt === 'string' ? data.prompt : '');
+
+    prompts.push(ownPrompt);
     if (
       prompts.some(value => typeof value !== 'string')
       || (data.durationSec !== undefined && (typeof data.durationSec !== 'number' || !Number.isFinite(data.durationSec)))
@@ -104,6 +383,11 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
 
     const joinedPrompt = prompts.filter(Boolean).join('\n');
     const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'google/gemini-3.8-flash';
+    const staticAssets = extractStaticAssets(rawKind, data);
+    const mediaMeta = {
+      ...(mediaInputs.length > 0 ? { mediaInputs } : {}),
+      ...(staticAssets.length > 0 ? { staticAssets } : {}),
+    };
 
     if (rawKind === 'image') {
       const aspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : '9:16';
@@ -113,12 +397,11 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
         prompt: joinedPrompt,
         output: { aspect_ratio: aspectRatio, resolution },
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image' });
+      steps.push({ nodeId: id, parents, body, modality: 'image', ...mediaMeta });
       return;
     }
 
     if (rawKind === 'audio') {
-      const mode = String(data.mode ?? '').trim().toLowerCase();
       const isMusic = mode === 'text-to-music' || /music/i.test(bareModel);
       const voice = typeof data.voiceId === 'string' && data.voiceId.trim() ? data.voiceId.trim() : 'zh_female_vv_uranus_bigtts';
       const body = isMusic
@@ -145,7 +428,7 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
       resolution: data.resolution,
       generate_audio: data.generateAudio,
     });
-    steps.push({ nodeId: id, parents, body, modality: 'video' });
+    steps.push({ nodeId: id, parents, body, modality: 'video', ...mediaMeta });
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

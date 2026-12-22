@@ -11,7 +11,7 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, isRenderableEditorNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, type Media } from './media.ts';
@@ -292,13 +292,28 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
     [actor.workspaceId, project, input.canvasId],
   );
   if (!canvas || canvas.revision !== input.expectedRevision) throw new Denied(409, 'REVISION_CONFLICT');
-  const { nodes } = graphSchema.parse(JSON.parse(canvas.graph));
+  const parsed = graphSchema.parse(JSON.parse(canvas.graph));
+  const { nodes } = parsed;
+  const fullGraph = JSON.parse(canvas.graph) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
+  const renderableEditorIds = new Set(
+    fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
+  );
   const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
-  const nodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-  const selected = selectQuotedNodes(nodes, nodeScope);
+  const isSingleEditorTarget =
+    typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
+  const nodeScope = isSingleEditorTarget
+    ? input.nodeId
+    : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+  const selected = isSingleEditorTarget
+    ? nodes.filter((n) => n.id === input.nodeId)
+    : selectQuotedNodes(nodes, nodeScope);
   const costs = new Map<string, bigint>();
   let baseline = 0n;
   for (const item of selected) {
+    if (isSingleEditorTarget) {
+      costs.set(item.id, 0n);
+      continue;
+    }
     const cost = await media.estimate(actor, {
       ...item.data,
       ...(item.type ? { nodeType: item.type } : {}),
@@ -306,6 +321,9 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
     costs.set(item.id, cost);
     baseline += cost;
   }
+  const extraEditorNodeIds = !nodeScope
+    ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
+    : [];
   const inputFingerprint = fingerprint(
     project,
     {
@@ -330,7 +348,7 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
     ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
     pricedNodeIds: [...costs.keys()],
   };
-  return { card, costs, graphText: canvas.graph as string, nodeScope };
+  return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -413,7 +431,7 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
+      const { card, costs, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
       if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
@@ -475,14 +493,15 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
           scope,
         );
         if (!confirmed.rowCount) throw new Denied(409, 'QUOTE_EXPIRED');
+        const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
         if (
           inserted.rowCount &&
-          !(await queue(client, actor, project, input, card.inputFingerprint, [...costs.keys()]))
+          !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds))
         ) {
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = planQuotedSteps(parsedGraph, new Set(costs.keys()));
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds));
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }

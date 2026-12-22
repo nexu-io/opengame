@@ -25,7 +25,13 @@ const cue = z.object({
 const schema = z.discriminatedUnion('kind', [
   z.object({ ...scope, kind: z.literal('probe'), assetId: id }),
   z.object({ ...scope, kind: z.enum(['stitch', 'export']),
-    adaptFilm: z.boolean().optional(), clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
+    adaptFilm: z.boolean().optional(),
+    writeToCanvas: z.boolean().optional(),
+    canvasId: id.optional(),
+    nodeId: id.optional(),
+    runId: id.optional(),
+    orderSeq: id.optional(),
+    clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
   build.extend(scope),
   render.extend(scope),
   z.object({ kind: z.literal('adapt_analyze'), readVideo: z.boolean().optional(), workspaceId,
@@ -39,7 +45,10 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
   retry = false, fetchFile = download) {
   const { workspaceId: ws, projectId, jobId } = envelope.parse(input);
   if (!!projectId !== !!jobId) throw new Error('Incomplete project job');
-  const binding = projectId && jobId ? { workspaceId: ws, projectId, jobId } : undefined;
+  const stitchMeta = input.kind === 'stitch' || input.kind === 'export'
+    ? { orderSeq: input.orderSeq, runId: input.runId, writeToCanvas: input.writeToCanvas }
+    : {};
+  const binding = projectId && jobId ? { workspaceId: ws, projectId, jobId, ...stitchMeta } : undefined;
   if (binding) await claim(db, binding);
   try {
     const job = schema.parse(input);
@@ -109,18 +118,19 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           metadata = result.info;
           await output('video', result.file, 'video/mp4');
           // Make the film addressable after BullMQ expires its result.
-          if (job.kind === 'stitch' && job.adaptFilm) outputs.video.assetId = job.jobId;
+          if (job.kind === 'stitch' && (job.adaptFilm || job.writeToCanvas)) outputs.video.assetId = job.jobId;
           await output('cover', result.cover, 'image/jpeg');
         }
       }
       s.signal.throwIfAborted();
       const sourceId = job.kind === 'adapt_analyze' ? job.sourceId : undefined;
-      await publish(db, ws, outputs, binding, sourceId);
+      const updatedCanvas = await publish(db, ws, outputs, binding, sourceId);
       // Migration 0003 stores status only. BullMQ carries the result manifest to consumers.
-      return { workspaceId: ws, jobId, sourceId, outputs, metadata };
+      return { workspaceId: ws, jobId, sourceId, outputs, metadata, ...(updatedCanvas ? { updatedCanvas } : {}) };
     });
   } catch (error) {
-    if (binding) await finish(db, binding, retry ? 'queued' : 'failed');
+    const message = error instanceof Error ? error.message : 'Media processing failed';
+    if (binding) await finish(db, binding, retry ? 'queued' : 'failed', { code: 'MEDIA_STITCH_FAILED', message });
     throw error;
   }
 }
