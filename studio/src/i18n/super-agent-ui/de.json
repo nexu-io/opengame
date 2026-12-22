@@ -1586,5 +1586,15 @@
   "Confirming…": "Wird bestätigt…",
   "Confirm & run": "Bestätigen & starten",
   "Open canvas": "Leinwand öffnen",
-  "Open canvas to confirm": "Leinwand zum Bestätigen öffnen"
+  "Open canvas to confirm": "Leinwand zum Bestätigen öffnen",
+  "Partial stage · {count}/{total} nodes": "Teilstufe · {count}/{total} Knoten",
+  "Stage subset · {count} nodes": "Stufenauswahl · {count} Knoten",
+  "Full canvas · {count} nodes": "Gesamte Leinwand · {count} Knoten",
+  "{count}/{total} nodes": "{count}/{total} Knoten",
+  "Included nodes ({count}): {names}": "Enthaltene Knoten ({count}): {names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "{count} von {total} Knoten bestätigt ({credits} Credits). Verfolge den Fortschritt auf der TV-Leinwand rechts; {remaining} weitere Workflow-Knoten wurden noch nicht gestartet.",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "{count} Knoten dieser Stufe bestätigt ({credits} Credits). Die übrigen Workflow-Knoten auf der Leinwand wurden noch nicht gestartet; fahre unten fort, sobald du zufrieden bist.",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Geschätzte {credits} Credits nur für diese Stufe ({count}/{total} Knoten; inkl. bis zu {retakeCapPercent}% Wiederholungspuffer). Die übrigen Knoten warten, bis du fortfährst.",
+  "Continue remaining nodes": "Restliche Knoten fortsetzen",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Die aktuelle TV-Leinwandstufe wurde gestartet. Bitte prüfe den Fortschritt und erstelle ein Angebot bzw. generiere die verbleibenden unfertigen Knoten dieses Workflows."
 }

@@ -170,6 +170,41 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     });
   });
 
+  it('parses pricedNodeLabels and totalCanvasNodeCount from stage_produce preview quotes', () => {
+    const ev = makeQuoteEvent({
+      outputPreview: JSON.stringify({
+        studio: 'tv',
+        action: 'stage_produce',
+        dryRun: true,
+        confirmationRequired: true,
+        retakeCapPercent: 20,
+        quote: {
+          quoteId: QUOTE_ID_A,
+          inputFingerprint: FINGERPRINT_A,
+          baselineCost: '0',
+          retakeCap: '0',
+          canvasId: 'canvas-1',
+          expectedRevision: '3',
+          batchId: 'stage-default',
+          nodeId: 'n-char-linye',
+          pricedNodeIds: ['n-char-linye'],
+          totalCanvasNodeCount: 10,
+          pricedNodeLabels: { 'n-char-linye': '主角三视图 · 侦探林夜' },
+        },
+      }),
+    });
+    const parsed = parseTvStageQuoteFromToolEvent(ev, [TV_ARTIFACT]);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.totalCanvasNodeCount).toBe(10);
+    expect(parsed!.pricedNodeLabels).toEqual({ 'n-char-linye': '主角三视图 · 侦探林夜' });
+    expect(buildTvQuoteConfirmRequestBody(parsed!)).toEqual({
+      canvasId: 'canvas-1',
+      expectedRevision: '3',
+      batchId: 'stage-default',
+      nodeId: 'n-char-linye',
+    });
+  });
+
   it('deduplicates repeated dry-run quotes per (canvasId, batchId) and detects already-executed quotes', () => {
     const firstMsg: SuperAgentMessage = {
       id: 'm1',

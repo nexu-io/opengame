@@ -1580,5 +1580,15 @@
   "Confirming…": "确认中…",
   "Confirm & run": "确认并生成",
   "Open canvas": "打开画布",
-  "Open canvas to confirm": "前往画布确认"
+  "Open canvas to confirm": "前往画布确认",
+  "Partial stage · {count}/{total} nodes": "部分阶段 · {count}/{total} 个节点",
+  "Stage subset · {count} nodes": "阶段子集 · {count} 个节点",
+  "Full canvas · {count} nodes": "全画布 · {count} 个节点",
+  "{count}/{total} nodes": "{count}/{total} 个节点",
+  "Included nodes ({count}): {names}": "包含节点（{count}）：{names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "已确认本阶段 {count}/{total} 个节点（{credits} 积分），可在右侧 TV 画布查看进度；其余 {remaining} 个工作流节点尚未启动。",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "已确认本阶段 {count} 个节点（{credits} 积分），画布其余工作流节点尚未启动；效果满意后可点击下方继续生成。",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "本阶段预计消耗 {credits} 积分（仅运行 {count}/{total} 个节点，含最高 {retakeCapPercent}% 重拍缓冲）；其余节点将在你继续后生成。",
+  "Continue remaining nodes": "继续生成剩余节点",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "当前 TV 画布阶段已确认启动。请检查画布进度，并为剩余未生成的节点发起下一阶段（或剩余全部节点）的报价与生成。"
 }

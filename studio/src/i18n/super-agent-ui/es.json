@@ -1586,5 +1586,15 @@
   "Confirming…": "Confirmando…",
   "Confirm & run": "Confirmar y ejecutar",
   "Open canvas": "Abrir lienzo",
-  "Open canvas to confirm": "Abrir lienzo para confirmar"
+  "Open canvas to confirm": "Abrir lienzo para confirmar",
+  "Partial stage · {count}/{total} nodes": "Etapa parcial · {count}/{total} nodos",
+  "Stage subset · {count} nodes": "Subconjunto de etapa · {count} nodos",
+  "Full canvas · {count} nodes": "Lienzo completo · {count} nodos",
+  "{count}/{total} nodes": "{count}/{total} nodos",
+  "Included nodes ({count}): {names}": "Nodos incluidos ({count}): {names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "Se confirmaron {count} de {total} nodos ({credits} créditos). Sigue el progreso en el lienzo de TV a la derecha; aún quedan {remaining} nodos del flujo sin iniciar.",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Se confirmaron {count} nodos de esta etapa ({credits} créditos). Los demás nodos del flujo aún no han comenzado; cuando estés conforme, continúa abajo.",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Estimado de {credits} créditos solo para esta etapa ({count}/{total} nodos; incluye hasta {retakeCapPercent}% de margen para retomas). Los nodos restantes esperarán hasta que continúes.",
+  "Continue remaining nodes": "Continuar con los nodos restantes",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "La etapa actual del lienzo de TV ya comenzó. Revisa el progreso y cotiza/genera los nodos pendientes de este flujo de trabajo."
 }

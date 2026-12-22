@@ -1586,5 +1586,15 @@
   "Confirming…": "Confirmation…",
   "Confirm & run": "Confirmer et lancer",
   "Open canvas": "Ouvrir le canevas",
-  "Open canvas to confirm": "Ouvrir le canevas pour confirmer"
+  "Open canvas to confirm": "Ouvrir le canevas pour confirmer",
+  "Partial stage · {count}/{total} nodes": "Étape partielle · {count}/{total} nœuds",
+  "Stage subset · {count} nodes": "Sous-ensemble d'étape · {count} nœuds",
+  "Full canvas · {count} nodes": "Canevas complet · {count} nœuds",
+  "{count}/{total} nodes": "{count}/{total} nœuds",
+  "Included nodes ({count}): {names}": "Nœuds inclus ({count}) : {names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "{count} nœuds sur {total} confirmés ({credits} crédits). Suivez la progression sur le canevas TV à droite ; {remaining} nœuds restants du flux n'ont pas encore démarré.",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "{count} nœuds confirmés pour cette étape ({credits} crédits). Les autres nœuds du canevas n'ont pas encore démarré ; continuez ci-dessous dès que le résultat vous convient.",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Estimation de {credits} crédits pour cette étape uniquement ({count}/{total} nœuds ; inclut jusqu'à {retakeCapPercent}% de marge de reprise). Les nœuds restants attendront que vous continuiez.",
+  "Continue remaining nodes": "Continuer les nœuds restants",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "L'étape actuelle du canevas TV a démarré. Vérifiez l'avancement puis chiffrez et générez les nœuds restants de ce workflow."
 }

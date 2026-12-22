@@ -1580,5 +1580,15 @@
   "Confirming…": "Onaylanıyor…",
   "Confirm & run": "Onayla ve çalıştır",
   "Open canvas": "Tuvali aç",
-  "Open canvas to confirm": "Onaylamak için tuvali aç"
+  "Open canvas to confirm": "Onaylamak için tuvali aç",
+  "Partial stage · {count}/{total} nodes": "Kısmi aşama · {count}/{total} düğüm",
+  "Stage subset · {count} nodes": "Aşama alt kümesi · {count} düğüm",
+  "Full canvas · {count} nodes": "Tüm tuval · {count} düğüm",
+  "{count}/{total} nodes": "{count}/{total} düğüm",
+  "Included nodes ({count}): {names}": "Dahil edilen düğümler ({count}): {names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "{total} düğümden {count} tanesi onaylandı ({credits} kredi). İlerlemeyi sağdaki TV tuvalinde izleyin; kalan {remaining} iş akışı düğümü henüz başlamadı.",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Bu aşamadaki {count} düğüm onaylandı ({credits} kredi). Tuvaldeki kalan iş akışı düğümleri henüz başlamadı; memnun kaldığınızda aşağıdan devam edin.",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Yalnızca bu aşama için tahmini {credits} kredi ({count}/{total} düğüm; en fazla %{retakeCapPercent} yeniden çekim payı dahil). Kalan düğümler siz devam edene kadar bekler.",
+  "Continue remaining nodes": "Kalan düğümlerle devam et",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Mevcut TV tuval aşaması başlatıldı. Lütfen ilerlemeyi kontrol edin ve bu iş akışındaki kalan tamamlanmamış düğümler için teklif/üretim başlatın."
 }

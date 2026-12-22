@@ -1580,5 +1580,15 @@
   "Confirming…": "確認中…",
   "Confirm & run": "確認して実行",
   "Open canvas": "キャンバスを開く",
-  "Open canvas to confirm": "キャンバスで確認する"
+  "Open canvas to confirm": "キャンバスで確認する",
+  "Partial stage · {count}/{total} nodes": "部分ステージ · {count}/{total} ノード",
+  "Stage subset · {count} nodes": "ステージ一部 · {count} ノード",
+  "Full canvas · {count} nodes": "全キャンバス · {count} ノード",
+  "{count}/{total} nodes": "{count}/{total} ノード",
+  "Included nodes ({count}): {names}": "対象ノード（{count}）：{names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "{total} 件中 {count} ノードを確認しました（{credits} クレジット）。右側の TV キャンバスで進行状況を確認できます。残り {remaining} ノードはまだ開始されていません。",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "このステージの {count} ノードを確認しました（{credits} クレジット）。キャンバスの残りのノードはまだ開始されていません。結果に問題なければ下から続行してください。",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "このステージのみの推定コストは {credits} クレジットです（{count}/{total} ノード、最大 {retakeCapPercent}% のリテイク余裕を含む）。残りのノードは続行するまで待機します。",
+  "Continue remaining nodes": "残りのノードを続行",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "現在の TV キャンバスステージを開始しました。進捗を確認し、このワークフローの未生成ノードの見積もりと生成を進めてください。"
 }

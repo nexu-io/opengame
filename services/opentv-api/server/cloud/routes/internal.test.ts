@@ -494,10 +494,18 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       }),
     });
     assert.equal(preview.status, 200);
-    const quoteCard = (await preview.json()) as { quoteId: string; baselineCost: string; retakeCap: string; pricedNodeIds: string[] };
+    const quoteCard = (await preview.json()) as {
+      quoteId: string;
+      baselineCost: string;
+      retakeCap: string;
+      pricedNodeIds: string[];
+      totalCanvasNodeCount?: number;
+      pricedNodeLabels?: Record<string, string>;
+    };
     assert.equal(quoteCard.baselineCost, '100');
     assert.equal(quoteCard.retakeCap, '20');
     assert.deepEqual(quoteCard.pricedNodeIds, ['shot-1', 'shot-2']);
+    assert.equal(quoteCard.totalCanvasNodeCount, 2);
     const expectedSig = signQuoteCard(
       token,
       { workspaceId: 'ws-1', memberId: 'm-1' },

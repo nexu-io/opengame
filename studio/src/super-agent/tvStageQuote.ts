@@ -31,6 +31,10 @@ export interface TvStageQuoteCardData {
   nodeId?: string;
   nodeIds?: string[];
   pricedNodeIds: string[];
+  /** Human-readable node labels keyed by nodeId (e.g. `{"n-char-linye": "主角三视图 · 侦探林夜"}`). */
+  pricedNodeLabels?: Record<string, string>;
+  /** Total billable media nodes on the full canvas, used to distinguish partial-stage vs full-canvas quotes. */
+  totalCanvasNodeCount?: number;
   /** True when the quote payload was truncated (e.g., subset `nodeIds` cut off) or lacks `projectId`, so confirmation must fail closed to the canvas. */
   canConfirmInChat: boolean;
   /** True when a later tool call in the same chat already executed this quote. */
@@ -89,6 +93,46 @@ function readValidIdList(value: unknown): string[] | undefined {
     out.push(valid);
   }
   return out;
+}
+
+function readValidNodeLabels(value: unknown): Record<string, string> | undefined {
+  const rec = asRecord(value);
+  if (!rec) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, rawLabel] of Object.entries(rec)) {
+    const id = readValidString(key, TV_SAFE_ID_RE);
+    if (!id || typeof rawLabel !== 'string') continue;
+    const label = rawLabel.trim();
+    if (label) out[id] = label.slice(0, 120);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function readValidPositiveInt(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value === 'string' && TV_REVISION_RE.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
+export function isPartialTvStageQuote(
+  card: Pick<TvStageQuoteCardData, 'nodeId' | 'nodeIds' | 'pricedNodeIds' | 'totalCanvasNodeCount'>,
+): boolean {
+  const count = card.nodeIds?.length || (card.nodeId ? 1 : card.pricedNodeIds.length);
+  if (typeof card.totalCanvasNodeCount === 'number' && card.totalCanvasNodeCount > 0 && count > 0) {
+    return count < card.totalCanvasNodeCount;
+  }
+  return Boolean(card.nodeId || (card.nodeIds && card.nodeIds.length > 0));
+}
+
+export function formatTvQuoteNodeLabel(
+  nodeId: string,
+  labels?: Readonly<Record<string, string>>,
+): string {
+  const label = labels?.[nodeId]?.trim();
+  return label || nodeId;
 }
 
 function extractClosedJsonString(raw: string, key: string): string | undefined {
@@ -238,6 +282,8 @@ export function parseTvStageQuoteFromToolEvent(
 
       const pricedNodeIds = readValidIdList(quote.pricedNodeIds)
         ?? (rawNodeIds ? [...rawNodeIds] : rawNodeId ? [rawNodeId] : []);
+      const pricedNodeLabels = readValidNodeLabels(quote.pricedNodeLabels);
+      const totalCanvasNodeCount = readValidPositiveInt(quote.totalCanvasNodeCount);
       const artifactMatch = findMatchingTvArtifact(canvasId, artifacts);
       const projectId =
         readValidString(root.projectId, TV_SAFE_ID_RE)
@@ -264,6 +310,8 @@ export function parseTvStageQuoteFromToolEvent(
         ...(rawNodeId && !rawNodeIds ? { nodeId: rawNodeId } : {}),
         ...(rawNodeIds && rawNodeIds.length > 1 ? { nodeIds: rawNodeIds } : rawNodeIds?.length === 1 ? { nodeId: rawNodeIds[0] } : {}),
         pricedNodeIds,
+        ...(pricedNodeLabels ? { pricedNodeLabels } : {}),
+        ...(totalCanvasNodeCount !== undefined ? { totalCanvasNodeCount } : {}),
         canConfirmInChat: Boolean(projectId),
         alreadyExecutedInChat: alreadyConfirmed,
         canvasArtifactId: artifactMatch.artifactId,
@@ -298,6 +346,7 @@ export function parseTvStageQuoteFromToolEvent(
   const nodeIdRaw = extractClosedJsonString(rawOutput, 'nodeId');
   const nodeId = nodeIdRaw ? readValidString(nodeIdRaw, TV_SAFE_ID_RE) : undefined;
   const retakeCapPercent = extractClosedJsonNumber(rawOutput, 'retakeCapPercent') ?? 20;
+  const totalCanvasNodeCount = readValidPositiveInt(extractClosedJsonNumber(rawOutput, 'totalCanvasNodeCount'));
 
   // Fail closed if `nodeIds` appeared but was truncated (cannot reconstruct HMAC scope safely),
   // or if any mandatory strict confirm field is missing.
@@ -330,6 +379,7 @@ export function parseTvStageQuoteFromToolEvent(
     pricedNodeIds: pricedInfo.closed && pricedInfo.values
       ? pricedInfo.values
       : parsedNodeIds ?? (nodeId ? [nodeId] : []),
+    ...(totalCanvasNodeCount !== undefined ? { totalCanvasNodeCount } : {}),
     canConfirmInChat: hasCompleteConfirmFields,
     alreadyExecutedInChat: Boolean(quoteId && confirmedQuoteIds?.has(quoteId)),
     canvasArtifactId: artifactMatch.artifactId,

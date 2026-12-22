@@ -14,6 +14,8 @@ import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import {
   confirmTvStageQuote,
   fetchTvQuoteConfirmationStatus,
+  formatTvQuoteNodeLabel,
+  isPartialTvStageQuote,
   isTvQuoteConfirmedCached,
   resolveTvQuoteWorkspaceId,
   type TvQuoteConfirmErrorKind,
@@ -30,8 +32,10 @@ export interface TvStageQuoteFocusPayload {
 export interface TvStageQuoteCardProps {
   card: TvStageQuoteCardData;
   isLatest?: boolean;
+  continueDisabled?: boolean;
   onOpenArtifactId?: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
+  onContinueTvWorkflow?: (prompt: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
 }
 
@@ -54,8 +58,11 @@ function formatCreditCount(raw: string, formatNumber: (n: number) => string): st
 
 export function TvStageQuoteCard({
   card,
+  isLatest = false,
+  continueDisabled = false,
   onOpenArtifactId,
   onFocusTvCanvasNodes,
+  onContinueTvWorkflow,
   onNotify,
 }: TvStageQuoteCardProps) {
   const { t, formatNumber } = useI18n();
@@ -105,10 +112,32 @@ export function TvStageQuoteCard({
   const stageKey = card.stage ? STAGE_LABEL_KEYS[card.stage.toLowerCase()] : undefined;
   const stageBadge = stageKey ? t(stageKey) : undefined;
   const nodeCount = focusNodeIds.length;
-  const scopePill = nodeCount > 0
-    ? t('{count} nodes', { count: nodeCount })
-    : t('Full canvas');
-  const targetBadge = stageBadge ? `${stageBadge} · ${scopePill}` : scopePill;
+  const isPartial = isPartialTvStageQuote(card);
+  const totalCanvasNodes = typeof card.totalCanvasNodeCount === 'number' && card.totalCanvasNodeCount > nodeCount
+    ? card.totalCanvasNodeCount
+    : undefined;
+  const remainingNodes = totalCanvasNodes !== undefined ? totalCanvasNodes - nodeCount : undefined;
+  const scopePill = isPartial
+    ? (totalCanvasNodes !== undefined
+      ? t('Partial stage · {count}/{total} nodes', { count: nodeCount, total: totalCanvasNodes })
+      : t('Stage subset · {count} nodes', { count: nodeCount }))
+    : (nodeCount > 0
+      ? t('Full canvas · {count} nodes', { count: nodeCount })
+      : t('Full canvas'));
+  const targetBadge = stageBadge
+    ? `${stageBadge} · ${totalCanvasNodes !== undefined ? t('{count}/{total} nodes', { count: nodeCount, total: totalCanvasNodes }) : t('{count} nodes', { count: nodeCount })}`
+    : scopePill;
+  const pricedNodeDisplayNames = useMemo(
+    () => card.pricedNodeIds.map((id) => formatTvQuoteNodeLabel(id, card.pricedNodeLabels)),
+    [card.pricedNodeIds, card.pricedNodeLabels],
+  );
+  const hasReadableLabels = useMemo(
+    () => card.pricedNodeIds.some((id) => Boolean(card.pricedNodeLabels?.[id]?.trim())),
+    [card.pricedNodeIds, card.pricedNodeLabels],
+  );
+  const inlineNodePreview = hasReadableLabels && pricedNodeDisplayNames.length > 0 && pricedNodeDisplayNames.length <= 3
+    ? pricedNodeDisplayNames.join(' · ')
+    : undefined;
 
   if (state === 'dismissed') return null;
 
@@ -177,13 +206,39 @@ export function TvStageQuoteCard({
     ? t('TV canvas stage running')
     : t('Confirm TV canvas stage');
   const summaryText = isConfirmed
-    ? t('Confirmed ({credits} credits). Follow live node progress directly on the right TV canvas.', { credits: creditsLabel })
+    ? (isPartial
+      ? (remainingNodes !== undefined && remainingNodes > 0
+        ? t('Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.', {
+            count: nodeCount,
+            total: totalCanvasNodes!,
+            credits: creditsLabel,
+            remaining: remainingNodes,
+          })
+        : t('Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.', {
+            count: nodeCount,
+            credits: creditsLabel,
+          }))
+      : t('Confirmed ({credits} credits). Follow live node progress directly on the right TV canvas.', { credits: creditsLabel }))
     : card.canConfirmInChat
-      ? t('Estimated {credits} credits (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.', {
-          credits: creditsLabel,
-          retakeCapPercent: card.retakeCapPercent ?? 20,
-        })
+      ? (isPartial && totalCanvasNodes !== undefined
+        ? t('Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.', {
+            credits: creditsLabel,
+            count: nodeCount,
+            total: totalCanvasNodes,
+            retakeCapPercent: card.retakeCapPercent ?? 20,
+          })
+        : t('Estimated {credits} credits (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.', {
+            credits: creditsLabel,
+            retakeCapPercent: card.retakeCapPercent ?? 20,
+          }))
       : t('Estimated {credits} credits. Open the TV canvas to review the full node list and confirm.', { credits: creditsLabel });
+
+  const handleContinueRemaining = () => {
+    if (!onContinueTvWorkflow || continueDisabled) return;
+    onContinueTvWorkflow(
+      t('The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.'),
+    );
+  };
 
   return (
     <section
@@ -216,24 +271,42 @@ export function TvStageQuoteCard({
       {card.pricedNodeIds.length > 0 && (
         <details className="om-sa-approval-details">
           <summary className="om-sa-approval-details-toggle">
-            <span>{t('Included nodes ({count})', { count: card.pricedNodeIds.length })}</span>
+            <span>
+              {inlineNodePreview
+                ? t('Included nodes ({count}): {names}', { count: card.pricedNodeIds.length, names: inlineNodePreview })
+                : t('Included nodes ({count})', { count: card.pricedNodeIds.length })}
+            </span>
           </summary>
-          <pre className="om-sa-approval-pre">{card.pricedNodeIds.join('\n')}</pre>
+          <pre className="om-sa-approval-pre">{pricedNodeDisplayNames.join('\n')}</pre>
         </details>
       )}
 
       <div className="om-sa-approval-actions">
         {isConfirmed ? (
-          (card.canvasArtifactId || (card.projectId && onFocusTvCanvasNodes)) && (
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-approval-btn"
-              onClick={focusCanvas}
-            >
-              <span>{t('Focus on canvas')}</span>
-            </Button>
-          )
+          <>
+            {isPartial && isLatest && onContinueTvWorkflow && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-approval-btn"
+                data-primary
+                disabled={continueDisabled}
+                onClick={handleContinueRemaining}
+              >
+                <span>{t('Continue remaining nodes')}</span>
+              </Button>
+            )}
+            {(card.canvasArtifactId || (card.projectId && onFocusTvCanvasNodes)) && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-approval-btn"
+                onClick={focusCanvas}
+              >
+                <span>{t('Focus on canvas')}</span>
+              </Button>
+            )}
+          </>
         ) : card.canConfirmInChat ? (
           <>
             <Button

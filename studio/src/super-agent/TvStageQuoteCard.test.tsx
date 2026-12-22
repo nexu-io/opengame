@@ -228,4 +228,48 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('expired');
     expect((confirmBtn as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('displays human-readable node labels, partial-stage scope ratio, and offers one-click continuation after confirming a partial stage', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ quote_id: QUOTE_ID }), { status: 200 }),
+    );
+    const onContinue = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard
+            card={makeCard({
+              stage: undefined,
+              nodeId: 'n-char-linye',
+              nodeIds: undefined,
+              pricedNodeIds: ['n-char-linye'],
+              pricedNodeLabels: { 'n-char-linye': '主角三视图 · 侦探林夜' },
+              totalCanvasNodeCount: 10,
+              baselineCost: '0',
+            })}
+            isLatest
+            onContinueTvWorkflow={onContinue}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(container.textContent).toContain('Partial stage · 1/10 nodes');
+    expect(container.textContent).toContain('Included nodes (1): 主角三视图 · 侦探林夜');
+    expect(container.querySelector('.om-sa-approval-pre')?.textContent).toBe('主角三视图 · 侦探林夜');
+    expect(container.textContent).toContain('Confirmed 1 of 10 nodes (0 credits)');
+    expect(container.textContent).toContain('9 remaining workflow nodes have not started yet');
+
+    const continueBtn = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Continue remaining nodes'),
+    );
+    expect(continueBtn).toBeTruthy();
+
+    await act(async () => {
+      continueBtn!.click();
+    });
+    expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(onContinue.mock.calls[0]?.[0]).toContain('remaining unfinished nodes');
+  });
 });

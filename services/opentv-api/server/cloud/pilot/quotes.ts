@@ -205,6 +205,24 @@ export function fingerprint(
   );
 }
 
+export function buildQuoteDisplayMetadata(
+  allNodes: readonly { id: string; type?: string; data: Record<string, unknown> }[],
+  selectedNodes: readonly { id: string; data: Record<string, unknown> }[],
+): { pricedNodeLabels?: Record<string, string>; totalCanvasNodeCount: number } {
+  const totalCanvasNodeCount = allNodes.filter((n) => hasPricedModel(n)).length;
+  const labels: Record<string, string> = {};
+  for (const node of selectedNodes) {
+    const raw = typeof node.data?.label === 'string' ? node.data.label.trim() : '';
+    if (raw && raw !== node.id) {
+      labels[node.id] = raw.slice(0, 80);
+    }
+  }
+  return {
+    ...(Object.keys(labels).length > 0 ? { pricedNodeLabels: labels } : {}),
+    totalCanvasNodeCount: Math.max(totalCanvasNodeCount, selectedNodes.length),
+  };
+}
+
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
   nodeScope?: string,
@@ -455,6 +473,7 @@ async function price(
   );
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
   const scopedIds = parseQuoteNodeScope(nodeScope);
+  const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
@@ -466,6 +485,8 @@ async function price(
     ...(scopedIds && scopedIds.length === 1 ? { nodeId: scopedIds[0] } : {}),
     ...(scopedIds && scopedIds.length > 1 ? { nodeIds: scopedIds } : {}),
     pricedNodeIds: [...costs.keys()],
+    totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
+    ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
   };
   return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }

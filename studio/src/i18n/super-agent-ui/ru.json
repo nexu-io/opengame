@@ -1585,5 +1585,15 @@
   "Confirming…": "Подтверждение…",
   "Confirm & run": "Подтвердить и запустить",
   "Open canvas": "Открыть холст",
-  "Open canvas to confirm": "Открыть холст для подтверждения"
+  "Open canvas to confirm": "Открыть холст для подтверждения",
+  "Partial stage · {count}/{total} nodes": "Частичный этап · {count}/{total} узлов",
+  "Stage subset · {count} nodes": "Подмножество этапа · {count} узлов",
+  "Full canvas · {count} nodes": "Весь холст · {count} узлов",
+  "{count}/{total} nodes": "{count}/{total} узлов",
+  "Included nodes ({count}): {names}": "Включённые узлы ({count}): {names}",
+  "Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.": "Подтверждено {count} из {total} узлов ({credits} кредитов). Следите за ходом на TV-холсте справа; остальные {remaining} узлов сценария ещё не запущены.",
+  "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Подтверждено {count} узлов этого этапа ({credits} кредитов). Остальные узлы холста ещё не запущены; если результат устраивает, продолжите ниже.",
+  "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Оценка {credits} кредитов только для этого этапа ({count}/{total} узлов; включая до {retakeCapPercent}% запаса на пересъёмку). Остальные узлы подождут, пока вы не продолжите.",
+  "Continue remaining nodes": "Продолжить остальные узлы",
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Текущий этап TV-холста запущен. Проверьте прогресс и подготовьте расчёт/генерацию для оставшихся незавершённых узлов этого сценария."
 }

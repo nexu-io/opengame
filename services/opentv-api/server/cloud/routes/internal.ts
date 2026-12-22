@@ -37,6 +37,7 @@ import {
 import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
+  buildQuoteDisplayMetadata,
   computeTransitiveParents,
   fingerprint,
   hasPricedModel,
@@ -1446,6 +1447,7 @@ export function internalSuperAgentRoutes(
     );
 
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
+    const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
     const card: TvInternalQuoteCard = {
       quoteId: inputFingerprint + signature,
       inputFingerprint,
@@ -1459,6 +1461,8 @@ export function internalSuperAgentRoutes(
       ...(previewScopedIds && previewScopedIds.length === 1 ? { nodeId: previewScopedIds[0] } : {}),
       ...(previewScopedIds && previewScopedIds.length > 1 ? { nodeIds: previewScopedIds } : {}),
       pricedNodeIds: [...costs.keys()],
+      totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
+      ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
     };
     return c.json(card);
   });
