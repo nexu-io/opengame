@@ -191,6 +191,14 @@ export function canonicalQuoteNodeScope(
   }
 }
 
+const GENERATABLE_QUOTED_TV_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
+
+function isGeneratablePricedTvNode(node: TvCanvasGraphNode): boolean {
+  if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  return !rawKind || GENERATABLE_QUOTED_TV_NODE_TYPES.has(rawKind);
+}
+
 /**
  * Computes the deterministic SHA-256 fingerprint binding a quote to an exact
  * `(projectId, canvasId, expectedRevision, batchId, nodeId, graphText)` tuple.
@@ -217,7 +225,7 @@ export function computeTvQuoteFingerprint(input: {
         input.nodeIds,
         input.allPricedIds
           ?? (input.graph?.nodes ?? [])
-            .filter(n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0)
+            .filter(isGeneratablePricedTvNode)
             .map(n => n.id),
       )
     : input.nodeId;
@@ -1249,7 +1257,9 @@ export async function dispatchPilotTvTool(
         if (isRetake && !targetNodeId) {
           throw new ToolInputError('params.targetNodeId (or params.nodeId) is required for retake.', 'targetNodeId', 'missing');
         }
-        const confirmedScopeIds = parseQuoteNodeScopeIds(liveQuote.nodeId);
+        const confirmedScopeIds = Array.isArray(liveQuote.nodeIds) && liveQuote.nodeIds.length > 0
+          ? liveQuote.nodeIds
+          : parseQuoteNodeScopeIds(liveQuote.nodeId);
         if (isRetake && confirmedScopeIds && targetNodeId && !confirmedScopeIds.includes(targetNodeId)) {
           throw new CloudError(
             'INVALID_ARGUMENT',
@@ -1263,12 +1273,16 @@ export async function dispatchPilotTvTool(
         }
 
         const allPricedIds = (liveCanvas.graph?.nodes ?? [])
-          .filter(n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0)
+          .filter(isGeneratablePricedTvNode)
           .map(n => n.id);
         // For retakes against a confirmed batch or subset quote, bind the fingerprint to the confirmed quote scope
-        // (`liveQuote.nodeId`: undefined for full batch, nodeId for single node, "subset:..." for true subset).
+        // (supports both decoded `liveQuote.nodeIds` and legacy `"subset:..."` in `liveQuote.nodeId`).
+        const confirmedQuoteScope =
+          Array.isArray(liveQuote.nodeIds) && liveQuote.nodeIds.length > 0
+            ? canonicalQuoteNodeScope(undefined, liveQuote.nodeIds, allPricedIds)
+            : liveQuote.nodeId;
         const quoteScope = isRetake
-          ? liveQuote.nodeId
+          ? confirmedQuoteScope
           : canonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
         const expectedFingerprint = computeTvQuoteFingerprint({
           projectId,
