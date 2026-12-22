@@ -37,6 +37,8 @@ import type {
   ImportedBlockedNode,
   LocalAgentInfo,
   LocalH3DoctorReport,
+  MaterialCategory,
+  MaterialPreset,
   MentionItem,
   MissingArchiveAsset,
   ModelCatalogWarning,
@@ -1048,6 +1050,26 @@ export const api = {
 
   async deleteCustomAgent(agentId: string): Promise<void> {
     await request(`/agents/custom/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+  },
+
+  async listMaterialPresets(category?: MaterialCategory): Promise<MaterialPreset[]> {
+    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+    const data = await request<unknown>(`/materials/presets${qs}`);
+    return unwrap<MaterialPreset[]>(data, 'presets');
+  },
+
+  async createMaterialPreset(
+    preset: Omit<MaterialPreset, 'id' | 'source'>,
+  ): Promise<MaterialPreset> {
+    const data = await request<unknown>('/materials/presets', {
+      method: 'POST',
+      body: JSON.stringify(preset),
+    });
+    return unwrap<MaterialPreset>(data, 'preset');
+  },
+
+  async deleteMaterialPreset(presetId: string): Promise<void> {
+    await request(`/materials/presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' });
   },
 
   async inspectAgent(agentId: string, signal?: AbortSignal): Promise<LocalAgentInfo> {

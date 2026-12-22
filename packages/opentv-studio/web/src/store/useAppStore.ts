@@ -965,6 +965,7 @@ export interface AppState extends ConfirmationState {
     opts?: { category?: AssetRef['category']; role?: AssetRef['role'] },
   ) => Promise<AssetItem>;
 
+  refreshUserPresets: () => Promise<void>;
   addUserPreset: (preset: Omit<MaterialPreset, 'id' | 'source'>) => void;
   deleteUserPreset: (id: string) => void;
 
@@ -1813,8 +1814,9 @@ function createAppStore(
           });
         } else {
           // The features request has already verified the OIDC cookie and membership.
+          const wsId = cloudScope()?.id;
           set({ accountStatus: { mode: 'opendesign', signedIn: true, connectorInstalled: false,
-            workspaceId: cloudScope()?.id, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
+            workspaceId: wsId, accountScope: wsId, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
         }
         if (!mountedBuild) {
           void initWebTracking({
@@ -1825,6 +1827,7 @@ function createAppStore(
           });
         }
         void get().refreshModels();
+        void get().refreshUserPresets();
         void api.listTemplates({ locale: get().locale }).then(templates => set({ templates }))
           .catch(async () => {
             const { getTranslations } = await import('../i18n');
@@ -3742,29 +3745,75 @@ function createAppStore(
     return asset;
   },
 
+  refreshUserPresets: async () => {
+    if (!isCloud()) {
+      set({ userPresets: readStoredPresets(preferences) });
+      return;
+    }
+    try {
+      const presets = await api.listMaterialPresets();
+      set({ userPresets: presets });
+    } catch {
+      // Keep current list on transient offline/network error
+    }
+  },
+
   addUserPreset: (preset) => {
+    const tempId = `user-preset-${Date.now().toString(36)}`;
     const item: MaterialPreset = {
       ...preset,
-      id: `user-preset-${Date.now().toString(36)}`,
+      id: tempId,
       source: 'user',
     };
     const next = [item, ...get().userPresets];
-    try {
-      preferences.set(STORAGE_PRESETS, JSON.stringify(next));
-    } catch {
-      // ignore
+    if (!isCloud()) {
+      try {
+        preferences.set(STORAGE_PRESETS, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      set({ userPresets: next });
+      return;
     }
     set({ userPresets: next });
+    void api
+      .createMaterialPreset(preset)
+      .then((saved) => {
+        set((state) => ({
+          userPresets: state.userPresets.map((p) => (p.id === tempId ? saved : p)),
+        }));
+      })
+      .catch((err) => {
+        set((state) => ({
+          userPresets: state.userPresets.filter((p) => p.id !== tempId),
+        }));
+        get().pushToast(
+          err instanceof Error ? err.message : get().locale === 'zh-CN' ? '保存预设失败' : 'Failed to save preset',
+          'error',
+        );
+      });
   },
 
   deleteUserPreset: (id) => {
-    const next = get().userPresets.filter((p) => p.id !== id);
-    try {
-      preferences.set(STORAGE_PRESETS, JSON.stringify(next));
-    } catch {
-      // ignore
+    const prev = get().userPresets;
+    const next = prev.filter((p) => p.id !== id);
+    if (!isCloud()) {
+      try {
+        preferences.set(STORAGE_PRESETS, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      set({ userPresets: next });
+      return;
     }
     set({ userPresets: next });
+    void api.deleteMaterialPreset(id).catch((err) => {
+      set({ userPresets: prev });
+      get().pushToast(
+        err instanceof Error ? err.message : get().locale === 'zh-CN' ? '删除预设失败' : 'Failed to delete preset',
+        'error',
+      );
+    });
   },
 
   refreshProviders: async () => {
@@ -4735,19 +4784,28 @@ function createAppStore(
     return dispatchAgentSend(projectId, sessionId, payload, 'message', { onSetupAccepted, resumeRevision });
   },
 
-  setActiveDrawer: (activeDrawer) =>
+  setActiveDrawer: (activeDrawer) => {
     set({
       activeDrawer,
       ...(activeDrawer === null ? { drawerExpanded: false } : {}),
-    }),
-  toggleDrawer: (drawer) =>
+    });
+    if (activeDrawer === 'materials' && isCloud()) {
+      void get().refreshUserPresets();
+    }
+  },
+  toggleDrawer: (drawer) => {
+    const opening = get().activeDrawer !== drawer;
     set((state) => {
       const closing = state.activeDrawer === drawer;
       return {
         activeDrawer: closing ? null : drawer,
         ...(closing ? { drawerExpanded: false } : {}),
       };
-    }),
+    });
+    if (opening && drawer === 'materials' && isCloud()) {
+      void get().refreshUserPresets();
+    }
+  },
   setDrawerPinned: (pinned) => {
     if (uiPrefsSync) {
       uiPrefsSync.recordWrite('drawerPinned', STORAGE_DRAWER_PINNED, pinned);

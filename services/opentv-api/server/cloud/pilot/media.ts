@@ -9,6 +9,17 @@ import { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud } from './templ
 
 export { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud };
 
+export const CREDITS_PER_USD = 10_000;
+
+export interface DetailedMediaEstimate {
+  credits: number;
+  costUsd: number;
+  waived: boolean;
+  exact: boolean;
+  concurrency?: number;
+  expiresAt?: string;
+}
+
 export const node = z.looseObject({ id, type: z.string().optional(), data: z.record(z.string(), z.unknown()) });
 export const edge = z.looseObject({ source: id, target: id });
 export const graphSchema = z.looseObject({
@@ -26,6 +37,8 @@ const mediaInput = z.object({
   prompt: z.string().max(16_000).optional(),
   dialogueText: z.string().max(16_000).optional(),
   text: z.string().max(16_000).optional(),
+  inputImages: z.number().int().min(0).max(32).optional(),
+  inputVideoSeconds: z.number().int().min(0).max(3600).optional(),
   batchCount: z.number().int().min(1).max(TV_MAX_BATCH_COUNT).optional(),
 });
 
@@ -475,6 +488,10 @@ export function prepareMediaEstimateSpec(
     ...(modality === 'video' && spec.generateAudio !== undefined
       ? { audio: spec.generateAudio ? 'on' : 'off' }
       : {}),
+    ...(spec.inputImages && spec.inputImages > 0 ? { input_images: spec.inputImages } : {}),
+    ...(modality === 'video' && spec.inputVideoSeconds && spec.inputVideoSeconds > 0
+      ? { has_video_input: true, input_video_seconds: spec.inputVideoSeconds }
+      : {}),
     ...(inputCharacters ? { input_characters: inputCharacters } : {}),
   };
   return {
@@ -645,16 +662,24 @@ export function media(
   callerSource: OpenTvCallerSource = 'web',
 ) {
   const call = mediaRequest(env, request, monitor, callerSource);
-  async function estimatePreparedUnit(
+  async function estimatePreparedDetailed(
     actor: WorkspaceActor,
     prepared: PreparedMediaEstimateSpec,
-  ): Promise<bigint> {
+  ): Promise<DetailedMediaEstimate> {
     if (prepared.modality === 'text' || !prepared.amrBody) {
-      return 0n;
+      return { credits: 0, costUsd: 0, waived: true, exact: true };
     }
     return call(actor, 'pricing/estimate', prepared.amrBody, 'estimate', (raw) => {
       const price = (raw && typeof raw === 'object' ? raw : null) as
-        | { exact?: unknown; range?: unknown; credits?: unknown }
+        | {
+            exact?: unknown;
+            range?: unknown;
+            credits?: unknown;
+            quote_expires_at?: unknown;
+            concurrency?: unknown;
+            waiver_concurrency?: unknown;
+            membership_concurrency?: unknown;
+          }
         | null;
       // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
       // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
@@ -665,8 +690,29 @@ export function media(
       if (!validZeroWaiver && !validPaidQuote) {
         throw new Denied(409, 'EXACT_PRICE_REQUIRED');
       }
-      return BigInt(price!.credits as number);
+      const credits = price!.credits as number;
+      const rawConcurrency = price?.concurrency ?? price?.waiver_concurrency ?? price?.membership_concurrency;
+      const concurrency =
+        typeof rawConcurrency === 'number' && Number.isSafeInteger(rawConcurrency) && rawConcurrency > 0
+          ? rawConcurrency
+          : undefined;
+      const expiresAt = typeof price?.quote_expires_at === 'string' ? price.quote_expires_at : undefined;
+      return {
+        credits,
+        costUsd: credits / CREDITS_PER_USD,
+        waived: validZeroWaiver,
+        exact: price?.exact === true,
+        ...(concurrency !== undefined ? { concurrency } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+      };
     });
+  }
+  async function estimatePreparedUnit(
+    actor: WorkspaceActor,
+    prepared: PreparedMediaEstimateSpec,
+  ): Promise<bigint> {
+    const detailed = await estimatePreparedDetailed(actor, prepared);
+    return BigInt(detailed.credits);
   }
   return {
     async models(actor: WorkspaceActor) {
@@ -700,6 +746,10 @@ export function media(
     },
     prepareEstimate(data: unknown) {
       return prepareMediaEstimateSpec(data, env);
+    },
+    async estimateDetailed(actor: WorkspaceActor, data: unknown) {
+      const prepared = prepareMediaEstimateSpec(data, env);
+      return estimatePreparedDetailed(actor, prepared);
     },
     async estimateUnit(actor: WorkspaceActor, data: unknown) {
       const prepared = prepareMediaEstimateSpec(data, env);

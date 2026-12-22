@@ -26,6 +26,7 @@ import { assets } from './assets/index.ts';
 import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
 import { generation } from './generation/index.ts';
 import { materials } from './materials/index.ts';
+import { modelEstimateRoutes } from './models-estimate.ts';
 import { adapt } from './adapt/index.ts';
 import { interactive, preview, projectInteractive } from './interactive/index.ts';
 import { internalSuperAgentRoutes } from './internal.ts';
@@ -271,6 +272,7 @@ export function cloudApp(
       return c.json({ models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message: 'AMR model catalog temporarily unavailable' }] });
     }
   });
+  app.route(cloudPrefix + '/models', modelEstimateRoutes(cloudMedia));
 
   app.get(cloudPrefix + '/account/status', c => {
     const actor = c.get('actor');
