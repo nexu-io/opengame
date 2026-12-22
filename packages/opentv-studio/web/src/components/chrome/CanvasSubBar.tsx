@@ -1,4 +1,6 @@
 import { isCloud } from '@/api/cloud';
+import { postSuperAgentHandoff } from '../home/cloudLaunch';
+import { isStudioEmbed } from '@/utils/studioEmbed';
 import { ExportJobActions, exportStage } from '../common/ExportJobActions';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { BRAND } from '@shared/brand';
@@ -12,6 +14,7 @@ import { formatUserError } from '../../utils/errorDisplay';
 import { use, useEffect, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArchiveStackLine from 'open-design-ui/icons/archive-stack-line';
+import RiArrowLeftLine from 'open-design-ui/icons/arrow-left-line';
 import RiArtboard2Line from 'open-design-ui/icons/artboard-2-line';
 import RiListCheck3 from 'open-design-ui/icons/list-check-3';
 import RiListUnordered from 'open-design-ui/icons/list-unordered';
@@ -22,6 +25,7 @@ import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
 import RiShareLine from 'open-design-ui/icons/share-line';
+import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStopFill from 'open-design-ui/icons/stop-fill';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
@@ -313,6 +317,25 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
+        {isCloud() && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="gap-1"
+            data-testid="canvas-back-home-btn"
+            title={isZh ? '返回首页' : 'Back to Home'}
+            aria-label={isZh ? '返回首页' : 'Back to Home'}
+            icon={<RiArrowLeftLine size={14} aria-hidden="true" />}
+            onClick={async () => {
+              if (!await confirmCanvasLeave()) return;
+              void navigate('/');
+            }}
+          >
+            <span>{isZh ? '首页' : 'Home'}</span>
+          </Button>
+        )}
+
         {!hostChrome && (
         <div
           className="otv-brand-emblem"
@@ -514,6 +537,27 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       </div>
 
       <div className="otv-row2-right">
+        {isCloud() && isStudioEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="gap-1"
+            data-testid="canvas-ai-chat-btn"
+            title={isZh ? '在 AI 对话中继续编辑当前画布' : 'Continue editing this canvas with AI Chat'}
+            icon={<RiSparkling2Line size={14} aria-hidden="true" />}
+            onClick={() => {
+              postSuperAgentHandoff({
+                prompt: '',
+                projectId: project.id,
+                canvasId: activeCanvasId,
+              });
+            }}
+          >
+            <span>{isZh ? 'AI 对话' : 'AI Chat'}</span>
+          </Button>
+        )}
+
         <IconButton
           type="button"
           variant="ghost"

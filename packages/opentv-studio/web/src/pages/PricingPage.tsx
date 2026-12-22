@@ -1,7 +1,7 @@
 import { usePricingSurface } from '../store/usePricingSurface';
 import { usePricingImpression } from '../tracking/usePricingImpression';
 import { MembershipView } from '../components/billing/MembershipView';
-import { apiFetch } from '../api/transport';
+import { apiFetch, productMediaUrl } from '../api/transport';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
@@ -251,7 +251,7 @@ export default function PricingPage() {
       ? model.hint
       : row.provider + ' · ' + row.name;
     return { name, cost, label, slug: row.slug, unit: row.type, provider: row.provider,
-      icon: model ? `/model-icons/${model.icon}.svg` : row.icon };
+      icon: model ? productMediaUrl(`/model-icons/${model.icon}.svg`) : productMediaUrl(row.icon) };
   });
   const families = ['Seedance', 'MAGI', 'HappyWan', 'Wan', 'Kling', 'Nano Banana', 'GPT Image', 'Seedream'];
   const rank = (name: string) => families.findIndex(family => name.startsWith(family));
@@ -261,7 +261,7 @@ export default function PricingPage() {
   // The price reference may arrive before the model directory refreshes.
   if (launchClip?.micros && !media.some(row => row.slug === launchClip.slug || row.name === launchClip.name)) {
     media.unshift({ name: launchClip.name, slug: launchClip.slug, unit: 'video', provider: 'ByteDance',
-      icon: `/model-icons/${launchClip.icon}.svg`, cost: launchClip.cost + ' / ' + t.clip, label: launchClip.hint });
+      icon: productMediaUrl(`/model-icons/${launchClip.icon}.svg`), cost: launchClip.cost + ' / ' + t.clip, label: launchClip.hint });
   }
   function salesContact(source: 'membership' | 'topup') {
     const membership = source === 'membership';
@@ -379,7 +379,7 @@ export default function PricingPage() {
           {showOffers && !(max != null && n > max) && <div>{signedIn && bonus != null ? (t.receive + ' ') + usd(total) : t.before}</div>}
           <div className="tv-estimates">
             {cards.map(m => <div key={m.slug} data-unit={m.unit}>
-              <img src={`/model-icons/${m.icon}.svg`} alt="" />
+              <img src={productMediaUrl(`/model-icons/${m.icon}.svg`)} alt="" />
               <span>{m.name}</span>
               <ModelInfo slug={m.slug} preset={n} name={m.name} hint={m.hint} />
               <b>{m.output(total)}{estimateUnit(locale, m.unit, t.clip, t.image)}</b>
@@ -419,7 +419,7 @@ export default function PricingPage() {
         {examples.map(m => <span key={m.slug} title={m.label + ' · ' + m.cost}>
           <RiCheckLine size={14} aria-hidden="true" />
           <b>{t.approx} {m.output(customTotal)} {m.unit === 'clip' ? t.clips : t.images}</b>
-          <img src={`/model-icons/${m.icon}.svg`} alt="" />{m.name}
+          <img src={productMediaUrl(`/model-icons/${m.icon}.svg`)} alt="" />{m.name}
         </span>)}
       </output>}
       <Button type="submit" variant="primary" size="lg" className="tv-pay" aria-busy={pending === 'custom'} disabled={!valid || disabled}>

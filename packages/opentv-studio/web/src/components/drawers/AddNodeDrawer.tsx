@@ -10,6 +10,7 @@ import RiMegaphoneLine from 'open-design-ui/icons/megaphone-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { Button } from 'open-design-ui/button';
 import type { NodeType } from '@shared/types';
+import { cloudEnabled } from '@/api/cloud';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { OPENTV_NODE_TYPE_MIME } from '@/utils/canvasDrop';
@@ -118,6 +119,10 @@ export const AddNodeDrawer: React.FC = () => {
     }
   };
 
+  const visibleMenu = cloudEnabled('Sculta3D')
+    ? LIBTV_NODE_MENU
+    : LIBTV_NODE_MENU.filter((item) => item.type !== 'stage3d');
+
   return (
     <FloatingDrawerShell
       ariaLabel={isZh ? '添加节点' : 'Add Node'}
@@ -130,7 +135,7 @@ export const AddNodeDrawer: React.FC = () => {
       </div>
 
       <div className="otv-drawer-stack">
-        {LIBTV_NODE_MENU.map((item) => (
+        {visibleMenu.map((item) => (
           <Button
             key={item.type}
             type="button"

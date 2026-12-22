@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
@@ -17,6 +17,7 @@ import { useElementViewed } from '../../tracking/useElementViewed';
 import bannerCss from './home-seedance-banner.css?inline';
 import {
   buildSeedanceBannerNodeData,
+  isSeedance25FallbackModel,
   resolveSeedanceBannerModel,
   SEEDANCE_BANNER_CASE_ID,
   SEEDANCE_BANNER_MEDIA,
@@ -49,7 +50,12 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
   const setAgentDock = useAppStore((s) => s.setAgentDock);
   const saveActiveCanvas = useAppStore((s) => s.saveActiveCanvas);
   const refreshModels = useAppStore((s) => s.refreshModels);
+  const models = useAppStore((s) => s.models);
   const pushToast = useAppStore((s) => s.pushToast);
+  const resolvedBannerModel = useMemo(() => resolveSeedanceBannerModel(models), [models]);
+  const displayVersion = isSeedance25FallbackModel(resolvedBannerModel)
+    ? '2.5'
+    : copy.wordmarkVersion;
 
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
   const [userPaused, setUserPaused] = useState(false);
@@ -125,15 +131,18 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
       if (!preState.modelsLoaded && preState.modelsStatus !== 'error') {
         await refreshModels();
       }
+      const latestModels = useAppStore.getState().models;
+      const match = resolveSeedanceBannerModel(latestModels);
+      const resolvedProjectName = isSeedance25FallbackModel(match)
+        ? copy.projectName.replace(copy.wordmarkVersion, '2.5')
+        : copy.projectName;
       const created = await createProject({
-        name: copy.projectName,
+        name: resolvedProjectName,
         kind: 'short-drama',
         aspectRatio: '16:9',
         source: 'seedance_banner',
         entryId,
       });
-      const state = useAppStore.getState();
-      const match = resolveSeedanceBannerModel(state.models);
       const nodeData = buildSeedanceBannerNodeData({
         label: match.tier === 'exact-2-6' ? copy.nodeLabel : copy.nodeLabelFallback,
         prompt: copy.prompt,
@@ -217,7 +226,7 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
           </span>
           <span className="otv-sd26-wordmark">
             <span>{copy.wordmarkBrand}</span>
-            <span className="otv-sd26-ver">{copy.wordmarkVersion}</span>
+            <span className="otv-sd26-ver">{displayVersion}</span>
           </span>
           <span className="otv-sd26-tagline">{copy.tagline}</span>
           <span className="otv-sd26-actions">

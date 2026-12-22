@@ -141,6 +141,15 @@ const NODE_TYPES: NodeTypes = {
   stage3d: Stage3DNode,
 };
 
+function finitePosition(
+  pos: { x?: unknown; y?: unknown } | null | undefined,
+): { x: number; y: number } {
+  return {
+    x: typeof pos?.x === 'number' && Number.isFinite(pos.x) ? pos.x : 0,
+    y: typeof pos?.y === 'number' && Number.isFinite(pos.y) ? pos.y : 0,
+  };
+}
+
 // Reserve room for the dock when centering a node or choosing the dock anchor.
 function estimateDockHeight(type: NodeType) {
   switch (type) {
@@ -469,9 +478,10 @@ const CanvasInner: React.FC = () => {
   const centerOnNode = useCallback(
     (target: CanvasNode, opts?: { duration?: number }) => {
       const measured = measuredRef.current[target.id];
-      const fallback = getDefaultNodeDimensions(target.type, target.data.aspectRatio);
+      const fallback = getDefaultNodeDimensions(target.type, target.data?.aspectRatio);
       const nodeW = measured?.width ?? fallback.width;
       const nodeH = measured?.height ?? fallback.height;
+      const targetPos = finitePosition(target.position);
       const dockTotalH = estimateDockHeight(target.type) + 18;
       const notice = noticeRef.current;
       const topPad = notice ? notice.offsetTop + notice.offsetHeight + 84 : 76;
@@ -488,8 +498,8 @@ const CanvasInner: React.FC = () => {
       const dockShiftY = (dockTotalH + bottomPad - topPad) / (2 * targetZoom);
 
       void reactFlow.setCenter(
-        target.position.x + nodeW / 2,
-        target.position.y + nodeH / 2 + dockShiftY,
+        targetPos.x + nodeW / 2,
+        targetPos.y + nodeH / 2 + dockShiftY,
         {
           zoom: targetZoom,
           duration: opts?.duration ?? 280,
@@ -610,9 +620,9 @@ const CanvasInner: React.FC = () => {
     () =>
       canvasNodes.map((n) => ({
         id: n.id,
-        type: n.type,
-        position: n.position,
-        data: n.data,
+        type: n.type in NODE_TYPES ? n.type : 'text',
+        position: finitePosition(n.position),
+        data: (n.data && typeof n.data === 'object' ? n.data : {}) as CanvasNodeData,
         selected: selectedNodeIds.includes(n.id),
         measured: measuredRef.current[n.id],
       })),
@@ -1146,7 +1156,7 @@ const CanvasInner: React.FC = () => {
     if (!active) return;
     dragOriginRef.current = {
       snapshot: structuredClone({ nodes: active.nodes, edges: active.edges }),
-      positions: new Map(active.nodes.map((n) => [n.id, { ...n.position }])),
+      positions: new Map(active.nodes.map((n) => [n.id, finitePosition(n.position)])),
     };
   }, []);
 
@@ -1159,7 +1169,8 @@ const CanvasInner: React.FC = () => {
     const moved = active.nodes.some((n) => {
       const prev = origin.positions.get(n.id);
       if (!prev) return false;
-      return Math.hypot(n.position.x - prev.x, n.position.y - prev.y) > 1;
+      const pos = finitePosition(n.position);
+      return Math.hypot(pos.x - prev.x, pos.y - prev.y) > 1;
     });
     if (moved) {
       pushHistorySnapshot(origin.snapshot);
@@ -1803,14 +1814,15 @@ const CanvasInner: React.FC = () => {
     const measured = measuredRef.current[singleSelectedNode.id];
     const fallbackDim = getDefaultNodeDimensions(
       singleSelectedNode.type,
-      singleSelectedNode.data.aspectRatio,
+      singleSelectedNode.data?.aspectRatio,
     );
     const nodeWidth = measured?.width ?? fallbackDim.width;
     const nodeHeight = measured?.height ?? fallbackDim.height;
+    const selectedPos = finitePosition(singleSelectedNode.position);
 
     const nodeCenterX =
-      singleSelectedNode.position.x * viewport.zoom + viewport.x + (nodeWidth / 2) * viewport.zoom;
-    const nodeTopY = singleSelectedNode.position.y * viewport.zoom + viewport.y;
+      selectedPos.x * viewport.zoom + viewport.x + (nodeWidth / 2) * viewport.zoom;
+    const nodeTopY = selectedPos.y * viewport.zoom + viewport.y;
     const nodeBottomY = nodeTopY + nodeHeight * viewport.zoom;
 
     const dockHalfW = Math.min(370, (stageW - 32) / 2);
@@ -1860,32 +1872,41 @@ const CanvasInner: React.FC = () => {
       };
     }
 
-    // If even a compact prompt won't fit, use the wider side of the card.
-    // Leave 24px for connection handles and 12px at the canvas edge.
+    // If even a compact prompt won't fit below or above, place beside the card
+    // only when side space is wide enough to avoid truncating dock controls.
     if (roomBelow < compactHeight) {
       const right = nodeCenterX <= stageW / 2;
-      const halfCard = nodeWidth * viewport.zoom / 2;
-      const sideSpace = (right ? stageW - nodeCenterX : nodeCenterX) - halfCard;
+      const halfCard = (nodeWidth * viewport.zoom) / 2;
+      const cardLeft = nodeCenterX - halfCard;
+      const cardRight = nodeCenterX + halfCard;
+      const sideSpace = right ? stageW - cardRight : cardLeft;
+      const minSideWidth = isStage3D ? 200 : visualDock ? 480 : 380;
       const width = Math.min(540, stageW - 24, Math.floor(sideSpace - 36));
-      if (width >= (isStage3D ? 156 : 220)) {
+      if (width >= minSideWidth) {
+        const sideLeft = right
+          ? Math.min(stageW - width - 12, Math.max(12, Math.round(cardRight + 24)))
+          : Math.max(12, Math.round(cardLeft - width - 24));
+        const sideTop = Math.max(16, Math.min(Math.round(nodeTopY), bottomSafeEdge - estimatedDockH));
         return {
           placement: 'bottom',
           panUp: roomBelow + panUp >= estimatedDockH ? panUp : Math.min(panUp, Math.max(0, -roomBelow)),
-          // On selection/resize, refit instead of squeezing the model controls beside the card.
-          fitBottom: visualDock && width < 330 ? fitBottom : undefined,
           popoverDirection: 'down',
           style: {
-            left: right ? stageW - width - 12 : 12,
-            top: 16,
+            left: `${sideLeft}px`,
+            top: `${sideTop}px`,
             bottom: 'auto',
             width,
             transform: 'none',
-            '--otv-dock-max-h': `${bottomSafeEdge - 16}px`,
+            '--otv-dock-max-h': `${Math.max(120, bottomSafeEdge - sideTop)}px`,
           } as React.CSSProperties,
         };
       }
     }
-    const clampedTop = belowTop + Math.min(6, Math.max(0, roomBelow - estimatedDockH));
+    const maxDockTop = Math.max(16, bottomSafeEdge - estimatedDockH);
+    const clampedTop = Math.min(
+      belowTop + Math.min(6, Math.max(0, roomBelow - estimatedDockH)),
+      maxDockTop,
+    );
     const spaceAboveDock = clampedTop - 12;
     const spaceBelowDock = stageH - (clampedTop + estimatedDockH) - 16;
     const popoverDirection: 'up' | 'down' =
@@ -1903,7 +1924,7 @@ const CanvasInner: React.FC = () => {
         top: `${Math.round(clampedTop)}px`,
         bottom: 'auto',
         transform: 'translateX(-50%)',
-        '--otv-dock-max-h': `${Math.max(0, bottomSafeEdge - clampedTop)}px`,
+        '--otv-dock-max-h': `${Math.max(120, bottomSafeEdge - clampedTop)}px`,
         '--otv-dock-popover-max-h': `${popoverMaxHeight}px`,
       } as React.CSSProperties,
     };

@@ -110,7 +110,8 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
   const templates = catalog.filter(item =>
     (!kind || kind === (item.kind ?? 'playable')) && (!category || category === item.category)
     && (!difficulty || difficulty === (item.difficulty ?? 'beginner')) && (!ratio || ratio === item.aspectRatio));
-  const all = hub.all;
+  const allTypesLabel = zh ? '全部类型' : 'All types';
+  const allCategoriesLabel = zh ? '全部分类' : 'All categories';
   function pills(label: string, options: Record<string, string>, value: string, select: (id: string) => void) {
     return <div role="group" aria-label={label} style={{ ...row, gap: 'var(--od-space-6)' }}>
       {Object.entries(options).map(([id, text]) => <Button key={id} size="sm" variant={value === id ? 'secondary' : 'ghost'}
@@ -128,7 +129,7 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
       </Button>
     </div>
     <div style={{ ...row, justifyContent: 'space-between' }}>
-      {pills(hub.type, { '': all, playable: hub.samples, skeleton: hub.skeletons }, kind, setKind)}
+      {pills(hub.type, { '': allTypesLabel, playable: hub.samples, skeleton: hub.skeletons }, kind, setKind)}
       <div style={row}>
         <SelectDropdown variant="outline" ariaLabel={hub.difficulty} value={difficulty} onValueChange={setDifficulty}
           options={[{ value: '', label: hub.allLevels }, ...Object.entries(difficultyLabels(zh)).map(([value, label]) => ({ value, label }))]} />
@@ -136,7 +137,7 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
           options={[{ value: '', label: hub.allRatios }, { value: '16:9', label: '16:9' }, { value: '9:16', label: '9:16' }]} />
       </div>
     </div>
-    {pills(hub.category, { '': all, ...Object.fromEntries(Array.from(categories, name => [name, name])) }, category, setCategory)}
+    {categories.size > 0 && pills(hub.category, { '': allCategoriesLabel, ...Object.fromEntries(Array.from(categories, name => [name, name])) }, category, setCategory)}
     {!templates.length && <div className="otv-ig-empty" role="status">
       {hub.noMatches}
       <Button size="sm" variant="ghost" onClick={() => { setKind(''); setCategory(''); setDifficulty(''); setRatio(''); }}>

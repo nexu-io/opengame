@@ -419,7 +419,11 @@ export function formatUserError(
   }
 
   // 19. Archive / Upload / Project / Canvas / Template / 3D / WebGL
-  if ((invalidArchive ??= archivePattern()).test(raw) || /archive\s+(exceeds|too\s+large|buffer\s+is\s+empty)|missing\s+zip\s+file/i.test(raw)) {
+  if (
+    (invalidArchive ??= archivePattern()).test(raw) ||
+    /\binvalid[_\s-]*archive\b/i.test(raw) ||
+    /archive\s+(exceeds|too\s+large|buffer\s+is\s+empty)|missing\s+zip\s+file/i.test(raw)
+  ) {
     return isZh
       ? '项目压缩包格式无效或超出大小限制，请重新导出后再导入'
       : 'Project archive is invalid or too large. Export it again and retry.';

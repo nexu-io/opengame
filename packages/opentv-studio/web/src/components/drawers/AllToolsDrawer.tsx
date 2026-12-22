@@ -16,6 +16,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import type { WorkflowTemplate } from '@shared/types';
 import { cloudEnabled } from '@/api/cloud';
+import { productMediaUrl } from '@/api/transport';
 import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -38,30 +39,30 @@ interface ToolSection {
 }
 
 function resolveTemplateCover(tpl: WorkflowTemplate): string {
-  if (tpl.coverImageUrl) return tpl.coverImageUrl;
+  if (tpl.coverImageUrl) return productMediaUrl(tpl.coverImageUrl);
   const hay = `${tpl.id} ${tpl.name} ${tpl.category}`.toLowerCase();
   if (hay.includes('changan') || hay.includes('comic') || hay.includes('漫剧')) {
-    return '/covers/cyber-changan.jpg';
+    return productMediaUrl('/covers/cyber-changan.jpg');
   }
   if (hay.includes('lipsync') || hay.includes('口型') || hay.includes('digital')) {
-    return '/covers/digital-lipsync.jpg';
+    return productMediaUrl('/covers/digital-lipsync.jpg');
   }
   if (hay.includes('mecha') || hay.includes('sci') || hay.includes('机甲')) {
-    return '/covers/mecha-wasteland.jpg';
+    return productMediaUrl('/covers/mecha-wasteland.jpg');
   }
   if (hay.includes('midnight') || hay.includes('call') || hay.includes('午夜')) {
-    return '/covers/midnight-call.jpg';
+    return productMediaUrl('/covers/midnight-call.jpg');
   }
   if (hay.includes('twist') || hay.includes('revenge') || hay.includes('反转')) {
-    return '/covers/twist-revenge.jpg';
+    return productMediaUrl('/covers/twist-revenge.jpg');
   }
   if (hay.includes('xianxia') || hay.includes('sword') || hay.includes('仙侠')) {
-    return '/covers/xianxia-sword.jpg';
+    return productMediaUrl('/covers/xianxia-sword.jpg');
   }
   if (hay.includes('3d') || hay.includes('stage') || hay.includes('ab')) {
-    return '/covers/ab-compare.jpg';
+    return productMediaUrl('/covers/ab-compare.jpg');
   }
-  return '/covers/neon-rain.jpg';
+  return productMediaUrl('/covers/neon-rain.jpg');
 }
 
 export const AllToolsDrawer: React.FC = () => {
@@ -414,22 +415,22 @@ export const AllToolsDrawer: React.FC = () => {
         },
       ],
     },
-    {
-      id: '3d-stage',
-      title: isZh ? '3D 建模与虚拟片场' : '3D Modeling & Virtual Stage',
-      items: [
-        {
-          id: 'director-3d-workbench',
-          title: isZh ? '3D 导演台' : '3D Director Stage',
-          desc: isZh
-            ? '新建 3D 片场节点并打开交互式搭景、角色走位与多机位工作台'
-            : 'Create a 3D Stage node and open the interactive 3D director workbench',
-          icon: <DirectorChairIcon size={16} />,
-          keywords: '3d director stage mannequin blocking 导演台 虚拟片场',
-          onClick: openNewDirector3D,
-        },
-        ...(cloudEnabled('Sculta3D')
-          ? [
+    ...(cloudEnabled('Sculta3D')
+      ? [
+          {
+            id: '3d-stage',
+            title: isZh ? '3D 建模与虚拟片场' : '3D Modeling & Virtual Stage',
+            items: [
+              {
+                id: 'director-3d-workbench',
+                title: isZh ? '3D 导演台' : '3D Director Stage',
+                desc: isZh
+                  ? '新建 3D 片场节点并打开交互式搭景、角色走位与多机位工作台'
+                  : 'Create a 3D Stage node and open the interactive 3D director workbench',
+                icon: <DirectorChairIcon size={16} />,
+                keywords: '3d director stage mannequin blocking 导演台 虚拟片场',
+                onClick: openNewDirector3D,
+              },
               {
                 id: 'sculta-3d',
                 title: isZh ? '3D 建模工作室' : '3D Modeling Studio',
@@ -443,20 +444,20 @@ export const AllToolsDrawer: React.FC = () => {
                   closeIfFloating();
                 },
               },
-            ]
-          : []),
-        {
-          id: 'stage3d-v2v',
-          title: isZh ? '3D 运镜白模重绘 (V2V)' : '3D Camera Blockout (V2V)',
-          desc: isZh
-            ? '搭建 3D 导演台 → 视频重绘链路，以白模透视与机位直出电影镜头'
-            : 'Wire 3D stage camera blockout into AI video rendering',
-          icon: <RiVidiconLine size={16} aria-hidden="true" />,
-          keywords: '3d v2v blockout camera 白模 重绘 运镜',
-          onClick: spawnStage3DV2VPipeline,
-        },
-      ],
-    },
+              {
+                id: 'stage3d-v2v',
+                title: isZh ? '3D 运镜白模重绘 (V2V)' : '3D Camera Blockout (V2V)',
+                desc: isZh
+                  ? '搭建 3D 导演台 → 视频重绘链路，以白模透视与机位直出电影镜头'
+                  : 'Wire 3D stage camera blockout into AI video rendering',
+                icon: <RiVidiconLine size={16} aria-hidden="true" />,
+                keywords: '3d v2v blockout camera 白模 重绘 运镜',
+                onClick: spawnStage3DV2VPipeline,
+              },
+            ],
+          },
+        ]
+      : []),
     {
       id: 'ai-director',
       title: isZh ? 'AI 导演与一键成片' : 'AI Director & One-Click Pipelines',
@@ -528,7 +529,11 @@ export const AllToolsDrawer: React.FC = () => {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={isZh ? '搜索工具、3D 能力或工作流模板...' : 'Search tools, 3D ops, or templates...'}
+          placeholder={
+            cloudEnabled('Sculta3D')
+              ? (isZh ? '搜索工具、3D 能力或工作流模板...' : 'Search tools, 3D ops, or templates...')
+              : (isZh ? '搜索工具或工作流模板...' : 'Search tools or workflow templates...')
+          }
           aria-label={isZh ? '搜索功能' : 'Search tools'}
         />
       </div>
@@ -588,7 +593,7 @@ export const AllToolsDrawer: React.FC = () => {
                           <div className="otv-template-cover-scrim" />
                           <div className="otv-template-cover-badges">
                             <span className="otv-badge">
-                              {tpl.aspectRatio} · {tpl.nodes.length} {isZh ? '节点' : 'nodes'}
+                              {tpl.aspectRatio} · {tpl.nodeCount ?? tpl.nodes.length} {isZh ? '节点' : 'nodes'}
                             </span>
                             {!tpl.builtin && (
                               <IconButton

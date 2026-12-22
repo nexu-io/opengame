@@ -11,6 +11,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import { ensureNonOverlappingLayout } from '@shared/canvas-graph';
 import type { AspectRatio, CanvasEdge, CanvasNode, WorkflowTemplate } from '@shared/types';
+import { isCloud } from '../../api/cloud';
 import { HOME_TAB_PATHS, buildWorkspacePath } from '../../router/paths';
 import { getTranslations } from '../../i18n';
 import { useAppStore } from '../../store/useAppStore';
@@ -345,7 +346,11 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
       markCanvasPendingTemplateLayout(created.id, cid);
       void navigate(buildWorkspacePath(created.id, 'canvas', cid));
       pushToast(
-        locale === 'zh-CN' ? `已复用模板「${tpl.name}」并创建本地项目` : `Created project from template "${tpl.name}"`,
+        locale === 'zh-CN'
+          ? isCloud()
+            ? `已复用模板「${tpl.name}」并创建项目`
+            : `已复用模板「${tpl.name}」并创建本地项目`
+          : `Created project from template "${tpl.name}"`,
         'success',
       );
     } catch (err) {

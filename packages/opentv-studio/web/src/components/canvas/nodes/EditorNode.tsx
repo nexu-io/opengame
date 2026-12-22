@@ -28,7 +28,7 @@ import { NodeFrame } from './NodeFrame';
 type EditorQuickTemplate = 'montage' | 'talking-head' | 'drama-batch';
 
 export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
-  const nodeData = data as CanvasNodeData;
+  const nodeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const canvas = useAppStore((s) => s.getActiveCanvas());
@@ -53,26 +53,26 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const upstreamNodes = (canvas?.nodes ?? [])
     .filter((n) => upstreamIds.has(n.id))
     .sort((a, b) => {
-      const dy = a.position.y - b.position.y;
+      const dy = (a.position?.y ?? 0) - (b.position?.y ?? 0);
       if (Math.abs(dy) > 20) return dy;
-      const dx = a.position.x - b.position.x;
+      const dx = (a.position?.x ?? 0) - (b.position?.x ?? 0);
       if (dx !== 0) return dx;
       return a.id.localeCompare(b.id);
     });
 
   const connectedVideoNodes = upstreamNodes.filter((n) => n.type === 'video' || n.type === 'editor');
   const getNodeVideoAssets = (n: (typeof upstreamNodes)[number]) => {
-    const refs = n.data.outputAssets?.length ? n.data.outputAssets : n.data.inputAssets ?? [];
+    const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
     return refs.filter((a) => a.kind === 'video');
   };
   const unreadyVideoNodes = connectedVideoNodes.filter(
-    (n) => n.data.status === 'error' || getNodeVideoAssets(n).length === 0,
+    (n) => n.data?.status === 'error' || getNodeVideoAssets(n).length === 0,
   );
   const videoAssets = connectedVideoNodes.flatMap((n) => getNodeVideoAssets(n));
   const imageAssets = upstreamNodes
     .filter((n) => n.type === 'image' || n.type === 'stage3d')
     .flatMap((n) => {
-      const refs = n.data.outputAssets?.length ? n.data.outputAssets : n.data.inputAssets ?? [];
+      const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
       return refs.filter((a) => a.kind === 'image');
     });
   const visualAssets = upstreamNodes.flatMap((n) => {
@@ -80,7 +80,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       return getNodeVideoAssets(n);
     }
     if (n.type === 'image' || n.type === 'stage3d') {
-      const refs = n.data.outputAssets?.length ? n.data.outputAssets : n.data.inputAssets ?? [];
+      const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
       return refs.filter((a) => a.kind === 'image');
     }
     return [];
@@ -88,7 +88,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const audioAssets = upstreamNodes
     .filter((n) => n.type === 'audio')
     .flatMap((n) => {
-      const refs = n.data.outputAssets?.length ? n.data.outputAssets : n.data.inputAssets ?? [];
+      const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
       return refs.filter((a) => a.kind === 'audio');
     });
 

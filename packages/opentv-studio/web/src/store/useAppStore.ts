@@ -1069,6 +1069,7 @@ export interface AppState extends ConfirmationState {
 
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
   dismissToast: (id: string) => void;
+  clearToasts: () => void;
   markCheckoutOutbound: (plan?: typeof planCheckout) => void;
   clearSessionExpired: () => void;
   syncAccountOnReturn: (fromOtherTab?: boolean) => Promise<void>;
@@ -2311,7 +2312,12 @@ function createAppStore(
     if (hasUnsavedChanges() && !await confirmCanvasLeave()) return undefined;
     workspaceNavSeq += 1;
     try {
-      const canvas = await api.createCanvas(projectId, name);
+      const existing = get().projects.find((p) => p.id === projectId)?.canvases ?? [];
+      const taken = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+      let nextIdx = existing.length + 1;
+      while (taken.has(`canvas ${nextIdx}`)) nextIdx += 1;
+      const resolvedName = name?.trim() || `Canvas ${nextIdx}`;
+      const canvas = await api.createCanvas(projectId, resolvedName);
       const { project } = await api.getProject(projectId);
       set((state) => ({
         projects: state.projects.map((p) => (p.id === projectId ? project : p)),
@@ -3757,6 +3763,18 @@ function createAppStore(
 
   refreshModels: async (opts) => {
     if (isCloud() && !host) {
+      const normalizeCloudModel = (m: ModelDescriptor, providerId: string): ModelDescriptor => {
+        const isSeedance25 = m.modality === 'video' && /seedance-2\.5/i.test(m.id);
+        const supportedModes = isSeedance25 && m.supportedModes && !m.supportedModes.includes('text-to-video')
+          ? ['text-to-video' as const, ...m.supportedModes]
+          : m.supportedModes;
+        return {
+          ...m,
+          supportedModes,
+          providerKind: 'opendesign-account' as const,
+          providerId,
+        };
+      };
       const request = ++modelRequest;
       try {
         const { models: liveModels, warnings } = await api.listModelsWithWarnings({
@@ -3767,11 +3785,7 @@ function createAppStore(
         });
         if (request !== modelRequest) return false;
         if (liveModels.length > 0) {
-          const normalized = liveModels.map(m => ({
-            ...m,
-            providerKind: 'opendesign-account' as const,
-            providerId: m.providerId || 'opendesign-account',
-          }));
+          const normalized = liveModels.map(m => normalizeCloudModel(m, m.providerId || 'opendesign-account'));
           set({
             models: normalized,
             modelsLoaded: true,
@@ -3784,8 +3798,9 @@ function createAppStore(
       } catch {
         if (request !== modelRequest) return false;
       }
-      const models = initialModels.filter(m => m.providerKind !== 'local-video' && m.providerKind !== 'local-agent')
-        .map(m => ({ ...m, providerKind: 'opendesign-account' as const, providerId: 'opendesign' }));
+      const models = initialModels
+        .filter(m => m.providerKind !== 'local-video' && m.providerKind !== 'local-agent')
+        .map(m => normalizeCloudModel(m, 'opendesign'));
       set({ models, modelsLoaded: true, modelsStatus: 'ready', modelDefaults: modelDefaults(models, {}) });
       return true;
     }
@@ -4808,8 +4823,8 @@ function createAppStore(
     const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
     if (previous) get().dismissToast(previous.id);
     set((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing }] }));
-    if (billing || kind === 'error') return;
-    const duration = kind === 'success' ? 2600 : 4200;
+    if (billing) return;
+    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
     toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), duration));
   },
 
@@ -4817,6 +4832,12 @@ function createAppStore(
     window.clearTimeout(toastTimers.get(id));
     toastTimers.delete(id);
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  },
+
+  clearToasts: () => {
+    for (const timer of toastTimers.values()) window.clearTimeout(timer);
+    toastTimers.clear();
+    set((state) => (state.toasts.length ? { toasts: [] } : state));
   },
 
   handleAppEvent: (event) => {

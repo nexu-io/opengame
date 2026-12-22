@@ -11,6 +11,7 @@ import { useElementViewed } from '../../tracking/useElementViewed';
 import { trackUiClick } from '../../tracking/tracert';
 import { visibleInterval } from '../../utils/visibleInterval';
 import { remainingMs, type Placement } from '../../api/homePlacements';
+import { productMediaUrl } from '../../api/transport';
 import type { Locale } from '../../i18n/locale';
 
 interface Props {
@@ -78,8 +79,8 @@ export function HomeCampaignDialog({ item, locale, onClose, onPricing }: Props) 
           <Dialog.Popup ref={popup} initialFocus={popup} className="otv-campaign-dialog" data-testid="home-campaign" data-media={showVideo || undefined}>
             {showVideo && (
               <div className="otv-campaign-media">
-                <video muted autoPlay loop playsInline poster="/campaigns/yearend-hero.webp" aria-hidden="true">
-                  <source src="/campaigns/yearend-hero-6s.mp4" media="(prefers-reduced-motion: no-preference)" type="video/mp4" />
+                <video muted autoPlay loop playsInline poster={productMediaUrl('/campaigns/yearend-hero.webp')} aria-hidden="true">
+                  <source src={productMediaUrl('/campaigns/yearend-hero-6s.mp4')} media="(prefers-reduced-motion: no-preference)" type="video/mp4" />
                 </video>
               </div>
             )}

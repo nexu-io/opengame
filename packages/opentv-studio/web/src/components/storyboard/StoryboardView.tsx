@@ -42,6 +42,8 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '@/api/client';
+import { isCloud } from '@/api/cloud';
+import { postSuperAgentHandoff } from '@/components/home/cloudLaunch';
 import { MediaLightbox } from '@/components/canvas/MediaLightbox';
 import { NodeParamDock } from '@/components/canvas/NodeParamDock';
 import { buildWorkspacePath, storyboardAdaptReturnPath } from '@/router/paths';
@@ -234,6 +236,19 @@ export const StoryboardView: React.FC = () => {
   };
 
   const handleQuoteItem = (item: MediaBrowserItem) => {
+    if (isCloud() && activeProjectId && activeCanvasId) {
+      const promptSnippet = (item.node?.data?.prompt ?? '').trim().slice(0, 140);
+      const handoffPrompt = isZh
+        ? `请基于分镜「${item.title}」继续调整优化${promptSnippet ? `（当前提示词：${promptSnippet}）` : ''}。`
+        : `Please help refine storyboard item "${item.title}"${promptSnippet ? ` (current prompt: ${promptSnippet})` : ''}.`;
+      if (postSuperAgentHandoff({
+        prompt: handoffPrompt,
+        projectId: activeProjectId,
+        canvasId: activeCanvasId,
+      })) {
+        return;
+      }
+    }
     if (item.node) {
       queueAgentMention({
         kind: 'node',

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
+import RiAddLine from 'open-design-ui/icons/add-line';
 import RiFolderLine from 'open-design-ui/icons/folder-line';
 import RiKey2Line from 'open-design-ui/icons/key-2-line';
 import RiPlugLine from 'open-design-ui/icons/plug-line';
@@ -14,6 +15,7 @@ import { useI18n } from '../store/useI18n';
 import { LazyStyle } from '../components/common/LazyStyle';
 import mcpHubCss from '../components/home/mcp-hub.css?inline';
 import { McpView } from '../components/home/McpView';
+import { useProjectActions } from '../components/chrome/ProjectActions';
 import { useAppStore } from '../store/useAppStore';
 
 function CopyField({ label, value, copiedKey, activeKey, copyLabel, copiedLabel, onCopy }: {
@@ -310,6 +312,8 @@ function RemoteMcpDetail({ projectId, projectName }: { projectId: string; projec
 
 export function McpPage() {
   const projects = useAppStore(s => s.projects);
+  const locale = useAppStore(s => s.locale);
+  const { busy: creatingProject, handleQuickNew } = useProjectActions();
   const t = useI18n();
   const [selected, select] = useState('');
   const project = projects.find(p => p.id === selected) ?? projects[0];
@@ -365,8 +369,34 @@ export function McpPage() {
             <RemoteMcpDetail key={project.id} projectId={project.id} projectName={project.name} />
           </section>
         ) : (
-          <section className="otv-card" style={{ padding: 'var(--od-space-24)', color: 'var(--otv-text-muted)' }}>
-            {t.home.noProjects}
+          <section
+            className="otv-card"
+            style={{
+              padding: 'var(--od-space-32)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 'var(--od-space-12)',
+              color: 'var(--otv-text-muted)',
+              textAlign: 'center',
+            }}
+          >
+            <p style={{ margin: 0 }}>
+              {locale === 'zh-CN'
+                ? '还没有云端项目，先新建一个项目即可获取专属 MCP 接入地址与配置。'
+                : 'No cloud projects yet. Create a project first to generate its MCP connection config.'}
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={creatingProject}
+              icon={<RiAddLine size={14} aria-hidden="true" />}
+              data-testid="mcp-empty-new-project-btn"
+              onClick={() => void handleQuickNew()}
+            >
+              <span>{t.home.projectActions.newProject}</span>
+            </Button>
           </section>
         )}
       </div>

@@ -55,11 +55,13 @@ import { GenerationModelMentions } from '../agent/GenerationModelMentions';
 import { useProjectActions } from '../chrome/ProjectActions';
 import { ComposerAttachmentTray, type ComposerAttachmentItem } from '../common/ComposerAttachmentTray';
 import {
+  COMPOSER_FILE_ACCEPT,
   MAX_COMPOSER_FILES,
   MAX_UPLOAD_FILE_BYTES,
   collectDroppedFiles,
   extractClipboardFiles,
   getFileVisualKind,
+  isSupportedComposerFile,
 } from '../../utils/composerFiles';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
 import { HomeExamples } from './HomeExamples';
@@ -144,7 +146,8 @@ export function HomeView() {
   const [executionMode, setExecutionMode] = useState<AgentExecutionMode>('auto');
   const [localPermissionMode, setLocalPermissionMode] = useState<AgentPermissionMode | null>(null);
   const userPermissionMode = useAppStore((s) => s.userSettings.permissionMode);
-  const permissionMode: AgentPermissionMode = localPermissionMode ?? userPermissionMode ?? 'auto';
+  const defaultPermissionMode: AgentPermissionMode = isCloud() ? 'on-request' : 'auto';
+  const permissionMode: AgentPermissionMode = localPermissionMode ?? userPermissionMode ?? defaultPermissionMode;
   const setPermissionMode = setLocalPermissionMode;
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(() => defaultAspectRatio);
   const [references, updateReferences] = useState<Record<string, MentionItem[]>>({});
@@ -157,6 +160,7 @@ export function HomeView() {
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsAnchor, setSettingsAnchor] = useState<'chip' | 'button'>('button');
   useElementViewed(
     settingsOpen,
     settingsOpen ? 'home_composer:settings_popover' : null,
@@ -435,7 +439,7 @@ export function HomeView() {
     }
   };
 
-  const hasModeChip = executionMode !== 'auto' || permissionMode === 'on-request';
+  const hasModeChip = executionMode !== 'auto' || permissionMode !== defaultPermissionMode;
   const hasNonDefaultSettings = hasModeChip || aspectRatio !== defaultAspectRatio;
 
   useEffect(() => {
@@ -457,11 +461,18 @@ export function HomeView() {
     if (!incoming.length) return;
     const isZh = locale === 'zh-CN';
     const next = [...stagedFilesRef.current];
+    let skippedUnsupported = 0;
+    const unsupportedNames: string[] = [];
     let skippedEmpty = 0;
     let skippedTooLarge = 0;
     let skippedCap = 0;
 
     for (const file of incoming) {
+      if (!isSupportedComposerFile(file)) {
+        skippedUnsupported += 1;
+        if (unsupportedNames.length < 2) unsupportedNames.push(file.name);
+        continue;
+      }
       if (next.length >= MAX_COMPOSER_FILES) {
         skippedCap += 1;
         continue;
@@ -488,7 +499,16 @@ export function HomeView() {
     }
 
     setStagedFiles(next);
-    if (skippedTooLarge > 0) {
+    if (skippedUnsupported > 0) {
+      const sample = unsupportedNames.join('、');
+      const suffix = skippedUnsupported > unsupportedNames.length ? (isZh ? ' 等' : ', etc.') : '';
+      pushToast(
+        isZh
+          ? `不支持的文件格式（${sample}${suffix}），仅支持图片、视频、音频、剧本或常见文档`
+          : `Unsupported file type (${sample}${suffix}). Upload images, videos, audio, scripts, or documents.`,
+        'warning',
+      );
+    } else if (skippedTooLarge > 0) {
       pushToast(isZh ? '部分文件超过 50 MB 限制，已跳过' : 'Skipped files exceeding 50 MB limit', 'warning');
     } else if (skippedEmpty > 0) {
       pushToast(isZh ? '空文件无法上传，已跳过' : 'Skipped empty file(s)', 'warning');
@@ -538,8 +558,17 @@ export function HomeView() {
         : `Please inspect and work with my attached file(s): ${filesToUpload.map((f) => f.name).join(', ')}.`);
     if (isCloud()) {
       await launchCloudPrompt({
-        prompt: effectivePrompt, createProject, navigate, setCreating, fallbackError: t.cloud.failed,
-        onSuccess: () => { setPrompt(''); clearStagedFiles(); }, onError: msg => pushToast(msg, 'error'),
+        prompt: effectivePrompt,
+        files: filesToUpload.length > 0 ? filesToUpload : undefined,
+        aspectRatio,
+        executionMode,
+        permissionMode,
+        createProject,
+        navigate,
+        setCreating,
+        fallbackError: t.cloud.failed,
+        onSuccess: () => { setPrompt(''); clearStagedFiles(); },
+        onError: msg => pushToast(msg, 'error'),
       });
       return;
     }
@@ -877,7 +906,8 @@ export function HomeView() {
                   data-permission-mode={permissionMode}
                   className={`otv-mode-status-chip${permissionMode === 'on-request' ? ' is-confirm' : ''}`}
                   onClick={() => {
-                    setSettingsOpen((v) => !v);
+                    setSettingsOpen((v) => (settingsAnchor === 'chip' ? !v : true));
+                    setSettingsAnchor('chip');
                     setMentionOpen(false);
                     setSlashOpen(false);
                   }}
@@ -892,7 +922,8 @@ export function HomeView() {
                     type="button"
                     className="otv-mode-status-chip"
                     onClick={() => {
-                      setSettingsOpen((v) => !v);
+                      setSettingsOpen((v) => (settingsAnchor === 'chip' ? !v : true));
+                      setSettingsAnchor('chip');
                       setMentionOpen(false);
                       setSlashOpen(false);
                     }}
@@ -1048,16 +1079,18 @@ export function HomeView() {
                       <RiStackLine size={15} aria-hidden="true" />
                       {t.home.importFilesMenuItem}
                     </DropdownItem>
-                    <DropdownItem
-                      data-testid="link-folder-btn"
-                      onClick={() => {
-                        trackUiClick('home_composer', 'link_folder');
-                        openModal('link-folder');
-                      }}
-                    >
-                      <RiFolderAddLine size={15} aria-hidden="true" />
-                      {t.home.linkFolder}
-                    </DropdownItem>
+                    {!isCloud() && (
+                      <DropdownItem
+                        data-testid="link-folder-btn"
+                        onClick={() => {
+                          trackUiClick('home_composer', 'link_folder');
+                          openModal('link-folder');
+                        }}
+                      >
+                        <RiFolderAddLine size={15} aria-hidden="true" />
+                        {t.home.linkFolder}
+                      </DropdownItem>
+                    )}
                     <DropdownItem
                       data-testid="home-import-zip"
                       onClick={() => {
@@ -1073,6 +1106,7 @@ export function HomeView() {
                 <input
                   ref={attachFilesInputRef}
                   type="file"
+                  accept={COMPOSER_FILE_ACCEPT}
                   multiple
                   hidden
                   data-testid="home-attach-files-input"
@@ -1154,7 +1188,8 @@ export function HomeView() {
                   disabled={busy}
                   onClick={() => {
                     if (!settingsOpen) trackUiClick('home_composer', 'open_settings');
-                    setSettingsOpen((v) => !v);
+                    setSettingsOpen((v) => (settingsAnchor === 'button' ? !v : true));
+                    setSettingsAnchor('button');
                     setMentionOpen(false);
                     setSlashOpen(false);
                   }}
@@ -1290,10 +1325,12 @@ export function HomeView() {
               </div>
             )}
 
-            {/* Confirmation & workflow settings popover (downward on Home, parity with internal AgentPanel) */}
+            {/* Confirmation & workflow settings popover anchored near the clicked trigger */}
             {settingsOpen && (
               <div
-                className="otv-composer-settings-popover otv-home-popover otv-home-popover--end"
+                className={`otv-composer-settings-popover otv-home-popover ${
+                  settingsAnchor === 'chip' ? 'otv-home-popover--chip' : 'otv-home-popover--end'
+                }`}
                 role="dialog"
                 aria-label={isZh ? '执行与确认设置' : 'Execution & confirmation settings'}
                 data-testid="home-composer-settings-popover"

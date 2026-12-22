@@ -15,8 +15,8 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useNavigate } from 'react-router';
-import { api } from '../../api/client';
 import { isCloud } from '../../api/cloud';
+import { api } from '../../api/client';
 import { PortalContainer } from '../../productRoot';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
@@ -176,7 +176,13 @@ export function AssetsView() {
         <div className="otv-card otv-card-pad" style={{ padding: 'var(--od-space-48)', alignItems: 'center', gap: 'var(--od-space-10)' }}>
           <RiImageLine size={24} className="otv-subtle" />
           <p className="otv-muted" style={{ margin: 0 }}>
-            {query.trim() || kindFilter !== 'all' ? t.assets.noMatches : t.assets.empty}
+            {query.trim() || kindFilter !== 'all'
+              ? t.assets.noMatches
+              : isCloud()
+                ? locale === 'zh-CN'
+                  ? '暂无媒体资产，在画布中生成或上传后将自动同步到这里。'
+                  : 'No media assets yet. Generated or uploaded assets will sync here automatically.'
+                : t.assets.empty}
           </p>
         </div>
       ) : (

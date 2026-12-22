@@ -1,3 +1,6 @@
+import { CURATED_MODELS } from '../../../../../../packages/opentv-shared/model-presets.ts';
+import type { ModelDescriptor } from '../../../../../../packages/opentv-shared/types.ts';
+
 export type ResolvedTemplateMode = 'canvas' | 'reference' | 'agent-remix';
 
 export interface TemplateModeInput {
@@ -60,36 +63,190 @@ export function normalizeCreationPrompt(raw: unknown): string | undefined {
 }
 
 const KNOWN_MODEL_LABELS: Record<string, string> = {
+  'nano-banana': 'Nano Banana',
   'nano-banana-3': 'Nano Banana 3',
   'nano-banana-2': 'Nano Banana 2',
   'nano-banana-pro': 'Nano Banana Pro',
+  'gpt-image-2.6': 'GPT Image 2.6',
   'gpt-image-2.5-flare': 'GPT Image 2.5',
   'gpt-image-1.5': 'GPT Image 1.5',
+  'seedream-5.0': 'Seedream 5.0',
+  'seedream-4.5': 'Seedream 4.5',
+  'midjourney-v7': 'Midjourney V7',
+  'midjourney-v6': 'Midjourney V6',
+  midjourney: 'Midjourney',
   'h3-developer': 'MiniMax H3',
   h3: 'MiniMax H3',
+  'minimax-hailuo-2.3': 'MiniMax Hailuo 2.3',
+  'minimax-hailuo-02': 'MiniMax Hailuo 02',
+  'hailuo-2.3': 'MiniMax Hailuo 2.3',
   'magi-2': 'MAGI-2',
   'happywan-2.2': 'HappyWan',
   happywan: 'HappyWan',
+  'wan-2.7': 'Wan 2.7',
+  'wan-2.6': 'Wan 2.6',
   'gemini-2.5-flash-tts': 'Gemini TTS',
   'gemini-2.5-flash': 'Gemini 2.5 Flash',
+  'gemini-2.5-pro': 'Gemini 2.5 Pro',
+  'gemini-pro': 'Gemini Pro',
+  'gemini-flash': 'Gemini Flash',
   'deepseek-v3': 'DeepSeek V3',
   'deepseek-chat': 'DeepSeek',
+  'seedance-2.6': 'Seedance 2.6',
+  'seedance-2.5': 'Seedance 2.5',
+  'seedance-2.5-flash': 'Seedance 2.5 Flash',
   'seedance-2.0': 'Seedance 2.0',
+  'kling-4.5-preview': 'Kling 4.5',
   'kling-2.1': 'Kling 2.1',
+  'kling-2.0': 'Kling 2.0',
   'veo-3': 'Veo 3',
 };
 
-export function formatModelLabel(raw: string): string {
-  const cleaned = raw.trim();
-  if (!cleaned) return '';
-  if (!cleaned.includes('/')) return cleaned;
-  const parts = cleaned.split('/').filter(Boolean);
-  if (parts.length === 0) return '';
-  const slug = (parts.length >= 2 ? parts[1] : parts[0]).toLowerCase();
-  if (KNOWN_MODEL_LABELS[slug]) return KNOWN_MODEL_LABELS[slug];
+const CURATED_DISPLAY_BY_KEY = (() => {
+  const map = new Map<string, string>();
+  for (const model of CURATED_MODELS) {
+    const label = (model.name || model.displayName).split('·')[0].trim();
+    map.set(model.id.toLowerCase(), label);
+    const parts = model.id.split('/').filter(Boolean);
+    if (parts.length >= 2) {
+      map.set(parts[1].toLowerCase(), label);
+    }
+    for (const alias of model.aliases ?? []) {
+      map.set(alias.toLowerCase(), label);
+    }
+  }
+  return map;
+})();
+
+const UPPERCASE_TOKENS = new Set(['gpt', 'tts', 'ai', '3d', '2d', 'hd', '4k', '2k', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7']);
+const BRAND_CASING: Record<string, string> = {
+  minimax: 'MiniMax',
+  deepseek: 'DeepSeek',
+  happywan: 'HappyWan',
+  midjourney: 'Midjourney',
+  seedance: 'Seedance',
+  seedream: 'Seedream',
+  hailuo: 'Hailuo',
+  gemini: 'Gemini',
+  claude: 'Claude',
+  openai: 'OpenAI',
+  kling: 'Kling',
+  magi: 'MAGI',
+  veo: 'Veo',
+  sora: 'Sora',
+  flux: 'FLUX',
+};
+
+function stripGatewayVendorPrefix(raw: string): string {
+  return raw
+    .replace(/^opendesign:/i, '')
+    .replace(/^tamar-(?:google|openai|anthropic|bytedance|minimax|kling|alibaba|volcengine)-/i, '')
+    .replace(/^tamar-/i, '')
+    .replace(/^doubao-/i, '')
+    .replace(/-\d{6}$/, '');
+}
+
+function titleCaseModelSlug(slug: string): string {
   return slug
     .split(/[-_]+/)
     .filter(Boolean)
-    .map((word) => (word.length <= 2 ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)))
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (BRAND_CASING[lower]) return BRAND_CASING[lower];
+      if (UPPERCASE_TOKENS.has(lower)) return word.toUpperCase();
+      if (/^\d+(?:\.\d+)*$/.test(word)) return word;
+      if (word.length <= 2 && /^[a-z]+$/i.test(word)) return word.toUpperCase();
+      return word[0].toUpperCase() + word.slice(1);
+    })
     .join(' ');
+}
+
+function lookupLiveModelLabel(
+  cleaned: string,
+  withoutPrefix: string,
+  slug: string,
+  liveModels?: readonly Pick<ModelDescriptor, 'id' | 'name' | 'displayName' | 'aliases'>[],
+): string | undefined {
+  if (!liveModels || liveModels.length === 0) return undefined;
+  const targets = new Set([cleaned.toLowerCase(), withoutPrefix.toLowerCase(), slug]);
+  for (const model of liveModels) {
+    const idLower = model.id.toLowerCase();
+    const bareLower = idLower.replace(/^opendesign:/, '');
+    if (
+      targets.has(idLower)
+      || targets.has(bareLower)
+      || (model.aliases ?? []).some(alias => targets.has(alias.toLowerCase()))
+    ) {
+      const label = (model.displayName || model.name || '').split('·')[0].trim();
+      if (label) return label;
+    }
+  }
+  return undefined;
+}
+
+export function formatModelLabel(
+  raw: string,
+  liveModels?: readonly Pick<ModelDescriptor, 'id' | 'name' | 'displayName' | 'aliases'>[],
+): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+
+  const withoutPrefix = stripGatewayVendorPrefix(cleaned);
+  const parts = withoutPrefix.split('/').filter(Boolean);
+  if (parts.length === 0) return '';
+  const slug = (parts.length >= 2 ? parts[1] : parts[0]).toLowerCase();
+
+  const liveLabel = lookupLiveModelLabel(cleaned, withoutPrefix, slug, liveModels);
+  if (liveLabel) return liveLabel;
+
+  const exactLower = cleaned.toLowerCase();
+  const curatedExact = CURATED_DISPLAY_BY_KEY.get(exactLower);
+  if (curatedExact) return curatedExact;
+
+  const curatedSlug = CURATED_DISPLAY_BY_KEY.get(slug);
+  if (curatedSlug) return curatedSlug;
+  if (KNOWN_MODEL_LABELS[slug]) return KNOWN_MODEL_LABELS[slug];
+  if (KNOWN_MODEL_LABELS[withoutPrefix.toLowerCase()]) {
+    return KNOWN_MODEL_LABELS[withoutPrefix.toLowerCase()];
+  }
+
+  // Already a human-readable multi-word name with spaces (e.g. "Nano Banana Pro").
+  if (/\s/.test(withoutPrefix) && !/[-_/]/.test(withoutPrefix)) {
+    return withoutPrefix;
+  }
+
+  return titleCaseModelSlug(slug);
+}
+
+const PURE_ID_RE = /^[\d_-]+$/;
+const TIMESTAMP_ID_RE = /^\d{8,}(?:[_-]\d+)?$/;
+const SCRAMBLED_TYPE_RE = /^[a-z]{1,4}\d{2,}[a-z]{1,6}$/i;
+const RANDOM_MIXED_TOKEN_RE = /^(?=[A-Za-z0-9]{4,12}$)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]+$/;
+
+/**
+ * Cleans auto-generated or garbled node labels from legacy template graphs
+ * (e.g. "im3713age", "1758448936999141_4", "33131", "aQvtTt", "_leading").
+ */
+export function sanitizeTemplateNodeLabel(
+  rawLabel: string | undefined,
+  typeTag: string,
+  index: number,
+): string {
+  const fallback = `${typeTag} ${index + 1}`;
+  if (typeof rawLabel !== 'string') return fallback;
+  const trimmed = rawLabel.trim().replace(/^[_-]+/, '').trim();
+  if (!trimmed) return fallback;
+  if (PURE_ID_RE.test(trimmed) || TIMESTAMP_ID_RE.test(trimmed) || SCRAMBLED_TYPE_RE.test(trimmed)) {
+    return fallback;
+  }
+  // Reject opaque random ASCII tokens without spaces or CJK (e.g. "aQvtTt").
+  if (
+    !/\s/.test(trimmed) &&
+    !/[\u4e00-\u9fff]/.test(trimmed) &&
+    RANDOM_MIXED_TOKEN_RE.test(trimmed) &&
+    !/^(Image|Video|Audio|Text|Shot|Clip|Scene|Script|Node|Stage|Editor|Director)/i.test(trimmed)
+  ) {
+    return fallback;
+  }
+  return trimmed;
 }

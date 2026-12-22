@@ -524,7 +524,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
               <CommunityChat header />
             </div>
           )}
-          {hostChrome && (matchedTab === 'academy' || matchedTab === 'featured' || matchedTab === 'challenge') && (
+          {hostChrome && communityNav.length > 1 && (matchedTab === 'academy' || matchedTab === 'featured' || matchedTab === 'challenge') && (
             <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--od-space-6)', marginBottom: 'var(--od-space-14)' }}>
               {communityNav.map((item) => {
                 const Icon = item.icon;

@@ -71,17 +71,26 @@
 .otv-toast-stack .otv-toast {
   --toast-icon: var(--otv-text-2);
   flex: none;
-  padding: var(--od-space-8) var(--od-space-8) var(--od-space-8) var(--od-space-12);
-  border: 1px solid var(--otv-border);
-  border-radius: var(--otv-radius-sm);
+  padding: var(--od-space-8) var(--od-space-10) var(--od-space-8) var(--od-space-12);
+  border: 0;
+  border-radius: var(--otv-radius-md);
   background: var(--otv-elevated);
   color: var(--otv-text-1);
   box-shadow: var(--otv-shadow-md);
 }
 
-.otv-toast[data-variant='success'] { --toast-icon: var(--otv-success); }
-.otv-toast[data-variant='warning'] { --toast-icon: var(--otv-warning); }
-.otv-toast[data-variant='error'] { --toast-icon: var(--otv-danger); }
+.otv-toast-stack .otv-toast[data-variant='success'] {
+  --toast-icon: var(--otv-success);
+  background: color-mix(in srgb, var(--otv-success) 10%, var(--otv-elevated));
+}
+.otv-toast-stack .otv-toast[data-variant='warning'] {
+  --toast-icon: var(--otv-warning);
+  background: color-mix(in srgb, var(--otv-warning) 10%, var(--otv-elevated));
+}
+.otv-toast-stack .otv-toast[data-variant='error'] {
+  --toast-icon: var(--otv-danger);
+  background: color-mix(in srgb, var(--otv-danger) 12%, var(--otv-elevated));
+}
 
 .otv-toast [data-slot='alert-icon'] {
   color: var(--toast-icon);

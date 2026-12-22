@@ -194,6 +194,21 @@ export function canOpenEvents(): boolean {
   return mounted !== null && !mounted?.paused;
 }
 
-export function productMediaUrl(path: string): string {
-  return isApiMounted() && /^\/(covers|stills)\//.test(path) ? apiUrl(path) : path;
+const STATIC_MEDIA_PATH_RE = /^\/(covers|stills|campaigns|model-icons)\//;
+
+function normalizeStaticBase(raw?: string): string {
+  if (!raw || raw === '/') return '';
+  const withLeading = raw.startsWith('/') ? raw : `/${raw}`;
+  return withLeading.replace(/\/+$/, '');
+}
+
+export function productMediaUrl(path: string, baseUrl?: string): string {
+  if (!path) return path;
+  if (isApiMounted() && /^\/(covers|stills)\//.test(path)) return apiUrl(path);
+  if (!STATIC_MEDIA_PATH_RE.test(path)) return path;
+  const resolvedBase = normalizeStaticBase(
+    baseUrl ?? (typeof import.meta !== 'undefined' ? (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL : undefined),
+  );
+  if (!resolvedBase || path.startsWith(`${resolvedBase}/`)) return path;
+  return `${resolvedBase}${path}`;
 }

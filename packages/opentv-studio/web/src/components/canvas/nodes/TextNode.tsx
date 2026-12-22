@@ -27,7 +27,7 @@ const TEXT_STARTERS = {
 } as const;
 
 export const TextNode: React.FC<NodeProps> = ({ id, data, selected }) => {
-  const nodeData = data as CanvasNodeData;
+  const nodeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
   const updateNode = useAppStore((s) => s.updateNode);
   const selectNode = useAppStore((s) => s.selectNode);

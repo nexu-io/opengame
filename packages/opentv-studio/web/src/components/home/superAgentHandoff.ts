@@ -1,0 +1,114 @@
+import { isStudioEmbed } from '../../utils/studioEmbed.ts';
+
+export type SuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
+export type SuperAgentPermissionMode = 'on-request' | 'auto';
+
+export interface SuperAgentHandoffPayload {
+  handoffId?: string;
+  prompt: string;
+  projectId?: string;
+  canvasId?: string;
+  files?: File[];
+  aspectRatio?: string;
+  executionMode?: SuperAgentExecutionMode;
+  permissionMode?: SuperAgentPermissionMode;
+}
+
+export type SuperAgentMessage = {
+  type: 'opentv:super-agent';
+} & SuperAgentHandoffPayload;
+
+export interface SuperAgentHandoffResult {
+  handedOff: boolean;
+  ok: boolean;
+  error?: string;
+}
+
+const DEFAULT_HANDOFF_ACK_TIMEOUT_MS = 60_000;
+
+export function mapExecutionModeForSuperAgent(mode?: string): SuperAgentExecutionMode | undefined {
+  if (!mode) return undefined;
+  if (mode === 'plan') return 'plan';
+  if (mode === 'canvas' || mode === 'canvas-only') return 'canvas';
+  if (mode === 'auto') return 'auto';
+  return undefined;
+}
+
+export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): SuperAgentMessage {
+  const msg: SuperAgentMessage = {
+    type: 'opentv:super-agent',
+    prompt: payload.prompt,
+  };
+  if (payload.handoffId) msg.handoffId = payload.handoffId;
+  if (payload.projectId) msg.projectId = payload.projectId;
+  if (payload.canvasId) msg.canvasId = payload.canvasId;
+  if (payload.files?.length) msg.files = payload.files;
+  if (payload.aspectRatio) msg.aspectRatio = payload.aspectRatio;
+  if (payload.executionMode) msg.executionMode = payload.executionMode;
+  if (payload.permissionMode) msg.permissionMode = payload.permissionMode;
+  return msg;
+}
+
+export function postSuperAgentHandoff(payload: SuperAgentHandoffPayload): boolean {
+  if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) {
+    return false;
+  }
+  window.parent.postMessage(buildSuperAgentMessage(payload), window.location.origin);
+  return true;
+}
+
+/**
+ * Posts an embedded `opentv:super-agent` handoff and waits for the host's
+ * `opentv:super-agent-ack` confirmation before callers clear staged prompt/files.
+ */
+export function requestSuperAgentHandoff(
+  payload: SuperAgentHandoffPayload,
+  timeoutMs = DEFAULT_HANDOFF_ACK_TIMEOUT_MS,
+): Promise<SuperAgentHandoffResult> {
+  if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) {
+    return Promise.resolve({ handedOff: false, ok: false });
+  }
+  const handoffId =
+    payload.handoffId
+    ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `tv-handoff-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+  return new Promise<SuperAgentHandoffResult>((resolve) => {
+    let settled = false;
+    const finish = (result: SuperAgentHandoffResult) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(result);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return;
+      const data = event.data as { type?: unknown; handoffId?: unknown; ok?: unknown; error?: unknown } | null;
+      if (!data || data.type !== 'opentv:super-agent-ack' || data.handoffId !== handoffId) return;
+      finish({
+        handedOff: true,
+        ok: data.ok === true,
+        ...(typeof data.error === 'string' && data.error.trim() ? { error: data.error.trim() } : {}),
+      });
+    };
+    const timer = window.setTimeout(() => {
+      finish({
+        handedOff: true,
+        ok: false,
+        error: 'Timed out waiting for Super Agent handoff confirmation. Please retry.',
+      });
+    }, timeoutMs);
+    window.addEventListener('message', onMessage);
+    try {
+      window.parent.postMessage(buildSuperAgentMessage({ ...payload, handoffId }), window.location.origin);
+    } catch (error) {
+      finish({
+        handedOff: false,
+        ok: false,
+        error: error instanceof Error && error.message ? error.message : 'Failed to post Super Agent handoff message.',
+      });
+    }
+  });
+}

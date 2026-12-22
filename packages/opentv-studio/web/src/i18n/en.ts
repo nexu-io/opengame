@@ -154,7 +154,7 @@ export const en = {
     recentProjects: 'Recent Projects',
     searchProjects: 'Search project name or folder...',
     allProjects: 'All Projects',
-    noProjects: 'No local projects yet. Click above or enter an idea to create one.',
+    noProjects: 'No projects yet. Click "New" or start creating from Home.',
     noMatches: 'No matching projects',
     openInCanvas: 'Open in Canvas',
     shortDrama: 'Drama',
@@ -317,7 +317,7 @@ export const en = {
     noMatches: 'No matching assets',
     currentProject: 'Current Project',
     allProjects: 'All Projects',
-    empty: 'No local assets yet. Generated or uploaded media lives inside your project folder.',
+    empty: 'No media assets yet. Generated or uploaded media will appear in your project library.',
     openProject: 'Open Project',
   },
   plugins: {

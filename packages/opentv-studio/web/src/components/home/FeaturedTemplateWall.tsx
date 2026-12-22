@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
+import RiCloseLine from 'open-design-ui/icons/close-line';
+import RiSearchLine from 'open-design-ui/icons/search-line';
 import { FeaturedTemplateCard } from './FeaturedTemplateCard';
 import { Button } from 'open-design-ui/button';
+import { IconButton } from 'open-design-ui/icon-button';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { trackUiClick } from '../../tracking/tracert';
 import { useLocation, useNavigate } from 'react-router';
@@ -222,16 +225,33 @@ export function FeaturedTemplateWall({
     }
   }, [featuredItems, location.search]);
 
+  const [searchQuery, setSearchQuery] = useState('');
+
   useEffect(() => {
     setModeFilter('all');
   }, [category]);
 
-  const categoryItems = useMemo(
-    () => (category === 'recommended'
+  const categoryItems = useMemo(() => {
+    const byCat = category === 'recommended'
       ? featuredItems
-      : featuredItems.filter((item) => item.category === category)),
-    [category, featuredItems],
-  );
+      : featuredItems.filter((item) => item.category === category);
+    const q = variant === 'page' ? searchQuery.trim().toLowerCase() : '';
+    if (!q) return byCat;
+    return byCat.filter((item) => {
+      const hay = [
+        item.titleZh,
+        item.titleEn,
+        item.subtitleZh,
+        item.subtitleEn,
+        ...(item.tags ?? []),
+        ...(item.models ?? []),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [category, featuredItems, searchQuery, variant]);
 
   const modeCounts = useMemo(() => {
     let canvas = 0;
@@ -363,10 +383,34 @@ export function FeaturedTemplateWall({
             <h1 className="otv-page-title">{t.community.featuredTitle}</h1>
             <div className="otv-muted otv-featured-page-subtitle">
               {t.community.featuredSubtitle}
-              {featuredItems.length > 0 && ` · ${zh ? `共 ${featuredItems.length} 套` : `${featuredItems.length} total`}`}
+              {featuredItems.length > 0 && !(modeCounts.canvas > 0 && modeCounts.remix > 0) &&
+                ` · ${zh ? `共 ${featuredItems.length} 套` : `${featuredItems.length} total`}`}
             </div>
           </div>
-          {headerRight}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-8)', flexWrap: 'wrap' }}>
+            <div className="otv-search-wrap" style={{ width: 'min(240px, 100%)', maxWidth: '100%' }}>
+              <RiSearchLine size={14} className="otv-subtle" aria-hidden="true" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={zh ? '搜索模板名称、标签或模型...' : 'Search templates, tags, or models...'}
+                aria-label={zh ? '搜索模板' : 'Search templates'}
+                data-testid="featured-search-input"
+              />
+              {searchQuery && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  aria-label={zh ? '清空搜索' : 'Clear search'}
+                  icon={<RiCloseLine size={12} aria-hidden="true" />}
+                  onClick={() => setSearchQuery('')}
+                />
+              )}
+            </div>
+            {headerRight}
+          </div>
         </div>
       ) : (
         <div className="otv-featured-header">
@@ -437,7 +481,9 @@ export function FeaturedTemplateWall({
 
       {displayedItems.length === 0 ? (
         <div className="otv-featured-empty">
-          {zh ? '当前分类暂无模板' : 'No templates in this category yet'}
+          {searchQuery.trim()
+            ? (zh ? '没有找到匹配的模板，试试更换关键词' : 'No matching templates found')
+            : (zh ? '当前分类暂无模板' : 'No templates in this category yet')}
         </div>
       ) : (
         <div className="otv-featured-grid" data-category={category}>

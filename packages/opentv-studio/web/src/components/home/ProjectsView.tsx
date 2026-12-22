@@ -2,8 +2,10 @@ import { isCloud } from '@/api/cloud';
 import { useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
+import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
+import RiPencilLine from 'open-design-ui/icons/pencil-line';
 import RiSearchLine from 'open-design-ui/icons/search-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
@@ -12,6 +14,9 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { Link, useNavigate } from 'react-router';
 import { isZipArchiveFile, PROJECT_IMPORT_ACCEPT } from '@shared/asset-drop';
+import type { ProjectMetadata } from '@shared/types';
+import { ConfirmDialog } from '../common/ConfirmDialog';
+import { ModalDialog, ModalTitle } from '../modals/ModalDialog';
 import { useProjectActions } from '../chrome/ProjectActions';
 import { ProjectDownload } from '../ProjectDownload';
 import { buildWorkspacePath } from '../../router/paths';
@@ -26,17 +31,52 @@ export function ProjectsView() {
   const locale = useAppStore((s) => s.locale);
   const { projects, busy, handleQuickNew } = useProjectActions();
   const projectsLoaded = useAppStore((s) => s.projectsLoaded);
+  const updateProject = useAppStore((s) => s.updateProject);
   const deleteProject = useAppStore((s) => s.deleteProject);
   const importing = useAppStore(s => s.jobs.find(j => j.kind === 'import' && !j.finishedAt));
   const importProjectZip = useAppStore((s) => s.importProjectZip);
   const openModal = useAppStore((s) => s.openModal);
   const pushToast = useAppStore((s) => s.pushToast);
 
+  const isZh = locale === 'zh-CN';
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<string>('all');
   const [isDragOver, setIsDragOver] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ProjectMetadata | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<ProjectMetadata | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renaming, setRenaming] = useState(false);
   const dragDepthRef = useRef(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    try {
+      const ok = await deleteProject(deleteTarget.id);
+      if (ok) setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleCommitRename = async () => {
+    if (!renameTarget || renaming) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed) return;
+    if (trimmed === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+    setRenaming(true);
+    try {
+      await updateProject(renameTarget.id, { name: trimmed });
+      setRenameTarget(null);
+    } finally {
+      setRenaming(false);
+    }
+  };
 
   const handleImportZipFile = async (f: File) => {
     try {
@@ -222,7 +262,15 @@ export function ProjectsView() {
       ) : filtered.length === 0 ? (
         <div className="otv-card otv-card-pad" style={{ padding: 'var(--od-space-48)', alignItems: 'center', gap: 'var(--od-space-10)' }}>
           <RiClapperboardLine size={24} className="otv-subtle" />
-          <p className="otv-muted" style={{ margin: 0 }}>{projects.length ? t.home.noMatches : t.home.noProjects}</p>
+          <p className="otv-muted" style={{ margin: 0 }}>
+            {projects.length
+              ? t.home.noMatches
+              : isCloud()
+                ? isZh
+                  ? '还没有云端项目，点击右上角「新建项目」或前往首页开始创作。'
+                  : 'No projects yet. Click "New Project" above or start from Home.'
+                : t.home.noProjects}
+          </p>
         </div>
       ) : (
         <div className="otv-grid-3">
@@ -269,7 +317,21 @@ export function ProjectsView() {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => void deleteProject(p.id)}
+                    data-testid={`rename-project-btn-${p.id}`}
+                    onClick={() => {
+                      setRenameTarget(p);
+                      setRenameDraft(p.name);
+                    }}
+                    title={isZh ? '重命名项目' : 'Rename project'}
+                    aria-label={`${isZh ? '重命名' : 'Rename'} ${label}`}
+                    icon={<RiPencilLine size={13} aria-hidden="true" />}
+                  />
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid={`delete-project-btn-${p.id}`}
+                    onClick={() => setDeleteTarget(p)}
                     title={t.app.delete}
                     aria-label={`${t.app.delete} ${label}`}
                     icon={<RiDeleteBinLine size={13} aria-hidden="true" />}
@@ -279,6 +341,94 @@ export function ProjectsView() {
             );
           })}
         </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={isZh ? '删除项目？' : 'Delete project?'}
+        description={
+          deleteTarget
+            ? isZh
+              ? `确定删除「${deleteTarget.name}」吗？删除后画布与生成记录将无法恢复。`
+              : `Delete "${deleteTarget.name}"? Its canvases and generated history cannot be recovered.`
+            : ''
+        }
+        confirmLabel={t.app.delete}
+        cancelLabel={t.app.cancel}
+        closeLabel={t.app.close}
+        confirmVariant="danger"
+        loading={deleting}
+        testId="delete-project-confirm"
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
+
+      {renameTarget && (
+        <ModalDialog
+          onDismiss={() => {
+            if (!renaming) setRenameTarget(null);
+          }}
+          className="otv-modal otv-modal-sm"
+          data-testid="rename-project-modal"
+        >
+          <div className="otv-modal-header">
+            <ModalTitle className="otv-modal-title">
+              {isZh ? '重命名项目' : 'Rename Project'}
+            </ModalTitle>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t.app.close}
+              disabled={renaming}
+              icon={<RiCloseLine size={16} aria-hidden="true" />}
+              onClick={() => setRenameTarget(null)}
+            />
+          </div>
+          <form
+            className="otv-modal-body"
+            style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-12)' }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleCommitRename();
+            }}
+          >
+            <input
+              type="text"
+              className="otv-input"
+              autoFocus
+              maxLength={120}
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              placeholder={isZh ? '输入新的项目名称' : 'Enter a new project name'}
+              aria-label={isZh ? '项目名称' : 'Project name'}
+              data-testid="rename-project-input"
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--od-space-8)' }}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={renaming}
+                onClick={() => setRenameTarget(null)}
+              >
+                {t.app.cancel}
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={renaming}
+                disabled={renaming || !renameDraft.trim()}
+                data-testid="rename-project-submit"
+              >
+                {t.app.confirm}
+              </Button>
+            </div>
+          </form>
+        </ModalDialog>
       )}
     </div>
   );

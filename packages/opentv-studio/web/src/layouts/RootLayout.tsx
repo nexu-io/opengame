@@ -114,6 +114,7 @@ function StudioLayout() {
   const setTheme = useAppStore((s) => s.setTheme);
   const handleAppEvent = useAppStore((s) => s.handleAppEvent);
   const dismissToast = useAppStore((s) => s.dismissToast);
+  const clearToasts = useAppStore((s) => s.clearToasts);
   const openSettings = useAppStore((s) => s.openSettings);
   const closeSettings = useAppStore((s) => s.closeSettings);
   const closeModal = useAppStore((s) => s.closeModal);
@@ -132,6 +133,9 @@ function StudioLayout() {
   const hostChrome = !cloud && !hosted && isHostChromeMode();
 
   useEffect(() => abortJobRequests, []);
+  useEffect(() => {
+    clearToasts();
+  }, [location.pathname, clearToasts]);
   const openOrCreateDefaultCanvas = useCallback(async (targetProjectId?: string, targetCanvasId?: string) => {
     if (targetProjectId) {
       const res = await openProject(targetProjectId).catch(() => null);

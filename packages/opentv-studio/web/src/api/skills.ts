@@ -10,8 +10,16 @@ import type {
   SkillOrigin,
   SkillRecord,
 } from '@shared/skill-catalog';
+import { isCloud } from './cloud';
 import { apiRequest } from './client';
 import { apiUrl } from './transport';
+
+const EMPTY_CLOUD_SKILL_CATALOG: SkillCatalogResponse = {
+  skills: [],
+  categories: [],
+  source: { mode: 'bundled-fallback', catalogVersion: 'cloud' },
+  hosts: [],
+};
 
 export interface SkillCatalogResponse {
   skills: SkillRecord[];
@@ -35,6 +43,7 @@ export async function listSkills(filter?: {
   enabledOnly?: boolean;
   refresh?: boolean;
 }): Promise<SkillCatalogResponse> {
+  if (isCloud()) return EMPTY_CLOUD_SKILL_CATALOG;
   const params = new URLSearchParams();
   if (filter?.q) params.set('q', filter.q);
   if (filter?.category) params.set('category', filter.category);
@@ -48,6 +57,7 @@ export async function listSkills(filter?: {
 }
 
 export async function syncSkillsCatalog(): Promise<SkillCatalogResponse> {
+  if (isCloud()) return EMPTY_CLOUD_SKILL_CATALOG;
   return apiRequest('/skills/sync', {
     method: 'POST',
     body: JSON.stringify({}),

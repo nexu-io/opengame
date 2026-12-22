@@ -40,11 +40,14 @@ export function canNodesConnect(
   targetType: NodeType,
   _targetMode?: string,
 ): boolean {
-  return NODE_CONNECTION_WHITELIST[sourceType].includes(targetType);
+  const allowed = NODE_CONNECTION_WHITELIST[sourceType];
+  return Array.isArray(allowed) ? allowed.includes(targetType) : false;
 }
 
-export function canvasPortMode(node: Pick<CanvasNode, 'type' | 'data'>) {
-  const { mode, model } = node.data;
+export function canvasPortMode(node: Pick<CanvasNode, 'type' | 'data'> | null | undefined) {
+  const data = node?.data;
+  if (!data) return undefined;
+  const { mode, model } = data;
   if (node.type === 'video' && (inferModeFromModelId('video', model) === 'lipsync' ||
     ['lipsync', 'lip-sync', 'lip_sync'].includes(mode?.trim().toLowerCase() ?? ''))) return 'lipsync';
   return mode;
@@ -275,7 +278,7 @@ export function reconcileEdgesForNodeMode(
     targetNode.type === 'video' &&
     mode === 'image-to-video' &&
     !occupiedSingleSlots.has('first_frame') &&
-    !targetNode.data.inputAssets?.some(
+    !targetNode.data?.inputAssets?.some(
       (a) => a.kind === 'image' && a.role === 'first_frame',
     )
   ) {

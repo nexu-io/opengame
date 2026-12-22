@@ -8,7 +8,7 @@ import { useAppStore } from '@/store/useAppStore';
 import { NodeFrame } from './NodeFrame';
 
 export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
-  const nodeData = data as CanvasNodeData;
+  const nodeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const project = useAppStore((s) => s.getActiveProject());
@@ -20,7 +20,7 @@ export const DirectorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const isZh = locale === 'zh-CN';
 
   const isRunning = nodeData.status === 'running' || nodeData.status === 'queued';
-  const shotCount = nodeData.scriptShots?.length ?? 0;
+  const shotCount = Array.isArray(nodeData.scriptShots) ? nodeData.scriptShots.length : 0;
   const entities = project?.entities ?? [];
 
   const { upstreamText, upstreamRefImages } = useMemo(() => {

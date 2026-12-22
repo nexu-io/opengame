@@ -27,7 +27,7 @@ const STARTER_DRAMA_SCRIPT_EN =
   'Short-drama cold open: inside a storm-lit mansion, Lin Wan slams divorce papers onto the table as the stunned lead walks in—3 punchy reverse shots.';
 
 export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
-  const nodeData = data as CanvasNodeData;
+  const nodeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
   const project = useAppStore((s) => s.getActiveProject());
   const updateNode = useAppStore((s) => s.updateNode);
@@ -37,7 +37,7 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const [extracting, setExtracting] = useState(false);
   const isZh = locale === 'zh-CN';
 
-  const shots = nodeData.scriptShots ?? [];
+  const shots = Array.isArray(nodeData.scriptShots) ? nodeData.scriptShots : [];
   const entities = project?.entities ?? [];
   const promptTrim = (nodeData.prompt ?? '').trim();
   const outputTrim = (nodeData.outputText ?? '').trim();

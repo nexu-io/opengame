@@ -1,35 +1,139 @@
 import type { CloudCanvas } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import type { CanvasDocument, ProjectMetadata } from '../../../../../packages/opentv-shared/types.ts';
+import type {
+  AspectRatio,
+  CanvasDocument,
+  CanvasNode,
+  CanvasNodeData,
+  ProjectMetadata,
+} from '../../../../../packages/opentv-shared/types.ts';
 import { cloudSignal } from './cloud.ts';
+
+type ProjectKind = ProjectMetadata['kind'];
 
 export type CloudRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type CanvasRow = CloudCanvas & { id: string };
-type ProjectRow = Pick<ProjectMetadata, 'id' | 'name' | 'createdAt'>;
+export type ProjectRow = Pick<ProjectMetadata, 'id' | 'name' | 'createdAt'> &
+  Partial<Pick<ProjectMetadata, 'kind' | 'aspectRatio' | 'description' | 'tags' | 'totalCostUsd' | 'updatedAt' | 'activeCanvasId'>>;
 
-export function projectDocument(row: ProjectRow, docs: CanvasDocument[] = []): ProjectMetadata {
+const VALID_ASPECT_RATIOS = new Set<AspectRatio>(['9:16', '16:9', '1:1', '4:3', '3:4', '21:9']);
+const VALID_PROJECT_KINDS = new Set<ProjectKind>([
+  'short-drama',
+  'comic-drama',
+  'video',
+  'custom',
+]);
+const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function safePosition(
+  pos: { x?: unknown; y?: unknown } | null | undefined,
+): { x: number; y: number } {
+  const x = typeof pos?.x === 'number' && Number.isFinite(pos.x) ? pos.x : 0;
+  const y = typeof pos?.y === 'number' && Number.isFinite(pos.y) ? pos.y : 0;
+  return { x, y };
+}
+
+export function normalizeCanvasNode(
+  raw: CanvasNode,
+  overridePos?: { x: number; y: number } | null,
+): CanvasNode {
+  const rawData =
+    raw.data && typeof raw.data === 'object' ? (raw.data as CanvasNodeData) : ({} as CanvasNodeData);
+  const data: CanvasNodeData =
+    'scriptShots' in rawData && rawData.scriptShots !== undefined && !Array.isArray(rawData.scriptShots)
+      ? { ...rawData, scriptShots: undefined }
+      : { ...rawData };
   return {
-    kind: 'short-drama', rootDir: '', aspectRatio: '9:16', totalCostUsd: 0, updatedAt: row.createdAt,
-    ...row, activeCanvasId: docs[0]?.id ?? '',
-    canvases: docs.map(({ id, name, updatedAt, nodes }, order) =>
-      ({ id, name, updatedAt, order, nodeCount: nodes.length, file: '' })),
+    ...raw,
+    position: safePosition(overridePos ?? raw.position),
+    data,
   };
 }
 
-export function canvasDocument(projectId: string, row: CanvasRow): CanvasDocument {
-  const graph = row.graph as Partial<CanvasDocument>;
-  const now = new Date().toISOString();
+function inferAspectRatioFromDocs(docs: CanvasDocument[]): AspectRatio | undefined {
+  for (const doc of docs) {
+    const docRatio = (doc as Partial<CanvasDocument> & { aspectRatio?: unknown }).aspectRatio;
+    if (typeof docRatio === 'string' && VALID_ASPECT_RATIOS.has(docRatio as AspectRatio)) {
+      return docRatio as AspectRatio;
+    }
+    for (const node of doc.nodes) {
+      const ratio = node.data?.aspectRatio;
+      if (typeof ratio === 'string' && VALID_ASPECT_RATIOS.has(ratio as AspectRatio)) {
+        return ratio as AspectRatio;
+      }
+    }
+  }
+  return undefined;
+}
+
+function resolveCanvasDisplayName(rawName: unknown, rowId: string, order?: number): string {
+  const trimmed = typeof rawName === 'string' ? rawName.trim() : '';
+  if (trimmed && trimmed !== rowId && !UUID_LIKE_RE.test(trimmed)) {
+    return trimmed;
+  }
+  return typeof order === 'number' ? `Canvas ${order + 1}` : 'Canvas 1';
+}
+
+function inferProjectKindFromDocs(docs: CanvasDocument[]): ProjectKind | undefined {
+  for (const doc of docs) {
+    const raw = (doc as Partial<CanvasDocument> & { projectKind?: unknown }).projectKind;
+    if (typeof raw === 'string' && VALID_PROJECT_KINDS.has(raw as ProjectKind)) {
+      return raw as ProjectKind;
+    }
+  }
+  return undefined;
+}
+
+export function projectDocument(row: ProjectRow, docs: CanvasDocument[] = []): ProjectMetadata {
+  const aspectRatio: AspectRatio =
+    row.aspectRatio && VALID_ASPECT_RATIOS.has(row.aspectRatio)
+      ? row.aspectRatio
+      : inferAspectRatioFromDocs(docs) ?? '9:16';
+  const kind: ProjectKind =
+    row.kind && VALID_PROJECT_KINDS.has(row.kind)
+      ? row.kind
+      : inferProjectKindFromDocs(docs) ?? 'short-drama';
   return {
-    ...graph, id: row.id, projectId, revision: row.revision,
-    name: graph.name || row.id, createdAt: graph.createdAt ?? now, updatedAt: now,
-    edges: graph.edges ?? [],
-    nodes: (graph.nodes ?? []).map(node => ({
-      ...node, position: row.nodePositions[node.id] ?? node.position ?? { x: 0, y: 0 },
+    rootDir: '',
+    totalCostUsd: 0,
+    updatedAt: row.updatedAt ?? row.createdAt,
+    ...row,
+    kind,
+    aspectRatio,
+    activeCanvasId: row.activeCanvasId || docs[0]?.id || '',
+    canvases: docs.map(({ id, name, updatedAt, nodes }, order) => ({
+      id,
+      name: resolveCanvasDisplayName(name, id, order),
+      updatedAt,
+      order,
+      nodeCount: Array.isArray(nodes) ? nodes.length : 0,
+      file: '',
     })),
   };
 }
 
+export function canvasDocument(projectId: string, row: CanvasRow, order?: number): CanvasDocument {
+  const graph = (row.graph && typeof row.graph === 'object' ? row.graph : {}) as Partial<CanvasDocument>;
+  const now = new Date().toISOString();
+  const rawNodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+  const rawEdges = Array.isArray(graph.edges) ? graph.edges : [];
+  const positions = row.nodePositions && typeof row.nodePositions === 'object' ? row.nodePositions : {};
+  return {
+    ...graph,
+    id: row.id,
+    projectId,
+    revision: row.revision,
+    name: resolveCanvasDisplayName(graph.name, row.id, order),
+    createdAt: graph.createdAt ?? now,
+    updatedAt: now,
+    edges: rawEdges.filter((edge): edge is CanvasDocument['edges'][number] => Boolean(edge && typeof edge === 'object')),
+    nodes: rawNodes
+      .filter((node): node is CanvasNode => Boolean(node && typeof node === 'object'))
+      .map((node) => normalizeCanvasNode(node, positions[node.id])),
+  };
+}
+
 export function createdProject(data: { project: ProjectRow; canvas: CanvasRow }) {
-  const canvas = canvasDocument(data.project.id, data.canvas);
+  const canvas = canvasDocument(data.project.id, data.canvas, 0);
   return { project: projectDocument(data.project, [canvas]), canvas, draftScope: undefined };
 }
 
@@ -44,10 +148,11 @@ export async function writeCloudCanvas(request: CloudRequest, doc: CanvasDocumen
   const path = '/projects/' + encodeURIComponent(doc.projectId) + '/canvases/' + encodeURIComponent(doc.id);
   const signal = cloudSignal();
   const graph = structure(doc);
-  const before = new Map(base?.nodes.map(node => [node.id, node.position]));
+  const before = new Map(base?.nodes.map(node => [node.id, safePosition(node.position)]));
   const positions = Object.fromEntries(doc.nodes.flatMap(({ id, position }) => {
+    const safe = safePosition(position);
     const old = before.get(id);
-    return old?.x === position.x && old.y === position.y ? [] : [[id, position]];
+    return old?.x === safe.x && old.y === safe.y ? [] : [[id, safe]];
   }));
   let revision = doc.revision;
   if (!base || JSON.stringify(structure(base)) !== JSON.stringify(graph)) {

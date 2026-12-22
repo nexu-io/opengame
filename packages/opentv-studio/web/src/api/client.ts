@@ -5,7 +5,7 @@ import type { StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { quoteBatch, workflowJob, type JobRow } from './cloudJobs';
-import { cloudSignal, isCloud } from './cloud';
+import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
@@ -200,7 +200,7 @@ export function uploadBlobDirect(file: Blob, projectId?: string) {
 
 async function cloudDocs(projectId: string, rows: CanvasRow[]) {
   const signal = cloudSignal();
-  const docs = rows.map(row => canvasDocument(projectId, row));
+  const docs = rows.map((row, index) => canvasDocument(projectId, row, index));
   await signCanvases(request, docs);
   signal?.throwIfAborted();
   return docs;
@@ -246,7 +246,16 @@ export const api = {
     initialPrompt?: string; draftId?: string; source?: 'seedance_banner'; entryId?: string;
   }, includeDraftScope = false): Promise<{ project: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }> {
     if (isCloud()) {
-      return createdProject(await request('/projects', { method: 'POST', body: JSON.stringify({ name: input.name }) }));
+      return createdProject(
+        await request('/projects', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: input.name,
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+          }),
+        }),
+      );
     }
     const { draftId, source, entryId, ...projectInput } = input;
     const data = await request<{ project?: ProjectMetadata; canvas?: CanvasDocument; draftScope?: string }>('/projects', {
@@ -349,9 +358,10 @@ export const api = {
   },
 
   async createCanvas(projectId: string, name?: string): Promise<CanvasDocument> {
+    const resolvedName = name?.trim() || 'Canvas 1';
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}/canvases`, {
       method: 'POST',
-      body: JSON.stringify(isCloud() ? { graph: { name, nodes: [], edges: [] } } : { name }),
+      body: JSON.stringify(isCloud() ? { graph: { name: resolvedName, nodes: [], edges: [] } } : { name: resolvedName }),
     });
     if (isCloud()) return canvasDocument(projectId, data as CanvasRow);
     return unwrap<CanvasDocument>(data, 'canvas');
@@ -1207,6 +1217,7 @@ export const api = {
   },
 
   async listScultaPresets(): Promise<ScultaPreset[]> {
+    if (!cloudEnabled('Sculta3D')) return [];
     const data = await request<unknown>('/3d/sculta/presets');
     return unwrap<ScultaPreset[]>(data, 'presets');
   },

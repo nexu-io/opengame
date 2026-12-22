@@ -132,6 +132,8 @@ export function getNodeInputPorts(nodeType: NodeType, mode?: string): PortSpec[]
         { id: 'prompt', channel: 'text', labelZh: '场景指令', labelEn: 'Stage Brief', multiple: true },
         { id: 'ref_image', channel: 'image', labelZh: '参考图', labelEn: 'Reference Image', multiple: true },
       ];
+    default:
+      return [];
   }
 }
 
@@ -160,5 +162,7 @@ export function getNodeOutputPorts(nodeType: NodeType): PortSpec[] {
       return [
         { id: 'out_audio', channel: 'audio', labelZh: '音频输出', labelEn: 'Audio Output', multiple: true },
       ];
+    default:
+      return [];
   }
 }

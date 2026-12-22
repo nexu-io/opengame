@@ -1808,6 +1808,13 @@ button.otv-recent-project:disabled {
   width: min(320px, 100%);
 }
 
+.otv-composer-card .otv-home-popover--chip {
+  top: 42px;
+  left: var(--od-space-12);
+  right: auto;
+  width: min(320px, calc(100% - var(--od-space-24)));
+}
+
 .otv-home-mention-lead {
   display: inline-flex;
   align-items: center;

@@ -2,6 +2,7 @@ import { ModalDialog, ModalTitle } from './ModalDialog';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiKeyboardBoxLine from 'open-design-ui/icons/keyboard-box-line';
 import { IconButton } from 'open-design-ui/icon-button';
+import { isCloud } from '../../api/cloud';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { detectClientPlatform, getModKeyLabel } from '../../utils/canvasInput';
@@ -40,8 +41,12 @@ export function ShortcutsModal() {
     { key: 'Double Click / Right Click', desc: isZh ? '快速创建节点或打开画布右键菜单' : 'Quick add node or open context menu' },
     { key: isZh ? '点击端口 + / 拖线松手' : 'Click Port + / Drag to Blank', desc: isZh ? '快速引用当前节点并创建兼容上下游节点' : 'Quickly spawn & connect compatible nodes' },
     { key: 'Delete / Backspace', desc: isZh ? '删除选中节点或连线' : 'Delete selected node or edge' },
-    { key: `${mod} + Enter`, desc: isZh ? '发送 Agent 指令' : 'Send Agent prompt' },
-    { key: '@', desc: isZh ? '在 Agent 输入框唤起 @模型 / @节点 / @资产 补全' : 'Open @model / @node / @asset autocomplete' },
+    ...(!isCloud()
+      ? [
+          { key: `${mod} + Enter`, desc: isZh ? '发送 Agent 指令' : 'Send Agent prompt' },
+          { key: '@', desc: isZh ? '在 Agent 输入框唤起 @模型 / @节点 / @资产 补全' : 'Open @model / @node / @asset autocomplete' },
+        ]
+      : []),
   ];
 
   return (

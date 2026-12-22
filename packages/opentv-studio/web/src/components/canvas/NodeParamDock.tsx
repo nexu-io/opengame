@@ -1197,6 +1197,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [canvas, node, locale, activeProjectEntities, canvasMediaHealth],
   );
   const isAudioNode = node.type === 'audio';
+  const isTextOnlyNode = node.type === 'text' || node.type === 'script' || node.type === 'director';
+  const textEmptyBlocked = node.type === 'text' && validationIssue?.code === 'text_missing_input';
   const audioMode =
     node.data.mode === 'text-to-sfx' || node.data.mode === 'text-to-music'
       ? node.data.mode
@@ -3360,7 +3362,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
           </div>
         </div>
 
-        {showNegative && (
+        {!isTextOnlyNode && showNegative && (
           <input
             type="text"
             className="otv-input"
@@ -3704,6 +3706,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </div>
 
+            {!isTextOnlyNode && (
+              <>
             <span className="otv-dock-sep" aria-hidden="true" />
 
             {/* Aspect / Resolution / Duration / Audio / Batch Popover */}
@@ -3956,6 +3960,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 </DockPopoverPortal>
               )}
             </div>
+              </>
+            )}
 
             {node.type === 'image' && (
               <div className="otv-popover-anchor" style={{ flexShrink: 0 }}>
@@ -4058,6 +4064,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </Button>
 
+            {!isTextOnlyNode && (
             <div className="otv-popover-anchor">
               <Button
                 ref={triggerRefHandlers.more}
@@ -4110,12 +4117,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 </DockPopoverPortal>
               )}
             </div>
+            )}
 
             <span
               className={cn(
                 'otv-dock-run-wrap',
                 isActive && 'is-running',
-                ((isQueued && !queuedJob) || (!isQueued && isRunBlocked)) && 'is-disabled',
+                ((isQueued && !queuedJob) || (!isQueued && (isRunBlocked || textEmptyBlocked))) && 'is-disabled',
               )}
               title={
                 isQueued
@@ -4124,6 +4132,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     : qCopy.queuedWaiting
                   : conflict?.message ??
                     mediaIssue?.message ??
+                    (textEmptyBlocked ? validationIssue?.message : undefined) ??
                     (voiceBlocked ? voiceLabel : undefined) ??
                     (invalidUpscale
                       ? upscaleWarning
@@ -4173,7 +4182,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   className="otv-dock-run-btn"
                   data-testid="dock-run-btn"
                   data-unavailable={isRunBlocked ? 'true' : undefined}
-                  disabled={isRunBlocked || isActive}
+                  disabled={isRunBlocked || isActive || textEmptyBlocked}
                   loading={isActive}
                   icon={
                     isActive

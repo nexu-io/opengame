@@ -50,26 +50,30 @@ function seedanceRank(model: ModelDescriptor): number {
 }
 
 /**
- * Selects the best available text-to-video Seedance model from the live catalog:
+ * Selects the best available Seedance video model from the live catalog:
  * Seedance 2.6 Flagship -> 2.6 Flash -> 2.5 Flagship -> 2.5 Flash -> any Seedance.
- * Unavailable models are excluded so the banner never binds a disabled model; within
- * the same tier, OpenDesign-hosted models win before preserving catalog order.
+ * Prefers models explicitly advertising text-to-video, falling back to any available
+ * Seedance video model before returning none so the banner never silently drops to H3.
  */
 export function resolveSeedanceBannerModel(
   models: readonly ModelDescriptor[],
 ): SeedanceBannerModelMatch {
-  const candidates = models
-    .map((model, index) => ({
-      model,
-      index,
-      rank:
-        isModelAvailable(model) &&
-        model.modality === 'video' &&
-        modelMatchesMediaMode(model, 'video', 'text-to-video')
-          ? seedanceRank(model)
-          : -1,
-    }))
-    .filter((entry) => entry.rank >= 0);
+  const rankCandidates = (requireT2V: boolean) =>
+    models
+      .map((model, index) => ({
+        model,
+        index,
+        rank:
+          isModelAvailable(model) &&
+          model.modality === 'video' &&
+          (!requireT2V || modelMatchesMediaMode(model, 'video', 'text-to-video'))
+            ? seedanceRank(model)
+            : -1,
+      }))
+      .filter((entry) => entry.rank >= 0);
+
+  const t2vCandidates = rankCandidates(true);
+  const candidates = t2vCandidates.length > 0 ? t2vCandidates : rankCandidates(false);
 
   if (candidates.length === 0) {
     return { model: undefined, tier: 'none' };
@@ -90,6 +94,15 @@ export function resolveSeedanceBannerModel(
   };
 }
 
+/**
+ * True when the resolved banner model fell back to a Seedance 2.5 variant
+ * (matching both dotted `2.5` and hyphenated cloud IDs like `doubao-seedance-2-5-flash-261115`).
+ */
+export function isSeedance25FallbackModel(match: SeedanceBannerModelMatch): boolean {
+  if (match.tier !== 'fallback-seedance' || !match.model) return false;
+  return SEEDANCE_2_5_RE.test(modelSearchText(match.model));
+}
+
 export function buildSeedanceBannerNodeData(input: {
   readonly label: string;
   readonly prompt: string;
@@ -98,16 +111,23 @@ export function buildSeedanceBannerNodeData(input: {
 }): Partial<CanvasNodeData> {
   const aspectRatio: AspectRatio = input.aspectRatio ?? '16:9';
   if (!input.model) {
-    // Let addNode('video', ...) keep the active default model's reconciled specs.
+    // Preserve banner aspect ratio and HD resolution even when no Seedance model is matched.
     return {
       label: input.label,
       mode: 'text-to-video',
+      aspectRatio,
+      resolution: '1080p',
+      durationSec: 5,
       prompt: input.prompt,
     };
   }
+  const preferredMode =
+    !input.model.supportedModes?.length || modelMatchesMediaMode(input.model, 'video', 'text-to-video')
+      ? 'text-to-video'
+      : input.model.supportedModes[0];
   const withModel: Partial<CanvasNodeData> = {
     label: input.label,
-    mode: 'text-to-video',
+    mode: preferredMode,
     aspectRatio,
     resolution: '1080p',
     durationSec: 5,

@@ -25,6 +25,7 @@ import {
 } from '@shared/asset-drop';
 import { isExternalAssetUrl } from '@shared/asset-urls';
 import type { AssetCategory, AssetItem } from '@shared/types';
+import { isCloud } from '@/api/cloud';
 import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -234,7 +235,7 @@ export const AssetLibraryDrawer: React.FC = () => {
       <div className="otv-chip-rail">
         {(
           [
-            { id: 'local', label: isZh ? '本地资产' : 'Local' },
+            { id: 'local', label: isCloud() ? (isZh ? '项目资产' : 'Project') : (isZh ? '本地资产' : 'Local') },
             { id: 'history', label: isZh ? '生成历史' : 'Generated' },
             { id: 'team', label: isZh ? '团队保存' : 'Saved' },
             { id: 'upload', label: isZh ? '上传素材' : 'Uploads' },
@@ -308,7 +309,11 @@ export const AssetLibraryDrawer: React.FC = () => {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={isZh ? '搜索本地图片、视频或音频...' : 'Filter local assets...'}
+          placeholder={
+            isCloud()
+              ? (isZh ? '搜索图片、视频或音频...' : 'Filter assets...')
+              : (isZh ? '搜索本地图片、视频或音频...' : 'Filter local assets...')
+          }
         />
       </div>
 
@@ -348,18 +353,34 @@ export const AssetLibraryDrawer: React.FC = () => {
                 ? isZh
                   ? '暂无生成历史'
                   : 'No generated assets yet'
-                : isZh
-                  ? '暂无本地素材'
-                  : 'No local assets yet'}
+                : tab === 'team'
+                  ? isZh
+                    ? '暂无团队保存素材'
+                    : 'No saved team assets yet'
+                  : isCloud()
+                    ? isZh
+                      ? '暂无项目素材'
+                      : 'No project assets yet'
+                    : isZh
+                      ? '暂无本地素材'
+                      : 'No local assets yet'}
           </div>
           <div className="otv-asset-empty-desc">
             {tab === 'history'
               ? isZh
                 ? '在画布运行图片、视频或音频节点后，生成结果会自动保存在这里。'
                 : 'Generated images, videos, and audio from canvas nodes appear here.'
-              : isZh
-                ? '上传本地图片、视频、音频、脚本或 3D 模型，或连接本地文件夹随时取用。'
-                : 'Upload local images, videos, audio, scripts, or 3D models, or link a local folder.'}
+              : tab === 'team'
+                ? isZh
+                  ? '保存到团队库的图片、视频或音频素材会展示在这里。'
+                  : 'Images, videos, and audio saved for your team appear here.'
+                : isCloud()
+                  ? isZh
+                    ? '上传图片、视频、音频、脚本或 3D 模型，随时拖拽到画布使用。'
+                    : 'Upload images, videos, audio, scripts, or 3D models to use on the canvas.'
+                  : isZh
+                    ? '上传本地图片、视频、音频、脚本或 3D 模型，或连接本地文件夹随时取用。'
+                    : 'Upload local images, videos, audio, scripts, or 3D models, or link a local folder.'}
           </div>
           {(tab === 'local' || tab === 'upload') && !query.trim() && (
             <div className="otv-asset-empty-actions">
@@ -371,17 +392,19 @@ export const AssetLibraryDrawer: React.FC = () => {
                 icon={<RiUpload2Line size={13} aria-hidden="true" />}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <span>{isZh ? '上传本地文件' : 'Upload Local Files'}</span>
+                <span>{isCloud() ? (isZh ? '上传素材' : 'Upload Files') : (isZh ? '上传本地文件' : 'Upload Local Files')}</span>
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                icon={<RiFolderAddLine size={13} aria-hidden="true" />}
-                onClick={() => openModal('link-folder')}
-              >
-                <span>{isZh ? '连接本地文件夹' : 'Link Local Folder'}</span>
-              </Button>
+              {!isCloud() && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  icon={<RiFolderAddLine size={13} aria-hidden="true" />}
+                  onClick={() => openModal('link-folder')}
+                >
+                  <span>{isZh ? '连接本地文件夹' : 'Link Local Folder'}</span>
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -393,7 +416,7 @@ export const AssetLibraryDrawer: React.FC = () => {
                 <RiLoader4Line size={20} className="otv-spin" aria-hidden="true" />
               </div>
               <div className="otv-asset-skeleton-label otv-subtle">
-                {isZh ? '正在导入本地素材…' : 'Uploading asset…'}
+                {isCloud() ? (isZh ? '正在上传素材…' : 'Uploading asset…') : (isZh ? '正在导入本地素材…' : 'Uploading asset…')}
               </div>
             </div>
           )}

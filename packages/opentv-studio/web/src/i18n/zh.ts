@@ -153,7 +153,7 @@ export const zh = {
     recentProjects: '最近项目',
     searchProjects: '搜索项目',
     allProjects: '全部项目',
-    noProjects: '还没有本地项目，点击上方卡片或输入灵感立即创建。',
+    noProjects: '还没有项目，点击「新建项目」或前往首页开始创作。',
     noMatches: '没有找到相关项目',
     openInCanvas: '打开画布',
     shortDrama: '短剧',
@@ -316,7 +316,7 @@ export const zh = {
     noMatches: '没有匹配的资产',
     currentProject: '当前项目',
     allProjects: '全部项目',
-    empty: '暂无本地媒体资产，生成或上传后将自动保存在项目目录中。',
+    empty: '暂无媒体资产，在画布中生成或上传后将自动保存在项目中。',
     openProject: '打开所属项目',
   },
   plugins: {

@@ -7,6 +7,7 @@ import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiUserLine from 'open-design-ui/icons/user-line';
 import { cn } from 'open-design-ui/cn';
 import type { MaterialCategory, MaterialPreset } from '@shared/types';
+import { productMediaUrl } from '@/api/transport';
 
 export interface MaterialVisualPreviewProps {
   preset?: MaterialPreset;
@@ -352,8 +353,12 @@ export const MaterialVisualPreview: React.FC<MaterialVisualPreviewProps> = ({
 }) => {
   const { box, icon } = SIZE_MAP[size];
   const swatches = preset?.swatchColors?.filter(Boolean) ?? [];
-  const charStill = preset?.id ? CHARACTER_STILL_MAP[preset.id] : undefined;
-  const styleCover = preset?.id ? STYLE_COVER_MAP[preset.id] : undefined;
+  const charStill = preset?.id && CHARACTER_STILL_MAP[preset.id]
+    ? productMediaUrl(CHARACTER_STILL_MAP[preset.id])
+    : undefined;
+  const styleCover = preset?.id && STYLE_COVER_MAP[preset.id]
+    ? productMediaUrl(STYLE_COVER_MAP[preset.id])
+    : undefined;
 
   if (variant === 'card') {
     if (category === 'character') {

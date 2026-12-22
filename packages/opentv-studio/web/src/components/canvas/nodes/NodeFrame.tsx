@@ -64,6 +64,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   retryPreview,
   children,
 }) => {
+  const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
+  data = safeData;
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
   const locale = useAppStore((s) => s.locale);
