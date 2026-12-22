@@ -8,9 +8,9 @@ import { Hono } from 'hono';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest } from '../../auth/amr.ts';
-import { dispatch, type Services } from './orders.ts';
+import { dispatch, inspectDue, type Services } from './orders.ts';
 import { orderKey, planSteps, type Plan } from './plan.ts';
-import type { Transport } from './queue.ts';
+import { advance, type Transport } from './queue.ts';
 
 describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', () => {
   it('plans image, video, audio (speech & music), and text steps with opendesign: prefix stripped and DAG dependencies preserved', () => {
@@ -62,6 +62,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     const textOnly = planSteps(graph, 'txt-1');
     assert.equal(textOnly.length, 1);
     assert.equal(textOnly[0].modality, 'text');
+    assert.equal(JSON.parse(textOnly[0].body).model, 'gemini-3.8-flash');
     assert.equal(JSON.parse(textOnly[0].body).messages[0].content, 'Cyberpunk rain alley');
   });
 
@@ -185,7 +186,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       steps: [
         { nodeId: 'img-1', parents: [], body: JSON.stringify({ model: 'nano-banana-2', prompt: 'lotus', output: { aspect_ratio: '9:16', resolution: '1K' } }), modality: 'image' },
         { nodeId: 'aud-1', parents: [], body: JSON.stringify({ model: 'byteplus-tts-2', voice: 'zh_female_vv_uranus_bigtts', parameters: { text: '你好' } }), modality: 'audio' },
-        { nodeId: 'txt-1', parents: [], body: JSON.stringify({ model: 'google/gemini-3.8-flash', messages: [{ role: 'user', content: '写一镜' }] }), modality: 'text' },
+        { nodeId: 'txt-1', parents: [], body: JSON.stringify({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: '写一镜' }] }), modality: 'text' },
       ],
     };
 
@@ -392,7 +393,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.equal(normalizeCloudMediaModel('seedream-5.0-lite'), 'seedream-5.0-flash');
     assert.equal(normalizeCloudMediaModel('doubao-seedance-2-5-flash'), 'doubao-seedance-2-5-flash-261115');
 
-    // Text completions route to AMR_LINK_INTERNAL_URL when configured
+    // Text completions route to AMR_LINK_INTERNAL_URL when configured and omit the optional role header
     const linkUrls: string[] = [];
     const linkAmr = createAmr(
       {
@@ -400,7 +401,16 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
         AMR_LINK_INTERNAL_URL: 'https://amr-link.internal/',
         AMR_INTERNAL_TOKEN: 'tok-1234',
       },
-      async input => {
+      async (input, init) => {
+        assert.equal(init?.method, 'POST');
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get('x-internal-token'), 'tok-1234');
+        assert.equal(headers.get('x-workspace-team-id'), 'ws-1');
+        assert.equal(headers.get('x-workspace-member-id'), 'm-1');
+        assert.equal(headers.has('x-workspace-role'), false);
+        assert.equal(headers.get('Idempotency-Key'), 'k1');
+        assert.equal(headers.get('Content-Type'), 'application/json');
+        assert.equal(headers.has('Authorization'), false);
         linkUrls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
         return new Response(JSON.stringify({ id: 'c1', choices: [{ message: { content: 'ok' } }] }), {
           status: 200,
@@ -408,8 +418,17 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
         });
       },
     );
-    await linkAmr.submit({ workspaceId: 'ws-1', memberId: 'm-1', role: 'editor' }, 'k1', '{}', 'text');
-    assert.equal(linkUrls[0], 'https://amr-link.internal/v1/chat/completions');
+    for (const role of ['owner', 'admin', 'member']) {
+      await linkAmr.submit({ workspaceId: 'ws-1', memberId: 'm-1', role }, 'k1', '{}', 'text');
+    }
+    const attribution = { workspaceId: 'ws-1', memberId: 'm-1', role: 'member' };
+    assert.throws(() => linkAmr.receipt(attribution, 'k1', digest('{}'), 'text'), /no media task/);
+    assert.throws(() => linkAmr.inspect(attribution, 'c1', 'text'), /no media task/);
+    assert.deepEqual(linkUrls, [
+      'https://amr-link.internal/v1/chat/completions',
+      'https://amr-link.internal/v1/chat/completions',
+      'https://amr-link.internal/v1/chat/completions',
+    ]);
 
     const pm = createPilotMedia(
       { AMR_API_INTERNAL_URL: 'https://amr.internal/', AMR_INTERNAL_TOKEN: 'test-token-1234' },
@@ -431,6 +450,18 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
 
     // Text LLM node resolves to 0n without calling AMR /pricing/estimate
     const callsBeforeText = calls.length;
+    assert.deepEqual(catalog.filter(m => m.modality === 'text').map(m => m.id), ['gemini-3.8-flash', 'deepseek-v4.1-flash']);
+    for (const [legacy, canonical] of [
+      ['google/gemini-3.8-flash', 'gemini-3.8-flash'],
+      ['deepseek-ai/deepseek-v4.1-flash', 'deepseek-v4.1-flash'],
+    ]) {
+      assert.equal(await pm.estimate(actor, { model: canonical }), 0n);
+      for (const model of [legacy, 'opendesign:' + legacy, canonical]) {
+        const [step] = planSteps({ nodes: [{ id: 't', type: 'script', data: { model, prompt: 'prompt' } } as never] });
+        assert.equal(step.modality, 'text');
+        assert.equal(JSON.parse(step.body).model, canonical);
+      }
+    }
     const textCredits = await pm.estimate(actor, {
       model: 'google/gemini-3.8-flash',
       nodeType: 'text',
@@ -1041,5 +1072,189 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       { start: 500, end: 2250, text: '字幕一' },
     ]);
     assert.equal(tlSteps.find(s => s.nodeId === 'n-ed-noburn')!.editorInputs?.subtitles, undefined);
+  });
+});
+
+describe('OPEND-8361 generation recovery', () => {
+  function fixture(modality: 'text' | 'audio' | 'image' | 'video' = 'text') {
+    const ticket = { workspaceId: 'ws', jobId: 'job' };
+    const job = { id: 'job', nodeId: 'node', status: 'queued', errorCode: null, errorMessage: null };
+    const order = {
+      workspaceId: 'ws', memberId: 'member', role: 'member', job_id: 'job', run_id: 'run', node_id: 'node',
+      order_seq: '1', idempotency_key: 'key', request_body_sha256: digest('{}'), task_id: null as string | null,
+      status: 'queued', modality, uncertain_ms: 0,
+    };
+    const plan: Plan = { sessionHash: 'hash', steps: [{ nodeId: 'node', body: '{}', parents: [], modality }] };
+    const outputs: string[] = [];
+    const canvas = { exists: true };
+    let originalJob = { ...job };
+    const client = {
+      async query(sql: string, args: unknown[] = []) {
+        if (sql === 'BEGIN') originalJob = { ...job };
+        if (sql === 'ROLLBACK') Object.assign(job, originalJob);
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j') || sql.includes('WITH due AS')) {
+          return { rows: [{ ...order }], rowCount: 1 };
+        }
+        if (sql.includes('AND node_id=ANY')) return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }] };
+        if (sql.includes('SELECT status FROM tv_jobs') || sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...job }] };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) job.status = 'submitting';
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) {
+          assert.equal(args[1], modality);
+          order.status = 'submitting';
+        }
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code')) {
+          Object.assign(job, { status: args[2], errorCode: args[3], errorMessage: args[4] });
+        }
+        if (sql.includes('UPDATE tv_jobs SET error_code=')) Object.assign(job, { errorCode: args[2], errorMessage: args[3] });
+        if (job.status === 'queued' && sql.includes("UPDATE tv_jobs SET status='failed', error_code=$3")) {
+          Object.assign(job, { status: 'failed', errorCode: args[2], errorMessage: args[3] });
+        }
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) {
+          return { rows: [{ project_id: 'p', canvas_id: 'c', node_id: 'node' }] };
+        }
+        if (sql.includes("'outputText'")) {
+          if (!canvas.exists) return { rows: [], rowCount: 0 };
+          outputs.push(String(args[4]));
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      release() {},
+    };
+    const db = { query: client.query, connect: async () => client } as unknown as Pool;
+    const bus = {
+      load: async () => plan, reserve: async () => true, release: async () => 1, enqueue: async () => {},
+      client: { publish: async () => 1 },
+    } as unknown as Transport;
+    const services = { bus, media: {} } as Services;
+    const calls: string[] = [];
+    const api = (reply: () => Response) => ({
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async input => {
+        calls.push(String(input));
+        return reply();
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    });
+    return {
+      job, order, outputs, calls, bus, canvas,
+      send: (reply: () => Response) => dispatch(db, api(reply), services, ticket),
+      inspect: (reply: () => Response) => inspectDue(db, api(reply), services),
+      advance: () => advance(db, bus, 'ws', 'run'),
+    };
+  }
+
+  it('joins text parts without serializing metadata, and fails on a missing or blank first choice', async () => {
+    const parts = [{ type: 'text', text: 'One ' }, { type: 'reasoning', text: 'hidden' }, { type: 'text', text: 'two' }];
+    const good = fixture();
+    await good.send(() => Response.json({ choices: [{ message: { content: parts } }] }));
+    assert.deepEqual(good.outputs, ['One two']);
+    assert.equal(good.job.status, 'succeeded');
+    for (const choices of [undefined, [], [{}], ...['  ', [], null, {}, [parts[1]]].map(content => [{ message: { content } }])]) {
+      const f = fixture();
+      await f.send(() => Response.json({ choices }));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'EMPTY_TEXT_COMPLETION');
+      assert.ok(f.job.errorMessage);
+      assert.deepEqual(f.outputs, []);
+    }
+  });
+
+  it('records sanitized rejection details on all modalities and handles invalid chat JSON, network and timeout errors', async () => {
+    for (const modality of ['audio', 'image', 'text', 'video'] as const) {
+      const f = fixture(modality);
+      await f.send(() => Response.json({ error: 'invalid_request', issues: [{ message: 'bad https://private.test/path' }] }, { status: 422 }));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'invalid_request');
+      assert.equal(f.job.errorMessage, 'bad [redacted-uri]');
+    }
+    for (const [reply, code] of [
+      [() => new Response(null, { status: 503 }), 'UPSTREAM_HTTP_503'],
+      [() => new Response('broken'), 'INVALID_UPSTREAM_RESPONSE'],
+      [() => { throw new Error('https://private.test'); }, 'UPSTREAM_REQUEST_FAILED'],
+      [() => { throw new DOMException('timeout', 'TimeoutError'); }, 'UPSTREAM_TIMEOUT'],
+    ] as const) {
+      const f = fixture();
+      await f.send(reply);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, code);
+      assert.ok(f.job.errorMessage);
+      assert.doesNotMatch(f.job.errorMessage, /private/);
+    }
+  });
+
+  it('records a persistence failure if the text node vanished before completion', async () => {
+    const f = fixture();
+    f.canvas.exists = false;
+    await assert.rejects(f.send(() => Response.json({ choices: [{ message: { content: 'result' } }] })), /no longer exists/);
+    assert.equal(f.job.status, 'failed');
+    assert.equal(f.job.errorCode, 'GENERATION_PERSIST_FAILED');
+    assert.ok(f.job.errorMessage);
+    assert.deepEqual(f.outputs, []);
+  });
+
+  it('gives in-flight chat time to finish and never polls a media endpoint even after losing the plan', async () => {
+    for (const taskId of [null, 'chat-1']) {
+      const f = fixture();
+      f.bus.load = async () => null;
+      f.job.status = f.order.status = 'submitting';
+      f.order.task_id = taskId;
+      f.order.uncertain_ms = 30_000;
+      await f.inspect(() => assert.fail('unexpected request'));
+      assert.equal(f.job.status, 'submitting');
+      f.order.uncertain_ms = 150_000;
+      await f.inspect(() => assert.fail('unexpected request'));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'TEXT_COMPLETION_TIMEOUT');
+      assert.ok(f.job.errorMessage);
+      assert.deepEqual(f.calls, []);
+    }
+  });
+
+  it('reconciles uncertain paid requests without reposting and records terminal task errors', async () => {
+    const f = fixture('audio');
+    await f.send(() => new Response(null, { status: 502 }));
+    assert.equal(f.job.status, 'submitting');
+    assert.equal(f.job.errorCode, 'UPSTREAM_HTTP_502');
+    f.order.uncertain_ms = 16 * 60_000;
+    await f.inspect(() => new Response(null, { status: 404 }));
+    assert.match(f.calls[1], /audio\/tasks\?fingerprint=/);
+    assert.equal(f.job.status, 'failed');
+    assert.equal(f.job.errorCode, 'UPSTREAM_HTTP_404');
+    assert.ok(f.job.errorMessage);
+    const running = fixture('image');
+    running.job.status = running.order.status = 'running';
+    running.order.task_id = 'task1';
+    await running.inspect(() => Response.json({ status: 'expired', error_message: 'expired Bearer secret' }));
+    assert.equal(running.job.status, 'failed');
+    assert.equal(running.job.errorCode, 'UPSTREAM_TASK_EXPIRED');
+    assert.equal(running.job.errorMessage, 'expired [redacted-auth]');
+  });
+
+  it('keeps an already-paid media task recoverable on transient 401 polling and succeeds when auth recovers', async () => {
+    const f = fixture('audio');
+    f.job.status = f.order.status = 'running';
+    f.order.task_id = 'aud-task-1';
+    await f.inspect(() => Response.json({ error: { code: 'invalid_internal_token', message: 'rotating token' } }, { status: 401 }));
+    assert.equal(f.job.status, 'running');
+    assert.equal(f.order.status, 'running');
+    assert.equal(f.job.errorCode, 'UPSTREAM_HTTP_401');
+    await f.inspect(() => Response.json({
+      task_id: 'aud-task-1',
+      status: 'succeeded',
+      assets: [{ b64_json: Buffer.from('mp3-bytes').toString('base64'), content_type: 'audio/mpeg' }],
+    }));
+    assert.equal(f.job.status, 'succeeded');
+    assert.equal(f.job.errorCode, null);
+    assert.equal(f.calls.length, 2);
+  });
+
+  it('stores and publishes the same failure when the queued plan has expired', async () => {
+    const f = fixture();
+    f.bus.load = async () => null;
+    const [published] = await f.advance();
+    assert.equal(f.job.status, 'failed');
+    assert.equal(f.job.errorCode, 'GENERATION_PLAN_MISSING');
+    assert.ok(f.job.errorMessage);
+    assert.deepEqual(published, f.job);
   });
 });

@@ -11,10 +11,10 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, isRenderableEditorNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
-import { graphSchema, prepareMediaEstimateSpec, type Media } from './media.ts';
+import { graphSchema, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
@@ -113,6 +113,7 @@ export function computeTransitiveParents(
 export function planQuotedSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
   quotedNodeIds: ReadonlySet<string>,
+  catalog: readonly CloudCatalogModelEntry[] = [],
 ): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
     throw new InvalidGraph();
@@ -149,7 +150,7 @@ export function planQuotedSteps(
   const stepById = new Map<string, Step>();
   for (const node of graph.nodes) {
     if (!quotedNodeIds.has(node.id)) continue;
-    const [step] = planSteps(graph, node.id);
+    const [step] = planSteps(graph, node.id, catalog);
     if (!step) throw new InvalidGraph();
     stepById.set(node.id, step);
   }
@@ -285,7 +286,7 @@ export function signQuoteCard(
 }
 
 export type QuoteMediaEstimator = Pick<Media, 'estimate'> &
-  Partial<Pick<Media, 'prepareEstimate' | 'estimateUnit'>>;
+  Partial<Pick<Media, 'prepareEstimate' | 'estimateUnit' | 'catalog'>>;
 
 async function price(
   db: Pool,
@@ -446,12 +447,12 @@ async function stageOrders(
       const orderSeq = String(++seq);
       const res = await client.query(
         `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,status,inspect_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())
+           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,status,inspect_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now())
          ON CONFLICT DO NOTHING`,
         [
           actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
-          orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId,
+          orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId, step.modality ?? 'video',
         ],
       );
       if (res.rowCount) inserted = true;
@@ -493,6 +494,10 @@ export function quotes(
       if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
       await verifyWriter(amr, session.rows[0].auth_user_id, actor);
       const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
+      // Resolve dynamic voices once per confirmation or retake, before taking any database locks.
+      const needsVoices = parsedGraph.nodes.some(node =>
+        (order ? node.id === order.targetNodeId : costs.has(node.id)) && isSpeechNode(node));
+      const catalog = needsVoices && media.catalog ? await media.catalog(actor) : [];
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot after pricing.
@@ -519,7 +524,7 @@ export function quotes(
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
-            const retakeSteps = planSteps(parsedGraph, order.targetNodeId);
+            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog);
             if (await stageOrders(client, actor, project, input, quote, runId, retakeSteps)) {
               dispatchRef.current = { runId, steps: retakeSteps };
             }
@@ -560,7 +565,7 @@ export function quotes(
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds));
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }

@@ -1,5 +1,5 @@
 import type { CanvasNode, WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
-import { resolveCloudModelAliases, type CloudCatalogModelEntry } from './media.ts';
+import { normalizeCloudMediaModel, resolveCloudModelAliases, type CloudCatalogModelEntry } from './media.ts';
 
 /**
  * Explicit template-only family mappings from legacy desktop / Prism / LibTV template model IDs
@@ -76,10 +76,12 @@ function resolvePreferredCloudModel(
   liveCatalog: readonly CloudCatalogModelEntry[] | undefined,
   liveByBare: ReadonlyMap<string, CloudCatalogModelEntry>,
   fallbackUnknownModels: boolean,
+  env: NodeJS.ProcessEnv,
 ): string {
   const trimmed = rawModel.trim();
   if (!trimmed) return trimmed;
   const nt = nodeType.trim().toLowerCase();
+  if (nt === 'text' || nt === 'script') return normalizeCloudMediaModel(trimmed, env);
   if (NON_ADAPTED_NODE_TYPES.has(nt)) return trimmed;
 
   const bareLower = trimmed.replace(/^opendesign:/, '').toLowerCase();
@@ -205,6 +207,7 @@ export function adaptCanvasNodesForCloud(
       liveCatalog,
       liveByBare,
       fallbackUnknownModels,
+      env,
     );
     if (nextModel === rawData.model) return node;
     changed = true;

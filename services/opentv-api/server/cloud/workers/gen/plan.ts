@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
-import { normalizeCloudMediaModel } from '../../pilot/media.ts';
+import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
 export type StepMediaRole = 'first_frame' | 'last_frame' | 'reference' | 'video_ref';
@@ -248,8 +248,39 @@ export function isRenderableEditorNode(
   return false;
 }
 
+function audioKind(mode: string, model: string) {
+  if (mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(model)) return 'sfx';
+  if (mode === 'text-to-music' || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(model)) return 'music';
+  return 'tts';
+}
+
+export function isSpeechNode(node: CanvasNode): boolean {
+  if (!node?.data) return false;
+  const data = node.data as Record<string, unknown>;
+  return String(node.type ?? data.nodeType).trim().toLowerCase() === 'audio'
+    && audioKind(String(data.mode ?? '').trim().toLowerCase(), normalizeCloudMediaModel(String(data.model))) === 'tts';
+}
+
+function speechVoice(model: string, voiceId: unknown, catalog: readonly CloudCatalogModelEntry[]): string {
+  const requested = typeof voiceId === 'string' ? voiceId.trim() : '';
+  const voices = catalog.find(entry => entry.modality === 'audio' && entry.id.replace(/^opendesign:/, '') === model)?.voices;
+  if (voices?.length) return voices.includes(requested) ? requested : voices[0];
+
+  if (/^elevenlabs[-/]/i.test(model)) {
+    // Rachel is the standard ElevenLabs fallback when AMR has no resolved voice list.
+    return requested && !/_bigtts$/i.test(requested) ? requested : '21m00Tcm4TlvDq8ikWAM';
+  }
+  if (requested) return requested;
+  if (/^(?:byteplus|doubao)[-/]/i.test(model)) return 'zh_female_vv_uranus_bigtts';
+  throw new InvalidGraph('A supported speech voice is required for this model.');
+}
+
 // Freeze only provider inputs and dependency IDs. Never enqueue a cookie or arbitrary node metadata.
-export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, target?: string): Step[] {
+export function planSteps(
+  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
+  target?: string,
+  catalog: readonly CloudCatalogModelEntry[] = [],
+): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
   const nodes = new Map<string, CanvasNode>();
   const incomingEdges = new Map<string, CanvasEdge[]>();
@@ -414,7 +445,7 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
     const batchMeta = batchCount ? { batchCount } : {};
 
     const joinedPrompt = prompts.filter(Boolean).join('\n');
-    const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'google/gemini-3.8-flash';
+    const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'gemini-3.8-flash';
     const staticAssets = extractStaticAssets(rawKind, data);
     const mediaMeta = {
       ...(mediaInputs.length > 0 ? { mediaInputs } : {}),
@@ -434,10 +465,8 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
     }
 
     if (rawKind === 'audio') {
-      const isSfx = mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(bareModel);
-      const isMusic = !isSfx && (mode === 'text-to-music' || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel));
-      const voice = typeof data.voiceId === 'string' && data.voiceId.trim() ? data.voiceId.trim() : 'zh_female_vv_uranus_bigtts';
-      const body = isSfx
+      const kind = audioKind(mode, bareModel);
+      const body = kind === 'sfx'
         ? JSON.stringify({
             model: bareModel,
             parameters: {
@@ -447,9 +476,9 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
                 : {}),
             },
           })
-        : isMusic
+        : kind === 'music'
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
-          : JSON.stringify({ model: bareModel, voice, parameters: { text: joinedPrompt } });
+          : JSON.stringify({ model: bareModel, voice: speechVoice(bareModel, data.voiceId, catalog), parameters: { text: joinedPrompt } });
       steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
       return;
     }

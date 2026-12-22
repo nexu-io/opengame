@@ -120,8 +120,13 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
       await cx.query(`UPDATE tv_video_orders o SET status='failed' FROM tv_jobs j
         WHERE j.workspace_id=$1 AND j.run_id=$2 AND j.status='queued' AND o.workspace_id=j.workspace_id
         AND o.job_id=j.job_id AND o.status='queued' AND o.task_id IS NULL`, [ws, run]);
-      await cx.query(`UPDATE tv_jobs SET status='failed' WHERE workspace_id=$1 AND run_id=$2 AND status='queued'`, [ws, run]);
-      for (const job of rows) if (job.status === 'queued') job.status = 'failed';
+      const errorCode = 'GENERATION_PLAN_MISSING';
+      const errorMessage = 'The generation plan expired or is unavailable. Start a new generation.';
+      await cx.query(`UPDATE tv_jobs SET status='failed', error_code=$3, error_message=$4
+        WHERE workspace_id=$1 AND run_id=$2 AND status='queued'`, [ws, run, errorCode, errorMessage]);
+      for (const job of rows) {
+        if (job.status === 'queued') Object.assign(job, { status: 'failed', errorCode, errorMessage });
+      }
     }
     const inFlightStates = new Set<JobStatus>(['queued', 'submitting', 'running', 'cancelling']);
     const parentOutcome = (parentId: string): 'ready' | 'blocked' | 'pending' => {

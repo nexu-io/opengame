@@ -501,7 +501,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       });
     } catch (error) {
       await db.query(
-        `UPDATE tv_jobs SET status = 'failed' WHERE workspace_id = $1 AND job_id = $2 AND status = 'queued'`,
+        `UPDATE tv_jobs SET status = 'failed', error_code='MEDIA_STITCH_ENQUEUE_FAILED', error_message='Could not queue media stitching.' WHERE workspace_id = $1 AND job_id = $2 AND status = 'queued'`,
         [actor.workspaceId, jobId],
       );
       throw error;

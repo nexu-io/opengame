@@ -213,7 +213,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env, amr }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
-  app.route(cloudPrefix + '/generation', generation(db));
+  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);

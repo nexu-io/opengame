@@ -43,8 +43,8 @@ export async function finish(
   const errCode = status === 'failed'
     ? (sanitizeSafeText(failure?.code || 'MEDIA_JOB_FAILED').slice(0, 80) || 'MEDIA_JOB_FAILED')
     : null;
-  const errMsg = status === 'failed' && failure?.message
-    ? sanitizeSafeText(failure.message).slice(0, 500)
+  const errMsg = status === 'failed'
+    ? sanitizeSafeText(failure?.message ?? '') || 'Media processing failed.'
     : null;
   const result = await db.query(
     "UPDATE tv_jobs SET status = CASE WHEN status = 'cancelling' THEN 'cancelled' ELSE $3 END, " +

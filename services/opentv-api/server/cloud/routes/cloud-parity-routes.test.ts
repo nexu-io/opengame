@@ -435,15 +435,25 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
 
   const cloudMedia = media(
     { AMR_API_INTERNAL_URL: 'https://amr.internal', AMR_INTERNAL_TOKEN: 'secret-token' },
-    async () =>
-      Response.json({
+    async input => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get('include_audio'), 'true');
+      assert.equal(url.searchParams.get('expand'), 'schema');
+      return Response.json({
         models: [
-          { model: 'byteplus-tts-2', kind: 'audio', display_name: 'byteplus-tts-2' },
+          { model: 'byteplus-tts-2', kind: 'audio', voices: [{ id: 'vv' }, { voice_id: 'second' }] },
+          { model: 'elevenlabs-v3', kind: 'audio_speech', input_schema: {
+            properties: { voice: { enum: ['first', 'second', 'first', ' ', null] } },
+          } },
+          { model: 'other-tts', kind: 'audio_speech', parameters: { voice: { enum: ['third'] } } },
+          { model: 'google/gemini-3.8-flash' },
+          { model: 'deepseek-v4.1-flash', kind: 'chat' },
           { model: 'seed-audio-1.5', kind: 'audio', display_name: 'Doubao Seed Audio 1.5' },
           { model: 'elevenlabs-music-v2', kind: 'audio', display_name: 'ElevenLabs Music v2' },
           { model: 'elevenlabs-sound-effects-v3', kind: 'audio', display_name: 'ElevenLabs SFX v3' },
         ],
-      }),
+      });
+    },
   );
   const catalog = await cloudMedia.catalog({
     workspaceId: 'ws_test',
@@ -453,6 +463,22 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
     writable: true,
   });
   const ids = catalog.map(m => m.id);
+  assert.deepEqual(catalog.filter(m => m.modality === 'text').map(m => m.id), ['gemini-3.8-flash', 'deepseek-v4.1-flash']);
+  assert.deepEqual(catalog.find(m => m.id === 'opendesign:elevenlabs-v3')?.voices, ['first', 'second']);
+  assert.deepEqual(catalog.find(m => m.id === 'opendesign:byteplus-tts-2')?.voices, ['vv', 'second']);
+  const voice = (model: string, voiceId?: string, models = catalog) => {
+    const [step] = planSteps({ nodes: [{ id: 'a', type: 'audio', data: { model, prompt: 'Test', voiceId } } as never] }, 'a', models);
+    return JSON.parse(step.body).voice;
+  };
+  assert.equal(voice('opendesign:elevenlabs-v3'), 'first');
+  assert.equal(voice('elevenlabs-v3', '  '), 'first');
+  assert.equal(voice('elevenlabs-v3', ' second '), 'second');
+  assert.equal(voice('elevenlabs-v3', 'zh_female_vv_uranus_bigtts'), 'first');
+  assert.equal(voice('elevenlabs-v3', 'zh_female_vv_uranus_bigtts', []), '21m00Tcm4TlvDq8ikWAM');
+  assert.equal(voice('elevenlabs-v3', 'custom', []), 'custom');
+  assert.equal(voice('byteplus-tts-2'), 'vv');
+  assert.equal(voice('other-tts'), 'third');
+  assert.throws(() => voice('other-tts', undefined, []), /supported speech voice/);
   assert.ok(ids.includes('opendesign:byteplus-tts-2'));
   assert.ok(ids.includes('opendesign:elevenlabs-music-v2'));
   assert.ok(ids.includes('opendesign:elevenlabs-sound-effects-v3'));
@@ -478,6 +504,7 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
   const voStep = steps.find(s => s.nodeId === 'vo-1')!;
   const sfxStep = steps.find(s => s.nodeId === 'sfx-1')!;
   assert.equal(JSON.parse(voStep.body).parameters.text, '别回头。');
+  assert.equal(JSON.parse(voStep.body).voice, 'zh_female_vv_uranus_bigtts');
   assert.deepEqual(JSON.parse(sfxStep.body), {
     model: 'elevenlabs-sound-effects-v3',
     parameters: { text: 'temple bell ringing', duration_seconds: 5 },

@@ -159,7 +159,7 @@ const TEMPLATES: ShowcaseTemplate[] = [
             label: 'AI 漫剧导演台',
             nodeType: 'director',
             status: 'idle',
-            model: 'deepseek-ai/deepseek-v4.1-flash',
+            model: 'deepseek-v4.1-flash',
             prompt: '国风赛博漫剧《赛博长安》：朱雀大街全息灯笼下，玄墨唐装机械臂剑客沈清迎战机关傀儡。',
             aspectRatio,
           },

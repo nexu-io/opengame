@@ -13,6 +13,7 @@ type VideoOrderRow = {
   idempotencyKey: string;
   requestBodySha256: string;
   taskId: string | null;
+  modality: string | null;
   orderStatus: string;
   jobStatus: string;
 };
@@ -45,7 +46,7 @@ export async function recoverCloudVideoOrder(
             o.idempotency_key AS "idempotencyKey",
             o.request_body_sha256 AS "requestBodySha256",
             o.task_id AS "taskId",
-            o.status AS "orderStatus",
+            o.modality, o.status AS "orderStatus",
             j.status AS "jobStatus"
      FROM tv_video_orders o
      JOIN tv_jobs j USING (workspace_id, job_id)
@@ -72,6 +73,10 @@ export async function recoverCloudVideoOrder(
   }
   if (row.orderStatus === 'failed' || row.orderStatus === 'cancelled') {
     return c.json({ status: row.orderStatus, canvas: await loadCanvas() });
+  }
+
+  if (row.modality && row.modality !== 'video') {
+    return c.json({ error: 'Not a video order' }, 400);
   }
 
   // Wake the generation worker immediately for active/uncertain orders.

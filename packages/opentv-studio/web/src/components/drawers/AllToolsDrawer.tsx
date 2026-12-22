@@ -277,7 +277,7 @@ export const AllToolsDrawer: React.FC = () => {
       position: { x: 470, y: 180 },
       data: {
         label: isZh ? 'AI 分镜导演台' : 'AI Storyboard Director',
-        model: 'deepseek-ai/deepseek-v4.1-flash',
+        model: 'deepseek-v4.1-flash',
         autoCreateWorkflow: true,
       },
     });
