@@ -107,7 +107,7 @@ function buildProviderPreviewInstructions(entry: ProviderSetupEntry, modelProvid
         ? 'Guide the user to save or replace their OpenDesign Cloud or other supported provider API key here in Model providers.'
         : isSignInEntry
           ? 'Guide the user to click Sign in with OpenDesign directly on the opened OpenDesign page in Model providers; select OpenDesign in the provider list first if needed.'
-          : 'Guide the user to inspect their OpenDesign account status or provider API keys in Model providers; only recommend upgrading to Plus if their verified plan is Free or Go without multimodal access (never attribute approval timeouts or temporary failures to a Free/Go plan restriction).';
+          : 'Guide the user to click Sign in with OpenDesign or Upgrade to Plus directly on the opened OpenDesign page in Model providers when sign-in or an OpenDesign Plus or above plan upgrade is actually needed (select OpenDesign in the provider list first if needed; never attribute approval timeouts or temporary failures to a Free/Go plan restriction).';
   return `Open previewUrl in the host built-in browser in the calling chat and follow the same focus policy. Verify that Model providers is visible before reporting it opened. If the host has no browser, provide the actual link and state the limitation. ${localGuidance} For API key setup, guide the user to save or replace their OpenDesign Cloud or other supported provider key here in Model providers. Ask them to tell you once done. Keep credentials in settings. Re-inspect providers after confirmation and resume the original request. This page does not create or select a project and needs no project record_display receipt.`;
 }
 
