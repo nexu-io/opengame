@@ -1,4 +1,4 @@
-import { ExportCancel, downloadExport, exportStage } from '../../common/ExportJobActions';
+import { ExportCancel, downloadExport, downloadProjectAsset, exportStage } from '../../common/ExportJobActions';
 import { useI18n } from '../../../store/useI18n';
 import { PortalContainer } from '@/productRoot';
 import { BRAND } from '@shared/brand';
@@ -800,7 +800,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     }
     if (lastRenderedSignatureRef.current === currentSignature && latestDownloadUrl && latestAssetRef && activeProjectId) {
       const filename = sanitizeDownloadFilename(nodeTitle, latestAssetRef.name);
-      downloadExport(api.getAssetDownloadUrl(activeProjectId, latestAssetRef, filename), filename);
+      void downloadProjectAsset(activeProjectId, latestAssetRef, filename);
       pushToast(isZh ? '已开始下载成片' : 'Download started', 'success');
       return;
     }
@@ -834,8 +834,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
         if (activeProjectId) {
           const filename = sanitizeDownloadFilename(nodeTitle, asset.name);
-          const downloadUrl = api.getAssetDownloadUrl(activeProjectId, asset, filename);
-          downloadExport(downloadUrl, filename);
+          void downloadProjectAsset(activeProjectId, asset, filename);
           pushToast(
             isZh ? '成片导出完成，已开始下载' : 'Video exported — download started',
             'success',

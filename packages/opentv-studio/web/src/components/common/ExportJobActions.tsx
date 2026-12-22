@@ -41,12 +41,18 @@ function triggerAnchorDownload(href: string, filename: string, openInNewTab = fa
 
 /**
  * Triggers a file download without navigating or unloading the Studio iframe (OPEND-8372).
- * Same-origin URLs (including cloud `?download=1` attachment redirects) and `blob:`/`data:`
- * URLs download natively; cross-origin HTTP(S) URLs fall back to Blob download (or a new tab
- * if CORS disallows fetch) because browsers ignore the `download` attribute cross-origin.
+ * - Same-origin URLs, `blob:`/`data:` URLs, and server-signed S3 attachment URLs
+ *   (`attachmentReady: true`, carrying `ResponseContentDisposition: attachment`) download
+ *   natively without buffering large MP4s in browser memory.
+ * - Cross-origin HTTP(S) URLs without server attachment disposition (e.g. CDN-only template
+ *   assets) fall back to Blob download (or `target="_blank"` if CORS disallows fetch).
  */
-export function downloadExport(url: string, filename: string) {
-  if (!isCrossOriginHttpUrl(url)) {
+export function downloadExport(
+  url: string,
+  filename: string,
+  options?: { attachmentReady?: boolean },
+) {
+  if (options?.attachmentReady || !isCrossOriginHttpUrl(url)) {
     triggerAnchorDownload(url, filename);
     return;
   }
@@ -63,6 +69,28 @@ export function downloadExport(url: string, filename: string) {
     .catch(() => {
       triggerAnchorDownload(url, filename, true);
     });
+}
+
+/**
+ * Resolves a workspace-authenticated download URL via `api.resolveAssetDownloadUrl`
+ * and initiates a safe, iframe-preserving download (OPEND-8372).
+ */
+export async function downloadProjectAsset(
+  projectId: string | null | undefined,
+  asset: Parameters<typeof api.resolveAssetDownloadUrl>[1],
+  filename: string,
+) {
+  try {
+    const resolved = await api.resolveAssetDownloadUrl(projectId, asset, filename);
+    if (resolved.url) {
+      downloadExport(resolved.url, filename, { attachmentReady: resolved.attachmentReady });
+      return;
+    }
+  } catch {
+    // Fall back to existing file URL via safe cross-origin Blob/new-tab handler.
+  }
+  const fallback = api.getAssetFileUrl(projectId, asset);
+  if (fallback) downloadExport(fallback, filename);
 }
 
 export function ExportCancel({ job }: { job?: WorkflowJob }) {
@@ -106,7 +134,7 @@ export function ExportJobActions({ job }: { job: WorkflowJob }) {
         if (!video.asset) throw new Error(copy.unavailable);
         if (!retry || options?.downloadName || !job.nodeId) {
           const filename = options?.downloadName || result.downloadName || video.asset.name;
-          downloadExport(api.getAssetDownloadUrl(job.projectId, video.asset, filename), filename);
+          await downloadProjectAsset(job.projectId, video.asset, filename);
         }
       }
     } catch (err) {

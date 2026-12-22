@@ -3,7 +3,9 @@ import test from 'node:test';
 import { Hono } from 'hono';
 import JSZip from 'jszip';
 import type { Pool } from 'pg';
+import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CloudEnv } from '../auth/session.ts';
+import { requireWorkspace, sessionCookie } from '../auth/session.ts';
 import type { Storage } from '../storage/index.ts';
 import type { MediaJob } from '../workers/media/jobs.ts';
 import { assets } from './assets/index.ts';
@@ -498,19 +500,38 @@ test('OPEND-8361: cloud catalog filters non-TTS seed-audio models, planSteps rea
   assert.match(seenPaths[1], /\/v1\/media\/audio\/sound-effects$/);
 });
 
-test('OPEND-8372: GET /projects/:id/assets/file?download=1 signs S3 redirect with RFC 5987 attachment Content-Disposition while inline preview omits it', async () => {
+test('OPEND-8372: cloud download-url & file?download=1 enforce requireWorkspace, handle surrogate pairs, sign S3 attachment disposition, and flag CDN-only assets safely', async () => {
+  // 1. Filename sanitization & UTF-16 surrogate-pair boundary safety (never throws URIError)
   const safeHeader = formatAttachmentDisposition('../evil\r\n"第1集成片.mp4"');
   assert.equal(safeHeader.includes('\r'), false);
   assert.equal(safeHeader.includes('\n'), false);
   assert.match(safeHeader, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
   assert.ok(safeHeader.includes(encodeURIComponent('第1集成片.mp4')));
 
+  const emojiBoundary = formatAttachmentDisposition('a'.repeat(179) + '😀.mp4');
+  assert.match(emojiBoundary, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
+  assert.ok(emojiBoundary.includes(encodeURIComponent('😀')));
+
+  const loneSurrogate = formatAttachmentDisposition('clip-\uD800-end.mp4');
+  assert.match(loneSurrogate, /^attachment; filename="[^"\r\n]+"; filename\*=UTF-8''/);
+
   const assetUuid = '44444444-4444-4444-8444-444444444444';
+  const cdnAssetId = 'tpl-cover.mp4';
   const sha = 'e'.repeat(64);
   const signCalls: Array<{ key: string; options?: { responseContentDisposition?: string } }> = [];
   const db = {
-    async query(sql: string) {
+    async query(sql: string, params?: unknown[]) {
+      if (sql.includes('FROM tv_auth_sessions')) {
+        const ws = params?.[1];
+        return ws === 'ws_test'
+          ? { rows: [{ auth_user_id: 'auth_1', app_user_id: 'usr_test' }], rowCount: 1 }
+          : { rows: [], rowCount: 0 };
+      }
       if (sql.includes('FROM tv_project_assets')) {
+        const requested = String(params?.[2] ?? '');
+        if (requested === cdnAssetId) {
+          return { rows: [{ blob_sha256: null, remote_cdn_url: 'https://cdn.example.test/tpl-cover.mp4', size_bytes: null, exact: true }], rowCount: 1 };
+        }
         return { rows: [{ blob_sha256: sha, remote_cdn_url: null, size_bytes: '1024', exact: true }], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
@@ -528,27 +549,71 @@ test('OPEND-8372: GET /projects/:id/assets/file?download=1 signs S3 redirect wit
   } as unknown as Storage;
   stores.set(db, mockStore);
 
-  const app = createActorApp();
+  // Mount behind real requireWorkspace middleware (header-fallback path + read-only viewer check)
+  const app = new Hono<CloudEnv>();
+  app.use(
+    '*',
+    requireWorkspace(db, {
+      async membership(authUserId: string, workspaceId: string) {
+        if (authUserId === 'auth_1' && workspaceId === 'ws_test') {
+          return { workspaceId: 'ws_test', appUserId: 'usr_test', memberId: 'mem_1', role: 'viewer', writable: false };
+        }
+        return null;
+      },
+    }),
+  );
   app.route('/projects', projects(db));
 
-  // 1. Download request signs attachment disposition with requested Chinese filename
-  const dlRes = await app.request(
-    `/projects/proj_1/assets/file?path=${assetUuid}.mp4&download=1&filename=${encodeURIComponent('第1集成片.mp4')}`,
-    { redirect: 'manual' },
+  // 2. Missing workspace header is rejected with 403 by requireWorkspace
+  const unauthRes = await app.request(
+    `/projects/proj_1/assets/download-url?path=${assetUuid}.mp4&filename=out.mp4`,
+    { headers: { cookie: `${sessionCookie}=sess-token` } },
   );
-  assert.equal(dlRes.status, 302);
-  const dlLoc = dlRes.headers.get('location') ?? '';
-  assert.ok(dlLoc.includes('response-content-disposition=attachment'));
+  assert.equal(unauthRes.status, 403);
+
+  // 3. Authenticated GET /download-url (even for read-only viewer) returns attachmentReady: true with S3 Content-Disposition
+  const authHeaders = { [workspaceHeader]: 'ws_test', cookie: `${sessionCookie}=sess-token` };
+  const dlJsonRes = await app.request(
+    `/projects/proj_1/assets/download-url?path=${assetUuid}.mp4&filename=${encodeURIComponent('第1集成片.mp4')}`,
+    { headers: authHeaders },
+  );
+  assert.equal(dlJsonRes.status, 200);
+  const dlBody = (await dlJsonRes.json()) as { url: string; attachmentReady: boolean; filename: string };
+  assert.equal(dlBody.attachmentReady, true);
+  assert.equal(dlBody.filename, '第1集成片.mp4');
+  assert.ok(dlBody.url.includes('response-content-disposition=attachment'));
   assert.equal(signCalls.length, 1);
-  assert.ok(signCalls[0].options?.responseContentDisposition?.startsWith('attachment; '));
   assert.ok(signCalls[0].options?.responseContentDisposition?.includes(encodeURIComponent('第1集成片.mp4')));
 
-  // 2. Inline preview request (without download=1) omits responseContentDisposition
+  // 4. CDN-only template asset (blob_sha256 = null) reports attachmentReady: false on /download-url and 422 on /file?download=1
+  const cdnJsonRes = await app.request(
+    `/projects/proj_1/assets/download-url?path=${cdnAssetId}&filename=cover.mp4`,
+    { headers: authHeaders },
+  );
+  assert.equal(cdnJsonRes.status, 200);
+  const cdnBody = (await cdnJsonRes.json()) as { url: string; attachmentReady: boolean };
+  assert.equal(cdnBody.attachmentReady, false);
+  assert.equal(cdnBody.url, 'https://cdn.example.test/tpl-cover.mp4');
+
+  const cdnDirectDl = await app.request(
+    `/projects/proj_1/assets/file?path=${cdnAssetId}&download=1&filename=cover.mp4`,
+    { headers: authHeaders, redirect: 'manual' },
+  );
+  assert.equal(cdnDirectDl.status, 422);
+  assert.equal(((await cdnDirectDl.json()) as Record<string, unknown>).error, 'REMOTE_ASSET_ATTACHMENT_UNAVAILABLE');
+
+  // 5. Direct /file?download=1 for S3 blob redirects with attachment; inline preview omits responseContentDisposition
+  const dlRes = await app.request(
+    `/projects/proj_1/assets/file?path=${assetUuid}.mp4&download=1&filename=${encodeURIComponent('第1集成片.mp4')}`,
+    { headers: authHeaders, redirect: 'manual' },
+  );
+  assert.equal(dlRes.status, 302);
+  assert.ok((dlRes.headers.get('location') ?? '').includes('response-content-disposition=attachment'));
+
   const inlineRes = await app.request(
     `/projects/proj_1/assets/file?path=${assetUuid}.mp4`,
-    { redirect: 'manual' },
+    { headers: authHeaders, redirect: 'manual' },
   );
   assert.equal(inlineRes.status, 302);
-  assert.equal(signCalls.length, 2);
-  assert.equal(signCalls[1].options, undefined);
+  assert.equal(signCalls[signCalls.length - 1].options, undefined);
 });
