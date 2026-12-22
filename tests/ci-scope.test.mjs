@@ -73,6 +73,15 @@ test('presentation documents and game template content skip product regressions'
     assert.equal(protectedOpenTv.studioMode, 'full', 'Protected PR targets must retain full Studio suite');
   }
   assert.equal(classifyChanges(['studio/src/motion/AppSidebar.tsx']).studioMode, 'changed', 'Targeted Studio component edit uses changed Vitest mode');
+  assert.equal(classifyChanges(['studio/src/i18n/design-ui.json']).studioMode, 'changed', 'Locale JSON edits keep fast changed Studio mode');
+  assert.equal(classifyChanges(['studio/src/i18n/design-ui.json']).opengameRuntime, false, 'Locale JSON edits skip OpenGame runtime regression');
+  assert.equal(classifyChanges(['shared/design-project.ts']).studioMode, 'full', 'High-fanout shared modules promote to sharded full Studio mode');
+  assert.equal(classifyChanges(['shared/design-project.ts']).opengameRuntime, true, 'Sharded full Studio mode retains runtime-core shard');
+  assert.equal(classifyChanges(['shared/tv-capabilities.ts']).studioMode, 'full', 'High-fanout shared/tv-capabilities.ts promotes to sharded full Studio mode');
+  assert.equal(classifyChanges(['shared/tv-capabilities.ts']).opengameRuntime, true, 'Full Studio mode never runs unsharded inside Source checks');
+  assert.equal(classifyChanges(['studio/src/i18n/I18n.tsx']).studioMode, 'full', 'Core I18n runtime edit promotes to sharded full Studio mode');
+  assert.equal(classifyChanges(['studio/src/i18n/I18n.tsx']).opengameRuntime, true, 'Core I18n runtime full Studio mode retains runtime-core shard');
+  assert.equal(classifyChanges(['shared/workspace-switch-guard.ts']).studioMode, 'changed', 'Small leaf shared/workspace-switch-guard.ts stays in fast changed mode');
   assert.equal(classifyChanges(['studio/vitest.config.ts']).studioMode, 'full', 'Vitest config edit forces full Studio suite');
   assert.equal(classifyChanges(['packages/design-system/tokens.css']).studioMode, 'full', 'Design system edit forces full Studio suite');
   assert.equal(classifyChanges([]).studioMode, 'full', 'Unknown diff must retain full Studio suite');
