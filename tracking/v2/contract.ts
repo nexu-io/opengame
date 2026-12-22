@@ -1373,6 +1373,7 @@ export type LocalAgentUtmMedium = 'mcp' | 'connect_guide';
 export type LocalAgentUtmContent =
   | 'game_studio'
   | 'design_studio'
+  | 'tv_studio'
   | 'motion_editor'
   | 'templates'
   | 'providers'

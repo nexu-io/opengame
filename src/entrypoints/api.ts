@@ -4080,6 +4080,15 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const scenarioStores = createPgScenarioStores(db, storage);
   cloudScenarioStores = scenarioStores;
   const designStudioEnabled = isCloudBridgeEnabled(config) && cloudDesignStudioEnabled(config, Boolean(db));
+  const pilotTvPort =
+    config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
+      ? createHttpPilotTvPort({
+          baseUrl: config.OPENTV_INTERNAL_BASE_URL,
+          serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
+          fetchImpl: lens.createFetch({ spanNamePrefix: 'opentv-internal' }),
+        })
+      : undefined;
+
   const mcpDispatcher = new McpToolDispatcher(
     config,
     { ...createMcpDomainPorts({
@@ -4106,15 +4115,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : undefined,
       mediaJobs,
     }), gamePublication: publication, motionPublication, designPublication, wechatPublish, publishApprovals, balanceCircuitRedis, mcpRecovery,
-    ...(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN
-      ? {
-          pilotTv: createHttpPilotTvPort({
-            baseUrl: config.OPENTV_INTERNAL_BASE_URL,
-            serviceToken: config.OPENTV_SUPERAGENT_SERVICE_TOKEN,
-            fetchImpl: lens.createFetch({ spanNamePrefix: 'opentv-internal' }),
-          }),
-        }
-      : {}),
+    ...(pilotTvPort ? { pilotTv: pilotTvPort } : {}),
     // The cloud Pilot Agent's game tools run in the bridge against the Shelf revision Pilot committed (OPEND-6188).
     ...(isCloudBridgeEnabled(config)
       ? {
@@ -4219,7 +4220,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         appOrigin: appOriginUrl.origin,
       })
     : undefined;
-  const externalGameTool = deps.externalGameTool ?? ((shelfForGames && gameSearchProjects && publication) || externalDesignHandler ? createExternalGameTool({
+  const externalGameTool = deps.externalGameTool ?? ((shelfForGames && gameSearchProjects && publication) || externalDesignHandler || pilotTvPort ? createExternalGameTool({
     ...(shelfForGames && gameSearchProjects && publication ? {
       projects: gameSearchProjects,
       shelf: shelfForGames,
@@ -4230,6 +4231,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         (await loadCloudBridge(config, authStore)).refreshGameDelivery(owner, gameId, trackingActor),
     } : {}),
     ...(externalDesignHandler ? { design: externalDesignHandler } : {}),
+    ...(pilotTvPort ? { tv: pilotTvPort } : {}),
     appOrigin: appOriginUrl.origin,
   }) : undefined);
 

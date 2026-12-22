@@ -6,6 +6,7 @@ import type { ExternalGameToolName } from '../../shared/external-game-mcp.ts';
 import { appendLocalAgentUtm, normalizeClientApp } from '../../tracking/v2/contract.ts';
 import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { dispatchPilotTvTool, type PilotTvPort } from '../mcp/pilot-tv-kernel.ts';
 import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
 import { normalizeGameId } from './game-play-service.ts';
 import type { GameWebPublishService } from './game-web-publish.ts';
@@ -41,6 +42,7 @@ type Options = {
   appOrigin: string;
   publication?: Pick<GameWebPublishService, 'status' | 'change'>;
   design?: ExternalDesignProjectHandler;
+  tv?: PilotTvPort;
 };
 
 const maxTextBytes = 8 * 1024 * 1024;
@@ -123,6 +125,18 @@ function studioUrl(origin: string, projectId: string, clientName?: string | null
   });
 }
 
+function tvStudioUrl(origin: string, projectId: string, canvasId?: string, clientName?: string | null) {
+  const pathSuffix = canvasId
+    ? `/studios/tv/projects/${encodeURIComponent(projectId)}/canvas/${encodeURIComponent(canvasId)}`
+    : `/studios/tv/projects/${encodeURIComponent(projectId)}`;
+  const url = new URL(pathSuffix, origin);
+  return appendLocalAgentUtm(url.href, {
+    clientName,
+    medium: 'mcp',
+    content: 'tv_studio',
+  });
+}
+
 function hasExternalGameOwner(auth: AuthContext): boolean {
   return isCloudDataOwner(auth) && auth.authMethod !== 'pilot_turn' && auth.authMethod !== 'preview_token';
 }
@@ -131,7 +145,22 @@ function canWriteExternalGame(auth: AuthContext): boolean {
   return hasMinRole(auth, 'editor') && (auth.effectiveWriteAccess === undefined || auth.effectiveWriteAccess === 'writable');
 }
 
-function isExternalGameWrite(name: ExternalGameToolName, action: unknown): boolean {
+function isExternalStudioActionWrite(args?: Args): boolean {
+  const action = typeof args?.action === 'string' ? args.action : '';
+  const params = args?.params && typeof args.params === 'object' && !Array.isArray(args.params)
+    ? (args.params as Record<string, unknown>)
+    : {};
+  if (action === 'stage_produce' && params.dryRun === true) return false;
+  const subAction = typeof params.subAction === 'string' ? params.subAction : '';
+  if ((action === 'adapt_drama' || action === 'interactive_story') && (subAction === 'list' || subAction === 'get')) {
+    return false;
+  }
+  return true;
+}
+
+function isExternalGameWrite(name: ExternalGameToolName, action: unknown, args?: Args): boolean {
+  if (name === 'opendesign_verify') return false;
+  if (name === 'opendesign_studio_action') return isExternalStudioActionWrite(args);
   return name === 'opendesign_project_write' || name === 'opendesign_file_write' || (name === 'opendesign_present' && action !== 'status');
 }
 
@@ -139,7 +168,7 @@ export function canDiscoverExternalGameTool(auth: AuthContext, name: ExternalGam
   if (!hasExternalGameOwner(auth)) return false;
   const canWrite = hasScope(auth, 'projects:write') && canWriteExternalGame(auth);
   const canRead = hasScope(auth, 'projects:read');
-  if (name === 'opendesign_present') return canRead || canWrite;
+  if (name === 'opendesign_present' || name === 'opendesign_studio_action') return canRead || canWrite;
   return isExternalGameWrite(name, undefined) ? canWrite : canRead;
 }
 
@@ -149,7 +178,7 @@ export function requireExternalGameAccess(auth: AuthContext, name: ExternalGameT
     const studio = args.studio === 'design' ? 'design' : 'game';
     throw new CloudError('INVALID_ARGUMENT', `For a preview, call opendesign_project_read with studio="${studio}", action="get", and projectId, then open studioUrl. Use target="share" and action="publish" with the current versionId only for an explicitly requested public link.`, { applied: false });
   }
-  const write = isExternalGameWrite(name, args.action);
+  const write = isExternalGameWrite(name, args.action, args);
   const scope = write ? 'projects:write' : 'projects:read';
   if (!hasScope(auth, scope)) throw new CloudError('INSUFFICIENT_SCOPE', `Missing required scope '${scope}'`, { applied: false, details: { requiredScope: scope } });
   if (write && !canWriteExternalGame(auth)) throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { applied: false });
@@ -184,7 +213,7 @@ function externalFailure(error: unknown, name: ExternalGameToolName): never {
 }
 
 export function createExternalGameTool(options: Options): ExternalGameProjectTool {
-  const { shelf, projects, design } = options;
+  const { shelf, projects, design, tv } = options;
   const tool: ExternalGameProjectTool = async (auth, name, args, expectedPublication, meta) => {
     requireExternalGameAccess(auth, name, args);
     if (args.studio === 'design') {
@@ -197,7 +226,27 @@ export function createExternalGameTool(options: Options): ExternalGameProjectToo
         meta,
       });
     }
-    if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select studio="game" or studio="design".');
+    if (args.studio === 'tv') {
+      if (!tv) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'TV Studio storage is unavailable.', { status: 503, applied: false });
+      }
+      const clientName = resolveAuthClientAppRaw(auth, meta?.clientName);
+      const { result, workId } = await dispatchPilotTvTool(name, args, auth, tv);
+      const tvProjectId =
+        (typeof result.projectId === 'string' && result.projectId.trim())
+        || workId
+        || (typeof args.projectId === 'string' && args.projectId.trim())
+        || undefined;
+      const tvCanvasId = typeof result.canvasId === 'string' && result.canvasId.trim()
+        ? result.canvasId.trim()
+        : undefined;
+      return {
+        ...result,
+        studio: 'tv',
+        ...(tvProjectId ? { studioUrl: tvStudioUrl(options.appOrigin, tvProjectId, tvCanvasId, clientName) } : {}),
+      };
+    }
+    if (args.studio !== 'game') throw new CloudError('INVALID_ARGUMENT', 'Select studio="game", studio="design", or studio="tv".');
     if (!shelf || !projects || !options.createOwnedGame || !options.refreshGameDelivery || !options.publication) {
       throw new CloudError('SERVICE_UNAVAILABLE', 'Game storage is unavailable.', { status: 503, applied: false });
     }

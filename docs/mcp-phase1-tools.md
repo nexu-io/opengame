@@ -56,10 +56,12 @@ Open **MCP · Connect Agent** in Studio to connect an external client to the hos
 
 | Tool | Supported actions |
 | --- | --- |
-| `opendesign_project_read` | `list` the game or design projects (`studio="game"` or `"design"`) you can access in this workspace or `get` one by `projectId` and read its current version |
-| `opendesign_project_write` | `create` an owned game or design project (`studio="game"` or `"design"`) with a title and a stable `requestId` (design also accepts optional `scenario`, `templateId`, `designSystemId`) |
+| `opendesign_project_read` | `list` the game, design, or TV projects (`studio="game"`, `"design"`, or `"tv"`) you can access in this workspace or `get` one by `projectId` and read its current version/revision |
+| `opendesign_project_write` | `create` an owned game, design, or TV project (`studio="game"`, `"design"`, or `"tv"`) with a title and a stable `requestId` (design accepts optional `scenario`, `templateId`, `designSystemId`; TV accepts optional `aspectRatio`, `templateId`, `prompt`, plus `update_meta`) |
 | `opendesign_file_read` | `list` game or design files or `read` a UTF-8 file by relative `path`. Supply `versionId` to pin the read. |
 | `opendesign_file_write` | `write` up to 100 UTF-8 source files together as one version, up to 8 MiB per batch. Supply `expectedVersionId` and a stable `requestId`. |
+| `opendesign_studio_action` | Run cloud TV Studio actions (`studio="tv"`): `canvas_author` (zero-spend node/edge authoring), `stage_produce` (`dryRun=true` quote preview or human-confirmed `quoteId`), `adapt_drama`, and `interactive_story` when enabled. |
+| `opendesign_verify` | Run read-only TV Studio audits (`studio="tv"`, `verifier="canvas_audit"` or `"interactive_audit"`) before paid production. |
 | `opendesign_present` | Use `studio="game"` or `"design"`, `target="share"`, and `projectId` to manage a public link. Supply `versionId` only for `action="publish"`. The other actions are `status`, `stop`, and `resume`. |
 | `openmotion_media_use` | `inspect`, `reference`, `models` |
 | `openmotion_assets_use` | `generate`, `jobs`, `status`, `get`, `read`, `cancel`, `retry_save`, `resume` |

@@ -1,14 +1,19 @@
 import { destructiveActionAnnotations, externalDestructiveActionAnnotations } from './mcp-tool-annotations.ts';
 
-/** Hosted OpenDesign project operations available to external MCP clients (Game & Design Studios). */
+/** Hosted OpenDesign project operations available to external MCP clients (Game, Design & TV Studios). */
 const studio = { enum: ['game', 'design'] };
+const projectStudio = { enum: ['game', 'design', 'tv'] };
 const gameStudio = { enum: ['game'] };
 const designStudio = { enum: ['design'] };
+const tvStudio = { enum: ['tv'] };
 const projectId = { type: 'string', minLength: 1, maxLength: 128 };
+const canvasId = { type: 'string', minLength: 1, maxLength: 128 };
+const nodeId = { type: 'string', minLength: 1, maxLength: 128 };
 const versionId = { type: 'string', minLength: 1, maxLength: 200, pattern: '^\\S+$' };
 const requestId = { type: 'string', pattern: '^[\\w-]{1,100}$' };
 const path = { type: 'string', minLength: 1, maxLength: 240 };
 const scenario = { enum: ['prototype', 'graphic', 'mobile', 'deck', 'webclone', 'dashboard', 'document', 'poster', 'webgl'] };
+const tvAspectRatio = { enum: ['9:16', '16:9', '1:1', '4:3', '3:4'] };
 const templateId = { type: 'string', minLength: 1, maxLength: 120 };
 const designSystemId = { type: 'string', minLength: 1, maxLength: 120 };
 const read = { readOnlyHint: true, openWorldHint: false };
@@ -24,26 +29,56 @@ function object(properties: Record<string, unknown>, required = Object.keys(prop
 export const externalGameTools = [
   {
     name: 'opendesign_project_read', title: 'OpenDesign · Read Projects',
-    description: `List your hosted game or design projects (studio="game" or "design") or get one by projectId for its versionId and studioUrl. ${studioPreview}`,
+    description: `List your hosted game, design, or TV projects (studio="game", "design", or "tv") or get one by projectId for its version/revision and studioUrl. ${studioPreview}`,
     inputSchema: {
-      ...object({ studio, action: { enum: ['list', 'get'] }, projectId }, ['studio', 'action']),
-      oneOf: [object({ studio, action: { enum: ['list'] } }), object({ studio, action: { enum: ['get'] }, projectId })],
+      ...object({
+        studio: projectStudio,
+        action: { enum: ['list', 'get'] },
+        projectId,
+        canvasId,
+        nodeId,
+        view: { enum: ['summary', 'neighborhood', 'jobs'] },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        cursor: { type: 'string', maxLength: 200 },
+      }, ['studio', 'action']),
+      oneOf: [
+        object({ studio, action: { enum: ['list'] } }),
+        object({ studio, action: { enum: ['get'] }, projectId }),
+        object({
+          studio: tvStudio,
+          action: { enum: ['list'] },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          cursor: { type: 'string', maxLength: 200 },
+        }, ['studio', 'action']),
+        object({
+          studio: tvStudio,
+          action: { enum: ['get'] },
+          projectId,
+          canvasId,
+          nodeId,
+          view: { enum: ['summary', 'neighborhood', 'jobs'] },
+        }, ['studio', 'action', 'projectId']),
+      ],
     },
     annotations: read,
   },
   {
     name: 'opendesign_project_write', title: 'OpenDesign · Create Project',
-    description: `Create an owned game or design project (studio="game" or "design") with a title and a stable requestId. For design projects, optionally pass scenario, templateId, or designSystemId. Reuse that requestId when retrying. ${studioPreview}`,
+    description: `Create an owned game, design, or TV project (studio="game", "design", or "tv") with a title and a stable requestId, or update TV project metadata. Design projects accept optional scenario, templateId, or designSystemId; TV projects accept optional aspectRatio, templateId, or prompt. Reuse requestId when retrying. ${studioPreview}`,
     inputSchema: {
       ...object({
-        studio,
-        action: { enum: ['create'] },
+        studio: projectStudio,
+        action: { enum: ['create', 'update_meta'] },
+        projectId,
+        canvasId,
         title: { type: 'string', minLength: 1, maxLength: 200 },
+        prompt: { type: 'string', maxLength: 4000 },
         requestId,
         scenario,
+        aspectRatio: tvAspectRatio,
         templateId,
         designSystemId,
-      }, ['studio', 'action', 'title', 'requestId']),
+      }, ['studio', 'action']),
       oneOf: [
         object({ studio: gameStudio, action: { enum: ['create'] }, title: { type: 'string', minLength: 1, maxLength: 200 }, requestId }),
         object({
@@ -55,6 +90,24 @@ export const externalGameTools = [
           templateId,
           designSystemId,
         }, ['studio', 'action', 'title', 'requestId']),
+        object({
+          studio: tvStudio,
+          action: { enum: ['create'] },
+          title: { type: 'string', minLength: 1, maxLength: 200 },
+          prompt: { type: 'string', maxLength: 4000 },
+          requestId,
+          aspectRatio: tvAspectRatio,
+          templateId,
+        }, ['studio', 'action', 'title', 'requestId']),
+        object({
+          studio: tvStudio,
+          action: { enum: ['update_meta'] },
+          projectId,
+          canvasId,
+          title: { type: 'string', minLength: 1, maxLength: 200 },
+          aspectRatio: tvAspectRatio,
+          requestId,
+        }, ['studio', 'action', 'projectId']),
       ],
     },
     annotations: write,
@@ -78,6 +131,49 @@ export const externalGameTools = [
       files: { type: 'array', minItems: 1, maxItems: 100, items: object({ path, content: { type: 'string' } }) },
     }),
     annotations: destructiveActionAnnotations,
+  },
+  {
+    name: 'opendesign_studio_action', title: 'OpenDesign · TV Studio Action',
+    description: `Author and run cloud TV Studio canvas workflows (studio="tv"): canvas_author edits nodes/edges at zero spend (params.expectedRevision + params.graph or params.operations), stage_produce previews quotes (params.dryRun=true) or runs a human-confirmed quoteId, and adapt_drama/interactive_story manage advanced TV workflows when enabled. ${studioPreview}`,
+    inputSchema: object({
+      studio: tvStudio,
+      action: { enum: ['canvas_author', 'stage_produce', 'adapt_drama', 'interactive_story'] },
+      projectId,
+      canvasId,
+      requestId,
+      params: {
+        type: 'object',
+        additionalProperties: true,
+        properties: {
+          expectedRevision: { type: 'string', pattern: '^[0-9]{1,19}$' },
+          canvasId,
+          graph: { type: 'object', additionalProperties: true },
+          operations: { type: 'array', maxItems: 200, items: { type: 'object', additionalProperties: true } },
+          dryRun: { type: 'boolean' },
+          quoteId: { type: 'string', minLength: 1, maxLength: 128 },
+          batchId: { type: 'string', minLength: 1, maxLength: 128 },
+          nodeId,
+          nodeIds: { type: 'array', maxItems: 100, items: nodeId },
+          subAction: { type: 'string', maxLength: 40 },
+          title: { type: 'string', maxLength: 200 },
+          aspectRatio: tvAspectRatio,
+          story: { type: 'object', additionalProperties: true },
+        },
+      },
+    }, ['studio', 'action']),
+    annotations: destructiveActionAnnotations,
+  },
+  {
+    name: 'opendesign_verify', title: 'OpenDesign · Verify TV Canvas',
+    description: 'Run a read-only audit on a TV Studio canvas or interactive story (studio="tv", verifier="canvas_audit" or "interactive_audit") to check wiring, references, models, and durations before paid production.',
+    inputSchema: object({
+      studio: tvStudio,
+      verifier: { enum: ['canvas_audit', 'interactive_audit'] },
+      projectId,
+      canvasId,
+      params: { type: 'object', additionalProperties: true },
+    }, ['studio', 'verifier', 'projectId']),
+    annotations: read,
   },
   {
     name: 'opendesign_present', title: 'OpenDesign · Manage Public Share',

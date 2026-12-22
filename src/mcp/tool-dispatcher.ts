@@ -551,7 +551,7 @@ export class McpToolDispatcher {
       const studioArg = typeof argsObj.studio === 'string' ? argsObj.studio : undefined;
       const isGameTool =
         isPilotGameCall ||
-        Boolean(ctx.externalGame && ctx.externalGame.definition.name === name && studioArg !== 'design') ||
+        Boolean(ctx.externalGame && ctx.externalGame.definition.name === name && studioArg !== 'design' && studioArg !== 'tv') ||
         name.startsWith('openmotion_game_') ||
         ((name === 'openmotion_assets_use' || name === 'openmotion_assets') &&
           (argsObj.action === 'search_game_props' ||
