@@ -446,7 +446,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_read',
     title: 'OpenDesign · Job Read',
     description:
-      'Read-only async job list/status (multimodal, Motion export, TV) and wait_all for multimodal jobs (<=20 jobIds, waitMs 120000..180000, mode all|any; use status for Motion/TV). readOnlyHint=true; mutate via opendesign_job_write.',
+      'Read-only async job list/status (multimodal, Motion export, TV) and wait_all for multimodal generation jobs only (<=20 jobIds, waitMs 120000..180000, mode all|any; use status for Motion/TV). readOnlyHint=true; mutate via opendesign_job_write.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'status', 'wait_all'] },
