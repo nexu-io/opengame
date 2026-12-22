@@ -2,6 +2,7 @@ import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 import type { JobStatus } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { getActiveTraceCarrier, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { redis } from '../../runtime.ts';
 import { digest } from '../../auth/amr.ts';
 import type { MediaJob } from '../media/jobs.ts';
@@ -10,6 +11,11 @@ import { transaction, type Plan } from './plan.ts';
 export interface Ticket {
   workspaceId: string;
   jobId: string;
+  _trace?: OpenTvTraceCarrier;
+}
+
+export interface StoredPlan extends Plan {
+  _trace?: OpenTvTraceCarrier;
 }
 
 export const queueName = 'tv-worker-gen';
@@ -18,22 +24,32 @@ const planKey = (ws: string, run: string) => 'tv:gen:plan:' + ws + ':' + run;
 const slots = (ws: string) => 'tv:video-slots:' + ws;
 const ticketKey = (ws: string, id: string) => digest(JSON.stringify([ws, id]));
 
-export function transport(env: NodeJS.ProcessEnv, prefix = 'bull') {
+export function transport(
+  env: NodeJS.ProcessEnv,
+  prefix = 'bull',
+  getTrace: () => OpenTvTraceCarrier | undefined = getActiveTraceCarrier,
+) {
   const connection = redis(env);
   const client = new Redis(connection.url, { password: connection.password, maxRetriesPerRequest: 1 });
   const queue = new Queue<Ticket>(queueName, { prefix, connection: { ...connection, maxRetriesPerRequest: 1 } });
   let mediaQueue: Queue<MediaJob> | null = null;
   const limit = Number(env.OPENTV_VIDEO_CONCURRENCY || 4);
+  const currentTrace = (): OpenTvTraceCarrier | undefined => {
+    const carrier = getTrace?.();
+    return carrier && Object.keys(carrier).length > 0 ? carrier : undefined;
+  };
   return {
     client, queue,
     async close() {
       await Promise.all([queue.close(), mediaQueue?.close()]);
       client.disconnect();
     },
-    async save(ws: string, run: string, plan: Plan) {
-      await client.set(planKey(ws, run), JSON.stringify(plan), 'EX', 7 * 86400);
+    async save(ws: string, run: string, plan: StoredPlan) {
+      const trace = plan._trace ?? currentTrace();
+      const stored: StoredPlan = trace ? { ...plan, _trace: trace } : plan;
+      await client.set(planKey(ws, run), JSON.stringify(stored), 'EX', 7 * 86400);
     },
-    async load(ws: string, run: string): Promise<Plan | null> {
+    async load(ws: string, run: string): Promise<StoredPlan | null> {
       const raw = await client.get(planKey(ws, run));
       return raw && JSON.parse(raw);
     },
@@ -50,8 +66,10 @@ export function transport(env: NodeJS.ProcessEnv, prefix = 'bull') {
     release(ws: string, job: string) {
       return client.zrem(slots(ws), job);
     },
-    async enqueue(workspaceId: string, jobId: string, delay = 0) {
-      await queue.add('video', { workspaceId, jobId }, {
+    async enqueue(workspaceId: string, jobId: string, delay = 0, traceOverride?: OpenTvTraceCarrier) {
+      const trace = traceOverride && Object.keys(traceOverride).length > 0 ? traceOverride : currentTrace();
+      const payload: Ticket = trace ? { workspaceId, jobId, _trace: trace } : { workspaceId, jobId };
+      await queue.add('video', payload, {
         jobId: ticketKey(workspaceId, jobId), delay, removeOnComplete: true, removeOnFail: true,
       });
     },
@@ -110,23 +128,50 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
         inspect_at=CASE WHEN inspect_at>now()+interval '30 seconds' THEN inspect_at ELSE now() END
         WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','submitting','running')`, [ws, cancel.id, cancel.status]);
     }
-    const nodes = new Map(rows.map(j => [j.nodeId, j]));
+    const jobsByNode = new Map<string, JobView[]>();
+    for (const row of rows) {
+      const list = jobsByNode.get(row.nodeId);
+      if (list) list.push(row);
+      else jobsByNode.set(row.nodeId, [row]);
+    }
     if (!plan) {
       await cx.query(`UPDATE tv_video_orders o SET status='failed' FROM tv_jobs j
         WHERE j.workspace_id=$1 AND j.run_id=$2 AND j.status='queued' AND o.workspace_id=j.workspace_id
         AND o.job_id=j.job_id AND o.status='queued' AND o.task_id IS NULL`, [ws, run]);
-      await cx.query(`UPDATE tv_jobs SET status='failed' WHERE workspace_id=$1 AND run_id=$2 AND status='queued'`, [ws, run]);
-      for (const job of rows) if (job.status === 'queued') job.status = 'failed';
+      const errorCode = 'GENERATION_PLAN_MISSING';
+      const errorMessage = 'The generation plan expired or is unavailable. Start a new generation.';
+      await cx.query(`UPDATE tv_jobs SET status='failed', error_code=$3, error_message=$4
+        WHERE workspace_id=$1 AND run_id=$2 AND status='queued'`, [ws, run, errorCode, errorMessage]);
+      for (const job of rows) {
+        if (job.status === 'queued') Object.assign(job, { status: 'failed', errorCode, errorMessage });
+      }
     }
+    const inFlightStates = new Set<JobStatus>(['queued', 'submitting', 'running', 'cancelling']);
+    const parentOutcome = (parentId: string): 'ready' | 'blocked' | 'pending' => {
+      const group = jobsByNode.get(parentId) ?? [];
+      if (group.length === 0) return 'blocked';
+      const hasInFlight = group.some((j) => inFlightStates.has(j.status));
+      const hasSucceeded = group.some((j) => j.status === 'succeeded');
+      const hasCancelling = group.some((j) => j.status === 'cancelling');
+      if (hasCancelling && !hasSucceeded) return 'blocked';
+      if (hasInFlight) return 'pending';
+      return hasSucceeded ? 'ready' : 'blocked';
+    };
     for (const step of plan?.steps ?? []) {
-      const job = nodes.get(step.nodeId)!;
-      if (job.status !== 'queued') continue;
-      const parents = step.parents.map(id => nodes.get(id)!.status);
-      if (parents.some(status => blocked.has(status))) {
-        job.status = 'skipped_upstream_failed';
-        await cx.query(`UPDATE tv_jobs SET status='skipped_upstream_failed' WHERE workspace_id=$1 AND job_id=$2`, [ws, job.id]);
-        await cx.query(`UPDATE tv_video_orders SET status='cancelled' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'`, [ws, job.id]);
-      } else if (parents.every(status => status === 'succeeded')) ready.add(job.id);
+      const stepJobs = jobsByNode.get(step.nodeId) ?? [];
+      const outcomes = step.parents.map(parentOutcome);
+      const anyBlocked = outcomes.some((state) => state === 'blocked');
+      const allReady = outcomes.every((state) => state === 'ready');
+      for (const job of stepJobs) {
+        if (job.status !== 'queued') continue;
+        if (anyBlocked) {
+          job.status = 'skipped_upstream_failed';
+          await cx.query(`UPDATE tv_jobs SET status='skipped_upstream_failed' WHERE workspace_id=$1 AND job_id=$2`, [ws, job.id]);
+          await cx.query(`UPDATE tv_video_orders SET status='cancelled' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'`, [ws, job.id]);
+        } else if (allReady) {
+          ready.add(job.id);
+        }
+      }
     }
     const states = new Set(rows.map(j => j.status));
     const status = states.has('cancelling') ? 'cancelling'
@@ -135,8 +180,16 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     await cx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, run, status]);
     return rows;
   });
+  let readyIdx = 0;
+  const shouldStagger = ready.size > 2;
   for (const job of jobs) {
-    if (ready.has(job.id)) await bus.enqueue(ws, job.id);
+    if (ready.has(job.id)) {
+      // Gently stagger large fan-out bursts so >4 starting nodes do not slam upstream providers
+      // in the exact same millisecond while still saturating the workspace concurrency pool.
+      const staggerDelayMs = shouldStagger && readyIdx > 0 ? Math.min(3_500, readyIdx * 350) : 0;
+      readyIdx += 1;
+      await bus.enqueue(ws, job.id, staggerDelayMs, plan?._trace);
+    }
     if (job.status === 'cancelled' || job.status === 'skipped_upstream_failed') {
       await bus.queue.remove(ticketKey(ws, job.id));
     }

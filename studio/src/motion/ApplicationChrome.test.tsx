@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanupMounted, mountHost, trackedRoot } from '../components/ui/mountHost.testHelpers';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../i18n/I18n';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
-import { ApplicationAccountMenu } from './ApplicationChrome';
+import { ApplicationAccountMenu, workspaceSwitchExitHref } from './ApplicationChrome';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';
@@ -874,5 +874,70 @@ it('switches workspaces via /motion-api/account/workspaces/switch, awaits /api/d
   } finally {
     window.removeEventListener('motion:account-changed', onAccountChanged);
     fetchSpy.mockRestore();
+  }
+});
+
+it('exits workspace-scoped entity routes before broadcasting motion:account-changed on workspace switch (OPEND-8451)', async () => {
+  expect(workspaceSwitchExitHref('https://example.test/agent/853efcea-6506-5b00-ab03-bd55899763f9')).toBe('/agent');
+  expect(workspaceSwitchExitHref('https://example.test/design/projects/proj-123')).toBe('/design');
+  expect(workspaceSwitchExitHref('https://example.test/editor/motion-proj-1?session=s1')).toBe('/motion');
+  expect(workspaceSwitchExitHref('https://example.test/assets/asset-9')).toBe('/assets');
+  expect(workspaceSwitchExitHref('https://example.test/scenarios/ads/run-1')).toBe('/scenarios');
+  expect(workspaceSwitchExitHref('https://example.test/studios/tv/proj-1/canvas')).toBe('/studios/tv');
+  expect(workspaceSwitchExitHref('https://example.test/explore')).toBeNull();
+  expect(workspaceSwitchExitHref('https://example.test/agent')).toBeNull();
+  expect(workspaceSwitchExitHref('https://example.test/design')).toBeNull();
+  expect(workspaceSwitchExitHref('https://example.test/settings/account')).toBeNull();
+
+  const originalHref = window.location.href;
+  window.history.replaceState(null, '', '/agent/chat-old-ws-1');
+  let pathnameOnAccountChanged = '';
+  const onAccountChanged = () => {
+    pathnameOnAccountChanged = window.location.pathname;
+  };
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === '/motion-api/account/workspaces/switch') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          activeWorkspace: { id: 'ws-2', slug: 'personal', name: "Amy's workspace", role: 'owner', externalWorkspaceId: 'ext-ws-2' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url === '/api/design/workspaces/select') {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('Not Found', { status: 404 });
+  });
+  window.addEventListener('motion:account-changed', onAccountChanged);
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'free',
+      billingUnavailable: false,
+      user: { name: 'Amy', email: 'amy@example.test' },
+      activeWorkspace: { id: 'ws-1', slug: 'max', name: 'max', role: 'member', externalWorkspaceId: 'ext-ws-1' },
+      workspaces: [
+        { id: 'ws-1', slug: 'max', name: 'max', role: 'member', externalWorkspaceId: 'ext-ws-1' },
+        { id: 'ws-2', slug: 'personal', name: "Amy's workspace", role: 'owner', externalWorkspaceId: 'ext-ws-2' },
+      ],
+    };
+    mountHost(<I18nProvider initialLocale="zh-CN"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="账户菜单"]') ?? document.querySelector('[aria-label="Account menu"]'));
+    const wsTrigger = document.querySelector('[data-remix-icon="stack-line"]')!.closest<HTMLElement>('[role="menuitem"], button')!;
+    await click(wsTrigger);
+    const secondWs = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent?.includes("Amy's workspace"))!;
+    await click(secondWs);
+    await vi.waitFor(() => expect(pathnameOnAccountChanged).toBe('/agent'));
+    expect(window.location.pathname).toBe('/agent');
+  } finally {
+    window.removeEventListener('motion:account-changed', onAccountChanged);
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', originalHref);
   }
 });

@@ -154,7 +154,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       pendingBannerHubRef.current = nextPropTab === 'community' ? nextPropHub : null;
     }
   }
-  const [conversations, setConversations] = useState<AssetChatSummary[]>(() => initialHistory?.conversations ?? []), [historyLoading, setHistoryLoading] = useState(() => !initialHistory), [historyError, setHistoryError] = useState<string>(), [historyRetry, setHistoryRetry] = useState(0), [selectingTask, setSelectingTask] = useState(false);
+  const [conversations, setConversations] = useState<AssetChatSummary[]>(() => initialHistory?.conversations ?? []), [historyLoading, setHistoryLoading] = useState(() => !initialHistory), [historyError, setHistoryError] = useState<string>(), [historyAuthBlocked, setHistoryAuthBlocked] = useState(false), [historyRetry, setHistoryRetry] = useState(0), [selectingTask, setSelectingTask] = useState(false);
   const studioForm = studio && !selected ? studio : undefined;
   const scoped = Boolean(studio), lastStudioDraft = useRef(draft);
   useLayoutEffect(() => {
@@ -368,6 +368,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setJobs([]);
     setConversations([]);
     setHistoryError(undefined);
+    setHistoryAuthBlocked(false);
     setHistoryLoading(true);
     setHistoryRetry(value => value + 1);
     clearPreview();
@@ -387,6 +388,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             for (const chat of chatResult.value.conversations) if ((merged.get(chat.id)?.updatedAt ?? 0) <= chat.updatedAt) merged.set(chat.id, chat);
             return [...merged.values()];
           });
+        }
+        const jobAuthFailed = jobResult.status === 'rejected' && (jobResult.reason?.status === 401 || jobResult.reason?.status === 403);
+        const chatAuthFailed = !cloudWeb && chatResult.status === 'rejected' && (chatResult.reason?.status === 401 || chatResult.reason?.status === 403);
+        if (jobAuthFailed || chatAuthFailed) {
+          setHistoryAuthBlocked(true);
+          setHistoryError(undefined);
+          return;
         }
         const localHistoryFailed = !cloudWeb && (chatResult.status === 'rejected' || !Array.isArray(chatResult.value?.conversations));
         setHistoryError((jobResult.status === 'rejected' && jobResult.reason?.status !== 401) || localHistoryFailed ? 'Could not load task history' : undefined);
@@ -425,7 +433,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         if (isCurrent()) setHistoryLoading(false);
       }
     },
-    { enabled: active && !hostedGuest, intervalMs: 2500, immediate: true, resetKey: historyRetry },
+    { enabled: active && !hostedGuest && !browser.authRequired && !historyAuthBlocked, intervalMs: 2500, immediate: true, resetKey: historyRetry },
   );
   useEffect(() => {
     if (!active || !selected) return; let cancelled = false;
@@ -1008,8 +1016,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     featuredExample={isImageDockStudio || isVideoStudio ? undefined : draft.guideExample}
     modelName={(isImageDockStudio || !guide) && guideModel ? modelFamilyLabel(guideModel) : undefined} />;
   const studioEmpty = layout === 'canvas' && !isImageDockStudio ? studioGuide : studio && <p className="om-muted">{t('No assets yet')}</p>;
-  const history = { tasks: hostedGuest ? [] : tasks, selectedKey, loading: !hostedGuest && historyLoading, error: hostedGuest ? undefined : historyError, onRetry: () => { setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
-  const taskMenu = <AssetTaskMenu {...history} disabled={selectingTask} />;
+  const signedOutLibrary = !studio && (account?.state === 'signed-out' || (cloudWeb && (knownCloudGuest || browser.authRequired)));
+  const suppressTaskHistory = hostedGuest || browser.authRequired || historyAuthBlocked || (cloudWeb && signedOutLibrary);
+  const history = { tasks: suppressTaskHistory ? [] : tasks, selectedKey, loading: !suppressTaskHistory && historyLoading, error: suppressTaskHistory ? undefined : historyError, onRetry: () => { setHistoryAuthBlocked(false); setHistoryLoading(true); setHistoryRetry(value => value + 1); }, onSelect: (task: AssetTask) => { tracking.reportAssetsClick('asset_tasks', 'select_task', { task_mode: task.mode }); void selectTask(task); } };
+  const taskMenu = suppressTaskHistory ? null : <AssetTaskMenu {...history} disabled={selectingTask} />;
   const selectedJobInGallery = !selected && showGalleryPlaceholders
     && placeholderJobs.some(job => job.id === taskIds.direct);
   const inImageDock = isImageDockStudio && !selected;
@@ -1026,7 +1036,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       if (!studio) { clearGuestStudioAutoSubmit('assets/create'); clearPersistedStudioDraft('assets/create'); }
       selectionRequest.current++; setSelectingTask(false); setCreating(false); setPromptAppliedToken(0);
     }} />;
-  const signedOutLibrary = !studio && account?.state === 'signed-out';
   const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView
     && !browser.query && browser.source === 'all' && !browser.stale && browser.data?.total === 0
     && !leadingPlaceholderTiles && myGames.games?.length === 0;
@@ -1373,8 +1382,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           onDismissJob={dismissJob}
           onDownload={() => { tracking.reportAssetsClick('assets_library', 'download_asset', { modality: studio.destination.scene.modality }); toast.showToast(t('Download started'), 'info'); }}
         />
-      ) : !studio && designView ? <section aria-label={t('Design', undefined, 'asset library')}>{libraryToolbar}<div className="om-asset-results"><DesignProjectsGrid data={myDesignProjects} query={browser.query} scenarioFilter={designScenarioFilter} visibilityFilter={visibilityFilter} isTeamWorkspace={isTeamWorkspace} sort={browser.sort} viewMode={viewMode} /></div></section>
-      : !studio && motionView ? <section aria-label="Motion">{libraryToolbar}<div className="om-asset-results"><MotionProjectsGrid data={myMotionProjects} query={browser.query} sort={browser.sort} viewMode={viewMode} /></div></section>
+      ) : !studio && designView ? <section aria-label={t('Design', undefined, 'asset library')}>{libraryToolbar}<div className="om-asset-results"><DesignProjectsGrid data={myDesignProjects} query={browser.query} scenarioFilter={designScenarioFilter} visibilityFilter={visibilityFilter} isTeamWorkspace={isTeamWorkspace} sort={browser.sort} viewMode={viewMode} active={active} /></div></section>
+      : !studio && motionView ? <section aria-label="Motion">{libraryToolbar}<div className="om-asset-results"><MotionProjectsGrid data={myMotionProjects} query={browser.query} sort={browser.sort} viewMode={viewMode} active={active} /></div></section>
       : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section> : <>{showGalleryPlaceholders && <ConcurrencyQueueUpgradeBar jobs={placeholderJobs} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id} />}<AssetBrowserContent browser={browser} cardActions={libraryActions.libraryCardActions} selectable={!studio && !workspaceReadOnly && libraryActions.bulkSelecting} selectedIds={libraryActions.bulkSelectedIdSet} onToggleSelect={libraryActions.toggleBulkSelect} viewMode={!studio ? viewMode : 'grid'} onExitTrash={!studio ? () => { setKind('all'); libraryActions.setBulkSelecting(false); libraryActions.setBulkSelectedIds([]); } : undefined} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}<AssetsBulkActionBar kind={kind} workspaceReadOnly={workspaceReadOnly} visibleAssets={visibleAssets} actions={libraryActions} onExitTrash={() => { setKind('all'); libraryActions.setBulkSelecting(false); libraryActions.setBulkSelectedIds([]); }} /><TrashedDesignProjectsPanel active={!studio && active && kind === 'trash'} readOnly={workspaceReadOnly} onToast={message => toast.showToast(message, 'info')} onError={onError} />{kind === 'all' && !browser.query && browser.source === 'all' && <AllStudioProjectsShelf designData={myDesignProjects} motionData={myMotionProjects} isTeamWorkspace={isTeamWorkspace} onViewAllDesign={() => { setDesignView(true); setMotionView(false); setGamesView(false); setDesignScenarioFilter(null); }} onViewAllMotion={() => { setMotionView(true); setDesignView(false); setGamesView(false); setDesignScenarioFilter(null); }} extraRow={gameStudioEnabled ? <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} /> : null} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio || workspaceReadOnly ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
       <AssetsLibraryDialogs workspaceReadOnly={workspaceReadOnly} actions={libraryActions} />
       </>;

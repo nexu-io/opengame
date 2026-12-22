@@ -111,6 +111,19 @@ export function splitModelValue(value: string): { provider: string; id: string }
   return { provider, id };
 }
 
+const INTERNAL_TEST_MODEL_ID_RE = /^(?:e2e[-_]|aimd[-_]mock[-_]probe(?:$|[-_])|mock[-_]probe(?:$|[-_])|internal[-_]test(?:$|[-_]))/i;
+const INTERNAL_TEST_MODEL_PROVIDER_RE = /^(?:e2e|mock[-_]?probe|internal[-_]?test)$/i;
+
+/** Excludes internal E2E / probe / mock models from user-facing cloud model catalogs (OPEND-8321). */
+export function isInternalTestCloudModel(provider: string, id: string): boolean {
+  const leaf = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id;
+  return (
+    INTERNAL_TEST_MODEL_PROVIDER_RE.test(provider)
+    || INTERNAL_TEST_MODEL_ID_RE.test(id)
+    || INTERNAL_TEST_MODEL_ID_RE.test(leaf)
+  );
+}
+
 /** Keeps well-formed entries, drops duplicates and marks exactly one default (the first item if Pilot marks none). */
 export function normalizeModelList(raw: unknown): CloudModel[] {
   if (!Array.isArray(raw)) return [];
@@ -122,6 +135,7 @@ export function normalizeModelList(raw: unknown): CloudModel[] {
     const provider = typeof entry.provider === 'string' ? entry.provider.trim() : '';
     const id = typeof entry.id === 'string' ? entry.id.trim() : '';
     if (!PROVIDER_ID.test(provider) || !id || id.length > MAX_MODEL_ID || /[\u0000-\u001f]/.test(id)) continue;
+    if (isInternalTestCloudModel(provider, id)) continue;
     const value = `${provider}/${id}`;
     if (seen.has(value)) continue;
     seen.add(value);

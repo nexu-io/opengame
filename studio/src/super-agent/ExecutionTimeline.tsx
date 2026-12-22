@@ -2799,9 +2799,18 @@ export function ExecutionTimeline({
                 ? turn.artifacts.filter(artifact => artifact.kind !== 'asset-image')
                 : turn.artifacts;
               const presentations = otherArtifacts.filter(artifact => explicitIds.has(artifact.id));
-              const deliverableArtifacts = isActiveTurn ? [] : [...otherArtifacts.filter(artifact =>
-                (artifact.kind !== 'workspace-file' || Boolean(artifact.downloadUrl)) && !explicitIds.has(artifact.id),
-              ), ...(storeImages ?? [])];
+              const liveDesignArtifacts = isActiveTurn
+                ? otherArtifacts.filter(artifact =>
+                    artifact.kind === 'design-project'
+                    && Boolean(artifact.projectId)
+                    && !explicitIds.has(artifact.id),
+                  )
+                : [];
+              const deliverableArtifacts = isActiveTurn
+                ? liveDesignArtifacts
+                : [...otherArtifacts.filter(artifact =>
+                    (artifact.kind !== 'workspace-file' || Boolean(artifact.downloadUrl)) && !explicitIds.has(artifact.id),
+                  ), ...(storeImages ?? [])];
               const isConsumerCreativeTurn = Boolean(
                 (chat.intent && chat.intent !== 'coding')
                 || (!chat.intent && chat.engine === 'pilot'),
@@ -2869,6 +2878,7 @@ export function ExecutionTimeline({
                           previewGallery={heroPreviewGallery}
                           chatId={chat.id}
                           layout={useHeroSingleLayout ? 'hero' : 'default'}
+                          generating={isActiveTurn}
                           isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
                           onOpenArtifactId={onOpenArtifactId}
                           onCopyText={onCopyText}

@@ -61,9 +61,14 @@ function directorFixture(respond: (key: string) => Response) {
   const db = { query: async () => ({ rowCount: Number(active) }) } as unknown as import('pg').Pool;
   const calls: string[] = [];
   const api = services(db, env, async () => ({}), async (url, req) => {
-    if (String(url).endsWith('/models')) return Response.json({ models: [{ model: 'wan3.0-video-prime', kind: 'video',
-      capabilities: { durations: { values: [5] }, ratios: { values: ['9:16'] }, resolutions: { values: ['720p'] } } }] });
-    const key = new Headers(req?.headers).get('idempotency-key')!;
+    const reqHeaders = new Headers(req?.headers);
+    if (String(url).endsWith('/models')) {
+      assert.equal(reqHeaders.get('x-workspace-role'), 'owner');
+      return Response.json({ models: [{ model: 'wan3.0-video-prime', kind: 'video',
+        capabilities: { durations: { values: [5] }, ratios: { values: ['9:16'] }, resolutions: { values: ['720p'] } } }] });
+    }
+    assert.equal(reqHeaders.has('x-workspace-role'), false);
+    const key = reqHeaders.get('idempotency-key')!;
     calls.push(key);
     const body = JSON.parse(String(req?.body));
     assert.equal(body.model, 'deepseek-v4.1-flash-1214');

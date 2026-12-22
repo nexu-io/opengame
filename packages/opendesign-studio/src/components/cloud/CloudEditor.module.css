@@ -545,6 +545,7 @@
 }
 .annotateOverlay { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; cursor: crosshair; touch-action: none; }
 .annotateComposer {
+  box-sizing: border-box;
   width: min(320px, calc(100% - 16px));
   max-height: calc(100% - 16px);
   overflow: auto;
@@ -552,19 +553,53 @@
   border-radius: 16px;
   border: 1px solid var(--line);
   background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.annotateComposer { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .annotateComposer textarea {
+  display: block;
+  box-sizing: border-box;
+  flex: 0 0 auto;
   width: 100%;
   min-height: 76px;
+  margin: 0;
   padding: var(--motion-space-8) var(--motion-space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--motion-radius-editor-control, 10px);
   font: inherit;
   line-height: 1.5;
   resize: none;
 }
-.annotateComposer .row:last-child { flex-direction: row-reverse; }
+.annotateComposer .row:last-child {
+  flex: 0 0 auto;
+  flex-direction: row-reverse;
+  padding-top: 2px;
+}
 
-.commentStream { height: 100%; gap: 8px; padding-bottom: 12px; }
+.commentStream {
+  --color-text-0: var(--text);
+  height: 100%;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+.commentFilterTabs [data-slot="tabs-list"] {
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+}
+.commentFilterTabs [data-slot="tabs-trigger"] {
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  transition: color 120ms ease;
+}
+.commentFilterTabs [data-slot="tabs-trigger"][aria-selected="true"] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+  font-weight: 600;
+}
+.commentFilterTabs [data-slot="tabs-trigger"][aria-selected="false"] {
+  border-bottom-color: transparent;
+}
 .commentStream > .visualHeader { min-height: 40px; padding-top: 6px; }
 .commentBatchHeader { font-size: 12px; color: var(--text-muted); }
 .commentCheckLabel { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
@@ -592,6 +627,38 @@
 .commentPreviewModal { width: min(68vw, 760px); padding: 12px; }
 .commentPreviewModal .visualHeader button { border: 0; padding: 0; width: 28px; height: 28px; border-radius: 50%; }
 .commentPreviewModal img { display: block; width: 100%; max-height: min(65dvh, calc(100dvh - 190px)); object-fit: contain; border-radius: 8px; }
+.commentPreviewDialog {
+  width: min(88vw, 900px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 14px 16px 16px;
+  gap: 10px;
+}
+.commentPreviewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.commentPreviewHeader bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.commentPreviewHeader button { flex: none; }
+.commentPreviewImg {
+  display: block;
+  width: 100%;
+  max-height: calc(100dvh - 130px);
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--bg-subtle, #18191b);
+}
 .handoffCard { background: var(--wash); }
 .commentStream .visualFooter button { width: 100%; }
 .commentComposer { background: var(--wash); display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 14px; }

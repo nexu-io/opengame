@@ -29,9 +29,10 @@ export function FeaturedTemplateCard({
   const t = useI18n();
   const zh = useAppStore(s => s.locale === 'zh-CN');
   const fallback = <span className="otv-featured-fallback" aria-hidden="true">{title}</span>;
+  const actionText = mode === 'canvas' ? t.home.useTemplate : (zh ? '做同款' : 'Remix');
   const action = (
     <span className={buttonClasses('primary', buttonSizes.lg)}>
-      {mode === 'canvas' ? t.home.useTemplate : (zh ? '做同款' : 'Remix')}
+      {actionText}
     </span>
   );
 
@@ -60,7 +61,8 @@ export function FeaturedTemplateCard({
         {preview && (
           <Button
             type="button"
-            variant="plain"
+            variant="primary"
+            size="lg"
             className="otv-featured-use"
             data-testid={actionTestId}
             aria-label={actionLabel}
@@ -68,7 +70,7 @@ export function FeaturedTemplateCard({
             loading={loading}
             onClick={onUse}
           >
-            {action}
+            {actionText}
           </Button>
         )}
       </div>

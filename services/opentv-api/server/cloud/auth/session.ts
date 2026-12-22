@@ -4,8 +4,21 @@ import type { Pool } from 'pg';
 import { remoteMcpPath, workspaceHeader, type WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest, type Amr } from './amr.ts';
 import { IdentityResolutionError, type IdentityResolver, type ResolvedIdentity } from './identityResolver.ts';
+import type { CloudMonitor, OpenTvCallerSource, OpenTvFailureCode } from '../metrics.ts';
 
-export type CloudEnv = { Variables: { actor: WorkspaceActor; projectId?: string; sessionSecret?: string } };
+export type CloudEnv = {
+  Variables: {
+    actor: WorkspaceActor;
+    projectId?: string;
+    sessionSecret?: string;
+    monitor?: CloudMonitor;
+    callerSource?: OpenTvCallerSource;
+    failureCode?: OpenTvFailureCode;
+    rejectedField?: string;
+    mcpAccounted?: boolean;
+    mcpOutcome?: { readonly outcome: 'ok' | 'error'; readonly failureCode: OpenTvFailureCode };
+  };
+};
 export const sessionCookie = '__Host-opentv';
 
 export function resolveSessionSecret(c: Context<CloudEnv>): string | undefined {
@@ -39,6 +52,7 @@ export function requireWorkspace(
         if (!resolved) continue;
         if (!resolved.actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
         c.set('actor', resolved.actor);
+        c.get('monitor')?.identify(resolved.actor.appUserId, resolved.actor.workspaceId);
         if (resolved.sessionSecret && (resolved.actor.writable || !resolved.sessionSecret.startsWith('om-pat:'))) {
           c.set('sessionSecret', resolved.sessionSecret);
           if (resolved.authUserId) {
@@ -81,6 +95,7 @@ export function requireWorkspace(
       actor.writable = actor.writable && session.can_write;
     } else if (!actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
     c.set('actor', actor);
+    c.get('monitor')?.identify(actor.appUserId, actor.workspaceId);
     await next();
   };
 }

@@ -1427,7 +1427,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
   app.get('/auth/me', authMiddleware, async (c) => {
     const auth = getAuthContext(c);
-    const workspaces = await deps.store.listUserWorkspaces(auth.userId);
+    const workspaces =
+      deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity
+        ? await deps.amrIdentity.syncAndListLiveWorkspaces(deps.store, auth, { bypassCache: true })
+        : await deps.store.listUserWorkspaces(auth.userId);
     return c.json({
       authenticated: true,
       authMode: auth.authMode,
@@ -2641,7 +2644,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       return c.redirect(consentLogin(), 302);
     }
 
-    const userWorkspaces = await deps.store.listUserWorkspaces(userId);
+    const userWorkspaces =
+      deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity
+        ? await deps.amrIdentity.syncAndListLiveWorkspaces(deps.store, { userId }, { bypassCache: true })
+        : await deps.store.listUserWorkspaces(userId);
+    if (userWorkspaces.length > 0 && !userWorkspaces.some((w) => w.id === workspaceId)) {
+      workspaceId = userWorkspaces[0]!.id;
+      workspaceName = userWorkspaces[0]!.name;
+    }
 
     // Bind consent submission to a single-use CSRF token + exact authorize parameters stored in cache.
     const consentToken = randomBase64Url(24);

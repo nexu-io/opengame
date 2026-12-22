@@ -23,13 +23,28 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['README.md', 'docs/README.ja.md']).full, false);
   assert.equal(classifyChanges(['README.md']).maintainability, false);
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'README.md']), {
-    full: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
+    full: false, opentvOnly: false, opengameRuntime: false, maintainability: false, documents: ['README.md'], gameRules: true, dockerSmoke: false,
     gamePackage: false, windowsShim: false,
   });
   assert.deepEqual(classifyChanges(['templates/games/racer/game.js', 'templates/game-sdk-baseline.json']), {
-    full: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
+    full: false, opentvOnly: false, opengameRuntime: false, maintainability: false, documents: [], gameRules: true, dockerSmoke: false,
     gamePackage: false, windowsShim: false,
   });
+  assert.deepEqual(classifyChanges(['services/opentv-api/server/cloud/routes/templates/index.ts', 'packages/opentv-studio/web/src/store/useAppStore.ts']), {
+    full: false, opentvOnly: true, opengameRuntime: false, maintainability: true, documents: [], gameRules: false, dockerSmoke: false,
+    gamePackage: false, windowsShim: false,
+  });
+  assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).full, true, 'Shared OpenTV contracts retain full gate');
+  assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).opentvOnly, false);
+  assert.equal(classifyChanges(['packages/opentv-contracts/quote-scope.ts']).opengameRuntime, false, 'OpenTV contracts skip OpenGame runtime regression on integration PRs');
+  assert.equal(classifyChanges(['packages/opendesign-studio/src/App.tsx', 'studio/src/super-agent/ConversationStream.tsx']).opengameRuntime, false, 'Cloud OpenDesign/SuperAgent Studio UI skips OpenGame runtime regression');
+  assert.equal(classifyChanges(['services/opentv-api/server/cloud/pilot/quotes.ts', 'tests/cloud/tv-run-cloud.test.ts']).opengameRuntime, false, 'OpenTV cloud service + tv cloud test skips OpenGame runtime regression');
+  assert.equal(classifyChanges(['studio/src/super-agent/gamePublish/GamePublishPanel.tsx']).opengameRuntime, true, 'Game publish UI retains OpenGame runtime regression');
+  assert.equal(classifyChanges(['src/routes/games.ts']).opengameRuntime, true, 'OpenGame backend routes retain OpenGame runtime regression');
+  assert.equal(classifyChanges(['studio/src/App.tsx']).opengameRuntime, true, 'Studio shell entrypoint retains OpenGame runtime regression');
+  assert.equal(classifyChanges([]).opengameRuntime, true, 'An unknown diff must retain opengameRuntime');
+  assert.equal(classifyChanges(['studio/src/motion/TvStudioPage.tsx']).gamePackage, false, 'TV Studio host page does not trigger Game contracts');
+  assert.equal(classifyChanges(['studio/src/motion/game/GameStudio.tsx']).gamePackage, true, 'Game Studio page retains Game contracts');
   assert.equal(classifyChanges(['templates/games/racer/game.js', 'game-projects.ts']).full, true);
   assert.equal(classifyChanges(['studio/src/App.tsx']).dockerSmoke, false);
   assert.equal(classifyChanges(['src/routes/games.ts']).dockerSmoke, false);
@@ -266,20 +281,26 @@ test('CI computes scope once without credentials and gates each full job before 
 
   const validation = stepBody(policy, 'Validate scope outputs');
   assert(validation.includes('FULL: ${{ steps.scope.outputs.full }}'));
+  assert(validation.includes('OPENTV_ONLY: ${{ steps.scope.outputs.opentvOnly }}'));
+  assert(validation.includes('OPENGAME_RUNTIME: ${{ steps.scope.outputs.opengameRuntime }}'));
   assert(validation.includes('DOCUMENTS: ${{ steps.scope.outputs.documents }}'));
   assert(validation.includes('GAME_PACKAGE: ${{ steps.scope.outputs.gamePackage }}'));
   assert(validation.includes('WINDOWS_SHIM: ${{ steps.scope.outputs.windowsShim }}'));
-  const validate = (full, documents, gamePackage = full, windowsShim = full) => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
-    env: { FULL: full, DOCUMENTS: documents, GAME_PACKAGE: gamePackage, WINDOWS_SHIM: windowsShim }, encoding: 'utf8',
+  const validate = (full, documents, gamePackage = full, windowsShim = full, opentvOnly = 'false', opengameRuntime = full) => spawnSync(process.execPath, ['-e', validation.split('        run: |\n')[1]], {
+    env: { FULL: full, OPENTV_ONLY: opentvOnly, OPENGAME_RUNTIME: opengameRuntime, DOCUMENTS: documents, GAME_PACKAGE: gamePackage, WINDOWS_SHIM: windowsShim }, encoding: 'utf8',
   }).status;
-  assert.equal(validate('true', '[]', 'true', 'false'), 0);
-  assert.equal(validate('false', '["README.md"]', 'false', 'false'), 0);
-  for (const [full, docs, gp, ws] of [
-    ['', '[]', 'false', 'false'], ['TRUE', '[]', 'false', 'false'], ['invalid', '[]', 'false', 'false'],
-    ['false', '', 'false', 'false'], ['true', 'null', 'true', 'true'], ['false', '[123]', 'false', 'false'],
-    ['true', '[]', '', 'false'], ['true', '[]', 'true', 'invalid'],
+  assert.equal(validate('true', '[]', 'true', 'false', 'false', 'true'), 0);
+  assert.equal(validate('true', '[]', 'false', 'false', 'false', 'false'), 0);
+  assert.equal(validate('false', '["README.md"]', 'false', 'false', 'false', 'false'), 0);
+  assert.equal(validate('false', '[]', 'false', 'false', 'true', 'false'), 0);
+  for (const [full, docs, gp, ws, otv, ogr] of [
+    ['', '[]', 'false', 'false', 'false', 'false'], ['TRUE', '[]', 'false', 'false', 'false', 'false'], ['invalid', '[]', 'false', 'false', 'false', 'false'],
+    ['false', '', 'false', 'false', 'false', 'false'], ['true', 'null', 'true', 'true', 'false', 'true'], ['false', '[123]', 'false', 'false', 'false', 'false'],
+    ['true', '[]', '', 'false', 'false', 'true'], ['true', '[]', 'true', 'invalid', 'false', 'true'],
+    ['true', '[]', 'false', 'false', 'true', 'false'], ['false', '[]', 'false', 'false', 'invalid', 'false'],
+    ['true', '[]', 'false', 'false', 'false', 'invalid'],
   ]) {
-    assert.equal(validate(full, docs, gp, ws), 1, `${full}, ${docs}, ${gp}, ${ws}`);
+    assert.equal(validate(full, docs, gp, ws, otv, ogr), 1, `${full}, ${docs}, ${gp}, ${ws}, ${otv}, ${ogr}`);
   }
 
   for (const job of ['checks', 'game', 'platform-reliability', 'studio', 'distribution']) {
@@ -290,7 +311,9 @@ test('CI computes scope once without credentials and gates each full job before 
       ? " || needs.policy.outputs.game_rules == 'true'"
       : job === 'game'
         ? " && (needs.policy.outputs.game_package == 'true' || (github.event_name == 'pull_request' && github.base_ref == 'pilot/mfe'))"
-        : '';
+        : job === 'distribution'
+          ? " && (needs.policy.outputs.opengame_runtime == 'true' || github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe')"
+          : '';
     assert(lane.includes(`\n    if: ${platform}needs.policy.outputs.full == 'true'${suffix}\n`), job);
     assert(!lane.includes('steps.scope.'), job);
   }
@@ -367,7 +390,7 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
     'tests/packaged-game-download.mjs', 'tests/npm-installer.test.ts', 'tests/install-guide.test.ts', 'tests/stable-release.test.mjs']) {
     assert(!runCommands(ci).includes(command), `OpenGame CI must not validate the OpenMotion installer: ${command}`);
   }
-  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || '2' }}"));
+  assert(policy.includes("studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}"));
   for (const [lane, shard, scope] of [
     [checks, 1, " && needs.policy.outputs.full == 'true'"],
     [distribution, 2, " && matrix.suite == 'runtime-core'"],
@@ -640,7 +663,7 @@ test('workflow critical-path budget excludes runner queue wait and flags PR over
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
+  const jobs = ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution'];
   assert(gate.includes("if: ${{ github.event_name != 'pull_request' || !cancelled() }}"));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('actions: read'));
@@ -675,16 +698,22 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
     { label: 'pilot/mfe', ref: 'refs/heads/pilot/mfe', baseRef: 'pilot/mfe', cloud: false },
     { label: 'other', ref: 'refs/heads/release/other', baseRef: 'release/other', cloud: false },
   ]) {
-    for (const [event, full, gameRules = 'false', gamePackage = full, windowsShim = full] of [
-      ['push', 'true'], ['pull_request', 'true'], ['pull_request', 'true', 'false', 'false', 'false'],
+    for (const [event, full, gameRules = 'false', gamePackage = full, windowsShim = full, opentvOnly = 'false', opengameRuntime = full] of [
+      ['push', 'true'], ['pull_request', 'true'], ['pull_request', 'true', 'false', 'false', 'false', 'false', 'true'],
+      ['pull_request', 'true', 'false', 'false', 'false', 'false', 'false'],
+      ['pull_request', 'false', 'false', 'false', 'false', 'true', 'false'],
       ['workflow_dispatch', 'true'],
       ['push', 'false'], ['pull_request', 'false'], ['pull_request', 'false', 'true'],
     ]) {
       const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
-      results.policy = { result: 'success', outputs: { full, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
+      results.policy = { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
+      results.opentv = { result: opentvOnly === 'true' ? 'success' : 'skipped' };
       if (gameRules === 'true') results.checks.result = 'success';
       if (full === 'true' && gamePackage === 'false' && !(event === 'pull_request' && target.baseRef === 'pilot/mfe')) {
         results.game.result = 'skipped';
+      }
+      if (full === 'true' && opengameRuntime === 'false' && event === 'pull_request' && !target.cloud && target.baseRef !== 'pilot/mfe') {
+        results.distribution.result = 'skipped';
       }
       if (event === 'pull_request') {
         results['platform-reliability'].result = 'skipped';
@@ -695,7 +724,7 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
         results.cloud.result = 'skipped';
         results['cloud-unit'].result = 'skipped';
       }
-      assert.equal(run(results, event, target, true).status, 0, `${target.label} ${event}, full=${full}, gamePackage=${gamePackage}`);
+      assert.equal(run(results, event, target, true).status, 0, `${target.label} ${event}, full=${full}, opentvOnly=${opentvOnly}, opengameRuntime=${opengameRuntime}, gamePackage=${gamePackage}`);
       for (const job of jobs) {
         for (const result of ['failure', 'cancelled', 'skipped', 'success', undefined]) {
           if (result === results[job].result) continue;
@@ -706,10 +735,12 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
         }
       }
       for (const invalid of [undefined, '', 'FALSE', 'invalid']) {
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: invalid, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: gameRules, game_package: invalid, windows_shim: windowsShim } } }, event, target).status, 1);
-        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, game_rules: gameRules, game_package: gamePackage, windows_shim: invalid } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full: invalid, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: invalid, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: invalid, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: invalid, game_package: gamePackage, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: invalid, windows_shim: windowsShim } } }, event, target).status, 1);
+        assert.equal(run({ ...results, policy: { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, game_rules: gameRules, game_package: gamePackage, windows_shim: invalid } } }, event, target).status, 1);
       }
     }
   }

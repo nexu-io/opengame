@@ -11,7 +11,8 @@
 
 export const SUBSET_SCOPE_PREFIX = 'subset:' as const;
 export const TV_QUOTE_NODE_ID_RE = /^[\w-]{1,128}$/;
-export const TV_QUOTE_MAX_NODES = 100;
+export const TV_QUOTE_MAX_NODES = 500;
+export const TV_MAX_BATCH_COUNT = 4;
 
 export class QuoteScopeValidationError extends Error {
   readonly field: 'nodeId' | 'nodeIds';

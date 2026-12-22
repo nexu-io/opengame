@@ -1362,3 +1362,115 @@
 .otv-ig-tree-graph .react-flow__controls-button svg {
   fill: currentColor;
 }
+
+/* OPEND-8517 / OPEND-8521: Structured loading states & CLS-free skeletons */
+@keyframes otv-ig-skel-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.otv-ig-skel-line,
+.otv-ig-skel-pill,
+.otv-ig-skel-cta {
+  display: block;
+  border-radius: var(--otv-radius-sm);
+  background: var(--otv-surface-2);
+  animation: otv-ig-skel-pulse 1.4s ease-in-out infinite;
+}
+
+.otv-ig-skel-line {
+  height: 12px;
+  width: 100%;
+}
+
+.otv-ig-skel-line.is-sm {
+  width: 38%;
+  height: 10px;
+}
+
+.otv-ig-skel-line.is-title {
+  width: 68%;
+  height: 16px;
+}
+
+.otv-ig-skel-line.is-md {
+  width: 56%;
+}
+
+.otv-ig-skel-actions {
+  display: flex;
+  gap: var(--od-space-8);
+  margin-top: var(--od-space-4);
+}
+
+.otv-ig-skel-pill {
+  width: 64px;
+  height: 28px;
+  border-radius: var(--otv-radius-pill);
+}
+
+.otv-ig-skel-cta {
+  width: 168px;
+  height: var(--otv-control-h);
+  border-radius: var(--otv-radius-pill);
+}
+
+.otv-ig-skeleton-card {
+  min-height: 168px;
+  pointer-events: none;
+}
+
+.otv-ig-studio-loading {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: var(--otv-canvas-bg);
+}
+
+.otv-ig-studio-loading-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(min(230px, 25%), 21%) minmax(0, 1fr) minmax(min(290px, 33%), 26%);
+  gap: 1px;
+  background: var(--otv-border-subtle);
+  pointer-events: none;
+}
+
+.otv-ig-studio-loading-pane {
+  display: grid;
+  align-content: start;
+  gap: var(--od-space-12);
+  padding: var(--od-space-16);
+  background: var(--otv-surface-1);
+}
+
+.otv-ig-studio-loading-canvas {
+  background: var(--otv-canvas-bg);
+}
+
+.otv-ig-studio-loading-pill {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-8);
+  padding: var(--od-space-10) var(--od-space-16);
+  border-radius: var(--otv-radius-pill);
+  border: 1px solid var(--otv-border);
+  background: var(--otv-surface-1);
+  color: var(--otv-text-1);
+  font-size: var(--od-text-sm);
+  font-weight: 500;
+  box-shadow: var(--otv-shadow-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .otv-ig-skel-line,
+  .otv-ig-skel-pill,
+  .otv-ig-skel-cta {
+    animation: none;
+  }
+}

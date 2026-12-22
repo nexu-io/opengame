@@ -23,3 +23,20 @@
   gap: var(--motion-space-6);
   flex: none;
 }
+.om-asset-preview[data-kind="design"],
+.om-asset-preview[data-kind="motion"] {
+  aspect-ratio: 16 / 9;
+}
+.om-asset-design-thumb {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.om-asset-preview[data-kind="motion"] > .om-asset-motion-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

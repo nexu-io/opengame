@@ -8,7 +8,7 @@ import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { useTrialPlayIntent } from '../motion/game/useTrialPlayIntent';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import { designScenarios, isDesignScenario } from '../../../shared/design-project';
+import { designScenarios, isDesignScenario, type DesignScenarioId } from '../../../shared/design-project';
 import { galleryGenreId, galleryGenres } from '../../../shared/game-gallery';
 import { gameTagLabel } from '../../../shared/game-tags';
 import { gameGenres, type GameCard } from '../../../shared/game-contract';
@@ -18,7 +18,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { gameSharePlayCounts } from '../components/webPublishStats';
-import { createDesignCloudClient } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import { createDesignCloudClient, resolveDesignCloudRuntime } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { MotionEditorLink } from '../motion/MotionEditorLink';
@@ -1329,23 +1329,12 @@ function DesignEditorLink({
     setOpening(true);
     try {
       if (opendesignCloudEnabled) {
-        const res = await fetch('/api/design/session', { credentials: 'include', cache: 'no-store' });
-        const payload = res.ok
-          ? (await res.json()) as {
-              authenticated?: boolean;
-              activeWorkspaceId?: string | null;
-              workspaces?: Array<{ workspaceId: string; workspaceMemberId: string }>;
-            }
-          : null;
-        if (!payload?.authenticated) {
+        const runtime = await resolveDesignCloudRuntime().catch(() => null);
+        if (!runtime?.workspaceId) {
           void startDirectAccountSignIn('header_signin', chrome?.openAccountSettings);
           return;
         }
-        const ws =
-          payload.workspaces?.find(item => item.workspaceId === payload.activeWorkspaceId)
-          ?? payload.workspaces?.[0];
-        if (!ws) return;
-        const client = createDesignCloudClient(ws.workspaceId, undefined, ws.workspaceMemberId);
+        const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
         const created = await client.createTemplateProject({
           templateId: 'blank',
           requestId: crypto.randomUUID(),
@@ -1498,12 +1487,20 @@ export function ModeResourceShowcase({
   const handleCloudNavigateDesign = useCallback(({ projectId: nextProjectId }: { projectId: string | null }) => {
     if (nextProjectId) onOpenInDesignStudio?.(nextProjectId);
   }, [onOpenInDesignStudio]);
+  const lastAutoTemplatePromptRef = useRef<string | null>(null);
   const handleCloudAttachResource = useCallback((item: SuperAgentResourceAttachment) => {
     if (onToggleAttachment(item)) {
+      if (item.kind === 'design-template' && item.prompt) {
+        const current = composerText.trim();
+        if (!current || current === lastAutoTemplatePromptRef.current) {
+          lastAutoTemplatePromptRef.current = item.prompt.trim();
+          onPickPrompt(item.prompt, { referenceImage: null });
+        }
+      }
       onApplyTemplate();
       onFocusComposer?.();
     }
-  }, [onToggleAttachment, onApplyTemplate, onFocusComposer]);
+  }, [composerText, onToggleAttachment, onPickPrompt, onApplyTemplate, onFocusComposer]);
   const [designQuery, setDesignQuery] = useState('');
   const [hoveredResourceId, setHoveredResourceId] = useState<string | null>(null);
   const [gameQuery, setGameQuery] = useState('');
@@ -2785,6 +2782,20 @@ export function ModeResourceShowcase({
                 activeScenario={modeOptions?.designSceneExplicit ? (modeOptions.designScenario ?? 'prototype') : 'all'}
                 onNavigateDesign={handleCloudNavigateDesign}
                 onAttachResource={handleCloudAttachResource}
+                onSelectImageCategory={() => {
+                  onChangeModeOptions?.({ designSceneExplicit: true, designFormat: 'image' }, ['designFormat']);
+                  setActiveFilter('all-image');
+                }}
+                onSelectScenarioCategory={next => {
+                  if (next === 'all') {
+                    onChangeModeOptions?.({ designSceneExplicit: false, designFormat: 'html', designScenario: 'prototype' }, []);
+                    setActiveFilter('all');
+                    return;
+                  }
+                  const mapped = next as DesignScenarioId;
+                  onChangeModeOptions?.({ ...designScenarioOptionsPatch(mapped), designSceneExplicit: true }, ['designScenario']);
+                  setActiveFilter(mapped);
+                }}
               />
             </Suspense>
           </div>

@@ -1,4 +1,5 @@
 import { workbenchHost } from '../platform/hosted-runtime';
+import { consumeSeededDesignProjectDetail } from './design-cloud-cache';
 import {
   DesignCloudApiError,
   type DesignCloudClient,
@@ -83,6 +84,8 @@ export interface DesignCloudControllerOptions {
   client: ProjectClient;
   projectId: string;
   pollIntervalMs?: number;
+  /** Back off idle /state polling for single-user static personal projects (OPEND-8489). */
+  adaptivePolling?: boolean;
   onSaved?: (result: DesignSnapshotResult) => void;
   onRestored?: (result: DesignSnapshotResult) => void;
   onConflict?: (conflict: DesignCloudConflict) => void;
@@ -101,7 +104,7 @@ export interface DesignCloudControllerOptions {
 
 /** One controller per authorized workspace/project lifetime. Draft bytes stay in the editor. */
 export function createDesignCloudProjectController(options: DesignCloudControllerOptions) {
-  const { client, projectId, pollIntervalMs = 2500 } = options;
+  const { client, projectId, pollIntervalMs = 2500, adaptivePolling = false } = options;
   let state: DesignCloudSessionState = {
     project: null, headRevision: null, currentVersionId: null, remoteHeadRevision: null,
     projectMode: null, capabilities: null, hasUnsavedChanges: false, conflict: null, busy: null,
@@ -113,10 +116,12 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
   let loadingRevision: string | undefined;
   let manifestFailed = false;
   let edits = 0;
+  let unchangedPolls = 0;
+  let pollingActive = false;
   let retry: { key: string; requestId: string } | undefined;
   let lastSaveFailure: (DesignSaveFailureInfo & { readonly editVersion: number }) | null = null;
   let initializing: Promise<DesignCloudSessionState> | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setInterval> | ReturnType<typeof setTimeout> | undefined;
   let poll: { controller: AbortController; promise: Promise<void> } | undefined;
 
   function update(patch: Partial<DesignCloudSessionState>) {
@@ -143,7 +148,33 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
   function initialize() {
     if (disposed) return Promise.reject(new Error('Project session disposed'));
     if (state.project) return Promise.resolve(state);
-    initializing ??= Promise.all([client.getProject(projectId), client.getProjectState(projectId)])
+    const seeded = consumeSeededDesignProjectDetail(client.workspaceId, projectId);
+    if (
+      seeded?.justCreated &&
+      seeded.detail.workspaceId === client.workspaceId &&
+      seeded.detail.projectId === projectId
+    ) {
+      const project = seeded.detail;
+      update({
+        project,
+        documentRevision: project.headRevision,
+        projectMode: project.projectMode,
+        headRevision: project.headRevision,
+        currentVersionId: project.currentVersionId,
+        remoteHeadRevision: project.headRevision,
+        capabilities: project.capabilities,
+        activeViewers: [],
+        openCommentCount: 0,
+      });
+      return Promise.resolve(state);
+    }
+    const projectPromise =
+      seeded &&
+      seeded.detail.workspaceId === client.workspaceId &&
+      seeded.detail.projectId === projectId
+        ? Promise.resolve(seeded.detail)
+        : client.getProject(projectId);
+    initializing ??= Promise.all([projectPromise, client.getProjectState(projectId)])
       .then(([project, remote]) => {
         if (project.workspaceId !== client.workspaceId || project.projectId !== projectId) {
           throw new Error('Project scope mismatch');
@@ -177,7 +208,11 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
         projectMode === state.projectMode && sameViewers(state.activeViewers, nextState.activeViewers) &&
         nextState.openCommentCount === state.openCommentCount &&
         (hasUnsavedChanges || waiting || nextState.currentVersionId === state.currentVersionId) &&
-        keys.every(key => state.capabilities?.[key] === nextState.capabilities[key])) return;
+        keys.every(key => state.capabilities?.[key] === nextState.capabilities[key])) {
+      unchangedPolls += 1;
+      return;
+    }
+    unchangedPolls = 0;
     update({
       accessDenied: null,
       capabilities: nextState.capabilities, projectMode, activeViewers: nextState.activeViewers ?? [],
@@ -263,25 +298,76 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     return promise;
   }
 
+  function nextAdaptivePollDelayMs(): number {
+    if (
+      !adaptivePolling ||
+      state.hasUnsavedChanges ||
+      (state.openCommentCount ?? 0) > 0 ||
+      (state.activeViewers?.length ?? 0) > 1
+    ) {
+      return pollIntervalMs;
+    }
+    if (unchangedPolls < 3) return pollIntervalMs;
+    if (unchangedPolls < 6) return Math.max(pollIntervalMs * 2, 5_000);
+    if (unchangedPolls < 10) return Math.max(pollIntervalMs * 4, 10_000);
+    return Math.max(pollIntervalMs * 6, 15_000);
+  }
+
+  function scheduleNextAdaptiveTick() {
+    if (!adaptivePolling || !pollingActive || disposed || manifestFailed) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!pollingActive || disposed || manifestFailed) return;
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void pollNow().finally(() => {
+          scheduleNextAdaptiveTick();
+        });
+      } else {
+        scheduleNextAdaptiveTick();
+      }
+    }, nextAdaptivePollDelayMs());
+  }
+
   function tick() {
     if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void pollNow();
   }
 
   function refreshOnReturn() {
     // The user may return from billing or membership management with a new entitlement.
+    unchangedPolls = 0;
     cancelPoll();
+    if (adaptivePolling) {
+      clearTimeout(timer);
+      timer = undefined;
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        void pollNow().finally(() => {
+          scheduleNextAdaptiveTick();
+        });
+      } else {
+        scheduleNextAdaptiveTick();
+      }
+      return;
+    }
     tick();
   }
 
   function startPolling() {
-    if (disposed || manifestFailed || timer !== undefined) return;
-    timer = setInterval(tick, pollIntervalMs);
+    if (disposed || manifestFailed || pollingActive) return;
+    pollingActive = true;
+    if (adaptivePolling) {
+      scheduleNextAdaptiveTick();
+    } else {
+      timer = setInterval(tick, pollIntervalMs);
+    }
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', refreshOnReturn);
     if (typeof window !== 'undefined') window.addEventListener('focus', refreshOnReturn);
   }
 
   function stopPolling() {
-    clearInterval(timer);
+    pollingActive = false;
+    if (adaptivePolling) clearTimeout(timer);
+    else clearInterval(timer);
     timer = undefined;
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', refreshOnReturn);
     if (typeof window !== 'undefined') window.removeEventListener('focus', refreshOnReturn);
@@ -293,6 +379,7 @@ export function createDesignCloudProjectController(options: DesignCloudControlle
     // supersede an earlier failed save attempt before the user retries or discards.
     if (dirty) {
       edits++;
+      unchangedPolls = 0;
       lastSaveFailure = null;
     } else {
       retry = undefined;

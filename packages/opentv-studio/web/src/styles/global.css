@@ -3579,10 +3579,37 @@ svg.otv-subtle {
 
 .otv-featured-page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--od-space-12);
   flex-wrap: wrap;
+}
+
+.otv-featured-page-header > :first-child {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.otv-featured-page-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--od-space-8);
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.otv-featured-page-actions .otv-search-wrap {
+  width: clamp(160px, 24vw, 240px);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.otv-featured-page-actions > button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .otv-featured-page-subtitle {
@@ -3755,9 +3782,9 @@ svg.otv-subtle {
   right: var(--od-space-12);
   bottom: var(--od-space-12);
   z-index: 2;
-  display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--otv-radius-sm);
 }
 

@@ -5,6 +5,16 @@ import type {
 import { registerCloudPreviewOrigin } from '../analytics/cloud-lens';
 import { workspaceScopeHeaders } from '../collab/workspace-identity';
 import { workbenchHost } from '../platform/hosted-runtime';
+import {
+  getOrFetchDesignSession,
+  getOrFetchDesignSystems,
+  getOrFetchDesignTemplates,
+  invalidateDesignProjectCache,
+  invalidateDesignSessionCache,
+  invalidateWorkspaceProjectsCache,
+  seedDesignProjectDetail,
+  type CachedDesignSessionPayload,
+} from './design-cloud-cache';
 
 export interface DesignProjectCapabilities {
   canWrite: boolean;
@@ -329,6 +339,9 @@ async function sendRequest(path: string, method = 'GET', body?: object, signal?:
   if (response.ok) return response;
 
   const payload = await response.json().catch(() => null);
+  if (response.status === 401 || response.status === 403) {
+    invalidateDesignSessionCache();
+  }
   const error = payload?.error;
   const code = typeof error === 'string' ? error : error?.code;
   throw new DesignCloudApiError(
@@ -349,6 +362,7 @@ export function designLoginUrl(returnTo?: string) {
 }
 
 export function logoutDesignSession() {
+  invalidateDesignSessionCache();
   const logout = (workbenchHost()?.apiPrefix ?? '') + '/auth/logout';
   return json<{ ok?: boolean }>(logout, 'POST');
 }
@@ -356,12 +370,7 @@ export function logoutDesignSession() {
 export async function getDesignAuthSession(): Promise<DesignAuthSession | null> {
   if (typeof window === 'undefined') return null;
   try {
-    const payload = await json<{
-      authenticated: boolean;
-      mode?: 'oidc' | 'dev';
-      user?: { appUserId?: string; email?: string | null; displayName?: string | null };
-      activeWorkspaceId?: string | null;
-    }>('/api/design/session');
+    const payload = await getOrFetchDesignSession(() => json<CachedDesignSessionPayload>('/api/design/session'));
     return {
       authenticated: Boolean(payload.authenticated),
       mode: payload.mode === 'dev' ? 'dev' : 'oidc',
@@ -377,12 +386,11 @@ export async function getDesignAuthSession(): Promise<DesignAuthSession | null> 
 
 type WorkspaceResponse = { context: { workspaceId: string; workspaceMemberId?: string } | null };
 
-export async function resolveDesignCloudRuntime() {
-  const payload = await json<{
-    authenticated: boolean;
-    activeWorkspaceId?: string | null;
-    workspaces?: Array<{ workspaceId: string; workspaceMemberId?: string }>;
-  }>('/api/design/session');
+export async function resolveDesignCloudRuntime(options?: { force?: boolean }) {
+  const payload = await getOrFetchDesignSession(
+    () => json<CachedDesignSessionPayload>('/api/design/session'),
+    { force: options?.force },
+  );
   if (!payload.authenticated) return null;
   const active =
     payload.workspaces?.find(w => w.workspaceId === payload.activeWorkspaceId) ?? payload.workspaces?.[0] ?? null;
@@ -394,6 +402,7 @@ export async function resolveDesignCloudRuntime() {
 }
 
 export function selectDesignWorkspace(workspaceId: string, workspaceMemberId?: string) {
+  invalidateDesignSessionCache();
   return json<WorkspaceResponse & { activeWorkspaceId: string }>(
     '/api/design/workspaces/select',
     'POST',
@@ -569,49 +578,90 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
       archive<{ revoked: true }>('/tokens/revoke', {}, { ...options, uploadToken }),
     deleteImportedCloudProject: (id: string, options?: { signal?: AbortSignal }) =>
       archive<{ deleted: true; projectId: string }>('/projects/' + segment(id), undefined, options, 'DELETE'),
-    listTemplates: () => json<DesignTemplate[]>('/api/design/templates'),
+    listTemplates: (options?: { force?: boolean }) =>
+      getOrFetchDesignTemplates(() => json<DesignTemplate[]>('/api/design/templates'), { force: options?.force }),
     buildTemplatePreviewUrl: (templateId: string) =>
       (workbenchHost()?.apiPrefix ?? '') + '/api/design/templates/' + segment(templateId) + '/preview',
-    listDesignSystems: () => json<DesignSystemSummary[]>('/api/design/design-systems'),
+    listDesignSystems: (options?: { force?: boolean }) =>
+      getOrFetchDesignSystems(() => json<DesignSystemSummary[]>('/api/design/design-systems'), { force: options?.force }),
     getDesignSystem: (id: string, signal?: AbortSignal) =>
       json<DesignSystemDetail>('/api/design/design-systems/' + segment(id), 'GET', undefined, signal),
     buildDesignSystemPreviewUrl: (id: string, page = 'colors.html') =>
       (workbenchHost()?.apiPrefix ?? '') + '/api/design/design-systems/' + segment(id) + '/preview/' + segment(page),
     listProjects: listWorkspaceProjects,
     listWorkspaceProjects,
-    createTemplateProject: (input: DesignTemplateProjectInput) =>
-      json<DesignProjectDetail>(projects, 'POST', input),
+    async createTemplateProject(input: DesignTemplateProjectInput): Promise<DesignProjectDetail> {
+      const detail = await json<DesignProjectDetail>(projects, 'POST', input);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      seedDesignProjectDetail(detail.workspaceId || workspaceId, detail, { justCreated: true });
+      return detail;
+    },
     async getProject(id: string): Promise<DesignProjectDetail> {
       const response = await request(scoped(project(id)));
       const { mcpEnabled: _untrusted, ...detail }: DesignProjectDetail = await response.json();
-      return scope && !dev && response.headers.get('X-OD-MCP-Enabled') === '1'
-        ? { ...detail, mcpEnabled: true } : detail;
+      const resolved = scope && !dev && response.headers.get('X-OD-MCP-Enabled') === '1'
+        ? { ...detail, mcpEnabled: true as const } : detail;
+      seedDesignProjectDetail(resolved.workspaceId || workspaceId, resolved, { justCreated: false });
+      return resolved;
     },
-    renameProject: (id: string, title: string) =>
-      json<DesignProjectSummary>(project(id), 'PATCH', { workspaceId, title }),
-    trashProject: (id: string) =>
-      json<{ projectId: string; workspaceId: string; action: 'trash'; deletedAt: string }>(
-        project(id) + '/trash', 'POST', { workspaceId }),
+    async renameProject(id: string, title: string) {
+      const result = await json<DesignProjectSummary>(project(id), 'PATCH', { workspaceId, title });
+      invalidateDesignProjectCache(workspaceId, id);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      return result;
+    },
+    async trashProject(id: string) {
+      const result = await json<{ projectId: string; workspaceId: string; action: 'trash'; deletedAt: string }>(
+        project(id) + '/trash', 'POST', { workspaceId });
+      invalidateDesignProjectCache(workspaceId, id);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      return result;
+    },
     listTrashedProjects: async (signal?: AbortSignal) =>
       (await json<{ projects: DesignTrashedProjectSummary[] }>(scoped('/api/design/trash'), 'GET', undefined, signal)).projects,
-    restoreProject: (id: string, deletedAt: string) =>
-      json<{ projectId: string; workspaceId: string; action: 'restore'; deletedAt: null }>(
-        project(id) + '/restore', 'POST', { workspaceId, deletedAt }),
-    deleteTrashedProject: (id: string, deletedAt: string) =>
-      json<{ projectId: string; workspaceId: string; action: 'delete'; deletedAt: null }>(
-        project(id) + '/delete', 'POST', { workspaceId, deletedAt }),
-    updateProjectVisibility: (id: string, visibility: DesignVisibilityInput) =>
-      json<DesignProjectSummary>(project(id) + '/visibility', 'PATCH', { workspaceId, visibility }),
-    moveProject: (id: string, input: DesignProjectMoveInput) =>
-      json<DesignProjectMoveResult>(project(id) + '/move', 'POST', {
+    async restoreProject(id: string, deletedAt: string) {
+      const result = await json<{ projectId: string; workspaceId: string; action: 'restore'; deletedAt: null }>(
+        project(id) + '/restore', 'POST', { workspaceId, deletedAt });
+      invalidateDesignProjectCache(workspaceId, id);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      return result;
+    },
+    async deleteTrashedProject(id: string, deletedAt: string) {
+      const result = await json<{ projectId: string; workspaceId: string; action: 'delete'; deletedAt: null }>(
+        project(id) + '/delete', 'POST', { workspaceId, deletedAt });
+      invalidateDesignProjectCache(workspaceId, id);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      return result;
+    },
+    async updateProjectVisibility(id: string, visibility: DesignVisibilityInput) {
+      const result = await json<DesignProjectSummary>(project(id) + '/visibility', 'PATCH', { workspaceId, visibility });
+      invalidateDesignProjectCache(workspaceId, id);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      return result;
+    },
+    async moveProject(id: string, input: DesignProjectMoveInput) {
+      const result = await json<DesignProjectMoveResult>(project(id) + '/move', 'POST', {
         workspaceId,
         destinationWorkspaceId: input.destinationWorkspaceId,
         requestId: input.requestId ?? crypto.randomUUID(),
-      }),
-    forkProject: (id: string, input: DesignForkInput) =>
-      json<DesignProjectDetail>(project(id) + '/fork', 'POST', { ...input, workspaceId }),
-    saveSnapshot: (id: string, input: DesignSnapshotInput) =>
-      json<DesignSnapshotResult>(project(id) + '/snapshot', 'POST', { ...input, workspaceId }),
+      });
+      invalidateDesignProjectCache(workspaceId, id);
+      invalidateWorkspaceProjectsCache(workspaceId);
+      invalidateWorkspaceProjectsCache(input.destinationWorkspaceId);
+      return result;
+    },
+    async forkProject(id: string, input: DesignForkInput): Promise<DesignProjectDetail> {
+      const detail = await json<DesignProjectDetail>(project(id) + '/fork', 'POST', { ...input, workspaceId });
+      const targetWs = detail.workspaceId || input.destinationWorkspaceId || workspaceId;
+      invalidateWorkspaceProjectsCache(targetWs);
+      seedDesignProjectDetail(targetWs, detail, { justCreated: true });
+      return detail;
+    },
+    async saveSnapshot(id: string, input: DesignSnapshotInput): Promise<DesignSnapshotResult> {
+      const result = await json<DesignSnapshotResult>(project(id) + '/snapshot', 'POST', { ...input, workspaceId });
+      invalidateDesignProjectCache(workspaceId, id);
+      return result;
+    },
     getProjectState: (id: string, signal?: AbortSignal, filePath?: string) => {
       const query = queryScope();
       if (filePath && filePath.length <= 512) query.set('filePath', filePath);
@@ -628,9 +678,12 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
     async readProjectFileText(id: string, filePath: string, options?: DesignProjectFileOptions) {
       return (await readProjectFile(id, filePath, options)).text();
     },
-    restoreVersion: (id: string, versionId: string, input: DesignRestoreInput) =>
-      json<DesignSnapshotResult>(project(id) + '/versions/' + segment(versionId) + '/restore',
-        'POST', { ...input, workspaceId }),
+    async restoreVersion(id: string, versionId: string, input: DesignRestoreInput): Promise<DesignSnapshotResult> {
+      const result = await json<DesignSnapshotResult>(project(id) + '/versions/' + segment(versionId) + '/restore',
+        'POST', { ...input, workspaceId });
+      invalidateDesignProjectCache(workspaceId, id);
+      return result;
+    },
     listComments: (id: string) => json<DesignCommentRecord[]>(scoped(project(id) + '/comments')),
     createComment: (id: string, input: DesignCommentInput) =>
       json<DesignCommentRecord>(project(id) + '/comments', 'POST', { ...input, workspaceId }),

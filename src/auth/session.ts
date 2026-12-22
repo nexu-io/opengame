@@ -386,7 +386,16 @@ export async function hasActiveBrowserSessionToken(
   },
 ): Promise<boolean> {
   try {
-    return Boolean(await resolveBrowserSession(store, rawToken, options));
+    return Boolean(
+      await resolveBrowserSession(store, rawToken, {
+        ...options,
+        // Never treat a signed-in user as logged out just because their last active team workspace was removed (OPEND-8359).
+        onMissingSelection: async (userId) => {
+          const remaining = await store.listUserWorkspaces(userId);
+          return (remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0])?.id;
+        },
+      }),
+    );
   } catch {
     return false;
   }

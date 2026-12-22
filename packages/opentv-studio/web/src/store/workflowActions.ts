@@ -40,6 +40,28 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   }
   const nodeId = 'nodeIds' in scope ? scope.nodeIds[0] : undefined;
   if ('nodeIds' in scope && (!nodeId || !canvas.nodes.some(n => n.id === nodeId))) return;
+  if (!nodeId) {
+    const pricedNodes = canvas.nodes.filter(
+      n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0 && ['image', 'video', 'audio', 'text', 'script'].includes(n.type),
+    );
+    if (pricedNodes.length === 0) {
+      state.pushToast(
+        state.locale === 'zh-CN'
+          ? '当前画布暂无可运行的生成节点，请先添加并配置模型后再试。'
+          : 'No runnable generation nodes on this canvas yet. Add nodes with models first.',
+        'warning',
+      );
+      return;
+    }
+    if (pricedNodes.every(n => n.data?.status === 'completed')) {
+      const confirmMsg =
+        state.locale === 'zh-CN'
+          ? `当前画布全部 ${pricedNodes.length} 个生成节点均已完成，确认要全部重新生成并获取报价吗？`
+          : `All ${pricedNodes.length} generation nodes on this canvas are already completed. Regenerate all and request a quote?`;
+      if (!await state.requestConfirmation(confirmMsg)) return;
+      if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
+    }
+  }
   const { projectId, id: canvasId } = canvas;
   const active = () => get().jobs.some(j => j.projectId === projectId && j.canvasId === canvasId &&
     (!nodeId || j.nodeId === nodeId) && !j.finishedAt);
@@ -69,7 +91,15 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
       for (const job of await api.listJobs(projectId)) ctx.updateJob(job);
     }
   } catch (error) {
-    if (!ctx.signal.aborted) state.pushToast(error instanceof ApiError && error.status === 409 ? copy.changed : copy.failed, 'error');
+    if (!ctx.signal.aborted) {
+      const message =
+        error instanceof ApiError && error.status === 409
+          ? copy.changed
+          : error instanceof ApiError && error.message.trim()
+            ? error.message.trim()
+            : copy.failed;
+      state.pushToast(message, 'error');
+    }
   } finally {
     requestingQuote.delete(ctx);
   }

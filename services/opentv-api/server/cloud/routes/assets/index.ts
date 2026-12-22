@@ -20,8 +20,11 @@ export function assets(db: Pool, storage: Storage) {
 
   app.post('/sign', async c => {
     const { workspaceId } = c.get('actor');
-    const { projectId, assetIds } = await body(c, z.object({
-      projectId: name, assetIds: z.array(name).min(1).max(100),
+    const { projectId, assetIds, download, filename } = await body(c, z.object({
+      projectId: name,
+      assetIds: z.array(name).min(1).max(100),
+      download: z.boolean().optional(),
+      filename: z.string().trim().min(1).max(256).optional(),
     }));
     if (projectId === 'adapt-studio') return c.notFound();
     const uniqueIds = [...new Set(assetIds)];
@@ -35,8 +38,10 @@ export function assets(db: Pool, storage: Storage) {
     const byId = new Map(rows.map(row => [row.asset_id, row]));
     const resolved = uniqueIds.map(id => [id, byId.get(id) ?? byId.get(normalizeGeneratedAssetId(id))] as const);
     if (resolved.some(([, row]) => !row)) return c.notFound();
-    const entries = await Promise.all(resolved.map(async ([id, row]) =>
-      [id, await signed(storage, workspaceId, row!)] as const));
+    const entries = await Promise.all(resolved.map(async ([id, row]) => {
+      const downloadFilename = download ? (filename || id) : undefined;
+      return [id, await signed(storage, workspaceId, row!, downloadFilename ? { downloadFilename } : undefined)] as const;
+    }));
     if (entries.some(([, value]) => !value)) return c.notFound();
     return c.json({ urls: Object.fromEntries(entries) });
   });

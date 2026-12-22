@@ -33,6 +33,35 @@ import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { canInviteWorkspaceMembers } from './workspaceInvite';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
+
+/**
+ * Resolve a safe workspace-level destination when switching workspaces from a
+ * workspace-scoped entity route (e.g. `/agent/<chatId>`, `/design/projects/<id>`,
+ * `/editor/<id>`) so the app exits the previous workspace's entity cleanly instead
+ * of refetching it under the new workspace and showing a load failure (OPEND-8451).
+ */
+export function workspaceSwitchExitHref(href: string): string | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    if (/^\/agent\/.+/.test(path)) return '/agent';
+    if (/^\/design\/projects\/.+/.test(path)) return '/design';
+    if (/^\/editor\/.+/.test(path)) return '/motion';
+    if (/^\/assets\/.+/.test(path)) return '/assets';
+    if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
+    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
+    if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
+      return '/studios/game';
+    }
+    if (url.searchParams.has('chat')) return '/agent';
+    if (url.searchParams.has('designProject')) return '/design';
+    if (url.searchParams.has('project') || /^#project\/.+/.test(url.hash)) return '/explore';
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -124,9 +153,32 @@ export function ApplicationAccountMenu({
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
   const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
+  const lastObservedWorkspaceIdRef = useRef<string | null>(null);
+  const manualSwitchInFlightRef = useRef(false);
+  useEffect(() => {
+    const currentId = activeWorkspace?.id ?? null;
+    if (!signedIn || !currentId) {
+      lastObservedWorkspaceIdRef.current = null;
+      return;
+    }
+    const previousId = lastObservedWorkspaceIdRef.current;
+    lastObservedWorkspaceIdRef.current = currentId;
+    if (!previousId || previousId === currentId || manualSwitchInFlightRef.current) return;
+    // Server recovered a revoked/removed workspace back to personal workspace (OPEND-8359):
+    // leave any stale workspace-scoped entity route cleanly and notify mounted surfaces.
+    const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+    void (async () => {
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
+      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyProvidersChanged();
+    })();
+  }, [signedIn, activeWorkspace?.id]);
   const switchWorkspace = async (workspaceId: string, externalWorkspaceId?: string | null) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    manualSwitchInFlightRef.current = true;
     try {
       const res = await fetch('/motion-api/account/workspaces/switch', {
         method: 'POST',
@@ -134,12 +186,18 @@ export function ApplicationAccountMenu({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ workspaceId }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        manualSwitchInFlightRef.current = false;
+        void refresh(true, true);
+        return;
+      }
       const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
       const nextWorkspace = payload?.activeWorkspace?.id
         ? payload.activeWorkspace
         : workspaces.find(w => w.id === workspaceId) ?? null;
       if (nextWorkspace) {
+        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
         syncHostedActiveWorkspace(nextWorkspace);
       }
       if (externalWorkspaceId) {
@@ -150,10 +208,16 @@ export function ApplicationAccountMenu({
           body: JSON.stringify({ workspaceId: externalWorkspaceId }),
         }).catch(() => {});
       }
+      const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
     } catch {
       // Keep menu resilient on transient network errors.
+    } finally {
+      manualSwitchInFlightRef.current = false;
     }
   };
   const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {

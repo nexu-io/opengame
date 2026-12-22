@@ -62,7 +62,7 @@
         "label": "AI 导演台",
         "nodeType": "director",
         "status": "idle",
-        "model": "deepseek-ai/deepseek-v4.1-flash",
+        "model": "deepseek-v4.1-flash",
         "aspectRatio": "9:16",
         "autoCreateWorkflow": true,
         "prompt": "拆解为 3 个强冲突竖屏短剧镜头，保留林夜黑风衣角色一致性。"

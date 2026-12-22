@@ -166,8 +166,20 @@ function updateThumbSlotHover(id: string, hovered: boolean): void {
   }
 }
 
+function isDesignPreviewUrl(src: string): boolean {
+  if (src.startsWith('/motion-api/design/')) return true;
+  if (/^https?:\/\//i.test(src)) {
+    try {
+      return new URL(src).pathname.startsWith('/motion-api/design/');
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function withThumbParam(src: string): string {
-  if (!src.startsWith('/motion-api/design/') || /[?&]thumb=1(?:&|$)/.test(src)) return src;
+  if (!isDesignPreviewUrl(src) || /[?&]thumb=1(?:&|$)/.test(src)) return src;
   return src.includes('?') ? `${src}&thumb=1` : `${src}?thumb=1`;
 }
 

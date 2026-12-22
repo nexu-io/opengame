@@ -30,7 +30,7 @@ import {
 } from '../shared/visual-verification.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
-import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
+import { designPreviewHref, designRoutes, isDesignScenario } from '../shared/design-project.ts';
 import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
 import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameTuningParam, type GameTuningPreset, type GameTuningScalar, type SuperAgentTuningCard } from '../shared/game-tuning.ts';
 import { gameTuningStoreFor } from './game-tuning.ts';
@@ -11868,7 +11868,7 @@ export class SuperAgentConversations {
         scenario: project.scenario,
         entry: project.entry,
         revision: project.revision,
-        url: `${designRoutes.raw(project.id, project.entry)}?rev=${encodeURIComponent(project.revision)}`,
+        url: `${designPreviewHref(project, project.entry)}?rev=${encodeURIComponent(project.revision)}`,
         createdAt: now,
         updatedAt: now,
       };
@@ -12224,7 +12224,7 @@ export class SuperAgentConversations {
           scenario: p.scenario,
           entry: p.entry,
           revision: p.revision,
-          url: `${designRoutes.raw(p.id, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+          url: `${designPreviewHref(p, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         };
@@ -12271,7 +12271,7 @@ export class SuperAgentConversations {
           scenario: detail?.scenario || value.scenario,
           entry,
           revision: detail?.revision || value.revision,
-          url: `${designRoutes.raw(value.projectId, entry)}?rev=${encodeURIComponent(detail?.revision || value.revision || '')}`,
+          url: `${designPreviewHref(detail ?? { id: value.projectId }, entry)}?rev=${encodeURIComponent(detail?.revision || value.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         });
@@ -12289,7 +12289,7 @@ export class SuperAgentConversations {
           scenario: p.scenario,
           entry: p.entry,
           revision: p.revision,
-          url: `${designRoutes.raw(p.id, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+          url: `${designPreviewHref(p, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         });
@@ -12314,7 +12314,7 @@ export class SuperAgentConversations {
           scenario: p.scenario,
           entry: p.entry,
           revision: p.revision,
-          url: `${designRoutes.raw(p.id, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+          url: `${designPreviewHref(p, p.entry)}?rev=${encodeURIComponent(p.revision || '')}`,
           createdAt: now,
           updatedAt: now,
         };
@@ -12625,7 +12625,7 @@ export class SuperAgentConversations {
             scenario: p.scenario,
             entry,
             revision: p.revision,
-            url: `${designRoutes.raw(p.id, entry)}?rev=${encodeURIComponent(p.revision || '')}`,
+            url: `${designPreviewHref(p, entry)}?rev=${encodeURIComponent(p.revision || '')}`,
             createdAt: now,
             updatedAt: now,
           }, true);

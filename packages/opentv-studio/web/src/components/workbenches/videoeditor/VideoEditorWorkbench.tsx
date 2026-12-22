@@ -1,4 +1,4 @@
-import { ExportCancel, downloadExport, exportStage } from '../../common/ExportJobActions';
+import { ExportCancel, downloadExport, downloadProjectAsset, exportStage } from '../../common/ExportJobActions';
 import { useI18n } from '../../../store/useI18n';
 import { PortalContainer } from '@/productRoot';
 import { BRAND } from '@shared/brand';
@@ -798,8 +798,9 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       pushToast(missingClipMessage(affected, timeline.fps, isZh), 'error');
       return;
     }
-    if (lastRenderedSignatureRef.current === currentSignature && latestDownloadUrl && latestAssetRef) {
-      downloadExport(latestDownloadUrl, sanitizeDownloadFilename(nodeTitle, latestAssetRef.name));
+    if (lastRenderedSignatureRef.current === currentSignature && latestDownloadUrl && latestAssetRef && activeProjectId) {
+      const filename = sanitizeDownloadFilename(nodeTitle, latestAssetRef.name);
+      void downloadProjectAsset(activeProjectId, latestAssetRef, filename);
       pushToast(isZh ? '已开始下载成片' : 'Download started', 'success');
       return;
     }
@@ -832,8 +833,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         }
 
         if (activeProjectId) {
-          const downloadUrl = api.getAssetFileUrl(activeProjectId, asset);
-          downloadExport(downloadUrl, sanitizeDownloadFilename(nodeTitle, asset.name));
+          const filename = sanitizeDownloadFilename(nodeTitle, asset.name);
+          void downloadProjectAsset(activeProjectId, asset, filename);
           pushToast(
             isZh ? '成片导出完成，已开始下载' : 'Video exported — download started',
             'success',

@@ -1,7 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
+import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
-import { normalizeCloudMediaModel } from '../../pilot/media.ts';
+import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
 export type StepMediaRole = 'first_frame' | 'last_frame' | 'reference' | 'video_ref';
@@ -34,6 +35,7 @@ export interface Step {
   parents: string[];
   body: string;
   modality?: StepModality;
+  batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
   editorInputs?: StepEditorInputs;
@@ -68,6 +70,53 @@ export function orderKey(workspace: string, job: string, seq: string) {
 const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'media']);
 const VIDEO_SOURCE_KINDS = new Set(['video']);
 const AUDIO_SOURCE_KINDS = new Set(['audio']);
+
+// Video models whose output geometry follows attached first_frame/last_frame inputs;
+// AMR rejects an explicit `ratio` unless omitted (or `adaptive`) when frame inputs are attached.
+export const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
+  'wan-2.7',
+  'doubao-seedance-2-5-260628',
+  'doubao-seedance-2-5-flash-261115',
+  'kling-4.5-preview',
+]);
+
+// Video models whose AMR schema does not accept `generate_audio`.
+const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7', 'kling-4.5-preview']);
+
+// Video models that always produce native audio and reject `generate_audio: false`.
+const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
+
+export function buildCloudVideoBody(
+  bareModel: string,
+  prompt: string,
+  data: Record<string, unknown>,
+  hasFrameInput: boolean,
+): Record<string, unknown> {
+  const duration =
+    typeof data.durationSec === 'number' && Number.isFinite(data.durationSec)
+      ? data.durationSec
+      : typeof data.duration === 'number' && Number.isFinite(data.duration)
+        ? data.duration
+        : undefined;
+  const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+  const followsFrame = hasFrameInput && FIRST_FRAME_RATIO_VIDEO_MODELS.has(bareModel);
+  const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
+  const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
+  let generateAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
+  if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
+    generateAudio = undefined;
+  } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
+    generateAudio = undefined;
+  }
+  return {
+    model: bareModel,
+    prompt,
+    ...(duration !== undefined ? { duration } : {}),
+    ...(ratio !== undefined ? { ratio } : {}),
+    ...(resolution !== undefined ? { resolution } : {}),
+    ...(generateAudio !== undefined ? { generate_audio: generateAudio } : {}),
+  };
+}
 
 function normalizeHandle(handle: unknown): string {
   return typeof handle === 'string' ? handle.trim().toLowerCase() : '';
@@ -246,8 +295,44 @@ export function isRenderableEditorNode(
   return false;
 }
 
+function audioKind(mode: string, model: string) {
+  if (mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(model)) return 'sfx';
+  if (mode === 'text-to-music' || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(model)) return 'music';
+  return 'tts';
+}
+
+export function isSpeechNode(node: CanvasNode): boolean {
+  if (!node?.data) return false;
+  const data = node.data as Record<string, unknown>;
+  return String(node.type ?? data.nodeType).trim().toLowerCase() === 'audio'
+    && audioKind(String(data.mode ?? '').trim().toLowerCase(), normalizeCloudMediaModel(String(data.model))) === 'tts';
+}
+
+function speechVoice(model: string, voiceId: unknown, catalog: readonly CloudCatalogModelEntry[]): string {
+  const requested = typeof voiceId === 'string' ? voiceId.trim() : '';
+  const entry = catalog.find(item => item.modality === 'audio' && item.id.replace(/^opendesign:/, '') === model);
+  const voices = entry?.voices;
+  const declaredDefault = entry?.defaultVoice?.trim() || undefined;
+  if (voices?.length) return voices.includes(requested) ? requested : (declaredDefault ?? voices[0]);
+  if (declaredDefault && (!requested || (/^elevenlabs[-/]/i.test(model) && /_bigtts$/i.test(requested)))) {
+    return declaredDefault;
+  }
+
+  if (/^elevenlabs[-/]/i.test(model)) {
+    // Rachel is the standard ElevenLabs fallback when AMR has no resolved voice list.
+    return requested && !/_bigtts$/i.test(requested) ? requested : '21m00Tcm4TlvDq8ikWAM';
+  }
+  if (requested) return requested;
+  if (/^(?:byteplus|doubao)[-/]/i.test(model)) return 'zh_female_vv_uranus_bigtts';
+  throw new InvalidGraph('A supported speech voice is required for this model.');
+}
+
 // Freeze only provider inputs and dependency IDs. Never enqueue a cookie or arbitrary node metadata.
-export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, target?: string): Step[] {
+export function planSteps(
+  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
+  target?: string,
+  catalog: readonly CloudCatalogModelEntry[] = [],
+): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
   const nodes = new Map<string, CanvasNode>();
   const incomingEdges = new Map<string, CanvasEdge[]>();
@@ -401,15 +486,19 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
     if (
       prompts.some(value => typeof value !== 'string')
       || (data.durationSec !== undefined && (typeof data.durationSec !== 'number' || !Number.isFinite(data.durationSec)))
+      || (data.duration !== undefined && (typeof data.duration !== 'number' || !Number.isFinite(data.duration)))
       || (data.aspectRatio !== undefined && typeof data.aspectRatio !== 'string')
       || (data.resolution !== undefined && typeof data.resolution !== 'string')
       || (data.generateAudio !== undefined && typeof data.generateAudio !== 'boolean')
+      || (data.batchCount !== undefined && (typeof data.batchCount !== 'number' || !Number.isInteger(data.batchCount) || data.batchCount < 1 || data.batchCount > TV_MAX_BATCH_COUNT))
     ) {
       throw new InvalidGraph();
     }
+    const batchCount = typeof data.batchCount === 'number' && data.batchCount > 1 ? data.batchCount : undefined;
+    const batchMeta = batchCount ? { batchCount } : {};
 
     const joinedPrompt = prompts.filter(Boolean).join('\n');
-    const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'google/gemini-3.8-flash';
+    const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'gemini-3.8-flash';
     const staticAssets = extractStaticAssets(rawKind, data);
     const mediaMeta = {
       ...(mediaInputs.length > 0 ? { mediaInputs } : {}),
@@ -424,15 +513,13 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
         prompt: joinedPrompt,
         output: { aspect_ratio: aspectRatio, resolution },
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image', ...mediaMeta });
+      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta });
       return;
     }
 
     if (rawKind === 'audio') {
-      const isSfx = mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(bareModel);
-      const isMusic = !isSfx && (mode === 'text-to-music' || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel));
-      const voice = typeof data.voiceId === 'string' && data.voiceId.trim() ? data.voiceId.trim() : 'zh_female_vv_uranus_bigtts';
-      const body = isSfx
+      const kind = audioKind(mode, bareModel);
+      const body = kind === 'sfx'
         ? JSON.stringify({
             model: bareModel,
             parameters: {
@@ -442,10 +529,10 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
                 : {}),
             },
           })
-        : isMusic
+        : kind === 'music'
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
-          : JSON.stringify({ model: bareModel, voice, parameters: { text: joinedPrompt } });
-      steps.push({ nodeId: id, parents, body, modality: 'audio' });
+          : JSON.stringify({ model: bareModel, voice: speechVoice(bareModel, data.voiceId, catalog), parameters: { text: joinedPrompt } });
+      steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
       return;
     }
 
@@ -458,15 +545,11 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
       return;
     }
 
-    const body = JSON.stringify({
-      model: bareModel,
-      prompt: joinedPrompt,
-      duration: data.durationSec,
-      ratio: data.aspectRatio,
-      resolution: data.resolution,
-      generate_audio: data.generateAudio,
-    });
-    steps.push({ nodeId: id, parents, body, modality: 'video', ...mediaMeta });
+    const hasFrameInput = [...mediaInputs, ...staticAssets].some(
+      (item) => item.role === 'first_frame' || item.role === 'last_frame',
+    );
+    const body = JSON.stringify(buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput));
+    steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

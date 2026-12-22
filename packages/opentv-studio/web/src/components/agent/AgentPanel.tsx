@@ -66,6 +66,14 @@ import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { api } from '@/api/client';
 import { GenerationModelMentions } from './GenerationModelMentions';
 import { ComposerAttachmentTray, FileKindIcon } from '@/components/common/ComposerAttachmentTray';
+import {
+  AGENT_INLINE_COMPOSER_POPOVERS,
+  dismissComposerPopovers,
+  isAnyComposerPopoverOpen,
+  setComposerPopoverOpen,
+  toggleComposerPopover,
+  type AgentComposerPopover,
+} from '@/components/common/composerPopover';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
 import { agentDraftKey, agentDraftScope, canvasKey, useAppStore } from '@/store/useAppStore';
 import { useSkillsStore } from '@/store/useSkillsStore';
@@ -219,7 +227,16 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
   const setChoices = (values: AgentExplicitSettings) => setSelection({ key: draftKey, values });
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [draggingFiles, setDraggingFiles] = useState(false);
-  const [attachOpen, setAttachOpen] = useState(false);
+  const [activePopover, setActivePopover] = useState<AgentComposerPopover | null>(null);
+  const attachOpen = activePopover === 'attach';
+  const mentionOpen = activePopover === 'mention';
+  const slashOpen = activePopover === 'slash';
+  const settingsOpen = activePopover === 'settings';
+  const closePopovers = useCallback(() => setActivePopover(null), []);
+  const closeSettingsPopover = useCallback(
+    () => setActivePopover((cur) => setComposerPopoverOpen(cur, 'settings', false)),
+    [],
+  );
   const [projectFiles, setProjectFiles] = useState<
     Array<{
       relativePath: string;
@@ -230,11 +247,8 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
       url?: string;
     }>
   >([]);
-  const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionTab, setMentionTab] = useState<MentionTab>('node');
-  const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const portalContainer = React.use(PortalContainer);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(true);
@@ -358,13 +372,12 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
 
   // Clear transient canvas-scoped composer state when switching canvases or projects
   useEffect(() => {
-    setMentionOpen(false);
-    setSlashOpen(false);
+    closePopovers();
     setDrawerOpen(false);
     setEditingQueueId(null);
     setEditingQueueText('');
     setDraftMode(createdByAgent ? 'canvas-only' : 'auto');
-  }, [activeProjectId, activeCanvasId, createdByAgent]);
+  }, [activeProjectId, activeCanvasId, createdByAgent, closePopovers]);
 
   const scheduleScrollToBottom = useCallback((force = false) => {
     if (force) isNearBottomRef.current = true;
@@ -477,31 +490,29 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
     setProjectFiles([]);
   }, [activeProjectId]);
 
-  // Dismiss composer popovers on outside click or Escape
+  // Dismiss inline composer popovers on outside click and all popovers/drawer on Escape.
+  // Portaled settings Popover manages its own outside-press dismissal so clicks inside PopoverContent stay intact.
   useEffect(() => {
-    if (!mentionOpen && !slashOpen && !attachOpen && !drawerOpen) return;
+    const isInlineOpen = isAnyComposerPopoverOpen(activePopover, AGENT_INLINE_COMPOSER_POPOVERS);
+    if (!isInlineOpen && !drawerOpen && activePopover === null) return;
     const onDown = (e: MouseEvent) => {
-      if (composerRef.current && !composerRef.current.contains(e.target as Node)) {
-        setMentionOpen(false);
-        setSlashOpen(false);
-        setAttachOpen(false);
+      if (isInlineOpen && composerRef.current && !composerRef.current.contains(e.target as Node)) {
+        setActivePopover((cur) => dismissComposerPopovers(cur, AGENT_INLINE_COMPOSER_POPOVERS));
       }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMentionOpen(false);
-        setSlashOpen(false);
-        setAttachOpen(false);
+        setActivePopover(null);
         setDrawerOpen(false);
       }
     };
-    window.addEventListener('mousedown', onDown);
+    if (isInlineOpen) window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', onDown);
+      if (isInlineOpen) window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [mentionOpen, slashOpen, attachOpen, drawerOpen]);
+  }, [activePopover, drawerOpen]);
 
   const unreadCount = useMemo(() => {
     const curProjectTasks = sessions.map((s) => summarizeAgentSession(s, activeProject?.name));
@@ -859,6 +870,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
       ...(activeProjectId ? { work_id: activeProjectId } : {}),
       ...(activeSession?.id ? { chat_id: activeSession.id } : {}),
     });
+    closeSettingsPopover();
     if (activeProjectId && activeSession) {
       await updateAgentSession(activeProjectId, activeSession.id, { permissionMode: nextPerm });
     } else {
@@ -921,8 +933,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
       }
 
       if (!validFiles.length) return;
-      setAttachOpen(false);
-      setMentionOpen(false);
+      setActivePopover((cur) => dismissComposerPopovers(cur, ['attach', 'mention']));
       setUploadingFiles(true);
       try {
         const uploaded: AssetRef[] = [];
@@ -1046,10 +1057,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
         ctx.setInput((value) => (value === textToSend ? '' : value));
         ctx.setMentions((value) => (value === ctx.mentions ? [] : value));
         ctx.setAttachments([]);
-        setMentionOpen(false);
-        setSlashOpen(false);
-        setSettingsOpen(false);
-        setAttachOpen(false);
+        closePopovers();
       };
 
       const currentMentions = extra?.clearInput !== false ? ctx.mentions : extra.retry?.mentions ?? [];
@@ -1150,7 +1158,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
     setInput((prev) =>
       prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
     );
-    setMentionOpen(false);
+    setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
   }, []);
 
   useEffect(() => {
@@ -1202,11 +1210,11 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
     });
     setInput((prev) => prev.replace(/(^|\s)\/[a-z0-9-]*$/i, '$1'));
     setSlashQuery('');
-    setSlashOpen(false);
+    setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
   };
 
   const applySlashCommand = async (cmd: (typeof slashCommands)[number]) => {
-    setSlashOpen(false);
+    setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
     setSlashQuery('');
     if (cmd.action === 'mode:plan') {
       await changeSession({ mode: 'plan' });
@@ -1777,7 +1785,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                   className="otv-picker-row otv-mention-upload-row"
                   disabled={uploadingFiles || hasPendingApproval}
                   onClick={() => {
-                    setMentionOpen(false);
+                    setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
                     fileInputRef.current?.click();
                   }}
                 >
@@ -1840,7 +1848,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
               className="otv-picker-row"
               data-testid="agent-upload-files-btn"
               onClick={() => {
-                setAttachOpen(false);
+                setActivePopover((cur) => setComposerPopoverOpen(cur, 'attach', false));
                 fileInputRef.current?.click();
               }}
             >
@@ -1856,7 +1864,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
               className="otv-picker-row"
               data-testid="agent-upload-folder-btn"
               onClick={() => {
-                setAttachOpen(false);
+                setActivePopover((cur) => setComposerPopoverOpen(cur, 'attach', false));
                 folderInputRef.current?.click();
               }}
             >
@@ -1872,9 +1880,8 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
               className="otv-picker-row"
               data-testid="agent-browse-project-files-btn"
               onClick={() => {
-                setAttachOpen(false);
                 setMentionTab('file');
-                setMentionOpen(true);
+                setActivePopover('mention');
               }}
             >
               <span className="otv-picker-row-lead">
@@ -1932,13 +1939,10 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
         <Popover
           open={settingsOpen}
           onOpenChange={(open) => {
-            setSettingsOpen(open);
             if (open) {
               trackUiClick('agent_panel', 'open_settings', { work_id: activeProjectId });
-              setAttachOpen(false);
-              setMentionOpen(false);
-              setSlashOpen(false);
             }
+            setActivePopover((cur) => setComposerPopoverOpen(cur, 'settings', open));
           }}
         >
           <PopoverContent
@@ -2014,6 +2018,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                         ...(activeProjectId ? { work_id: activeProjectId } : {}),
                         ...(activeSession?.id ? { chat_id: activeSession.id } : {}),
                       });
+                      closeSettingsPopover();
                       void changeSession({ mode: item.id });
                     }}
                   >
@@ -2039,6 +2044,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                       work_id: activeProjectId,
                     });
                     setFollowUpMode('queue');
+                    closeSettingsPopover();
                   }}
                 >
                   {isZh ? '排队依次执行' : 'Queue'}
@@ -2054,6 +2060,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                       work_id: activeProjectId,
                     });
                     setFollowUpMode('steer');
+                    closeSettingsPopover();
                   }}
                 >
                   {isZh ? '立即插话调整' : 'Steer'}
@@ -2077,7 +2084,10 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                   { value: 'selected', label: isZh ? '仅限选中节点' : 'Selected nodes only', disabled: !selectedNodes.length },
                   { value: 'all', label: isZh ? '本轮允许整图运行（可能产生费用）' : 'Allow full workflow this turn (may incur charges)', shortLabel: isZh ? '本轮允许整图' : 'Allow all this turn', disabled: currentMode !== 'auto' },
                 ]}
-                onValueChange={(value) => setChoices({ ...choices, executionScope: value === 'all' || value === 'selected' ? value : undefined })}
+                onValueChange={(value) => {
+                  setChoices({ ...choices, executionScope: value === 'all' || value === 'selected' ? value : undefined });
+                  closeSettingsPopover();
+                }}
               />
               {canvas && (
                 <p className="otv-composer-settings-hint" data-testid="agent-canvas-scope" title={canvas.id}>
@@ -2102,7 +2112,10 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 disabled={sending || updating}
                 ariaLabel={isZh ? '本轮媒体来源' : 'Media provider for this turn'}
                 options={[{ value: '', label: isZh ? '默认' : 'Default' }, ...mediaSources]}
-                onValueChange={(value) => setChoices({ ...choices, requiredProviderId: value || undefined })}
+                onValueChange={(value) => {
+                  setChoices({ ...choices, requiredProviderId: value || undefined });
+                  closeSettingsPopover();
+                }}
               />
             </div>
           </PopoverContent>
@@ -2290,21 +2303,15 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
               const val = e.target.value;
               setInput(val);
               if (val.endsWith('@')) {
-                setMentionOpen(true);
-                setSlashOpen(false);
+                setActivePopover('mention');
                 setSlashQuery('');
-                setSettingsOpen(false);
-                setAttachOpen(false);
               } else {
                 const slashMatch = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(val);
                 if (slashMatch) {
                   setSlashQuery(slashMatch[1] ?? '');
-                  setSlashOpen(true);
-                  setMentionOpen(false);
-                  setSettingsOpen(false);
-                  setAttachOpen(false);
+                  setActivePopover('slash');
                 } else if (slashOpen) {
-                  setSlashOpen(false);
+                  setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
                   setSlashQuery('');
                 }
               }
@@ -2353,10 +2360,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                   if (!attachOpen) {
                     trackUiClick('agent_panel', 'open_attach_menu', { work_id: activeProjectId });
                   }
-                  setAttachOpen((v) => !v);
-                  setMentionOpen(false);
-                  setSlashOpen(false);
-                  setSettingsOpen(false);
+                  setActivePopover((cur) => toggleComposerPopover(cur, 'attach'));
                 }}
                 title={isZh ? '附加文件或文件夹' : 'Attach files or folders'}
                 aria-label={isZh ? '附加文件或文件夹' : 'Attach files or folders'}
@@ -2378,10 +2382,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                   if (!mentionOpen) {
                     trackUiClick('agent_panel', 'open_mention', { work_id: activeProjectId });
                   }
-                  setMentionOpen((v) => !v);
-                  setAttachOpen(false);
-                  setSlashOpen(false);
-                  setSettingsOpen(false);
+                  setActivePopover((cur) => toggleComposerPopover(cur, 'mention'));
                 }}
                 title={isZh ? '引用画布节点、角色或生成模型' : 'Reference nodes, characters, or generation models'}
                 aria-label={isZh ? '引用画布节点、角色或生成模型' : 'Reference nodes, characters, or generation models'}
@@ -2398,10 +2399,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                     trackUiClick('agent_panel', 'open_slash', { work_id: activeProjectId });
                   }
                   setSlashQuery('');
-                  setSlashOpen((v) => !v);
-                  setAttachOpen(false);
-                  setMentionOpen(false);
-                  setSettingsOpen(false);
+                  setActivePopover((cur) => toggleComposerPopover(cur, 'slash'));
                 }}
                 title={isZh ? '快捷指令' : 'Quick commands'}
                 aria-label={isZh ? '快捷指令' : 'Quick commands'}
@@ -2418,12 +2416,7 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
                 testId="agent-composer-model-picker"
                 trackingArea="agent_panel"
                 disabled={sending || updating}
-                onOpen={() => {
-                  setAttachOpen(false);
-                  setMentionOpen(false);
-                  setSlashOpen(false);
-                  setSettingsOpen(false);
-                }}
+                onOpen={closePopovers}
                 onSelect={handleModelPickerSelect}
               />
             </div>

@@ -1,4 +1,4 @@
-import { cloudNodeBusy, isCloud } from '@/api/cloud';
+import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
@@ -179,7 +179,17 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     [activeCanvas, nodeSnapshot, locale, activeEntities, canvasMediaHealth],
   );
   const busy = useAppStore(s => cloudNodeBusy(s.jobs, s.activeProjectId, s.activeCanvasId, id));
-  const runDisabledReason = busy ? t.cloud.running : !modelAvailability.ready ? modelAvailability.reason : mediaIssue?.message;
+  const directorCloudRedirect =
+    nodeType === 'director' && !cloudEnabled('CanvasDirector')
+      ? (isZh ? '云端分镜拆解已统一由左侧 SuperAgent 执行' : 'Storyboard breakdown runs via Super Agent on the left in cloud mode')
+      : undefined;
+  const runDisabledReason = busy
+    ? t.cloud.running
+    : directorCloudRedirect
+      ? directorCloudRedirect
+      : !modelAvailability.ready
+        ? modelAvailability.reason
+        : mediaIssue?.message;
 
   const portMode = canvasPortMode(nodeSnapshot);
   const inputPorts = useMemo(

@@ -95,7 +95,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         signal,
         headers: {
           'x-internal-token': env.AMR_INTERNAL_TOKEN!, 'x-workspace-team-id': actor.workspaceId,
-          'x-workspace-member-id': actor.memberId, 'x-workspace-role': actor.role,
+          'x-workspace-member-id': actor.memberId, ...(!link && { 'x-workspace-role': actor.role }),
           'Idempotency-Key': ticket.jobId, 'Content-Type': 'application/json',
         },
       });

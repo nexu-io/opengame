@@ -20,6 +20,7 @@ import {
   type AuthKeyValueCache,
   type AuthStore,
   type MembershipResolution,
+  type UserWorkspaceSummary,
 } from './store.ts';
 
 export const MAX_AMR_IDENTITY_CACHE_TTL_SEC = 60;
@@ -450,9 +451,13 @@ export class AmrIdentityClient {
       role: mappedRole,
     });
 
-    // Also project any additional AMR workspaces returned in the directory so UI switchers have local IDs.
-    if (lookup.data.workspaces) {
+    // Also project any additional AMR workspaces returned in the directory so UI switchers have local IDs,
+    // and prune local memberships for AMR workspaces the user no longer belongs to (OPEND-7962).
+    if (Array.isArray(lookup.data.workspaces)) {
+      const liveExternalIds = new Set<string>([ws.workspaceId]);
       for (const entry of lookup.data.workspaces) {
+        if (entry.lifecycleState === 'deleted') continue;
+        if (entry.workspaceId?.trim()) liveExternalIds.add(entry.workspaceId.trim());
         if (entry.workspaceId === ws.workspaceId) continue;
         await store
           .projectAmrUserAndWorkspace({
@@ -468,9 +473,118 @@ export class AmrIdentityClient {
           })
           .catch(() => {});
       }
+      await store.pruneStaleAmrMemberships?.(membership.user.id, [...liveExternalIds]).catch(() => {});
     }
 
     return { membership, identity: lookup.data };
+  }
+
+  /**
+   * Synchronizes local workspace projections against the live AMR directory and returns only
+   * currently active workspaces, pruning revoked team memberships so removed teams never
+   * reappear in account dropdowns or OAuth consent screens (OPEND-7962).
+   */
+  async syncAndListLiveWorkspaces(
+    store: AuthStore,
+    input: {
+      userId: string;
+      authUserId?: string | null;
+      appUserId?: string | null;
+      externalWorkspaceId?: string | null;
+      email?: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    },
+    options: { bypassCache?: boolean } = {},
+  ): Promise<UserWorkspaceSummary[]> {
+    const user = await store.findUserById(input.userId);
+    const authUserId = input.authUserId?.trim() || user?.oidcSub?.trim();
+    if (!authUserId) {
+      return store.listUserWorkspaces(input.userId);
+    }
+
+    let lookup = await this.lookupIdentity(authUserId, {
+      externalWorkspaceId: input.externalWorkspaceId,
+      bypassCache: options.bypassCache,
+    });
+    if (lookup.kind === 'workspace_not_found' && input.externalWorkspaceId) {
+      lookup = await this.lookupIdentity(authUserId, { bypassCache: true });
+    }
+    if (lookup.kind === 'inactive' || lookup.kind === 'user_not_found') {
+      throw new CloudError('UNAUTHORIZED', 'Account is suspended, deleted, or revoked.', {
+        status: 401,
+      });
+    }
+    if (lookup.kind !== 'ok') {
+      return [];
+    }
+
+    const data = lookup.data;
+    const hasDirectory = Array.isArray(data.workspaces);
+    const liveByExternalId = new Map<
+      string,
+      { workspaceName: string; workspaceType: 'personal' | 'team'; role: WorkspaceRole }
+    >();
+    if (data.workspace && data.workspace.lifecycleState !== 'deleted') {
+      liveByExternalId.set(data.workspace.workspaceId, {
+        workspaceName: data.workspace.workspaceName,
+        workspaceType: data.workspace.workspaceType === 'team' ? 'team' : 'personal',
+        role: mapAmrRoleToMotionRole(data.workspace.role),
+      });
+    }
+    if (hasDirectory) {
+      for (const entry of data.workspaces!) {
+        if (entry.lifecycleState === 'deleted' || !entry.workspaceId?.trim()) continue;
+        liveByExternalId.set(entry.workspaceId, {
+          workspaceName: entry.workspaceName,
+          workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
+          role: mapAmrRoleToMotionRole(entry.role),
+        });
+      }
+    }
+
+    const displayName = data.name || input.displayName || user?.displayName || 'User';
+    const email = data.email ?? input.email ?? user?.email ?? null;
+    const avatarUrl = data.image ?? input.avatarUrl ?? user?.avatarUrl ?? null;
+
+    for (const [externalWorkspaceId, meta] of liveByExternalId) {
+      await store
+        .projectAmrUserAndWorkspace({
+          oidcSub: data.authUserId,
+          appUserId: data.appUserId,
+          email,
+          displayName,
+          avatarUrl,
+          externalWorkspaceId,
+          workspaceName: meta.workspaceName,
+          workspaceType: meta.workspaceType,
+          role: meta.role,
+        })
+        .catch(() => {});
+    }
+
+    if (hasDirectory && liveByExternalId.size > 0) {
+      await store.pruneStaleAmrMemberships?.(input.userId, [...liveByExternalId.keys()]).catch(() => {});
+    }
+
+    const localWorkspaces = await store.listUserWorkspaces(input.userId);
+    if (!hasDirectory) {
+      return localWorkspaces;
+    }
+
+    return localWorkspaces
+      .filter((ws) => Boolean(ws.externalWorkspaceId && liveByExternalId.has(ws.externalWorkspaceId)))
+      .map((ws) => {
+        const live = liveByExternalId.get(ws.externalWorkspaceId!);
+        return live
+          ? {
+              ...ws,
+              name: live.workspaceName || ws.name,
+              workspaceType: live.workspaceType,
+              role: live.role,
+            }
+          : ws;
+      });
   }
 
   /**

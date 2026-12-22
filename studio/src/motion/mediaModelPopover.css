@@ -364,7 +364,14 @@
 
 .om-sa-creation-settings > .om-sa-mode-menu {
   min-width: 0;
+  min-height: 0;
   max-height: none;
+}
+
+/* Keep the left model column header + search bar fixed above a clipped scrollport so scrolled
+   items never bleed above "Search models..." (OPEND-8420). */
+.om-sa-creation-settings > .om-sa-mode-menu:first-child {
+  overflow: hidden;
 }
 
 .om-parameter-popover > .om-sa-mode-menu {
@@ -374,14 +381,15 @@
 
 .om-sa-creation-settings .om-picker-search {
   grid-column: 1 / -1;
-  position: sticky;
-  top: 0;
+  flex: 0 0 auto;
+  position: relative;
   z-index: 2;
   background: var(--motion-raised);
   margin-bottom: var(--motion-space-4);
 }
 
 .om-sa-creation-settings .om-sa-mode-menu-head {
+  flex: 0 0 auto;
   min-height: var(--motion-space-24);
   padding: 0;
 }
@@ -392,9 +400,11 @@
 }
 
 .om-sa-creation-settings .om-sa-mode-model-list {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-height: 0;
   max-height: none;
-  overflow: visible;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* In the light theme the inset and hover surfaces coincide. Give the current

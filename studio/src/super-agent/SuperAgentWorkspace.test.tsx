@@ -2204,10 +2204,13 @@ it('renders ExecutionTimeline live status, grouped Work Log with diffs/commands,
   const deliverableBtn = document.querySelector<HTMLButtonElement>('.om-sa-deliverable-main')!;
   await act(async () => deliverableBtn.click());
   expect(onOpenArtifactId).toHaveBeenCalledWith('design:d-99');
+  const deliverableCard = document.querySelector('.om-sa-deliverable-card');
+  expect(deliverableCard?.querySelector('.om-sa-deliverable-stage-wrap')).toBeTruthy();
   const deliverableActions = document.querySelector('.om-sa-deliverable-actions');
   expect(deliverableActions?.textContent).toContain('Open editor');
-  expect(deliverableActions?.textContent).toContain('Share');
-  expect(deliverableActions?.textContent).toContain('Export');
+  const stageQuickActions = document.querySelector('.om-sa-deliverable-stage-quick-actions');
+  expect(stageQuickActions?.textContent).toContain('Share');
+  expect(stageQuickActions?.textContent).toContain('Export');
 
   const webLink = document.querySelector<HTMLAnchorElement>('a[href="https://example.com/docs"]')!;
   await act(async () => webLink.click());
@@ -2254,7 +2257,8 @@ it('renders ExecutionTimeline live status, grouped Work Log with diffs/commands,
   await flush();
   expect(document.querySelector('[role="status"]')?.textContent).toContain('Running node -v');
   expect(document.querySelector('.om-sa-plan-card')?.textContent).toContain('Check Node version');
-  expect(document.querySelector('.om-sa-deliverables')).toBeNull();
+  // Live design-project artifact renders its live thumbnail preview card with Generating… indicator (OPEND-8507).
+  expect(document.querySelector('.om-sa-deliverables .om-sa-deliverable-stage-live-badge')?.textContent).toContain('Generating');
 
   // Long user prompts stay collapsed until expanded.
   const longPromptChat: SuperAgentChat = {
@@ -13273,7 +13277,7 @@ it('resets to neutral Super Agent mode instead of forcing game mode on in-page n
   await flush();
   expect(onChatIdChange).toHaveBeenCalledWith(null, false, null);
 
-  // Deleting the active conversation from the sidebar also falls back to neutral mode (`null`).
+  // Deleting the active conversation from the sidebar requires confirmation and then falls back to neutral mode (`null`) (OPEND-8510).
   const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!;
   expect(moreBtn).toBeTruthy();
   onChatIdChange.mockClear();
@@ -13284,6 +13288,14 @@ it('resets to neutral Super Agent mode instead of forcing game mode on in-page n
   )!;
   expect(deleteMenuItem).toBeTruthy();
   await act(async () => deleteMenuItem.click());
+  await flush();
+  // Confirmation dialog must be shown before deleting.
+  expect(onChatIdChange).not.toHaveBeenCalled();
+  const confirmDeleteBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+    btn => btn.textContent?.trim() === 'Delete',
+  )!;
+  expect(confirmDeleteBtn).toBeTruthy();
+  await act(async () => confirmDeleteBtn.click());
   await flush();
   expect(onChatIdChange).toHaveBeenCalledWith(null, true, null);
 });

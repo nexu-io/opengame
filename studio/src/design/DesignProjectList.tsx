@@ -8,6 +8,7 @@ import {
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
+import { SettingsDialog } from '../motion/settingsPrimitives';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -236,6 +237,8 @@ export function DesignProjectList({
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; original: string; draft: string } | null>(null);
+  const [confirmProjectAction, setConfirmProjectAction] = useState<{ kind: 'trash' | 'delete'; project: DesignProject } | null>(null);
+  const [confirmingProjectAction, setConfirmingProjectAction] = useState(false);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -391,16 +394,28 @@ export function DesignProjectList({
   }, [showToast, t, load]);
 
   const handleDelete = useCallback((project: DesignProject) => {
-    void (async () => {
-      try {
+    setConfirmProjectAction({ kind: 'delete', project });
+  }, []);
+
+  const executeConfirmedProjectAction = async () => {
+    if (!confirmProjectAction) return;
+    const { kind, project } = confirmProjectAction;
+    setConfirmingProjectAction(true);
+    try {
+      if (kind === 'trash') {
+        await handleTrash(project);
+      } else {
         await designClient.deleteProject(project.id);
         showToast(t('Project permanently deleted'), 'info', 'feedback');
         await load();
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
       }
-    })();
-  }, [showToast, t, load]);
+      setConfirmProjectAction(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
+    } finally {
+      setConfirmingProjectAction(false);
+    }
+  };
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
     try {
@@ -624,7 +639,7 @@ export function DesignProjectList({
                       icon={<RemixIcon name="delete-bin-line" size={14} />}
                       onClick={() => {
                         actionsHandle.close();
-                        void handleTrash(project);
+                        setConfirmProjectAction({ kind: 'trash', project });
                       }}
                     >
                       {t('Move to Trash')}
@@ -636,6 +651,33 @@ export function DesignProjectList({
           </Popover.Portal>
         )}
       </Popover.Root>
+      {confirmProjectAction && (
+        <SettingsDialog
+          onClose={() => { if (!confirmingProjectAction) setConfirmProjectAction(null); }}
+          title={confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete project')}
+        >
+          <div className="om-asset-action-dialog">
+            <p className="om-muted">
+              {confirmProjectAction.kind === 'trash'
+                ? t('Move "{title}" to trash?', { title: confirmProjectAction.project.title })
+                : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
+            </p>
+            <div className="om-asset-action-dialog-foot">
+              <Button type="button" variant="ghost" disabled={confirmingProjectAction} onClick={() => setConfirmProjectAction(null)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={confirmingProjectAction}
+                onClick={() => void executeConfirmedProjectAction()}
+              >
+                {confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete')}
+              </Button>
+            </div>
+          </div>
+        </SettingsDialog>
+      )}
       <StudioToastViewport {...toast} />
     </div>
   );

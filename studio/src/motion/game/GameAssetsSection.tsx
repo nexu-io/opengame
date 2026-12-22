@@ -14,7 +14,7 @@ import {
   resolveAssetGridLayout,
 } from '../../hooks/useVirtualGridRows';
 import { isClientCacheEnabled } from '../../utils/clientCacheMode';
-import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { workspacePageHref } from '../workspacePageRouting';
 import { coverUrl, gameApi, genreCovers, genreLabels } from './gameCatalogRuntime';
@@ -58,6 +58,11 @@ export function useMyGames(active: boolean): MyGames {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!active) return;
+    if (isKnownCloudGuest()) {
+      setGames([]);
+      setError(false);
+      return;
+    }
     let cancelled = false, pending = false, deferred = false;
     let timer: ReturnType<typeof setInterval> | null = null;
     const load = async () => {
@@ -74,7 +79,8 @@ export function useMyGames(active: boolean): MyGames {
         setError(false);
       } catch (err) {
         if (cancelled) return;
-        if (isDeferredP2Error(err)) {
+        const status = err && typeof err === 'object' && 'status' in err ? (err as { status?: number }).status : undefined;
+        if (isDeferredP2Error(err) || status === 401) {
           deferred = true;
           if (timer) { clearInterval(timer); timer = null; }
           setGames([]);

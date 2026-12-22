@@ -3963,7 +3963,7 @@ export function ArtifactBrowserPane({
       return trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact);
     }
     : undefined;
-  const trialActionRail = activeArtifact && isGameTrial && gameFeed && trialFeedGame
+  const trialActionRail = activeArtifact && activeArtifact.kind === 'game-project' && isGameTrial && gameFeed && trialFeedGame
     && (activeGameProjectId || activeArtifact.url)
     && (!sourceCredit || sourceCredit.embeddable)
     && !previewBuild.isBuilding && !previewBuild.isDraftOrFailed
@@ -3971,6 +3971,7 @@ export function ArtifactBrowserPane({
     : undefined;
   const hasTrialActionRail = Boolean(trialActionRail);
   const toolbarSurpriseAction = !chatRunning && !previewBuild.isBuilding && !hasTrialActionRail
+    && (!activeArtifact || activeArtifact.kind === 'game-project')
     ? gameFeed?.onSurpriseMe
     : undefined;
   const externalHref = activeArtifact
@@ -4003,7 +4004,11 @@ export function ArtifactBrowserPane({
     : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
       : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
-  const isGameStudio = !embeddedEditors || studioMode === 'game';
+  // Keep the horizontal session tab bar visible when entering a game trial feed inside a chat
+  // that already holds non-game artifacts so the user can always return to image/video/design tabs (OPEND-8471).
+  const hasNonGameSessionTab = openTabs.some(tab => tab.kind !== 'game-project');
+  const isGameStudio = (!embeddedEditors || studioMode === 'game')
+    && !(embeddedEditors && chatId && hasTrialActionRail && hasNonGameSessionTab);
   const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
   const expandLabel = designFullscreen ? t('Exit fullscreen') : t(expanded ? 'Restore viewer' : 'Expand viewer');
   const expandedRef = useRef(expanded);

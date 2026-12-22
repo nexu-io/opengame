@@ -33,6 +33,7 @@ import {
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { SettingsDialog } from './settingsPrimitives';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
 import { CommunityLink } from './CommunityLink';
@@ -218,6 +219,8 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
   const routeCtx = useV2RouteContext({ page: 'home' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [pendingDeleteTask, setPendingDeleteTask] = useState<{ id: string; title: string } | null>(null);
+  const [deletingTask, setDeletingTask] = useState(false);
   const cancelRenameRef = useRef(false);
 
   const commitRename = async (id: string) => {
@@ -442,7 +445,7 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             </span>
           </MenuItem>
           <MenuSeparator />
-          <MenuItem onClick={() => void handleDeleteTask(item.id)}>
+          <MenuItem onClick={() => setPendingDeleteTask({ id: item.id, title: item.title })}>
             <span className="om-menu-label om-sa-danger-label">
               <RemixIcon name="delete-bin-line" size={15} />
               {t('Delete conversation')}
@@ -481,6 +484,40 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
           recentEntries.map(entry => (entry.kind === 'chat' ? renderTaskRow(entry.chat) : renderExternalRow(entry.task)))
         )}
       </section>
+      {pendingDeleteTask && (
+        <SettingsDialog
+          onClose={() => { if (!deletingTask) setPendingDeleteTask(null); }}
+          title={t('Delete conversation')}
+        >
+          <div className="om-asset-action-dialog">
+            <p className="om-muted">
+              {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteTask.title })}
+            </p>
+            <div className="om-asset-action-dialog-foot">
+              <Button type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={deletingTask}
+                onClick={async () => {
+                  const target = pendingDeleteTask;
+                  setDeletingTask(true);
+                  try {
+                    await handleDeleteTask(target.id);
+                    setPendingDeleteTask(null);
+                  } finally {
+                    setDeletingTask(false);
+                  }
+                }}
+              >
+                {t('Delete')}
+              </Button>
+            </div>
+          </div>
+        </SettingsDialog>
+      )}
     </div>
   );
 });

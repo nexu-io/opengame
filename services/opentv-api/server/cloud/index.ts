@@ -17,8 +17,9 @@ const probe = connection && new Redis(connection.url, {
   commandTimeout: 1000,
   maxRetriesPerRequest: 0,
 });
-const app = cloudApp(db, amr(env), store, env, undefined, probe);
-const monitor = metrics(env);
+const monitor = metrics(env, { role: 'api' });
+const amrClient = amr(env, monitor.createFetch({ spanNamePrefix: 'amr' }), monitor);
+const app = cloudApp(db, amrClient, store, env, undefined, probe, monitor);
 probe?.on('error', monitor.error);
 db.on('error', monitor.error);
 const server = serve({

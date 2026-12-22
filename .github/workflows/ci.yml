@@ -26,11 +26,14 @@ jobs:
     outputs:
       daily_sdk: ${{ steps.daily.outputs.trusted }}
       full: ${{ steps.scope.outputs.full }}
+      opentv_only: ${{ steps.scope.outputs.opentvOnly }}
+      opengame_runtime: ${{ steps.scope.outputs.opengameRuntime }}
       game_rules: ${{ steps.scope.outputs.gameRules }}
       game_package: ${{ steps.scope.outputs.gamePackage }}
       windows_shim: ${{ steps.scope.outputs.windowsShim }}
       # Pilot PRs use the Game runner for the third shard because they skip cloud.
-      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || '2' }}
+      # Cloud Studio PRs without OpenGame runtime regressions run all Studio tests in checks (1 shard).
+      studio_shards: ${{ (github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe') && '3' || (steps.scope.outputs.opengameRuntime == 'true' && '2' || '1') }}
       docker_smoke: ${{ steps.scope.outputs.dockerSmoke }}
     steps:
       - name: Record job start
@@ -91,12 +94,17 @@ jobs:
         shell: node {0}
         env:
           FULL: ${{ steps.scope.outputs.full }}
+          OPENTV_ONLY: ${{ steps.scope.outputs.opentvOnly }}
+          OPENGAME_RUNTIME: ${{ steps.scope.outputs.opengameRuntime }}
           DOCUMENTS: ${{ steps.scope.outputs.documents }}
           GAME_PACKAGE: ${{ steps.scope.outputs.gamePackage }}
           WINDOWS_SHIM: ${{ steps.scope.outputs.windowsShim }}
         run: |
-          const { FULL, DOCUMENTS, GAME_PACKAGE, WINDOWS_SHIM } = process.env;
+          const { FULL, OPENTV_ONLY, OPENGAME_RUNTIME, DOCUMENTS, GAME_PACKAGE, WINDOWS_SHIM } = process.env;
           if (FULL !== 'true' && FULL !== 'false') throw new Error('Missing or invalid full scope');
+          if (OPENTV_ONLY !== 'true' && OPENTV_ONLY !== 'false') throw new Error('Missing or invalid opentvOnly scope');
+          if (OPENGAME_RUNTIME !== 'true' && OPENGAME_RUNTIME !== 'false') throw new Error('Missing or invalid opengameRuntime scope');
+          if (FULL === 'true' && OPENTV_ONLY === 'true') throw new Error('full and opentvOnly scopes are mutually exclusive');
           if (GAME_PACKAGE !== 'true' && GAME_PACKAGE !== 'false') throw new Error('Missing or invalid game package scope');
           if (WINDOWS_SHIM !== 'true' && WINDOWS_SHIM !== 'false') throw new Error('Missing or invalid windows shim scope');
           const docs = JSON.parse(DOCUMENTS);
@@ -365,6 +373,50 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
+  opentv:
+    name: OpenTV cloud checks
+    needs: policy
+    if: needs.policy.outputs.opentv_only == 'true'
+    # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
+    timeout-minutes: 8
+    steps:
+      - name: Record job start
+        id: timing
+        run: echo "job_start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - name: Checkout source without LFS media
+        uses: actions/checkout@v6.0.2
+        with:
+          fetch-depth: 2
+          lfs: false
+          persist-credentials: false
+      - name: Setup pinned Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.11.1'
+          package-manager-cache: false
+      - name: Check OpenTV cloud service and web studio types and tests
+        run: |
+          npm --prefix services/opentv-api ci --no-fund --no-audit --ignore-scripts
+          # Mirror deploy/Dockerfile.opentv so packages/opentv-shared resolves zod without root npm ci.
+          ln -sfn "$PWD/services/opentv-api/node_modules" "$PWD/node_modules"
+          npm run typecheck:opentv:cloud
+          npm run test:opentv:cloud
+          if [ -f services/opentv-api/server/cloud/pilot/quote-pricing.test.ts ]; then
+            node --experimental-strip-types --test services/opentv-api/server/cloud/pilot/quote-pricing.test.ts
+          fi
+          ./services/opentv-api/node_modules/.bin/tsc -p packages/opentv-studio/web/tsconfig.json --noEmit
+          if [ -f packages/opentv-studio/tests/super-agent-handoff.test.ts ]; then
+            node --experimental-strip-types --test packages/opentv-studio/tests/super-agent-handoff.test.ts
+          fi
+      - name: Report job timing and warn on PR budget overruns
+        if: always()
+        env:
+          JOB_LABEL: OpenTV cloud checks
+          JOB_START_EPOCH: ${{ steps.timing.outputs.job_start }}
+          PR_BUDGET_SECONDS: '300'
+        run: node .github/scripts/ci-timing.mjs
+
   game:
     name: Game product contracts
     needs: policy
@@ -484,7 +536,7 @@ jobs:
   distribution:
     name: OpenGame regression (${{ matrix.suite }})
     needs: policy
-    if: needs.policy.outputs.full == 'true'
+    if: needs.policy.outputs.full == 'true' && (needs.policy.outputs.opengame_runtime == 'true' || github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe')
     environment: *ci-environment
     strategy:
       fail-fast: false
@@ -884,7 +936,7 @@ jobs:
   standalone:
     # Run after skips and failures, but release the PR concurrency group on cancellation.
     if: ${{ github.event_name != 'pull_request' || !cancelled() }}
-    needs: [policy, checks, game, cloud, cloud-unit, platform-reliability, studio, distribution]
+    needs: [policy, checks, opentv, game, cloud, cloud-unit, platform-reliability, studio, distribution]
     permissions:
       contents: read
       actions: read
@@ -924,8 +976,18 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           const results = JSON.parse(process.env.VALIDATION_RESULTS);
-          const { full, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } = results.policy?.outputs ?? {};
+          const {
+            full,
+            opentv_only: opentvOnly,
+            opengame_runtime: opengameRuntime,
+            game_rules: gameRules,
+            game_package: gamePackage,
+            windows_shim: windowsShim,
+          } = results.policy?.outputs ?? {};
           if (full !== 'true' && full !== 'false') throw new Error('Missing or invalid full scope from policy');
+          if (opentvOnly !== 'true' && opentvOnly !== 'false') throw new Error('Missing or invalid opentv_only scope from policy');
+          if (opengameRuntime !== 'true' && opengameRuntime !== 'false') throw new Error('Missing or invalid opengame_runtime scope from policy');
+          if (full === 'true' && opentvOnly === 'true') throw new Error('full and opentv_only scopes are mutually exclusive');
           if (gameRules !== 'true' && gameRules !== 'false') throw new Error('Missing or invalid game rules scope from policy');
           if (gamePackage !== 'true' && gamePackage !== 'false') throw new Error('Missing or invalid game package scope from policy');
           if (windowsShim !== 'true' && windowsShim !== 'false') throw new Error('Missing or invalid windows shim scope from policy');
@@ -933,16 +995,23 @@ jobs:
             (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
           const pilotPr = process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'pilot/mfe';
-          for (const job of ['policy', 'checks', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
+          for (const job of ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
             const result = results[job]?.result;
             const separateOutsidePR = job === 'platform-reliability' || job === 'cloud-unit' || job === 'studio';
             const cloudJob = job === 'cloud' || job === 'cloud-unit';
             const gameRequired = gamePackage === 'true' || pilotPr;
+            const distributionRequired =
+              opengameRuntime === 'true' ||
+              process.env.GITHUB_EVENT_NAME !== 'pull_request' ||
+              cloudTarget ||
+              pilotPr;
             const required =
               job === 'policy' ||
+              (job === 'opentv' && opentvOnly === 'true') ||
               (job === 'checks' && gameRules === 'true') ||
-              (full === 'true' && (!cloudJob || cloudTarget) &&
+              (full === 'true' && job !== 'opentv' && (!cloudJob || cloudTarget) &&
                 (job !== 'game' || gameRequired) &&
+                (job !== 'distribution' || distributionRequired) &&
                 (!separateOutsidePR || process.env.GITHUB_EVENT_NAME !== 'pull_request'));
             const expected = required ? 'success' : 'skipped';
             if (result !== expected) {

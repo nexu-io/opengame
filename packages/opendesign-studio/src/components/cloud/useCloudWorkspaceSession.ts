@@ -2,36 +2,20 @@ import { DraftRecoveryContext } from './draftRecovery';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { workbenchHost } from '../../platform/hosted-runtime';
 import {
+  getOrFetchDesignSession,
+  invalidateDesignSessionCache,
+  peekCachedDesignSession,
+  setCachedDesignSession,
+  type CachedDesignSessionPayload,
+} from '../../providers/design-cloud-cache';
+import {
   DesignCloudApiError,
   logoutDesignSession,
   type DesignAuthSession as Session,
 } from '../../providers/design-cloud-client';
 import type { WorkspaceCollabContext, WorkspaceDirectoryItem } from '../../shims/contracts';
 
-interface DesignSessionPayload {
-  authenticated: boolean;
-  user?: {
-    authUserId: string;
-    appUserId: string;
-    displayName: string;
-    email: string | null;
-    avatarUrl: string | null;
-  };
-  activeWorkspaceId?: string | null;
-  canSwitchWorkspace?: boolean;
-  amrConsoleUrl?: string | null;
-  workspaces?: Array<{
-    workspaceId: string;
-    workspaceName: string;
-    workspaceType: 'personal' | 'team';
-    workspaceMemberId: string;
-    role: 'owner' | 'admin' | 'member';
-    lifecycleState: 'active' | 'frozen' | 'archived' | 'deleted';
-    effectiveWriteAccess: 'writable' | 'read_only' | 'unknown';
-    isDefault?: boolean;
-    planTier?: string | null;
-  }>;
-}
+type DesignSessionPayload = CachedDesignSessionPayload;
 
 type Runtime = { session: Session; context: WorkspaceCollabContext | null };
 type Selection = Pick<WorkspaceDirectoryItem, 'workspaceId' | 'workspaceMemberId'>;
@@ -42,9 +26,36 @@ async function fetchDesignSession(signal?: AbortSignal): Promise<DesignSessionPa
   const init: RequestInit = { credentials: 'include', cache: 'no-store', signal };
   const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(path, init));
   if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      invalidateDesignSessionCache();
+    }
     throw new DesignCloudApiError(response.status, 'SESSION_REQUEST_FAILED', path, false, false);
   }
-  return (await response.json()) as DesignSessionPayload;
+  const payload = (await response.json()) as DesignSessionPayload;
+  setCachedDesignSession(payload);
+  return payload;
+}
+
+function toRuntime(payload: DesignSessionPayload): Runtime {
+  if (!payload.authenticated) {
+    return {
+      session: { authenticated: false, mode: 'oidc', pilotEnabled: false },
+      context: null,
+    };
+  }
+  const workspaces = payload.workspaces ?? [];
+  const activeWs =
+    workspaces.find(w => w.workspaceId === payload.activeWorkspaceId) ?? workspaces[0] ?? null;
+  return {
+    session: {
+      authenticated: true,
+      mode: 'oidc',
+      email: payload.user?.email ?? undefined,
+      credentialRevision: payload.user?.appUserId || '1',
+      pilotEnabled: false,
+    },
+    context: activeWs ? toCollabContext(payload, activeWs) : null,
+  };
 }
 
 export function useRevokedDraft(text: string | undefined, user: string | null | undefined, workspace: string | undefined) {
@@ -132,25 +143,30 @@ export async function cloudDirectory(signal?: AbortSignal): Promise<WorkspaceDir
 }
 
 export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?: () => boolean } = {}) {
-  const [runtime, setRuntime] = useState<Runtime | null>();
+  const initialCached = useRef<DesignSessionPayload | undefined>(undefined);
+  if (initialCached.current === undefined) {
+    initialCached.current = peekCachedDesignSession();
+  }
+  const [runtime, setRuntime] = useState<Runtime | null | undefined>(() =>
+    initialCached.current ? toRuntime(initialCached.current) : undefined,
+  );
   const [failed, setFailed] = useState(false);
   const [workspaceRevoked, setWorkspaceRevoked] = useState(false);
   const [recovering, setRecovering] = useState(false);
-  const current = useRef<Runtime | null | undefined>(undefined);
+  const current = useRef<Runtime | null | undefined>(runtime);
   const epoch = useRef(0);
   const shouldHold = useRef(options.shouldHoldRevokedWorkspace);
   shouldHold.current = options.shouldHoldRevokedWorkspace;
 
-  const refresh = useCallback(async () => {
+  const loadSession = useCallback(async (force: boolean) => {
     const generation = ++epoch.current;
     try {
-      const payload = await fetchDesignSession();
+      const payload = force
+        ? await fetchDesignSession()
+        : await getOrFetchDesignSession(() => fetchDesignSession());
       if (generation !== epoch.current) return;
       if (!payload.authenticated) {
-        const next: Runtime = {
-          session: { authenticated: false, mode: 'oidc', pilotEnabled: false },
-          context: null,
-        };
+        const next = toRuntime(payload);
         current.current = next;
         setFailed(false);
         setWorkspaceRevoked(false);
@@ -183,16 +199,7 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
         return;
       }
 
-      const next: Runtime = {
-        session: {
-          authenticated: true,
-          mode: 'oidc',
-          email: payload.user?.email ?? undefined,
-          credentialRevision: payload.user?.appUserId || '1',
-          pilotEnabled: false,
-        },
-        context: activeWs ? toCollabContext(payload, activeWs) : null,
-      };
+      const next = toRuntime(payload);
       current.current = next;
       setFailed(false);
       setWorkspaceRevoked(false);
@@ -204,21 +211,30 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
     }
   }, []);
 
+  const refresh = useCallback(() => loadSession(true), [loadSession]);
+
   useEffect(() => {
-    void refresh();
+    // Reuse a freshly fetched session across route transitions (e.g. /design -> /agent/{chatId})
+    // to eliminate duplicate serial /api/design/session round trips (OPEND-8489, OPEND-8490).
+    void loadSession(false);
     const onAccountChange = () => {
-      void refresh();
+      invalidateDesignSessionCache();
+      void loadSession(true);
+    };
+    const onFocus = () => {
+      void loadSession(true);
     };
     window.addEventListener('motion:account-changed', onAccountChange);
-    window.addEventListener('focus', onAccountChange);
+    window.addEventListener('focus', onFocus);
     return () => {
       window.removeEventListener('motion:account-changed', onAccountChange);
-      window.removeEventListener('focus', onAccountChange);
+      window.removeEventListener('focus', onFocus);
     };
-  }, [refresh]);
+  }, [loadSession]);
 
   const select = useCallback(
     async (selection: Selection, signal?: AbortSignal) => {
+      invalidateDesignSessionCache();
       const host = workbenchHost();
       const path = '/api/design/workspaces/select';
       const init: RequestInit = {
@@ -233,15 +249,16 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
       if (!response.ok) {
         throw new DesignCloudApiError(response.status, 'WORKSPACE_SELECT_FAILED', path, false, false);
       }
-      await refresh();
+      await loadSession(true);
     },
-    [refresh],
+    [loadSession],
   );
 
   const logout = useCallback(async () => {
+    invalidateDesignSessionCache();
     await logoutDesignSession();
-    await refresh();
-  }, [refresh]);
+    await loadSession(true);
+  }, [loadSession]);
 
   return {
     runtime,

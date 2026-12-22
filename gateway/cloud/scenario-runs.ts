@@ -179,6 +179,36 @@ export async function indexAndWriteBackPilotTurnOutputs(params: {
           receipts = await indexChatOutputs(shelf, projectId, library.index, committed, files => {
             listedFiles = files;
           });
+          // Backfill confirmed library assetId/versionId onto pilot-asset: media artifacts so
+          // viewer "+ Attach" and tab deduplication resolve to the persisted asset (OPEND-8466, OPEND-8473).
+          if (receipts.length > 0 && Array.isArray(params.chat.artifacts) && params.chat.artifacts.length > 0) {
+            const normalizePath = (p?: string) => (p ?? '').trim().replace(/^\/+/, '').replace(/^\.\//, '');
+            const byPath = new Map<string, { assetId: string; versionId: string }>();
+            const byBase = new Map<string, { assetId: string; versionId: string } | null>();
+            for (const r of receipts) {
+              if (r.status !== 'confirmed') continue;
+              const norm = normalizePath(r.path);
+              if (!norm) continue;
+              const entry = { assetId: r.assetId, versionId: r.versionId };
+              byPath.set(norm, entry);
+              const base = norm.split('/').pop() ?? norm;
+              byBase.set(base, byBase.has(base) ? null : entry);
+            }
+            if (byPath.size > 0) {
+              const now = Date.now();
+              for (const artifact of params.chat.artifacts) {
+                if (!artifact.id.startsWith('pilot-asset:') || artifact.assetId || !artifact.filePath) continue;
+                const norm = normalizePath(artifact.filePath);
+                const base = norm.split('/').pop() ?? norm;
+                const matched = byPath.get(norm) ?? byBase.get(base) ?? null;
+                if (matched) {
+                  artifact.assetId = matched.assetId;
+                  artifact.versionId = matched.versionId;
+                  artifact.updatedAt = Math.max(artifact.updatedAt || 0, now);
+                }
+              }
+            }
+          }
           if (outputsBeforeTurn !== undefined) {
             const changed = new Set<string>();
             for (const entry of params.pilotDelivery?.media.values() ?? []) {

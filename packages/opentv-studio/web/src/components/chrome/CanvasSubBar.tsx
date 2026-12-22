@@ -1,6 +1,6 @@
 import { isCloud } from '@/api/cloud';
 import { postSuperAgentHandoff } from '../home/cloudLaunch';
-import { isStudioEmbed } from '@/utils/studioEmbed';
+import { isStudioEmbed, isStudioPaneEmbed } from '@/utils/studioEmbed';
 import { ExportJobActions, exportStage } from '../common/ExportJobActions';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { BRAND } from '@shared/brand';
@@ -317,7 +317,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
-        {isCloud() && (
+        {isCloud() && !isStudioPaneEmbed() && (
           <Button
             type="button"
             variant="ghost"
@@ -537,7 +537,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       </div>
 
       <div className="otv-row2-right">
-        {isCloud() && isStudioEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
+        {isCloud() && isStudioEmbed() && !isStudioPaneEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
           <Button
             type="button"
             variant="ghost"

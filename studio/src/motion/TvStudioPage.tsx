@@ -121,7 +121,12 @@ export function TvStudioPage({
       if (launch) {
         const replyAck = (ok: boolean, error?: string) => {
           if (!launch.handoffId) return;
-          frameRef.current?.contentWindow?.postMessage(
+          const target =
+            frameRef.current?.contentWindow
+            ?? (event.source && typeof (event.source as Window).postMessage === 'function'
+              ? (event.source as Window)
+              : null);
+          target?.postMessage(
             {
               type: 'opentv:super-agent-ack',
               handoffId: launch.handoffId,
@@ -132,7 +137,7 @@ export function TvStudioPage({
           );
         };
         if (!activeRef.current || !onOpenSuperAgentRef.current) {
-          replyAck(false);
+          replyAck(false, 'TV Studio host is not ready. Please retry.');
           return;
         }
         void Promise.resolve(onOpenSuperAgentRef.current(launch))

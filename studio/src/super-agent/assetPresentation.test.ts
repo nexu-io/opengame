@@ -3,6 +3,7 @@ import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   collapseSupersededProjectArtifacts,
   dedupeTurnProjectArtifacts,
+  presentChatArtifacts,
 } from './assetPresentation';
 
 function gameArtifact(
@@ -185,5 +186,34 @@ describe('project artifact deduplication', () => {
 
     const multiTurn = dedupeTurnProjectArtifacts([pilotImg, archivedImg, distinctImg]);
     expect(multiTurn.map(item => item.id)).toEqual(['asset:ab1ea84e:v1', distinctImg.id]);
+  });
+
+  it('OPEND-8473: presentChatArtifacts collapses duplicate pilot-asset and archived library media tabs while preserving localized title', () => {
+    const pilotVideo: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-1:assets/kitten-play-ball.mp4',
+      kind: 'asset-video',
+      title: '小猫玩球',
+      filePath: 'assets/kitten-play-ball.mp4',
+      previewUrl: '/cloud-api/super-agent/file-content?path=assets/kitten-play-ball.mp4',
+      url: '/cloud-api/super-agent/file-content?path=assets/kitten-play-ball.mp4',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    };
+    const archivedVideo: SuperAgentArtifact = {
+      id: 'asset:vid-1:v1',
+      kind: 'asset-video',
+      assetId: 'vid-1',
+      versionId: 'v1',
+      title: 'kitten-play-ball',
+      url: '/motion-api/assets/vid-1/versions/v1/file',
+      createdAt: 1_200,
+      updatedAt: 1_200,
+    };
+    const presented = presentChatArtifacts([pilotVideo, archivedVideo]);
+    expect(presented.artifacts).toHaveLength(1);
+    expect(presented.artifacts[0].id).toBe('asset:vid-1:v1');
+    expect(presented.artifacts[0].title).toBe('小猫玩球');
+    expect(presented.artifacts[0].assetId).toBe('vid-1');
+    expect(presented.replaced.get(pilotVideo.id)).toBe(archivedVideo.id);
   });
 });
