@@ -39,3 +39,89 @@ test('configured Redis must reply PONG for readiness and never gates liveness', 
   assert.equal((await app.request('/api/health/live', { headers })).status, 200);
   assert.equal(ping.mock.callCount(), 2);
 });
+
+test('OPEND-8520: concurrent remake/page-load GET burst coalesces session resolve, auth upsert, and AMR catalog', async t => {
+  let resolveCalls = 0;
+  let catalogCalls = 0;
+  let sessionUpserts = 0;
+
+  const db = {
+    async query(sql: string) {
+      if (sql.includes('INSERT INTO tv_auth_sessions')) {
+        sessionUpserts += 1;
+        await new Promise(r => setTimeout(r, 10));
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const upstreamFetch: typeof fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/api/internal/session/resolve')) {
+      resolveCalls += 1;
+      await new Promise(r => setTimeout(r, 15));
+      return new Response(
+        JSON.stringify({
+          authenticated: true,
+          sessionId: 'sess-burst-1',
+          user: { authUserId: 'auth-b1', appUserId: 'app-b1' },
+          activeWorkspaceId: 'ws-b1',
+          workspaces: [
+            {
+              workspaceId: 'ws-b1',
+              workspaceMemberId: 'mem-b1',
+              role: 'owner',
+              lifecycleState: 'active',
+              effectiveWriteAccess: 'writable',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (url.includes('/v1/media/models')) {
+      catalogCalls += 1;
+      await new Promise(r => setTimeout(r, 15));
+      return new Response(
+        JSON.stringify({ models: [{ model: 'nano-banana-3', kind: 'image', display_name: 'Nano Banana 3' }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({}), { status: 404 });
+  };
+
+  const store = storage(env);
+  t.after(() => store.client.destroy());
+  const app = cloudApp(db, amr(env, upstreamFetch), store, env, undefined, undefined, undefined, upstreamFetch);
+
+  const burstHeaders = {
+    ...headers,
+    cookie: 'om_session=burst-cookie-1',
+    'x-od-workspace-id': 'ws-b1',
+  };
+  const paths = [
+    '/api/opentv/remake/capabilities',
+    '/api/opentv/remake/adapt/sessions',
+    '/api/opentv/remake/library',
+    '/api/opentv/models',
+    '/api/opentv/projects/templates',
+    '/api/opentv/account/status',
+  ];
+  const results = await Promise.all(paths.map(path => app.request(path, { headers: burstHeaders })));
+  for (let i = 0; i < results.length; i++) {
+    assert.equal(results[i].status, 200, `${paths[i]} should return 200`);
+  }
+  assert.equal(resolveCalls, 1, '6 concurrent GETs must coalesce into 1 session/resolve call');
+  assert.equal(sessionUpserts, 1, '6 concurrent GETs must coalesce into 1 tv_auth_sessions upsert');
+  assert.equal(catalogCalls, 1, 'concurrent /models and /projects/templates must share 1 AMR catalog fetch');
+
+  // A mutation request must still verify session live (never served from read cache)
+  const postRes = await app.request('/api/opentv/remake/capabilities', {
+    method: 'POST',
+    headers: { ...burstHeaders, origin: 'https://app.example.org', 'content-type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(postRes.status, 404);
+  assert.equal(resolveCalls, 2, 'POST must bypass read cache and resolve session live');
+});

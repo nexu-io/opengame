@@ -14,6 +14,12 @@ import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-featu
 import { guardApiRequests } from '../../request-guard.ts';
 import type { Amr } from '../auth/amr.ts';
 import { createOpengameSessionResolver, type IdentityResolver } from '../auth/identityResolver.ts';
+import {
+  coalesceIdentityResolver,
+  resolveSessionCacheTtlMs,
+  resolveSessionTimeoutMs,
+  wrapCachedCatalogMedia,
+} from '../auth/sessionCoalesce.ts';
 import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
 import { mapStatusToFailureCode, metrics, type CloudMonitor, type OpenTvMcpCallerSource } from '../metrics.ts';
@@ -81,14 +87,21 @@ export function cloudApp(
   }
   if (opengameInternalBaseUrl && sessionResolveToken) {
     resolvers.push(
-      createOpengameSessionResolver({
-        baseUrl: opengameInternalBaseUrl,
-        serviceToken: sessionResolveToken,
-        allowedOrigins: [publicUrl.origin],
-        sessionSecretKey: env.SESSION_SECRET,
-        amr,
-        fetchImpl: tracedFetch,
-      }),
+      coalesceIdentityResolver(
+        createOpengameSessionResolver({
+          baseUrl: opengameInternalBaseUrl,
+          serviceToken: sessionResolveToken,
+          allowedOrigins: [publicUrl.origin],
+          sessionSecretKey: env.SESSION_SECRET,
+          amr,
+          fetchImpl: tracedFetch,
+          timeoutMs: resolveSessionTimeoutMs(env),
+        }),
+        {
+          cacheTtlMs: resolveSessionCacheTtlMs(env),
+          secretKey: env.SESSION_SECRET,
+        },
+      ),
     );
   }
 
@@ -250,7 +263,7 @@ export function cloudApp(
     c.json({ ok: true, workspaceId: c.get('actor').workspaceId, issuer: 'opentv' }));
 
   const cloudMedia = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
-    ? media(env, tracedFetch, activeMonitor, 'web')
+    ? wrapCachedCatalogMedia(media(env, tracedFetch, activeMonitor, 'web'))
     : undefined;
   let sharedGenBus: Transport | undefined;
   const getGenBus = (): Transport | null => {
@@ -300,7 +313,7 @@ export function cloudApp(
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env, amr }));
+  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
   app.route(cloudPrefix + '/materials', materials(db));
