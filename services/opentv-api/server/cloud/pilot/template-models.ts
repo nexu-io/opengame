@@ -48,6 +48,33 @@ export const CLOUD_TEMPLATE_MODEL_FAMILY_MAP: Readonly<Record<string, readonly s
   'topaz-video-upscaler': ['happywan', 'minimax-h3', 'wan3.0-video'],
 };
 
+/**
+ * Resolves ONLY explicitly known legacy desktop/Prism/LibTV template model IDs (e.g. `libtv/image`,
+ * `star-video2.5`, `nebula-ultra`) stored in historical pre-migration canvases to a valid cloud
+ * AMR model slug (OPEND-8454). Never remaps valid cloud models or arbitrary unknown model names.
+ */
+export function resolveKnownLegacyTemplateModelSlug(
+  rawModel: string,
+  liveCatalog?: readonly CloudCatalogModelEntry[],
+): string | undefined {
+  const bareLower = rawModel.trim().replace(/^opendesign:/, '').toLowerCase();
+  const candidates = CLOUD_TEMPLATE_MODEL_FAMILY_MAP[bareLower];
+  if (!candidates?.length) return undefined;
+  if (liveCatalog?.length) {
+    const liveByBare = new Map<string, string>();
+    for (const entry of liveCatalog) {
+      if (typeof entry?.id !== 'string') continue;
+      const slug = entry.id.trim().replace(/^opendesign:/, '');
+      if (slug) liveByBare.set(slug.toLowerCase(), slug);
+    }
+    for (const candidate of candidates) {
+      const hit = liveByBare.get(candidate.toLowerCase());
+      if (hit) return hit;
+    }
+  }
+  return candidates[0];
+}
+
 const CLOUD_MODALITY_DEFAULT_PREFERENCE = {
   image: ['nano-banana-3', 'seedream-5.5', 'gpt-image-2.6-flare', 'gpt-image-2'],
   video: ['happywan', 'minimax-h3', 'doubao-seedance-2-5-260628', 'wan3.0-video'],

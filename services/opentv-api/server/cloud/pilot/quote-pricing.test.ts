@@ -12,7 +12,7 @@ import { advance, type JobView, type Transport } from '../workers/gen/queue.ts';
 import { media as pilotMedia, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from './media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from './quote-pricing.ts';
 import { quotes, selectQuotedNodes } from './quotes.ts';
-import { adaptCanvasNodesForCloud } from './template-models.ts';
+import { adaptCanvasNodesForCloud, resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 
 const ACTOR: WorkspaceActor = {
   appUserId: 'u-1',
@@ -193,6 +193,66 @@ describe('OPEND-8454: Prism/desktop template model adaptation & actionable prici
     assert.equal(adapted[5].data.model, 'opendesign:happywan');
     assert.equal(adapted[6].data.model, 'opendesign:happywan', 'unknown third-party model falls back to authorized cloud model');
     assert.equal(adapted[7].data.model, undefined, 'editor node remains unpriced');
+  });
+
+  it('remaps historical saved canvases containing legacy libtv/image & star-video2.5 in quotes and planSteps while refusing unknown models like sound-effects', async () => {
+    assert.equal(resolveKnownLegacyTemplateModelSlug('libtv/image', LIVE_CATALOG), 'nano-banana-3');
+    assert.equal(resolveKnownLegacyTemplateModelSlug('star-video2.5', LIVE_CATALOG), 'doubao-seedance-2-5-260628');
+    assert.equal(resolveKnownLegacyTemplateModelSlug('sound-effects', LIVE_CATALOG), undefined);
+    assert.equal(resolveKnownLegacyTemplateModelSlug('opendesign:nano-banana-3', LIVE_CATALOG), undefined);
+
+    const legacyGraph = {
+      nodes: [
+        { id: 'img-old', type: 'image', position: { x: 0, y: 0 }, data: { label: 'Old', model: 'libtv/image', prompt: 'hero' } },
+        { id: 'vid-old', type: 'video', position: { x: 300, y: 0 }, data: { label: 'OldV', model: 'star-video2.5', prompt: 'pan', durationSec: 5 } },
+      ] as unknown as CanvasNode[],
+      edges: [{ id: 'e1', source: 'img-old', target: 'vid-old' }],
+    };
+
+    const steps = planSteps(legacyGraph, undefined, LIVE_CATALOG);
+    assert.equal(JSON.parse(steps[0].body).model, 'nano-banana-3');
+    assert.equal(JSON.parse(steps[1].body).model, 'doubao-seedance-2-5-260628');
+
+    const pricedModels: string[] = [];
+    const fakeDb = {
+      async query(sql: string) {
+        if (sql.includes('FROM tv_canvases')) {
+          return { rows: [{ graph: JSON.stringify(legacyGraph), revision: '1' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+    } as unknown as Pool;
+    const fakeMedia = {
+      async catalog() {
+        return LIVE_CATALOG;
+      },
+      prepareEstimate(spec: unknown) {
+        return prepareMediaEstimateSpec(spec);
+      },
+      async estimateUnit(_actor: WorkspaceActor, spec: Record<string, unknown>) {
+        pricedModels.push(String(spec.model));
+        return 10n;
+      },
+      async estimate(_actor: WorkspaceActor, spec: Record<string, unknown>) {
+        pricedModels.push(String(spec.model));
+        return 10n;
+      },
+    };
+    const app = new Hono<CloudEnv>();
+    app.use('*', async (c, next) => {
+      c.set('actor', ACTOR);
+      c.set('sessionSecret', 'sess-secret-legacy');
+      await next();
+    });
+    app.route('/', quotes(fakeDb, {} as Amr, fakeMedia, 'quote-secret-123'));
+
+    const res = await app.request('http://opentv.test/projects/p-old/quote-confirmations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c-old', expectedRevision: '1', batchId: 'b-old' }),
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(pricedModels.sort(), ['opendesign:doubao-seedance-2-5-260628', 'opendesign:nano-banana-3']);
   });
 
   it('enriches AMR 400 invalid_request with offending nodeId and model name', async () => {

@@ -50,12 +50,14 @@ export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: str
   return { ...job, workspaceId: ws, jobId, sessionHash: digest(cookie) };
 }
 
-export async function failed(db: Pool, ticket: Ticket) {
+export async function failed(db: Pool, ticket: Ticket, errorCode?: string) {
   const { workspaceId: ws, jobId, runId, analysisId } = ticket;
+  const safeCode = adaptErrorCode(errorCode) ?? null;
   await transaction(db, async tx => {
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
-      THEN 'cancelled' ELSE 'failed' END WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
-      RETURNING status`, [ws, jobId]);
+      THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code)
+      WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
+      RETURNING status`, [ws, jobId, safeCode]);
     if (!row) return;
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
@@ -153,7 +155,17 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     if (analysisId && !state) throw new Error('Missing source');
     let source: { duration?: number; hasAudio?: boolean } | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
-      const outputs = await services.media(ticket);
+      let outputs: Awaited<ReturnType<Services['media']>>;
+      try {
+        outputs = await services.media(ticket);
+      } catch (err) {
+        // Ensure external URL ingest failures always carry a safe, localized errorCode (OPEND-8515).
+        const msg = err instanceof Error ? err.message : undefined;
+        const safeMediaCode = adaptErrorCode(msg);
+        if (safeMediaCode) throw err;
+        if (ref.videoUrl) throw new Error('DOWNLOAD_FAILED');
+        throw err;
+      }
       source = outputs.source;
       await transaction(db, async tx => {
         const current = await session(tx, ws, analysisId!, runId, true);
@@ -198,11 +210,12 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       await tx.query("UPDATE tv_dag_runs SET status='succeeded' WHERE workspace_id=$1 AND run_id=$2", [ws, jobId]);
     });
   } catch (error) {
-    // Publish before committing 'failed' so even the first terminal poll can read it.
+    // Publish before committing 'failed' so even the first terminal poll can read it,
+    // and persist the safe code durably in tv_jobs.error_code so it survives Redis misses/TTL (OPEND-8515).
     const code = adaptErrorCode(error instanceof Error ? error.message : undefined);
     const record = services.recordFailure;
     if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
-    await failed(db, ticket);
+    await failed(db, ticket, code);
     throw error;
   }
 }

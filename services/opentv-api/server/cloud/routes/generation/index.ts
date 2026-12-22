@@ -126,8 +126,9 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     if (!job) return c.notFound();
     c.header('Cache-Control', 'private, no-store');
     if (job.status === 'failed' && job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
-      const code = await tryHint(() => bus().client.get(adaptErrorKey(ws, job.id)));
-      return c.json({ ...job, errorCode: adaptErrorCode(code) });
+      const persisted = adaptErrorCode(job.errorCode);
+      const code = persisted ?? adaptErrorCode(await tryHint(() => bus().client.get(adaptErrorKey(ws, job.id))));
+      return c.json({ ...job, errorCode: code });
     }
     return c.json(job);
   });

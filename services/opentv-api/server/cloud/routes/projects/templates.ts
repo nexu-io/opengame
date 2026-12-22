@@ -443,31 +443,47 @@ export function mergeBuiltinWithPrismTemplates(
 export function createCloudTemplateCatalog(request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   let cached: ReturnType<typeof publication> | undefined;
   let refreshAt = 0;
+  let adaptedCache = new Map<string, WorkflowTemplate[]>();
+  const MAX_ADAPTED_VARIANTS = 32;
+
   return async function catalog(locale?: string, actor?: WorkspaceActor): Promise<WorkflowTemplate[]> {
     if (!cached || Date.now() >= refreshAt) {
       refreshAt = Date.now() + 300000;
+      adaptedCache = new Map();
       cached = publication(request).catch(error => {
         cached = undefined;
+        adaptedCache = new Map();
         throw error;
       });
     }
-    let prismTemplates: WorkflowTemplate[] = [];
-    try {
-      prismTemplates = mapPrismPublicationToTemplates(await cached, locale);
-    } catch {
-      // fail-open: preserve built-in workflow templates when Prism catalog is unavailable
-      prismTemplates = [];
-    }
+    const pubPromise = cached;
     let liveCatalog: CloudCatalogModelEntry[] | undefined;
-    if (cloudMedia && actor) {
-      try {
-        liveCatalog = await cloudMedia.catalog(actor);
-      } catch {
-        // fail-open: fall back to deterministic cloud model aliases when live catalog is unavailable
-        liveCatalog = undefined;
-      }
+    const [pubOutcome, catalogOutcome] = await Promise.allSettled([
+      pubPromise,
+      cloudMedia && actor ? cloudMedia.catalog(actor) : Promise.resolve(undefined),
+    ]);
+    const prismTemplates =
+      pubOutcome.status === 'fulfilled'
+        ? mapPrismPublicationToTemplates(pubOutcome.value, locale)
+        : [];
+    if (catalogOutcome.status === 'fulfilled') {
+      liveCatalog = catalogOutcome.value;
     }
-    return mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+    const catalogSig = liveCatalog ? liveCatalog.map(m => m.id).join(',') : '';
+    const cacheKey = `${locale ?? ''}\0${catalogSig}`;
+    const hit = adaptedCache.get(cacheKey);
+    if (hit) return hit;
+
+    const merged = mergeBuiltinWithPrismTemplates(prismTemplates, liveCatalog);
+    // Only cache when Prism publication actually resolved so transient Prism hiccups can recover.
+    if (pubOutcome.status === 'fulfilled') {
+      if (adaptedCache.size >= MAX_ADAPTED_VARIANTS) {
+        const oldest = adaptedCache.keys().next().value;
+        if (oldest !== undefined) adaptedCache.delete(oldest);
+      }
+      adaptedCache.set(cacheKey, merged);
+    }
+    return merged;
   };
 }
 

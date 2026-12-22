@@ -15,6 +15,9 @@ import { resolveMediaBinaries } from '../media/ffmpeg.ts';
 const DOWNLOAD_IDLE_MS = 120_000;
 const DOWNLOAD_TOTAL_MS = 10 * 60_000;
 const MAX_UPSTREAM_BYTES = 600 * 1024 * 1024;
+const YTDLP_SOCKET_TIMEOUT_SEC = 25;
+const YTDLP_RETRIES = 2;
+const YTDLP_EXTRACTOR_RETRIES = 1;
 
 // All HTTP responses and CONNECT tunnels in a single download share one counter.
 // Count encrypted tunnel bytes too, including retries and separate DASH streams.
@@ -182,7 +185,11 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
       '--proxy', 'http://127.0.0.1:' + addr.port, '--downloader', 'native',
       '--match-filters', '!is_live & !is_upcoming & live_status!=?is_upcoming & duration<=?14400',
       '--no-cache-dir',
-      '--socket-timeout', String(DOWNLOAD_IDLE_MS / 1000), '--max-filesize', '500M', '-f',
+      '--socket-timeout', String(YTDLP_SOCKET_TIMEOUT_SEC),
+      '--retries', String(YTDLP_RETRIES),
+      '--extractor-retries', String(YTDLP_EXTRACTOR_RETRIES),
+      '--fragment-retries', String(YTDLP_RETRIES),
+      '--max-filesize', '500M', '-f',
       // The bundled FFmpeg has no software AV1 decoder. Prefer a decodable MP4 at the same size.
       '(bestvideo[height<=1080][ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4][vcodec^=avc]/' +
         'bestvideo[height<=1080][ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/best[ext=mp4]/best)' +
@@ -268,8 +275,11 @@ export async function downloadVideo(raw: string, dir: string, options?: {
     if (error instanceof RemakeError) throw error;
     if (signal.aborted) throw new RemakeError(504, 'DOWNLOAD_TIMEOUT', 'The video download timed out.');
     const reason = error instanceof Error && 'stderr' in error ? String(error.stderr) : '';
-    if (/login required|log in|sign in|cookies|private video|HTTP Error 403|authentication/i.test(reason)) {
+    if (/login required|log in|sign in|cookies|private video|HTTP Error 403|HTTP Error 429|too many requests|rate[- ]?limit|guest token|nsfw|age[- ]?restricted|protected tweets|authentication|unable to extract.*(?:twitter|x\.com)/i.test(reason)) {
       throw new RemakeError(422, 'VIDEO_RESTRICTED', 'Video requires access.');
+    }
+    if (/no video could be found|not found|deleted|suspended|does not exist|HTTP Error 404|status.*unavailable/i.test(reason)) {
+      throw new RemakeError(422, 'VIDEO_GONE', 'Video unavailable.');
     }
     if (/unsupported url/i.test(reason)) throw new RemakeError(422, 'VIDEO_UNSUPPORTED', 'Unsupported link.');
     throw new RemakeError(422, 'DOWNLOAD_FAILED', 'Could not download the video. Try a direct MP4 URL or local upload.');

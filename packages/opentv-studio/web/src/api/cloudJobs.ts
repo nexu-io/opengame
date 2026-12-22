@@ -75,7 +75,7 @@ async function readAdaptResult(read: CloudRequest, submission: Submission, signa
   if (draft?.runId === runId && draft.analysisId === analysisId) return { draft };
 }
 
-type Snapshot<T> = { status: JobStatus; errorCode?: string; result?: T; result_payload?: T; job?: JobRow };
+type Snapshot<T> = { status: JobStatus; errorCode?: string | null; errorMessage?: string | null; result?: T; result_payload?: T; job?: JobRow };
 
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
@@ -90,8 +90,10 @@ export async function pollCloudResult<T>(
     const status = snapshot.job?.status ?? snapshot.status;
     if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
     if (status === 'cancelled') throw new JobCancelledError();
-    if (status === 'failed' && submission.kind?.startsWith('adapt_') && snapshot.errorCode) {
-      throw new ApiError('Job failed', 500, { code: snapshot.errorCode });
+    const errorCode = snapshot.errorCode ?? snapshot.job?.errorCode ?? undefined;
+    const errorMessage = snapshot.errorMessage ?? snapshot.job?.errorMessage ?? undefined;
+    if (status === 'failed' && submission.kind?.startsWith('adapt_')) {
+      throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
     }
     if (status === 'succeeded') {
       const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);
@@ -105,7 +107,9 @@ export async function pollCloudResult<T>(
       onTerminal?.();
       return result as T;
     }
-    if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) throw new ApiError('Job failed', 500);
+    if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) {
+      throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
+    }
     await new Promise<void>(resolve => setTimeout(resolve, interval));
   }
 }

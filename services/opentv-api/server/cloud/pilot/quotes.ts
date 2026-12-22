@@ -15,6 +15,7 @@ import { InvalidGraph, isRenderableEditorNode, isSpeechNode, orderKey, planSteps
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
 import { graphSchema, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
+import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
@@ -316,9 +317,25 @@ async function price(
   const nodeScope = isSingleEditorTarget
     ? input.nodeId
     : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-  const selected = isSingleEditorTarget
+  const rawSelected = isSingleEditorTarget
     ? nodes.filter((n) => n.id === input.nodeId)
     : selectQuotedNodes(nodes, nodeScope);
+  const needsLegacyResolution =
+    !isSingleEditorTarget &&
+    rawSelected.some(
+      (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
+    );
+  let liveCatalogForLegacy: CloudCatalogModelEntry[] | undefined;
+  if (needsLegacyResolution && typeof media.catalog === 'function') {
+    liveCatalogForLegacy = await media.catalog(actor).catch(() => undefined);
+  }
+  const selected = needsLegacyResolution
+    ? rawSelected.map((item) => {
+        if (typeof item.data?.model !== 'string') return item;
+        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalogForLegacy);
+        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
+      })
+    : rawSelected;
   const pricing = isSingleEditorTarget
     ? {
         costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),

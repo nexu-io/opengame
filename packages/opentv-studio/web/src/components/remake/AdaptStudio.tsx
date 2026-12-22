@@ -1390,7 +1390,8 @@ export function AdaptStudio() {
         pushToast(formatCopy(t.success, { people: res.characters.length, ideas: res.suggestions.length }), 'success');
       }
     } catch (err) {
-      setAnalyzeError(remakeErrorMessage(err, t.failed, t.linkErrors));
+      const fallback = sourceTab === 'link' ? t.linkErrors.DOWNLOAD_FAILED : t.failed;
+      setAnalyzeError(remakeErrorMessage(err, fallback, t.linkErrors));
     } finally {
       setAnalyzing(false);
       setAnalyzeStatus('');
@@ -2011,7 +2012,19 @@ export function AdaptStudio() {
                   description={t.linkErrors[videoLink.error as keyof typeof t.linkErrors] ?? t.linkErrors.DOWNLOAD_FAILED}
                   action={<Button variant="secondary" size="sm" onClick={() => changeSource('upload')}>{t.kind.upload}</Button>} />
               )}
-              {analyzeError && <Alert variant="error" description={analyzeError} />}
+              {analyzeError && (
+                <Alert
+                  variant="error"
+                  description={analyzeError}
+                  action={
+                    sourceTab === 'link' ? (
+                      <Button variant="secondary" size="sm" onClick={() => changeSource('upload')}>
+                        {t.kind.upload}
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )}
 
               {!reuseMatch && (
                 <div className="adp-composer-foot">

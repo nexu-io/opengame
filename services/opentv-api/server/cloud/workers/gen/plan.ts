@@ -3,6 +3,7 @@ import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-s
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
+import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
 export type StepMediaRole = 'first_frame' | 'last_frame' | 'reference' | 'video_ref';
@@ -508,7 +509,10 @@ export function planSteps(
     const batchMeta = batchCount ? { batchCount } : {};
 
     const joinedPrompt = prompts.filter(Boolean).join('\n');
-    const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'gemini-3.8-flash';
+    const legacyMapped = hasModel ? resolveKnownLegacyTemplateModelSlug(String(data.model), catalog) : undefined;
+    const bareModel = hasModel
+      ? (legacyMapped ?? normalizeCloudMediaModel(String(data.model)))
+      : 'gemini-3.8-flash';
     const staticAssets = extractStaticAssets(rawKind, data);
     const mediaMeta = {
       ...(mediaInputs.length > 0 ? { mediaInputs } : {}),

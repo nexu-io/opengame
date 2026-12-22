@@ -103,3 +103,32 @@ it('reports a provider payment refusal separately from a failed download', async
   assert.deepEqual(await poll(), { ...job, errorCode: 'INSUFFICIENT_BALANCE' });
   assert.deepEqual(await poll('other'), job);
 });
+
+it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling survives Redis misses and maps unrecognized URL failures to DOWNLOAD_FAILED', async () => {
+  const { db, api, job, poll, client } = fixture();
+  job.nodeId = 'adapt_analyze';
+  const origConnect = db.connect.bind(db);
+  (db as unknown as { connect: () => Promise<{ query: (sql: string, params?: unknown[]) => Promise<unknown>; release(): void }> }).connect = async () => {
+    const cx = await origConnect();
+    const origCxQuery = cx.query.bind(cx);
+    return {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes('UPDATE tv_jobs SET status=CASE') && typeof params?.[2] === 'string') {
+          (job as Record<string, unknown>).errorCode = params[2];
+        }
+        return origCxQuery(sql as never, params as never);
+      },
+      release: () => cx.release(),
+    };
+  };
+  api.media = async () => {
+    throw new Error('unexpected yt-dlp crash');
+  };
+  await assert.rejects(
+    execute(db, { ...ticket, kind: 'adapt_analyze', ref: { videoUrl: 'https://x.com/OpenAI/status/123', sha: undefined } }, api),
+    { message: 'DOWNLOAD_FAILED' },
+  );
+  // Even when Redis is completely unavailable, durable tv_jobs.error_code still surfaces DOWNLOAD_FAILED.
+  client.get = async () => { throw new Error('Redis unavailable'); };
+  assert.deepEqual(await poll(), { ...job, errorCode: 'DOWNLOAD_FAILED' });
+});
