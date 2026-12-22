@@ -122,6 +122,7 @@ function dtoToStoredProject(dto: InternalDesignProjectDto): StoredDesignProject 
     trashedAt: dto.trashedAt ?? null,
     ...(dto.shelfProjectId ? { shelfProjectId: dto.shelfProjectId } : {}),
     ...(dto.exportsShelfProjectId ? { exportsShelfProjectId: dto.exportsShelfProjectId } : {}),
+    ...(dto.visibility === 'private' || dto.visibility === 'team' ? { visibility: dto.visibility } : {}),
     ...(typeof dto.writable === 'boolean' ? { writable: dto.writable } : {}),
   };
 }
@@ -139,6 +140,7 @@ function storedProjectToDto(project: StoredDesignProject): InternalDesignProject
     trashedAt: project.trashedAt ?? null,
     ...(project.shelfProjectId ? { shelfProjectId: project.shelfProjectId } : {}),
     ...(project.exportsShelfProjectId ? { exportsShelfProjectId: project.exportsShelfProjectId } : {}),
+    ...(project.visibility === 'private' || project.visibility === 'team' ? { visibility: project.visibility } : {}),
   };
 }
 

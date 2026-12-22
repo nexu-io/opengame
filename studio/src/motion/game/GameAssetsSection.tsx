@@ -52,15 +52,24 @@ function writeCachedHasMyGames(hasGames: boolean): void {
   } catch { /* ignore unavailable storage */ }
 }
 
-export function useMyGames(active: boolean): MyGames {
-  const [games, setGames] = useState<GameCard[] | null>(() => (cacheLocalGames() ? cachedMyGames : null));
-  const [error, setError] = useState(false);
+export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
+  const [state, setState] = useState<{ workspaceKey: string; games: GameCard[] | null; error: boolean }>(() => ({
+    workspaceKey,
+    games: cacheLocalGames() ? cachedMyGames : null,
+    error: false,
+  }));
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setState(current => (
+      current.workspaceKey === workspaceKey
+        ? current
+        : { workspaceKey, games: null, error: false }
+    ));
+  }, [workspaceKey]);
   useEffect(() => {
     if (!active) return;
     if (isKnownCloudGuest()) {
-      setGames([]);
-      setError(false);
+      setState({ workspaceKey, games: [], error: false });
       return;
     }
     let cancelled = false, pending = false, deferred = false;
@@ -75,26 +84,40 @@ export function useMyGames(active: boolean): MyGames {
           cachedMyGames = mine;
           writeCachedHasMyGames(mine.length > 0);
         }
-        setGames(current => JSON.stringify(current) === JSON.stringify(mine) ? current : mine);
-        setError(false);
+        setState(current => (
+          current.workspaceKey === workspaceKey && JSON.stringify(current.games) === JSON.stringify(mine) && !current.error
+            ? current
+            : { workspaceKey, games: mine, error: false }
+        ));
       } catch (err) {
         if (cancelled) return;
         const status = err && typeof err === 'object' && 'status' in err ? (err as { status?: number }).status : undefined;
         if (isDeferredP2Error(err) || status === 401) {
           deferred = true;
           if (timer) { clearInterval(timer); timer = null; }
-          setGames([]);
-          setError(false);
+          setState({ workspaceKey, games: [], error: false });
           return;
         }
-        setError(true);
+        setState(current => ({
+          workspaceKey,
+          games: current.workspaceKey === workspaceKey ? current.games : null,
+          error: true,
+        }));
       } finally { pending = false; }
     };
     void load();
     timer = setInterval(() => void load(), refreshMs);
     return () => { cancelled = true; if (timer) clearInterval(timer); };
-  }, [active, attempt]);
-  return { games, error, retry: useCallback(() => { setError(false); setAttempt(value => value + 1); }, []) };
+  }, [active, attempt, workspaceKey]);
+  const currentWorkspaceMatch = state.workspaceKey === workspaceKey;
+  return {
+    games: currentWorkspaceMatch ? state.games : null,
+    error: currentWorkspaceMatch ? state.error : false,
+    retry: useCallback(() => {
+      setState(current => ({ ...current, error: false }));
+      setAttempt(value => value + 1);
+    }, []),
+  };
 }
 
 // Titles follow Game Studio: the game's own translation, 做同款 drafts and option-only drafts are shown readably.

@@ -549,6 +549,12 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
       const fetched = await callInternal('projects/get', { actor, projectId });
       assert.equal(fetched.status, 200);
       assert.equal((fetched.json.versions as unknown[]).length, 2);
+      assert.equal((fetched.json.project as { visibility?: string } | null)?.visibility, 'private');
+
+      const listed = await callInternal('projects/list', { actor });
+      assert.equal(listed.status, 200);
+      const listedProject = (listed.json.projects as Array<{ id: string; visibility?: string }>).find(p => p.id === projectId);
+      assert.equal(listedProject?.visibility, 'private');
 
       // Both a replayed save and a mounted Pilot turn must use the server's actual version.
       assert.equal(addVer.json.versionId, commit1.json.versionId);

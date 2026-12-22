@@ -42,6 +42,8 @@ export interface InternalDesignProjectDto {
   exportsShelfProjectId?: string;
   headRevision?: string | null;
   currentVersionId?: string | null;
+  /** Workspace resource visibility ('team' shared in team workspaces, 'private' owner-only). */
+  visibility?: 'private' | 'team';
   /** Whether the requesting actor may edit this project (owner-only in Design Studio SSOT). */
   writable?: boolean;
 }

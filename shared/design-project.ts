@@ -119,6 +119,8 @@ export type DesignProject = {
   designSystemId: string | null; templateId: string | null;
   source: 'blank' | 'template' | 'import' | 'duplicate';
   createdAt: number; updatedAt: number; trashedAt: number | null;
+  /** Workspace resource visibility in cloud mode ('team' shared in team workspaces, 'private' owner-only). */
+  visibility?: 'private' | 'team';
   /** Current content identity. */
   revision: string; versionId: string | null; versionLabel: string | null;
   /**

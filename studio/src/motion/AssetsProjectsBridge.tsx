@@ -54,18 +54,20 @@ export function useAssetsTabSync({
 
 export function TrashedDesignProjectsPanel({
   active,
+  workspaceKey = '',
   readOnly,
   onToast,
   onError,
 }: {
   active: boolean;
+  workspaceKey?: string;
   readOnly: boolean;
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }) {
   const { locale, t } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
-  const trashed = useTrashedDesignProjects(active);
+  const trashed = useTrashedDesignProjects(active, workspaceKey);
   const [deletingProject, setDeletingProject] = useState<DesignProject | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 

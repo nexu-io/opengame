@@ -239,6 +239,40 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
         versionId: 'ver_1',
       });
     }
+    if (req.url === '/api/internal/design/projects/list') {
+      return send(200, {
+        projects: [
+          {
+            id: 'proj_team',
+            title: 'Team Deck',
+            scenario: 'deck',
+            entry: 'index.html',
+            createdAt: 1000,
+            updatedAt: 2000,
+            templateId: null,
+            designSystemId: null,
+            trashedAt: null,
+            shelfProjectId: 'shelf_team',
+            visibility: 'team',
+            writable: true,
+          },
+          {
+            id: 'proj_private',
+            title: 'Private Draft',
+            scenario: 'prototype',
+            entry: 'index.html',
+            createdAt: 1000,
+            updatedAt: 1500,
+            templateId: null,
+            designSystemId: null,
+            trashedAt: null,
+            shelfProjectId: 'shelf_private',
+            visibility: 'private',
+            writable: true,
+          },
+        ],
+      });
+    }
     if (req.url === '/api/internal/design/projects/comments/sync') {
       return send(409, { error: { code: 'REVISION_CONFLICT', message: 'Stale comment' } });
     }
@@ -279,6 +313,15 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
       new Map([['index.html', Buffer.from('<h1>hi</h1>')]]),
     );
     assert.equal(created.shelfProjectId, 'shelf_remote_1');
+
+    const listed = await stores.records.list();
+    assert.deepEqual(
+      listed.map(item => ({ id: item.id, visibility: item.visibility })),
+      [
+        { id: 'proj_team', visibility: 'team' },
+        { id: 'proj_private', visibility: 'private' },
+      ],
+    );
 
     // Stale commit maps 409 REVISION_CONFLICT -> VERSION_CONFLICT
     await assert.rejects(

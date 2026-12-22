@@ -194,6 +194,7 @@ function rowToProjectDto(
     ...(row.exports_shelf_project_id ? { exportsShelfProjectId: row.exports_shelf_project_id } : {}),
     headRevision: row.head_revision,
     currentVersionId: row.current_version_id,
+    visibility: row.visibility,
     ...(actor ? { writable: canEditProject(row, actor) } : {}),
   };
 }
