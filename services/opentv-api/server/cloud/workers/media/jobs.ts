@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { downloadCode } from '../../adapt-errors.ts';
 import { downloadAdaptSource } from './adapt-source.ts';
 import { projectAssets } from './assets.ts';
-import { claim, finish, publish, type Output } from './db.ts';
+import type { Cue } from './captions.ts';
+import { claim, finish, publish, type CanvasEditorBinding, type Output } from './db.ts';
 import { download } from './fetch.ts';
 import { encodeWindow, readerWindows, extractFrames, probe, stitch } from './ffmpeg.ts';
 import type { MediaObjects } from './objects.ts';
@@ -24,8 +25,21 @@ const cue = z.object({
 // Queue inputs refer only to workspace assets. Cue times are in milliseconds.
 const schema = z.discriminatedUnion('kind', [
   z.object({ ...scope, kind: z.literal('probe'), assetId: id }),
-  z.object({ ...scope, kind: z.enum(['stitch', 'export']),
-    adaptFilm: z.boolean().optional(), clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
+  z.object({
+    ...scope,
+    kind: z.enum(['stitch', 'export']),
+    adaptFilm: z.boolean().optional(),
+    canvasEditor: z.boolean().optional(),
+    canvasId: id.optional(),
+    runId: id.optional(),
+    orderSeq: z.string().regex(/^\d+$/).optional(),
+    idempotencyKey: id.optional(),
+    clips: z.array(id).min(1),
+    audio: z.array(id).max(16).default([]),
+    bgmAudio: z.array(id).max(8).default([]),
+    subtitles: z.array(cue).max(5000).default([]),
+    voiceoverLines: z.array(z.string().max(1000)).max(64).default([]),
+  }),
   build.extend(scope),
   render.extend(scope),
   z.object({ kind: z.literal('adapt_analyze'), readVideo: z.boolean().optional(), workspaceId,
@@ -35,14 +49,37 @@ const schema = z.discriminatedUnion('kind', [
 ]);
 export type MediaJob = z.input<typeof schema>;
 
+function deriveVoiceoverCues(lines: string[], audioDurationsMs: number[], totalVideoMs: number): Cue[] {
+  const cues: Cue[] = [];
+  if (!lines.length || totalVideoMs <= 0) return cues;
+  let cursor = 0;
+  for (let i = 0; i < lines.length && cursor < totalVideoMs; i++) {
+    const text = lines[i]?.trim();
+    if (!text) continue;
+    const rawDur = audioDurationsMs[i];
+    const dur = Number.isFinite(rawDur) && rawDur > 200
+      ? Math.round(rawDur)
+      : Math.max(500, Math.round(totalVideoMs / lines.length));
+    const start = Math.min(cursor, Math.max(0, totalVideoMs - 200));
+    const end = Math.min(totalVideoMs, Math.max(start + 200, start + dur));
+    cues.push({ start, end, text });
+    cursor = end;
+  }
+  return cues;
+}
+
 export async function processMedia(db: Pool, store: MediaObjects, config: MediaConfig, input: MediaJob,
   retry = false, fetchFile = download) {
   const { workspaceId: ws, projectId, jobId } = envelope.parse(input);
   if (!!projectId !== !!jobId) throw new Error('Incomplete project job');
   const binding = projectId && jobId ? { workspaceId: ws, projectId, jobId } : undefined;
+  let canvasEditor: CanvasEditorBinding | undefined;
   if (binding) await claim(db, binding);
   try {
     const job = schema.parse(input);
+    if ((job.kind === 'stitch' || job.kind === 'export') && job.canvasEditor && job.canvasId && job.runId && job.orderSeq) {
+      canvasEditor = { canvasId: job.canvasId, runId: job.runId, orderSeq: job.orderSeq };
+    }
     return await withSandbox(config, async s => {
       const outputs: Record<string, Output> = {};
       async function output(name: string, file: string, contentType: string) {
@@ -99,28 +136,53 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
         } else {
           if (job.clips.length > config.maxClips) throw new Error('Too many clips');
           const clips = [];
-          for (const id of job.clips) {
-            const file = await asset(id);
+          for (const clipId of job.clips) {
+            const file = await asset(clipId);
             clips.push({ file, info: await probe(s, file) });
           }
-          const audio = [];
-          for (const id of job.audio) audio.push(await asset(id));
-          const result = await stitch(s, clips, audio, job.subtitles);
+          const audio: string[] = [];
+          const audioDurationsMs: number[] = [];
+          for (const audId of job.audio) {
+            const file = await asset(audId);
+            audio.push(file);
+            if (!job.subtitles.length && job.voiceoverLines.length) {
+              const info = await probe(s, file).catch(() => null);
+              audioDurationsMs.push(info ? Math.round(info.duration * 1000) : 0);
+            }
+          }
+          const bgmAudio: string[] = [];
+          for (const bgmId of job.bgmAudio) bgmAudio.push(await asset(bgmId));
+          const totalVideoMs = Math.round(clips.reduce((sum, c) => sum + c.info.duration, 0) * 1000);
+          const resolvedCues = job.subtitles.length
+            ? job.subtitles
+            : deriveVoiceoverCues(job.voiceoverLines, audioDurationsMs, totalVideoMs);
+          const result = await stitch(s, clips, audio, resolvedCues, bgmAudio);
           metadata = result.info;
           await output('video', result.file, 'video/mp4');
           // Make the film addressable after BullMQ expires its result.
-          if (job.kind === 'stitch' && job.adaptFilm) outputs.video.assetId = job.jobId;
+          if (job.kind === 'stitch' && (job.adaptFilm || job.canvasEditor)) outputs.video.assetId = job.jobId;
           await output('cover', result.cover, 'image/jpeg');
         }
       }
       s.signal.throwIfAborted();
       const sourceId = job.kind === 'adapt_analyze' ? job.sourceId : undefined;
-      await publish(db, ws, outputs, binding, sourceId);
+      await publish(db, ws, outputs, binding, sourceId, canvasEditor);
       // Migration 0003 stores status only. BullMQ carries the result manifest to consumers.
-      return { workspaceId: ws, jobId, sourceId, outputs, metadata };
+      return { workspaceId: ws, jobId, sourceId, outputs, metadata, canvasEditor };
     });
   } catch (error) {
-    if (binding) await finish(db, binding, retry ? 'queued' : 'failed');
+    if (binding) {
+      await finish(
+        db,
+        binding,
+        retry ? 'queued' : 'failed',
+        retry ? undefined : {
+          errorCode: 'editor_stitch_failed',
+          errorMessage: error instanceof Error ? error.message : 'Media stitch failed',
+        },
+        canvasEditor,
+      );
+    }
     throw error;
   }
 }

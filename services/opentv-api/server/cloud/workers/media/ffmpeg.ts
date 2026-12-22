@@ -32,7 +32,13 @@ export async function probe(s: Sandbox, file: string) {
 
 type Probe = Awaited<ReturnType<typeof probe>>;
 
-export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[], audio: string[], cues: Cue[]) {
+export async function stitch(
+  s: Sandbox,
+  clips: { file: string; info: Probe }[],
+  audio: string[],
+  cues: Cue[],
+  bgmAudio: string[] = [],
+) {
   const { config, dir } = s;
   if (!clips.length || clips.length > config.maxClips) throw new Error('Invalid clip count');
   const duration = clips.reduce((sum, clip) => sum + clip.info.duration, 0);
@@ -53,12 +59,33 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
     segments.push('[v' + i + '][a' + i + ']');
   });
   filters.push(segments.join('') + 'concat=n=' + clips.length + ':v=1:a=1[video][original]');
-  if (audio.length) {
-    const tracks = audio.map((_, i) => {
-      filters.push('[' + (i + clips.length) + ':a:0]' + stereo + ',asetpts=PTS-STARTPTS[extra' + i + ']');
-      return '[extra' + i + ']';
+
+  const hasExtraAudio = audio.length > 0 || bgmAudio.length > 0;
+  const hasVoiceOrClipAudio = audio.length > 0 || clips.some(c => c.info.hasAudio);
+  if (hasExtraAudio) {
+    const mixInputs: string[] = ['[original]'];
+    if (audio.length === 1) {
+      filters.push('[' + clips.length + ':a:0]' + stereo + ',asetpts=PTS-STARTPTS[vo0]');
+      mixInputs.push('[vo0]');
+    } else if (audio.length > 1) {
+      // Concatenate sequential voiceover/dialogue tracks end-to-end instead of talking over each other.
+      const voLabels = audio.map((_, i) => {
+        filters.push('[' + (i + clips.length) + ':a:0]' + stereo + ',asetpts=PTS-STARTPTS[vo' + i + ']');
+        return '[vo' + i + ']';
+      });
+      filters.push(voLabels.join('') + 'concat=n=' + audio.length + ':v=0:a=1[voseq]');
+      mixInputs.push('[voseq]');
+    }
+    bgmAudio.forEach((_, i) => {
+      const idx = clips.length + audio.length + i;
+      const gain = hasVoiceOrClipAudio ? ',volume=0.25' : ',volume=0.8';
+      filters.push(
+        '[' + idx + ':a:0]' + stereo + ',aloop=loop=-1:size=2000000000,atrim=duration=' + duration
+        + ',asetpts=PTS-STARTPTS' + gain + '[bgm' + i + ']',
+      );
+      mixInputs.push('[bgm' + i + ']');
     });
-    filters.push('[original]' + tracks.join('') + 'amix=inputs=' + (tracks.length + 1) + ':duration=first[mix]');
+    filters.push(mixInputs.join('') + 'amix=inputs=' + mixInputs.length + ':duration=first:normalize=0[mix]');
   }
   if (cues.length) {
     await writeFile(join(dir, 'captions.ass'), captions(cues, w, h));
@@ -66,8 +93,8 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
     filters.push('[video]ass=captions.ass' + (config.fontDir ? ':fontsdir=fonts' : '') + '[captioned]');
   }
   const file = join(dir, 'export.mp4');
-  await ffmpeg(s, [...clips.map(c => c.file), ...audio], ['-filter_complex', filters.join(';'),
-    '-map', cues.length ? '[captioned]' : '[video]', '-map', audio.length ? '[mix]' : '[original]',
+  await ffmpeg(s, [...clips.map(c => c.file), ...audio, ...bgmAudio], ['-filter_complex', filters.join(';'),
+    '-map', cues.length ? '[captioned]' : '[video]', '-map', hasExtraAudio ? '[mix]' : '[original]',
     '-map_metadata', '-1', '-t', String(duration), '-c:v', 'libx264', '-threads', config.threads,
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', file]);
   const info = await probe(s, file);

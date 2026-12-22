@@ -31,6 +31,11 @@ const quotePath = '/projects/:project/quote-confirmations';
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
 
+export function isEditorNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  return rawKind === 'editor';
+}
+
 export function hasPricedModel(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
   const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
@@ -222,7 +227,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       const found = byId.get(requestedId);
       if (!found) {
         missingNodeIds.push(requestedId);
-      } else if (!hasPricedModel(found)) {
+      } else if (!hasPricedModel(found) && !isEditorNode(found)) {
         unpricedNodeIds.push(requestedId);
       }
     }

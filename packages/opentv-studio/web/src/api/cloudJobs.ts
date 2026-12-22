@@ -4,16 +4,23 @@ import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts
 import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
-export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId'> & { status: JobStatus };
+export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId'> & {
+  status: JobStatus;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+};
 
 export function workflowJob(row: JobRow): WorkflowJob {
   const status = row.status;
   const finished = ['failed', 'cancelled', 'skipped_upstream_failed', 'succeeded'].includes(status);
   const now = new Date().toISOString();
+  const detailMessage = (status === 'failed' || status === 'skipped_upstream_failed')
+    ? (row.errorMessage?.trim() || row.errorCode?.trim() || status)
+    : status;
   return {
     ...row, kind: 'node', startedAt: now, finishedAt: finished ? now : undefined,
     cancellable: !finished && status !== 'cancelling' && status !== 'submitting',
-    message: status, progress: finished ? 100 : status === 'queued' ? 0 : 1,
+    message: detailMessage, progress: finished ? 100 : status === 'queued' ? 0 : 1,
     status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? status :
       finished ? 'error' : status === 'queued' ? status : 'running',
   };
@@ -68,7 +75,7 @@ async function readAdaptResult(read: CloudRequest, submission: Submission, signa
   if (draft?.runId === runId && draft.analysisId === analysisId) return { draft };
 }
 
-type Snapshot<T> = { status: JobStatus; errorCode?: string; result?: T; result_payload?: T; job?: JobRow };
+type Snapshot<T> = { status: JobStatus; errorCode?: string | null; errorMessage?: string | null; result?: T; result_payload?: T; job?: JobRow };
 
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
@@ -85,6 +92,11 @@ export async function pollCloudResult<T>(
     if (status === 'cancelled') throw new JobCancelledError();
     if (status === 'failed' && submission.kind?.startsWith('adapt_') && snapshot.errorCode) {
       throw new ApiError('Job failed', 500, { code: snapshot.errorCode });
+    }
+    if (status === 'failed') {
+      const code = snapshot.job?.errorCode ?? snapshot.errorCode ?? undefined;
+      const msg = snapshot.job?.errorMessage ?? snapshot.errorMessage ?? 'Job failed';
+      throw new ApiError(msg, 500, code ? { code } : undefined);
     }
     if (status === 'succeeded') {
       const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);

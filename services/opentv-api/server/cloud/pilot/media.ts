@@ -497,6 +497,12 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       return [...resolveCloudTextModels(env), ...mediaModels];
     },
     async estimate(actor: WorkspaceActor, data: unknown) {
+      const rawType = typeof (data as Record<string, unknown> | null)?.nodeType === 'string'
+        ? String((data as Record<string, unknown>).nodeType).trim().toLowerCase()
+        : '';
+      if (rawType === 'editor') {
+        return 0n;
+      }
       const spec = mediaInput.parse(data);
       const bareModel = normalizeCloudMediaModel(spec.model, env);
       const modality = inferModality(spec, bareModel);
