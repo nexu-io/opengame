@@ -9,12 +9,15 @@ import RiShining2Fill from 'open-design-ui/icons/shining-2-fill';
 import { BRAND } from '@shared/brand';
 import cobaltBackdrop from '../../assets/seedance-banner/seedance-2-6-cobalt-bg.jpg';
 import { LazyStyle } from '@/components/common/LazyStyle';
+import { cloudEnabled } from '../../api/cloud';
 import { buildWorkspacePath } from '../../router/paths';
 import { confirmCanvasLeave, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { createTrackingEntryId, trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
+import { isStudioEmbed } from '../../utils/studioEmbed';
 import bannerCss from './home-seedance-banner.css?inline';
+import { requestSuperAgentHandoff } from './superAgentHandoff';
 import {
   buildSeedanceBannerNodeData,
   isSeedance25FallbackModel,
@@ -160,12 +163,26 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
       requestFocusNode(node.id);
       await saveActiveCanvas(true);
       const cid = useAppStore.getState().activeCanvasId ?? created.activeCanvasId ?? created.canvases?.[0]?.id;
-      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
       const toastText = match.tier === 'exact-2-6'
         ? copy.toastReady
         : match.tier === 'fallback-seedance'
           ? copy.toastFallback(match.model?.displayName || match.model?.name || 'Seedance')
           : copy.toastGeneric;
+      if (isStudioEmbed() && !cloudEnabled('CanvasDirector')) {
+        const handoff = await requestSuperAgentHandoff({
+          prompt: copy.prompt,
+          title: resolvedProjectName,
+          projectId: created.id,
+          ...(cid ? { canvasId: cid } : {}),
+          aspectRatio: '16:9',
+          autoSend: false,
+        });
+        if (handoff.handedOff && handoff.ok) {
+          pushToast(toastText, 'success');
+          return;
+        }
+      }
+      void navigate(buildWorkspacePath(created.id, 'canvas', cid));
       pushToast(toastText, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : copy.toastFailed, 'error');
