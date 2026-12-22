@@ -1,4 +1,4 @@
-import { isCloud } from '@/api/cloud';
+import { cloudEnabled, isCloud } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
 import { launchCloudPrompt } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -826,7 +826,7 @@ export function HomeView() {
               trackUiClick('home_composer', 'import_files_to_canvas', { trigger: 'hero_card' });
               filesInputRef.current?.click();
             }}
-            title={t.home.importFilesHint}
+            title={cloudEnabled('Sculta3D') ? t.home.importFilesHint : t.home.uploadFilesHint}
             data-testid="import-files-card"
           >
             <span className="otv-hero-folder-icon" aria-hidden="true">
@@ -834,10 +834,18 @@ export function HomeView() {
               <span className="otv-hero-folder-sheets" />
             </span>
             <span className="otv-hero-title">
-              {isImportDragOver ? t.home.importFilesDropHint : (
+              {isImportDragOver
+                ? (cloudEnabled('LocalFileSystem') ? t.home.importFilesDropHint : t.home.uploadFilesDropHint)
+                : (
                 <>
-                  <span className="otv-hero-long-title">{t.home.importFilesTitle}</span>
-                  <span className="otv-hero-short-title">{isZh ? '导入文件' : 'Import'}</span>
+                  <span className="otv-hero-long-title">
+                    {cloudEnabled('LocalFileSystem') ? t.home.importFilesTitle : t.home.uploadFilesTitle}
+                  </span>
+                  <span className="otv-hero-short-title">
+                    {cloudEnabled('LocalFileSystem')
+                      ? (isZh ? '导入文件' : 'Import')
+                      : (isZh ? '上传素材' : 'Upload')}
+                  </span>
                 </>
               )}
             </span>
@@ -1039,8 +1047,8 @@ export function HomeView() {
                         size="sm"
                         className="rounded-full"
                         disabled={busy}
-                        title={t.home.importLocalTitle}
-                        aria-label={t.home.importLocalTitle}
+                        title={cloudEnabled('LocalFileSystem') ? t.home.importLocalTitle : t.home.uploadLocalTitle}
+                        aria-label={cloudEnabled('LocalFileSystem') ? t.home.importLocalTitle : t.home.uploadLocalTitle}
                         data-testid="home-import-menu"
                         icon={<RiAddLine size={20} aria-hidden="true" />}
                       />
@@ -1057,16 +1065,18 @@ export function HomeView() {
                       <RiAttachment2 size={15} aria-hidden="true" />
                       {t.home.attachFilesMenuItem}
                     </DropdownItem>
-                    <DropdownItem
-                      data-testid="home-attach-folder"
-                      onClick={() => {
-                        trackUiClick('home_composer', 'attach_folder', { trigger: 'composer_menu' });
-                        attachFolderInputRef.current?.click();
-                      }}
-                    >
-                      <RiFolderUploadLine size={15} aria-hidden="true" />
-                      {t.home.attachFolderMenuItem}
-                    </DropdownItem>
+                    {cloudEnabled('LocalFileSystem') && (
+                      <DropdownItem
+                        data-testid="home-attach-folder"
+                        onClick={() => {
+                          trackUiClick('home_composer', 'attach_folder', { trigger: 'composer_menu' });
+                          attachFolderInputRef.current?.click();
+                        }}
+                      >
+                        <RiFolderUploadLine size={15} aria-hidden="true" />
+                        {t.home.attachFolderMenuItem}
+                      </DropdownItem>
+                    )}
                     <DropdownItem
                       data-testid="home-import-files"
                       onClick={() => {
@@ -1077,9 +1087,9 @@ export function HomeView() {
                       }}
                     >
                       <RiStackLine size={15} aria-hidden="true" />
-                      {t.home.importFilesMenuItem}
+                      {cloudEnabled('LocalFileSystem') ? t.home.importFilesMenuItem : t.home.uploadFilesMenuItem}
                     </DropdownItem>
-                    {!isCloud() && (
+                    {cloudEnabled('LocalFileSystem') && (
                       <DropdownItem
                         data-testid="link-folder-btn"
                         onClick={() => {

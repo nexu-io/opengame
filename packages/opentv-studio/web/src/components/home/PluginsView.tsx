@@ -1,4 +1,5 @@
 import { PROJECT_IMPORT_ACCEPT } from '@shared/asset-drop';
+import { cloudEnabled } from '@/api/cloud';
 import { BRAND } from '@shared/brand';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import { useRef, useState } from 'react';
@@ -248,19 +249,21 @@ export function PluginsView() {
           </div>
 
           <div className="otv-plugins-ext-actions">
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              icon={<RiFolderAddLine size={14} aria-hidden="true" />}
-              onClick={() => {
-                trackUiClick('project_import', 'link_folder', { page: 'plugins' });
-                openModal('link-folder');
-              }}
-              data-testid="plugins-link-folder-btn"
-            >
-              <span>{t.home.linkFolder}</span>
-            </Button>
+            {cloudEnabled('LocalFileSystem') && (
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                icon={<RiFolderAddLine size={14} aria-hidden="true" />}
+                onClick={() => {
+                  trackUiClick('project_import', 'link_folder', { page: 'plugins' });
+                  openModal('link-folder');
+                }}
+                data-testid="plugins-link-folder-btn"
+              >
+                <span>{t.home.linkFolder}</span>
+              </Button>
+            )}
             <Button
               type="button"
               variant="secondary"
