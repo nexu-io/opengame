@@ -502,7 +502,7 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
           <Button
             type="button"
             variant="secondary"
-            size="lg"
+            size="md"
             disabled={refreshing}
             loading={refreshing}
             icon={refreshing ? undefined : <RiRefreshLine size={14} aria-hidden="true" />}

@@ -24,6 +24,7 @@ import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiHomeLine from 'open-design-ui/icons/home-line';
 import RiImageAddLine from 'open-design-ui/icons/image-add-line';
 import RiLayoutGridLine from 'open-design-ui/icons/layout-grid-line';
+import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
 import RiSaveLine from 'open-design-ui/icons/save-line';
@@ -699,7 +700,34 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
           </>}
         </div>
       </header>
-      {loading ? <p>{studio.loading}</p> : loadError ? (
+      {loading ? (
+        <div
+          className="otv-ig-studio-loading"
+          role="status"
+          aria-live="polite"
+          data-testid="interactive-studio-loading"
+        >
+          {mode !== 'play' && (
+            <div className="otv-ig-studio-loading-grid" aria-hidden="true">
+              <div className="otv-ig-studio-loading-pane">
+                <span className="otv-ig-skel-line is-title" />
+                <span className="otv-ig-skel-line is-md" />
+                <span className="otv-ig-skel-line is-sm" />
+              </div>
+              <div className="otv-ig-studio-loading-canvas" />
+              <div className="otv-ig-studio-loading-pane">
+                <span className="otv-ig-skel-line is-title" />
+                <span className="otv-ig-skel-line is-md" />
+                <span className="otv-ig-skel-line is-md" />
+              </div>
+            </div>
+          )}
+          <div className="otv-ig-studio-loading-pill">
+            <RiLoader4Line size={16} className="otv-spin" aria-hidden="true" />
+            <span>{studio.loading}</span>
+          </div>
+        </div>
+      ) : loadError ? (
         <div role="alert">{loadError} <Button onClick={() => setReload(reload + 1)}>{studio.retry}</Button></div>
       ) : !story ? (
         <div className="otv-ig-empty" data-testid="studio-empty"

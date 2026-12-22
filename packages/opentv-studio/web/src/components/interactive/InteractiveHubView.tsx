@@ -29,6 +29,7 @@ import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { difficultyLabels, TemplateTopologyPreview } from './TemplateTopologyPreview';
+import { deriveInteractiveHubStoriesState } from './interactiveHubState';
 
 const HUB_POSTERS = [
   { name: 'midnight-station', focus: '50% 28%' },
@@ -202,6 +203,12 @@ export function InteractiveHubView() {
   const canvas = project?.canvases.find(item => item.id === (canvasId || project.activeCanvasId)) ?? project?.canvases[0];
   const featured = templates.find(template => template.featured) ?? templates[0];
   const latestStory = stories?.[0];
+  const {
+    storiesLoading,
+    showMyStoriesSection,
+    showResumeSkeleton,
+    featuredCtaVariant,
+  } = deriveInteractiveHubStoriesState(stories, loadError);
   useEffect(() => {
     let cancelled = false;
     setLoadError(false);
@@ -291,11 +298,27 @@ export function InteractiveHubView() {
       }
     });
   }
-  const myStoriesSection = (loadError || (stories && stories.length > 0)) && (
-    <section className="otv-ig-stack">
+  const myStoriesSection = showMyStoriesSection && (
+    <section className="otv-ig-stack" aria-busy={storiesLoading || undefined}>
       <h2>{hub.myFilms}</h2>
-      <div className="otv-ig-library" data-testid="interactive-story-list" style={grid}>
-        {loadError ? (
+      <div
+        className="otv-ig-library"
+        data-testid={storiesLoading ? 'interactive-stories-skeleton' : 'interactive-story-list'}
+        style={grid}
+      >
+        {storiesLoading ? (
+          [0, 1, 2].map(idx => (
+            <div key={idx} className="otv-ig-card otv-ig-skeleton-card" style={panel} aria-hidden="true">
+              <span className="otv-ig-skel-line is-sm" />
+              <span className="otv-ig-skel-line is-title" />
+              <span className="otv-ig-skel-line is-md" />
+              <div className="otv-ig-skel-actions">
+                <span className="otv-ig-skel-pill" />
+                <span className="otv-ig-skel-pill" />
+              </div>
+            </div>
+          ))
+        ) : loadError ? (
           <Button variant="outline" onClick={() => setReload(reload + 1)}>{hub.loadFailed}</Button>
         ) : stories?.map(item => (
           <article key={`${item.projectId}:${item.id}`} className="otv-ig-card" style={panel} data-testid={`interactive-story-${item.id}`}>
@@ -396,13 +419,19 @@ export function InteractiveHubView() {
           <p>{hub.subtitle}</p>
         </div>
         <div className="otv-ig-hub-actions">
-          {latestStory && (
+          {showResumeSkeleton ? (
+            <span
+              className="otv-ig-skel-cta"
+              aria-hidden="true"
+              data-testid="interactive-resume-skeleton"
+            />
+          ) : latestStory && (
             <Button icon={<RiEditLine />} data-testid="interactive-resume-latest" disabled={busy}
               onClick={() => open(latestStory.projectId, latestStory.id)}>
               {hub.resume(latestStory.title)}
             </Button>
           )}
-          <Button variant={latestStory ? 'secondary' : 'primary'} icon={<RiPlayFill />} data-testid="interactive-create-featured"
+          <Button variant={featuredCtaVariant} icon={<RiPlayFill />} data-testid="interactive-create-featured"
             disabled={busy} onClick={() => create({ mode: 'template', templateId: featured.id })}>
             {hub.tryFeatured(featured.title)}
           </Button>
