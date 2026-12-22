@@ -291,6 +291,13 @@ export function formatUserError(
       : 'Could not parse the generated script. Try again or switch text models.';
   }
 
+  // 7b. Embedded Super Agent handoff timeout / failure (must precede generic generation timeout)
+  if (/super\s*agent\s+handoff/i.test(raw)) {
+    return isZh
+      ? '连接 AI 创作助手超时，请重试（若刚更新版本请刷新页面）'
+      : 'Could not hand off to Super Agent in time. Please retry or refresh the page.';
+  }
+
   // 8. Timeout
   if (/timed\s*out|timeout\b|AbortError/i.test(raw)) {
     return isZh

@@ -26,7 +26,22 @@ export interface SuperAgentHandoffResult {
   error?: string;
 }
 
-const DEFAULT_HANDOFF_ACK_TIMEOUT_MS = 60_000;
+export const DEFAULT_HANDOFF_ACK_TIMEOUT_MS = 60_000;
+export const DEFAULT_TEXT_HANDOFF_ACK_TIMEOUT_MS = 8_000;
+
+/**
+ * Resolves the host ACK timeout for an embedded Super Agent handoff.
+ * Launches with attachments wait up to 60s for host upload completion, while
+ * text-only handoffs are synchronous on the host and fail fast after 8s so the
+ * composer never appears silently frozen on version skew or missed ACKs.
+ */
+export function resolveSuperAgentHandoffTimeoutMs(
+  payload: Pick<SuperAgentHandoffPayload, 'files'>,
+): number {
+  return payload.files && payload.files.length > 0
+    ? DEFAULT_HANDOFF_ACK_TIMEOUT_MS
+    : DEFAULT_TEXT_HANDOFF_ACK_TIMEOUT_MS;
+}
 
 export function mapExecutionModeForSuperAgent(mode?: string): SuperAgentExecutionMode | undefined {
   if (!mode) return undefined;
@@ -67,7 +82,7 @@ export function postSuperAgentHandoff(payload: SuperAgentHandoffPayload): boolea
  */
 export function requestSuperAgentHandoff(
   payload: SuperAgentHandoffPayload,
-  timeoutMs = DEFAULT_HANDOFF_ACK_TIMEOUT_MS,
+  timeoutMs = resolveSuperAgentHandoffTimeoutMs(payload),
 ): Promise<SuperAgentHandoffResult> {
   if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) {
     return Promise.resolve({ handedOff: false, ok: false });

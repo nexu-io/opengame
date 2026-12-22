@@ -1215,6 +1215,7 @@ export function HomeView() {
                   size="sm"
                   className="rounded-full"
                   disabled={busy || (!prompt.trim() && stagedFiles.length === 0)}
+                  aria-busy={busy || undefined}
                   onClick={() => void handleComposerLaunch()}
                   title={t.home.composerLaunch}
                   aria-label={t.home.composerLaunch}
