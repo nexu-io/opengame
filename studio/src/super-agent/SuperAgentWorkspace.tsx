@@ -876,6 +876,7 @@ export function SuperAgentWorkspace({
   const [pendingAutoSends, setPendingAutoSends] = useState<{ id: number; payload: SuperAgentHandoffPayload }[]>([]);
   const pendingAutoSend = pendingAutoSends[0];
   const [openingTvCompanion, setOpeningTvCompanion] = useState(false);
+  const [failedTvCanvasKey, setFailedTvCanvasKey] = useState<string | null>(null);
   const [pendingHandoffSubmission, setPendingHandoffSubmission] = useState<{
     id: string;
     text: string;
@@ -1931,7 +1932,31 @@ export function SuperAgentWorkspace({
 
     setAttachments(mergedAttachments);
 
+    const mountOptimisticTvArtifact = (artifact?: Partial<SuperAgentArtifact>) => {
+      if (!isTvCanvasArtifact(artifact)) return false;
+      setViewerWidth(prev => prev ?? 720);
+      if (artifact?.id && artifact.url) {
+        const now = Date.now();
+        const previewArtifact: SuperAgentArtifact = {
+          id: artifact.id,
+          kind: 'web',
+          title: artifact.title ?? payload.title ?? t('TV Studio'),
+          url: artifact.url,
+          createdAt: now,
+          updatedAt: now,
+          presentedAt: now,
+        };
+        previewArtifactIdsRef.current.add(previewArtifact.id);
+        setPreviewArtifacts(prev => [...prev.filter(entry => entry.id !== previewArtifact.id), previewArtifact]);
+        setOpenTabIds(prev => (prev.includes(previewArtifact.id) ? prev : [...prev, previewArtifact.id]));
+        setActiveTabId(previewArtifact.id);
+        setViewerOpen(true);
+      }
+      return true;
+    };
+
     if (payload.autoSend && !payload.gameBriefRequestId) {
+      mountOptimisticTvArtifact(payload.initialArtifact);
       setPendingHandoffSubmission({
         id: `handoff-${seq}`,
         text: payload.prompt,
@@ -1968,28 +1993,8 @@ export function SuperAgentWorkspace({
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
       const effectivePermissionMode = tightenHandoffPermissionMode(permissionMode, payload.permissionMode);
-      const isTvHandoff = isTvCanvasArtifact(payload.initialArtifact);
-      if (isTvHandoff) {
-        setOpeningTvCompanion(true);
-        setViewerWidth(prev => prev ?? 720);
-        if (payload.initialArtifact.id && payload.initialArtifact.url) {
-          const now = Date.now();
-          const previewArtifact: SuperAgentArtifact = {
-            id: payload.initialArtifact.id,
-            kind: 'web',
-            title: payload.initialArtifact.title ?? payload.title ?? t('TV Studio'),
-            url: payload.initialArtifact.url,
-            createdAt: now,
-            updatedAt: now,
-            presentedAt: now,
-          };
-          previewArtifactIdsRef.current.add(previewArtifact.id);
-          setPreviewArtifacts(prev => [...prev.filter(entry => entry.id !== previewArtifact.id), previewArtifact]);
-          setOpenTabIds(prev => (prev.includes(previewArtifact.id) ? prev : [...prev, previewArtifact.id]));
-          setActiveTabId(previewArtifact.id);
-          setViewerOpen(true);
-        }
-      }
+      const isTvHandoff = mountOptimisticTvArtifact(payload.initialArtifact);
+      if (isTvHandoff) setOpeningTvCompanion(true);
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
@@ -2691,6 +2696,7 @@ export function SuperAgentWorkspace({
     const targetKey = `${projectId}:${requestedCanvasId ?? ''}`;
     if (openingTvCanvasRef.current === targetKey) return;
     openingTvCanvasRef.current = targetKey;
+    setFailedTvCanvasKey(null);
     setOpeningTvCompanion(true);
     void ArtifactBrowserPane.preload().catch(() => {
       // fail-open: lazy pane preload retries on render
@@ -2784,6 +2790,7 @@ export function SuperAgentWorkspace({
       handedOffTvCanvasRef.current = targetKey;
       onChatIdChange(conversation.id, replace);
     } catch {
+      setFailedTvCanvasKey(targetKey);
       if (requestedCanvasId) {
         const now = Date.now();
         setViewerWidth(prev => prev ?? 720);
@@ -2830,6 +2837,7 @@ export function SuperAgentWorkspace({
       if (!nextKey) {
         openedTvCanvasRef.current = null;
         handedOffTvCanvasRef.current = null;
+        setFailedTvCanvasKey(null);
       }
       return;
     }
@@ -4614,7 +4622,20 @@ export function SuperAgentWorkspace({
             onOpenExternalMirrorPreview={() => {
               if (externalMirrorGame) void handlePlayGame(externalMirrorGame);
             }}
-            loading={loadingChat || openingTvCompanion || Boolean(requestedTvCanvas && !activeChat)}
+            loading={
+              loadingChat
+              || (
+                !loadFailed
+                && (
+                  openingTvCompanion
+                  || Boolean(
+                    requestedTvCanvas
+                    && !activeChat
+                    && failedTvCanvasKey !== `${requestedTvCanvas.projectId}:${requestedTvCanvas.canvasId ?? ''}`,
+                  )
+                )
+              )
+            }
             loadFailed={loadFailed}
             sending={sending}
             externalPendingSubmission={pendingHandoffSubmission}
