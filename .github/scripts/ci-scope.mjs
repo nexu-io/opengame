@@ -24,7 +24,12 @@ const nonProductMetadata = file => (
 
 const gamePackagePath = file => (
   file.startsWith('packages/game/')
-  || file.startsWith('studio/')
+  || file.startsWith('studio/src/motion/game/')
+  || file.startsWith('studio/src/super-agent/gamePublish/')
+  || file.startsWith('studio/src/router/')
+  || file === 'studio/package.json'
+  || file === 'studio/vite.config.ts'
+  || file === 'studio/tsconfig.json'
   || file.startsWith('shared/')
   || file === 'package.json'
   || file === 'package-lock.json'
@@ -34,6 +39,14 @@ const gamePackagePath = file => (
   || file === 'scripts/cloud-npm-ci.sh'
   || file === '.github/workflows/ci.yml'
   || file === '.github/scripts/ci-scope.mjs'
+);
+
+// Strictly isolated OpenTV surfaces (enforced on every PR by tests/opentv-architecture-boundary.test.ts).
+// Excludes packages/opentv-contracts/ because OpenGame MCP (src/mcp/pilot-tv-kernel.ts) imports it.
+const opentvOnlyPath = file => (
+  file.startsWith('services/opentv-api/')
+  || file.startsWith('packages/opentv-studio/')
+  || file.startsWith('packages/opentv-shared/')
 );
 
 const windowsShimPath = file => (
@@ -66,9 +79,12 @@ const dockerSmokePath = file => (
 
 export function classifyChanges(files) {
   const productFiles = files.filter(file => !file.startsWith('templates/games/') && file !== 'templates/game-sdk-baseline.json');
-  const full = files.length === 0 || productFiles.some(file => !presentationDocs.has(file) && !nonProductMetadata(file));
+  const activeProductFiles = productFiles.filter(file => !presentationDocs.has(file) && !nonProductMetadata(file));
+  const opentvOnly = activeProductFiles.length > 0 && activeProductFiles.every(opentvOnlyPath);
+  const full = files.length === 0 || (activeProductFiles.length > 0 && !opentvOnly);
   return {
     full,
+    opentvOnly,
     maintainability: files.length === 0 || productFiles.some(file =>
       /\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)tsconfig(?:\.[^/]+)?\.json$/.test(file)
       || ['package.json', 'package-lock.json', 'knip.json'].includes(file) || file.startsWith('.github/maintainability/')
@@ -133,13 +149,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         }
       }
       if (scope.full && !initialFull) {
+        scope.opentvOnly = false;
         scope.dockerSmoke = true;
         scope.gamePackage = true;
         scope.windowsShim = true;
       }
       if (!scope.full && scope.documents.length) execFileSync('git', ['diff', '--check', base, 'HEAD', '--', ...scope.documents], { stdio: 'inherit' });
     }
-    if (process.env.GITHUB_EVENT_NAME !== 'pull_request' && scope.full) {
+    if (process.env.GITHUB_EVENT_NAME !== 'pull_request' && (scope.full || scope.opentvOnly)) {
+      scope.full = true;
+      scope.opentvOnly = false;
       scope.dockerSmoke = true;
       scope.gamePackage = true;
       scope.windowsShim = true;
