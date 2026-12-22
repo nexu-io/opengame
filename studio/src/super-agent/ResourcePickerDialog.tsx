@@ -156,7 +156,7 @@ export function resourceIcon(
     return findDesignScenario(item.scenario)?.icon ?? (item.kind === 'design-template' ? 'layout-line' : 'code-s-slash-line');
   }
   if (item.kind === 'skill' || item.kind === 'design-skill') return 'sparkling-line';
-  if (item.kind === 'motion-project') return 'clapperboard-line';
+  if (item.kind === 'motion-project' || item.kind === 'tv-project') return 'clapperboard-line';
   if (item.kind === 'game-project') return 'gamepad-line';
   if (item.kind === 'workflow') return 'route-line';
   return 'code-s-slash-line';
@@ -175,6 +175,7 @@ export function resourceKindLabel(kind: SuperAgentResourceKind): string {
     case 'design-skill': return 'Design skill';
     case 'design-project': return 'Design project';
     case 'motion-project': return 'Motion project';
+    case 'tv-project': return 'TV project';
     case 'workflow': return 'Workflow';
     case 'model': return 'Model';
     case 'game-project': return 'Game project';

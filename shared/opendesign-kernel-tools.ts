@@ -173,7 +173,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_file_read',
     title: 'OpenDesign · File Read',
     description:
-      'Read UTF-8 files or list inventory in a Game, Design, or Motion project (requires studio, projectId). Pass relative path (optional offset/length) to read, or omit path to list.',
+      'Read UTF-8 files or list inventory (studio, projectId). Pass relative path (offset/length?) to read, or omit path to list.',
     inputSchema: obj(
       {
         studio: studioEnum,
@@ -192,7 +192,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_asset_read',
     title: 'OpenDesign · Asset Read',
     description:
-      'Read workspace assets and Brand Kits. List by modality, source (render = saved video exports), or query. Read a pinned assetId/versionId for native image/audio blocks or a 1-12 frame video contact sheet.',
+      'Read workspace assets & Brand Kits. List by modality, source (render=saved exports), or query. Read assetId/versionId for image/audio blocks or 1-12 frame video sheets.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
@@ -277,7 +277,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_project_write',
     title: 'OpenDesign · Project Write',
     description:
-      'Explicit studio required: create (Game: prompt/title/style/orientation/runtimeKits; Design: scenario/title/templateId/designSystemId; Motion: projectType/title/requirements/templateId/requestId; TV: title/prompt/aspectRatio/requestId), update_meta (Game: title/description/controls + params {cover, gameplayScreenshots, ads, i18n}), set_status (game), duplicate, archive, restore, restore_version. No hard delete.',
+      'Explicit studio: create (Game: prompt/title/style/orientation/runtimeKits; Design: scenario/title/templateId/designSystemId; Motion: projectType/title/requirements/templateId/requestId; TV: requestId,title|prompt,aspectRatio?,templateId?), update_meta (Game/TV), set_status, duplicate, archive, restore, restore_version. No hard delete.',
     inputSchema: obj(
       {
         action: { enum: ['create', 'update_meta', 'set_status', 'duplicate', 'archive', 'restore', 'restore_version'] },
@@ -323,7 +323,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_file_write',
     title: 'OpenDesign · File Write',
     description:
-      'Write UTF-8 files or import_asset (requires studio, projectId). Locks: Game none (templates read-only), Design expectedRevision, Motion expectedRevision + expectedVersionId (missing lock returns requiredLockFields). deletes/entry are design-only.',
+      'Write UTF-8 files or import_asset (studio, projectId). Locks: Game none, Design expectedRevision, Motion expectedRevision+expectedVersionId (missing lock returns requiredLockFields). deletes/entry: design-only.',
     inputSchema: obj(
       {
         action: { enum: ['write', 'import_asset'] },
@@ -376,7 +376,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_studio_action',
     title: 'OpenDesign · Studio Action',
     description:
-      'In-workspace actions (explicit studio): Game (capture_cover/trailer/tune/customize/export), Design (comments/export/import/open_in), Motion (export/canvas/captions/work_round/archive), TV (canvas_author/stage_produce/adapt_drama/sculta_3d/interactive_story). External releases use opendesign_publish.',
+      'Studio actions: Game (capture_cover/trailer/tune/customize/export), Design (comments/export/import/open_in), Motion (export/canvas/captions/work_round/archive), TV (canvas_author: requestId+expectedRevision+graph|operations, types text|script|image|video|audio|director|editor|stage3d + data.model; stage_produce: dryRun/quoteId, nodeId/nodeIds; adapt_drama: list/get/build_workflow; sculta_3d; interactive_story). Releases: opendesign_publish.',
     inputSchema: obj(
       {
         studio: studioEnum,
@@ -446,7 +446,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_job_read',
     title: 'OpenDesign · Job Read',
     description:
-      'Read-only async job list/status (multimodal, Motion export, TV) and wait_all for multimodal generation jobs only (<=20 jobIds, waitMs 120000..180000, mode all|any; use status for Motion exports/TV). readOnlyHint=true; mutate via opendesign_job_write.',
+      'Read-only async job list/status (multimodal, Motion export, TV) and wait_all for multimodal jobs (<=20 jobIds, waitMs 120000..180000, mode all|any; use status for Motion/TV). readOnlyHint=true; mutate via opendesign_job_write.',
     inputSchema: obj(
       {
         action: { enum: ['list', 'status', 'wait_all'] },
@@ -505,7 +505,7 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_present',
     title: 'OpenDesign · Present',
     description:
-      'Read-only host presentation adapter. target=artifact (studio+projectId, optional canvasId for TV, or assetId+versionId) returns previewUrl/handoff; target=workspace_surface (explore|templates|providers) opens onboarding or sign-in/upgrade cards.',
+      'Host presentation (read-only). target=artifact (studio+projectId, canvasId? for TV, or assetId+versionId) returns previewUrl/handoff; target=workspace_surface (explore|templates|providers) opens onboarding or sign-in/upgrade cards.',
     inputSchema: obj(
       {
         target: { enum: ['artifact', 'workspace_surface'] },

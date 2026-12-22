@@ -30,6 +30,7 @@ import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
+import { formatTvGuardNotice } from './tv-policy.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
@@ -55,6 +56,7 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  isTvPilotConversation,
   pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
   publishTurnAttachment,
@@ -62,6 +64,7 @@ import {
   resolveTurnDesignScenario,
   resolveTurnDesignSystemIds,
   stripNul,
+  tightenMediaPolicyForTv,
   turnOptions,
   type PilotContextProject,
   type PilotGame,
@@ -549,6 +552,12 @@ export async function followPilotTurn(input: {
   after: string | null | undefined;
   onEvent?: PilotEventSink;
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
+  isTvConversation?: PilotTranslatorContext['isTvConversation'];
+  activeMediaPolicyMode?: PilotTranslatorContext['activeMediaPolicyMode'];
+  initialTvMidTurnAutoGuard?: PilotTranslatorContext['initialTvMidTurnAutoGuard'];
+  onTvProjectTouched?: PilotTranslatorContext['onTvProjectTouched'];
+  onTvBalanceCircuitBreak?: PilotTranslatorContext['onTvBalanceCircuitBreak'];
+  onTvMidTurnAutoMediaGuard?: PilotTranslatorContext['onTvMidTurnAutoMediaGuard'];
   getGameId?: () => string | undefined;
   outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
   /** Continues a turn whose earlier events are already shown. */
@@ -574,6 +583,12 @@ export async function followPilotTurn(input: {
         ...(input.getGameId ? { getGameId: input.getGameId } : {}),
         ...(input.onMediaJobs ? { onMediaJobs: input.onMediaJobs } : {}),
         ...(input.outputsFileUrl ? { outputsFileUrl: input.outputsFileUrl } : {}),
+        ...(input.isTvConversation ? { isTvConversation: input.isTvConversation } : {}),
+        ...(input.activeMediaPolicyMode ? { activeMediaPolicyMode: input.activeMediaPolicyMode } : {}),
+        ...(input.initialTvMidTurnAutoGuard ? { initialTvMidTurnAutoGuard: input.initialTvMidTurnAutoGuard } : {}),
+        ...(input.onTvProjectTouched ? { onTvProjectTouched: input.onTvProjectTouched } : {}),
+        ...(input.onTvBalanceCircuitBreak ? { onTvBalanceCircuitBreak: input.onTvBalanceCircuitBreak } : {}),
+        ...(input.onTvMidTurnAutoMediaGuard ? { onTvMidTurnAutoMediaGuard: input.onTvMidTurnAutoMediaGuard } : {}),
       })
     : null;
   let cursor = input.after ?? null;
@@ -750,6 +765,9 @@ async function followToEnd(input: {
   const log: Log = deps.log ?? (() => {});
   let final: FinalInput;
   let cursorAdvanced = false;
+  let tvGuardCircuitBroken =
+    record.stopReason === 'tv_balance_circuit_break'
+    || record.stopReason === 'tv_mid_turn_auto_media_guard';
   const approvals = deps.watchApprovals?.(record, client);
   let terminal = false;
   try {
@@ -762,6 +780,83 @@ async function followToEnd(input: {
       ...(deps.onMediaJobs ? { onMediaJobs: deps.onMediaJobs } : {}),
       ...(deps.getGameId ? { getGameId: deps.getGameId } : {}),
       ...(deps.outputsFileUrl ? { outputsFileUrl: deps.outputsFileUrl } : {}),
+      isTvConversation: () => isTvPilotConversation(chat),
+      activeMediaPolicyMode: record.mediaPolicy?.mode,
+      initialTvMidTurnAutoGuard: Boolean(record.tvTouchedMidTurnInAuto),
+      onTvProjectTouched: async () => {
+        let changed = false;
+        if (!chat.remote?.hasTvProject) {
+          chat.remote = { ...chat.remote, hasTvProject: true };
+          changed = true;
+        }
+        if (record.mediaPolicy?.mode === 'auto' && !record.tvTouchedMidTurnInAuto) {
+          record.tvTouchedMidTurnInAuto = true;
+          changed = true;
+        }
+        if (changed) await deps.persist();
+      },
+      onTvBalanceCircuitBreak: async ({ tool, reason }) => {
+        if (tvGuardCircuitBroken) return;
+        tvGuardCircuitBroken = true;
+        log('TV 402 balance guard cancelling runaway Pilot input', {
+          chatId: chat.id,
+          requestId: record.requestId,
+          tool,
+          reason,
+        });
+        record.stopRequested = true;
+        record.stopReason = 'tv_balance_circuit_break';
+        await deps.persist();
+        const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+        const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
+        await deps.onEvent?.({
+          type: 'message.complete',
+          messageId: `pilot:tv-balance-guard:${record.requestId}`,
+          text: formatTvGuardNotice('balance_402', guardLocale),
+        });
+        await cancelPilotInput(
+          client,
+          record,
+          AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]),
+        ).catch(error => {
+          log('TV 402 balance guard cancel failed', {
+            chatId: chat.id,
+            requestId: record.requestId,
+            code: errorCode(error),
+          });
+        });
+      },
+      onTvMidTurnAutoMediaGuard: async ({ tool, reason }) => {
+        if (tvGuardCircuitBroken) return;
+        tvGuardCircuitBroken = true;
+        log('TV mid-turn auto media guard cancelling unapproved paid media call', {
+          chatId: chat.id,
+          requestId: record.requestId,
+          tool,
+          reason,
+        });
+        record.stopRequested = true;
+        record.stopReason = 'tv_mid_turn_auto_media_guard';
+        await deps.persist();
+        const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+        const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
+        await deps.onEvent?.({
+          type: 'message.complete',
+          messageId: `pilot:tv-approval-guard:${record.requestId}`,
+          text: formatTvGuardNotice('mid_turn_approval', guardLocale),
+        });
+        await cancelPilotInput(
+          client,
+          record,
+          AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]),
+        ).catch(error => {
+          log('TV mid-turn auto media guard cancel failed', {
+            chatId: chat.id,
+            requestId: record.requestId,
+            code: errorCode(error),
+          });
+        });
+      },
       resume: input.resume,
       ...(input.game ? { gameId: input.game.gameId } : {}),
       onProgress: (cursor, replies) => {
@@ -815,11 +910,14 @@ async function followToEnd(input: {
     await approvals?.close(terminal);
   }
   const cursor = await endCursor(client, chat, record, final.finalCursor, deps.signal);
-  if (final.state === 'cancelled' && record.stopRequested) await deps.onCancelled?.();
+  if (final.state === 'cancelled' && record.stopRequested && !tvGuardCircuitBroken) await deps.onCancelled?.();
   await clearActiveInput(record.requestId, cursor);
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
+  }
+  if (tvGuardCircuitBroken && final.state === 'cancelled') {
+    return { state: 'idle', ...(input.game ? { game: input.game } : {}) };
   }
   if (final.state === 'cancelled' && record.stopRequested) return { state: 'cancelled' };
   log('Pilot did not complete the input', { chatId: chat.id, requestId: record.requestId, state: final.state, reason: final.reason });
@@ -856,8 +954,9 @@ export async function runPilotTurn(
   const recordBeforeSend = () => (deps.record ? deps.record() : deps.persist());
 
   const stricterPolicy = async (snapshot: PilotMediaPolicy): Promise<PilotMediaPolicy | undefined> => {
-    const admitted = validMediaPolicy(input.mediaPolicy);
-    const latest = validMediaPolicy(await deps.resolveMediaPolicy?.() ?? input.mediaPolicy);
+    const isTv = isTvPilotConversation(chat);
+    const admitted = tightenMediaPolicyForTv(validMediaPolicy(input.mediaPolicy), isTv);
+    const latest = tightenMediaPolicyForTv(validMediaPolicy(await deps.resolveMediaPolicy?.() ?? input.mediaPolicy), isTv);
     const current = MEDIA_POLICY_RANK[admitted.mode] > MEDIA_POLICY_RANK[latest.mode] ? admitted : latest;
     checkStopped();
     return MEDIA_POLICY_RANK[current.mode] > MEDIA_POLICY_RANK[snapshot.mode] ? current : undefined;
@@ -1092,8 +1191,39 @@ export async function runPilotTurn(
 
     // Reuse the stored policy for the same input; never loosen it. A stricter policy
     // replaces the input after cancellation rather than mutating its idempotent payload.
-    let mediaPolicy = validMediaPolicy(sameInput ? earlier.mediaPolicy : input.mediaPolicy);
-    if (sameInput && earlier.stopRequested) return await replaceAndRetry(client, earlier, mediaPolicy);
+    // TV Studio conversations tighten 'auto' -> 'ask' while strictly preserving 'forbid'.
+    let mediaPolicy = tightenMediaPolicyForTv(
+      validMediaPolicy(sameInput ? earlier.mediaPolicy : input.mediaPolicy),
+      isTvPilotConversation(chat),
+    );
+    if (sameInput && earlier.stopRequested) {
+      // Never replay a turn stopped by a TV billing/approval circuit breaker after a process restart.
+      if (
+        earlier.stopReason === 'tv_balance_circuit_break'
+        || earlier.stopReason === 'tv_mid_turn_auto_media_guard'
+      ) {
+        const waitMs = deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
+        const settled = await settlePilotInput(client, earlier, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(waitMs)]),
+          waitMs,
+        });
+        checkStopped();
+        if (settled.kind === 'running' || settled.kind === 'unreachable') {
+          return {
+            state: 'failed',
+            error: settled.kind === 'running' ? PILOT_MESSAGES.previousTurnRunning : PILOT_MESSAGES.unavailable,
+          };
+        }
+        await clearActiveInput(
+          earlier.requestId,
+          settled.kind === 'absent'
+            ? undefined
+            : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal),
+        );
+        return { state: 'idle' };
+      }
+      return await replaceAndRetry(client, earlier, mediaPolicy);
+    }
     const restricted = await stricterPolicy(mediaPolicy);
     if (restricted) {
       if (sameInput) return await replaceAndRetry(client, earlier, restricted);

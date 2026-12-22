@@ -54,7 +54,7 @@ export { findTemplateCollection, type TemplateCollection } from './templateColle
 export const defaultDesignScene = 'prototype';
 export type DesignSceneTarget = DesignScenarioId | 'projects';
 export type ScenarioWorkspaceMode = 'studio' | 'manual' | 'agent';
-const superAgentModes = ['game', 'design', 'research', 'visualization', 'coding', 'image', 'motion', 'audio', 'media', 'deck', 'document', 'website'] as const;
+const superAgentModes = ['game', 'design', 'research', 'visualization', 'coding', 'image', 'motion', 'tv', 'audio', 'media', 'deck', 'document', 'website'] as const;
 export type SuperAgentRouteMode = typeof superAgentModes[number];
 export type StudioRouteTab = 'guide' | 'library' | 'community';
 

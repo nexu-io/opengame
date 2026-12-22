@@ -254,6 +254,7 @@ import type {
 } from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
 import { pilotFailureReason } from './cloud/pilot/failure-reason.ts';
+import { isTvPilotConversation, tightenMediaPolicyForTv } from './cloud/pilot/input.ts';
 import {
   cancelPilotInput,
   PILOT_MESSAGES,
@@ -8349,14 +8350,14 @@ export class SuperAgentConversations {
     active.turnId = (await submitted).turn.id;
   }
 
-  /** Resolve the current paid-media permission using the same hard forbid as local turns. */
+  /** Resolve the current paid-media permission using the same hard forbid as local turns, tightening TV chats to 'ask'. */
   private async resolvePilotMediaPolicy(active: ActiveSuperAgentChat): Promise<PilotMediaPolicy> {
     const prefs = await this.getPreferences();
     const paidPolicy = this.resolveEffectivePaidPolicy(active, prefs);
     const mode = paidPolicy === 'forbid' ? 'forbid'
       : active.chat.generationAutoApproved || (this.resolveEffectivePermissionMode(active) === 'auto' && paidPolicy === 'auto') ? 'auto'
       : 'ask';
-    return { version: 1, mode };
+    return tightenMediaPolicyForTv({ version: 1, mode }, isTvPilotConversation(active.chat));
   }
 
   /**

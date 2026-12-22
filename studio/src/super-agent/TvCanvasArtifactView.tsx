@@ -1,15 +1,27 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { bindTvHostSync, readTvHostTheme, toTvLocale, tvCanvasEmbedPath } from '../../../shared/tv-studio-host';
+import {
+  bindTvHostSync,
+  readTvHostTheme,
+  readValidTvWorkspaceId,
+  toTvLocale,
+  tvCanvasEmbedPath,
+} from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary } from '../motion/AccountSettings';
 
 type TvCanvasArtifactViewProps = {
   url: string;
   title: string;
   reloadKey: number;
+  workspaceId?: string | null;
 };
 
-export function TvCanvasArtifactView({ url, title, reloadKey }: TvCanvasArtifactViewProps) {
+export function TvCanvasArtifactView({ url, title, reloadKey, workspaceId }: TvCanvasArtifactViewProps) {
   const { locale, t } = useI18n();
+  const { account } = useAccountSummary();
+  const effectiveWorkspaceId = readValidTvWorkspaceId(
+    workspaceId ?? account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  );
   const frameRef = useRef<HTMLIFrameElement>(null);
 
   const iframeSrc = useMemo(() => {
@@ -21,12 +33,18 @@ export function TvCanvasArtifactView({ url, title, reloadKey }: TvCanvasArtifact
     params.set('embed', 'studio');
     params.set('theme', readTvHostTheme());
     params.set('locale', toTvLocale(locale));
+    if (effectiveWorkspaceId && !params.get('workspaceId')) {
+      params.set('workspaceId', effectiveWorkspaceId);
+    }
     return `${pathname}?${params.toString()}`;
     // Keep initial theme/locale locked in src; runtime updates flow via postMessage.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, [url, reloadKey]);
 
-  useEffect(() => bindTvHostSync(() => frameRef.current, locale), [locale]);
+  useEffect(
+    () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId),
+    [locale, effectiveWorkspaceId],
+  );
 
   if (!iframeSrc) return null;
 

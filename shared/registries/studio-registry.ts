@@ -595,6 +595,7 @@ const tvStudioSpec: StudioSpec = {
       aspectRatio: tvAspectRatioEnum,
       scenario: { enum: ['short-drama', 'comic-drama', 'commercial-film', 'music-mv', 'interactive-drama'] },
       referenceUrl: { type: 'string', maxLength: 2000 },
+      templateId: shortId,
     },
     ['title'],
   ),
@@ -699,7 +700,7 @@ const tvStudioSpec: StudioSpec = {
     },
     adapt_drama: {
       id: 'adapt_drama',
-      summary: 'Short-drama reference breakdown and adaptation workflow from uploaded local MP4, direct public media URL, or story text (anti-bot social links are rejected deterministically).',
+      summary: 'Short-drama adaptation sessions: S2S supports list, get, and build_workflow for existing sessions; async analyze/draft_script require the OpenTV web UI with uploaded local MP4 (anti-bot social links are rejected deterministically).',
       readOnly: false,
       readOnlySubActions: ['get', 'list'],
       schemaMode: 'on_demand',

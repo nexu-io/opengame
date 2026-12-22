@@ -743,6 +743,7 @@ export type SuperAgentIntent =
   | 'visualization'
   | 'image'
   | 'video'
+  | 'tv'
   | 'audio'
   | 'game'
   | 'website'
@@ -759,6 +760,7 @@ export const SUPER_AGENT_INTENTS: readonly SuperAgentIntent[] = [
   'visualization',
   'image',
   'video',
+  'tv',
   'audio',
   'game',
   'website',
@@ -790,6 +792,8 @@ export function normalizeSuperAgentIntent(value: unknown): SuperAgentIntent | un
     case 'motion':
     case 'media':
       return 'video';
+    case 'tv':
+      return 'tv';
     case 'prototype':
     case 'web':
     case 'web-clone':
@@ -834,6 +838,7 @@ export type SuperAgentModeId =
   | 'visualization'
   | 'website'
   | 'motion'
+  | 'tv'
   | 'deck'
   | 'document'
   | 'game'
@@ -842,7 +847,7 @@ export type SuperAgentModeId =
   | 'audio';
 
 export const SUPER_AGENT_MODE_IDS: readonly SuperAgentModeId[] = [
-  'coding', 'design', 'research', 'visualization', 'website', 'motion', 'deck', 'document', 'game', 'image', 'media', 'audio',
+  'coding', 'design', 'research', 'visualization', 'website', 'motion', 'tv', 'deck', 'document', 'game', 'image', 'media', 'audio',
 ];
 
 export const APPROVAL_CONNECTION_MESSAGE = 'Could not check paid media approvals. Try again in a moment.';
@@ -993,6 +998,10 @@ export type SuperAgentPilotInput = {
   acceptedAt?: number;
   /** The turn's owner asked to stop it. Pilot is asked to cancel the input until its final state is known. */
   stopRequested?: boolean;
+  /** Persisted reason for a non-replayable gateway stop so restart recovery never replays a blocked turn. */
+  stopReason?: 'tv_balance_circuit_break' | 'tv_mid_turn_auto_media_guard';
+  /** Persisted when a neutral 'auto' turn creates/mutates a TV project mid-turn so reconnect/restart keeps the guard armed. */
+  tvTouchedMidTurnInAuto?: boolean;
   /** How many of this input's replies have settled; after a restart the next reply's message is numbered from it. */
   settledReplies?: number;
 };
@@ -1032,6 +1041,8 @@ export type SuperAgentRemoteState = {
    * (OPEND-6755). Created on first need and kept, so its files stay reachable after the conversation takes on a game.
    */
   outputsShelfProjectId?: string;
+  /** True once this conversation has created or mutated a TV Studio project via a `studio="tv"` write tool. */
+  hasTvProject?: boolean;
 };
 
 /**
@@ -1403,7 +1414,11 @@ export function resolveStructuredToolEventMeta(
           || (effectiveAction === 'tune' && sub === 'get')
           || (effectiveAction === 'customize' && sub === 'get')
           || (effectiveAction === 'comments' && sub === 'list')
-          || (effectiveAction === 'captions' && ['get', 'list', 'caption_tracks', 'caption_export'].includes(sub));
+          || (effectiveAction === 'captions' && ['get', 'list', 'caption_tracks', 'caption_export'].includes(sub))
+          || (effectiveAction === 'stage_produce' && (params.dryRun === true || ['quote', 'preview_quote', 'status'].includes(sub)))
+          || (effectiveAction === 'adapt_drama' && ['get', 'list'].includes(sub))
+          || (effectiveAction === 'interactive_story' && ['get', 'list'].includes(sub))
+          || (effectiveAction === 'sculta_3d' && sub === 'health');
         const op = sub ? `${effectiveAction}:${sub}` : effectiveAction || 'action';
         const format = typeof params.format === 'string' ? params.format.toLowerCase() : '';
         // Never default studio-less studio actions to 'motion'; infer only unambiguous actions.
@@ -2428,6 +2443,8 @@ export function modeToSuperAgentIntent(mode?: SuperAgentModeId | SuperAgentInten
     case 'motion':
     case 'media':
       return 'video';
+    case 'tv':
+      return 'tv';
     case 'audio':
       return 'audio';
     case 'game':
@@ -2445,8 +2462,14 @@ export function modeToSuperAgentIntent(mode?: SuperAgentModeId | SuperAgentInten
   }
 }
 
+const TV_CANVAS_ARTIFACT_URL_RE = /^(?:https?:\/\/[^/?#]+)?\/opentv-app\/projects\/[^/?#]+\/canvas\/[^/?#]+/;
+
+function isTvCanvasWebArtifact(artifact: Pick<SuperAgentArtifact, 'kind' | 'url'>): boolean {
+  return artifact.kind === 'web' && typeof artifact.url === 'string' && TV_CANVAS_ARTIFACT_URL_RE.test(artifact.url);
+}
+
 export function artifactToSuperAgentIntent(
-  artifact: Pick<SuperAgentArtifact, 'kind' | 'scenario' | 'title'>,
+  artifact: Pick<SuperAgentArtifact, 'kind' | 'scenario' | 'title'> & { url?: string },
 ): SuperAgentIntent | undefined {
   switch (artifact.kind) {
     case 'game-project':
@@ -2455,6 +2478,8 @@ export function artifactToSuperAgentIntent(
     case 'motion-export':
     case 'asset-video':
       return 'video';
+    case 'web':
+      return isTvCanvasWebArtifact(artifact) ? 'tv' : undefined;
     case 'asset-image':
       return 'image';
     case 'asset-audio':
@@ -2514,12 +2539,15 @@ export function detectIntentFromPrompt(
   if (/^\[Mode:\s*Document\b/i.test(source)) return 'document';
   if (/^\[Mode:\s*Poster\b/i.test(source)) return 'poster';
 
-  // Explicit OpenMotion / OpenDesign tool names or attached game projects always map to their creative domain first
+  // Explicit OpenMotion / OpenDesign tool names or attached studio projects always map to their creative domain first
   if (
     /\bopenmotion_game_|openmotion-game|(?:openmotion|opendesign|opengame):\/\/workflow\/game\//i.test(source)
     || attachments?.some(att => att.kind === 'game-project')
   ) {
     return 'game';
+  }
+  if (attachments?.some(att => att.kind === 'tv-project')) {
+    return 'tv';
   }
   if (/\bopenmotion_design_|(?:openmotion|opendesign):\/\/workflow\/design\//i.test(source)) return 'website';
   if (/\bopenmotion_(?:create_project|edit_project|export_request)\b|(?:openmotion|opendesign):\/\/workflow\/(?:motion|production)\//i.test(source)) return 'video';
@@ -2570,7 +2598,8 @@ export function detectIntentFromPrompt(
   if (attachments?.length) {
     const first = attachments[0];
     if (first.kind === 'game-project') return 'game';
-    if (first.kind === 'motion-project' || first.kind === 'motion-template' || first.kind === 'tv-project' || first.modality === 'video') return 'video';
+    if (first.kind === 'tv-project') return 'tv';
+    if (first.kind === 'motion-project' || first.kind === 'motion-template' || first.modality === 'video') return 'video';
     if (first.modality === 'image') return 'image';
     if (first.modality === 'audio') return 'audio';
     if (first.kind === 'brand-kit') return 'brand';
@@ -2605,6 +2634,7 @@ const PRIMARY_PROJECT_INTENTS = new Set<SuperAgentIntent>([
 const STUDIO_PRIOR_MODES = new Set<SuperAgentModeId>([
   'game',
   'motion',
+  'tv',
   'design',
   'website',
   'deck',
@@ -2630,7 +2660,7 @@ export function hasSuperAgentPrimaryProject(
   if (chat.projectKind === 'game' || chat.projectKind === 'motion' || chat.projectKind === 'design') {
     return true;
   }
-  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind));
+  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind) || isTvCanvasWebArtifact(a));
 }
 
 const DOWNGRADABLE_STUDIO_PROJECT_INTENTS = new Set<SuperAgentIntent>([
@@ -2641,6 +2671,7 @@ const DOWNGRADABLE_STUDIO_PROJECT_INTENTS = new Set<SuperAgentIntent>([
   'document',
   'poster',
   'video',
+  'tv',
 ]);
 
 /**
@@ -2838,6 +2869,10 @@ export function resolveProjectMutationIntentFromTool(
         || (baseOp === 'customize' && operation === 'customize:get')
         || (baseOp === 'comments' && operation === 'comments:list')
         || (baseOp === 'captions' && ['captions:get', 'captions:list', 'captions:caption_tracks', 'captions:caption_export'].includes(operation))
+        || (baseOp === 'stage_produce' && ['stage_produce:quote', 'stage_produce:preview_quote', 'stage_produce:status'].includes(operation))
+        || (baseOp === 'adapt_drama' && ['adapt_drama:get', 'adapt_drama:list'].includes(operation))
+        || (baseOp === 'interactive_story' && ['interactive_story:get', 'interactive_story:list'].includes(operation))
+        || (baseOp === 'sculta_3d' && operation === 'sculta_3d:health')
       ) {
         return undefined;
       }
@@ -2849,6 +2884,7 @@ export function resolveProjectMutationIntentFromTool(
 
     if (domain === 'game') return 'game';
     if (domain === 'motion') return 'video';
+    if (domain === 'tv') return 'tv';
     if (domain === 'design') return designScenarioToSuperAgentIntent(args?.scenario) ?? 'website';
     return undefined;
   }
@@ -3136,6 +3172,8 @@ export function superAgentIntentMeta(
       return isGeneratedVideo
         ? { icon: 'clapperboard-line', tone: 'video', label: 'Make a video' }
         : { icon: 'movie-line', tone: 'video', label: 'Video' };
+    case 'tv':
+      return { icon: 'clapperboard-line', tone: 'video', label: 'TV Studio' };
     case 'audio':
       return { icon: 'music-2-line', tone: 'audio', label: 'Audio' };
     case 'game':

@@ -253,9 +253,11 @@ export type SuperAgentHandoffPayload = {
   /** Concise mode/skill and parameter tags displayed above the user message bubble. */
   contextTags?: SuperAgentContextTag[];
   initialArtifact?: Partial<SuperAgentArtifact>;
-  mode?: 'game' | 'design' | 'website' | 'motion' | 'deck' | 'image' | 'media' | 'audio';
+  mode?: 'game' | 'design' | 'website' | 'motion' | 'tv' | 'deck' | 'image' | 'media' | 'audio';
   designModule?: SuperAgentDesignModuleId;
   motionOptions?: SuperAgentMotionHandoffOptions;
+  /** Optional per-handoff permission mode override (e.g. TV Studio home handoff). */
+  permissionMode?: 'on-request' | 'auto';
   title?: string;
   autoSend?: boolean;
   /** Caller-owned idempotency key for deduplicating new-chat sends and manual retries. */

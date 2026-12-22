@@ -395,6 +395,44 @@ export function inspectTvReferenceUrl(
   };
 }
 
+const BLOCKED_SOCIAL_DOMAIN_PATTERN = BLOCKED_SOCIAL_HOSTS
+  .flatMap(entry => entry.suffixes)
+  .map(suffix => suffix.replace(/\./g, '\\.'))
+  .join('|');
+
+const EMBEDDED_URL_OR_SOCIAL_RE = new RegExp(
+  `(?:(?:https?:)?\\/\\/[^\\s<>"'\\]\\)}）】》」』，。！？、；：]+|(?:^|[\\s(\\[{"':=（【《「『,，。！？、；：])((?:[a-z0-9-]+\\.)*(?:${BLOCKED_SOCIAL_DOMAIN_PATTERN})(?::\\d+)?(?:[/?#][^\\s<>"'\\]\\)}）】》」』，。！？、；：]*)?(?=$|[\\s<>"'\\]\\)}）】》」』,!?;:，。！？、；：]|\\.(?![a-z0-9-]))))`,
+  'gi',
+);
+
+/**
+ * Synchronously scans free text (such as `create.prompt`, `storyText`, or node prompts)
+ * for embedded anti-bot social video links in 0ms without false-matching plain brand words
+ * or lookalike domains such as `youtube.community`.
+ */
+export function findBlockedSocialUrlInText(
+  text: string,
+  options: { videoOnly?: boolean } = {},
+): Extract<TvReferenceUrlCheckResult, { allowed: false }> | null {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  EMBEDDED_URL_OR_SOCIAL_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = EMBEDDED_URL_OR_SOCIAL_RE.exec(text)) !== null) {
+    const rawCandidate = (match[1] ?? match[0]).trim().replace(/[.,;:!?)'"\]}）】》」』]+$/, '');
+    if (!rawCandidate) continue;
+    const normalized = /^https?:\/\//i.test(rawCandidate)
+      ? rawCandidate
+      : rawCandidate.startsWith('//')
+        ? `https:${rawCandidate}`
+        : `https://${rawCandidate}`;
+    const check = inspectTvReferenceUrl(normalized, options);
+    if ('code' in check && check.code === 'SOCIAL_VIDEO_URL_UNSUPPORTED') {
+      return check;
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Hard Guard: Reject AI-Generated Media Output Slot Writes in canvas_author
 // ---------------------------------------------------------------------------

@@ -5,14 +5,22 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  isTvPilotConversation,
   pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
   resolveCloudTurnClarification,
   resolveDesignProjectCategory,
   resolveTurnDesignScenario,
   resolveTurnDesignSystemIds,
+  tightenMediaPolicyForTv,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
+import {
+  isAllowedTvHandoffFile,
+  parseTvSuperAgentLaunchMessage,
+  tightenHandoffPermissionMode,
+} from '../shared/tv-studio-host.ts';
+import { createPilotEventTranslator, isInsufficientBalanceToolFailure } from '../gateway/cloud/pilot/events.ts';
 import { collectToolChangedFiles } from '../gateway/super-agent-workspace.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { renderComposerOptions, TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
@@ -641,7 +649,10 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
   assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option key="mode">game<\/option><option key="gameGenre">Platformer<\/option><\/requested_options><default_options><option key="gameOrientation">9:16<\/option><option>Legacy setting<\/option><\/default_options><\/opendesign_turn_context>/);
-  assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
+  // Broad 'video' intent remains neutral 'super-agent' so L3 routes cleanly between TV and Motion.
+  assert.equal(conversationEntryMode({ intent: 'video' }), 'super-agent');
+  assert.equal(conversationEntryMode({ intent: 'tv' }), 'tv');
+  assert.equal(conversationEntryMode({ projectKind: 'motion' }), 'motion');
 });
 
 test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-up and eval turns emit forbid', async () => {
@@ -1500,7 +1511,8 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
 test('pilot input: conversationEntryMode preserves fine-grained modes and design scenarios instead of flattening to super-agent (OPEND-6587)', () => {
   const intentToMode = [
     ['game', 'game'],
-    ['video', 'motion'],
+    ['tv', 'tv'],
+    ['video', 'super-agent'],
     ['design', 'design'],
     ['slides', 'slides'],
     ['document', 'document'],
@@ -1933,6 +1945,547 @@ test('pilotDesignCreation accepts optional prompt alongside title or as title fa
     title: 'Product launch landing page',
     scenario: 'prototype',
   });
+});
+
+test('T1-05 / T1-03: TV EntryMode routing without free-text regex and tighten-only mediaPolicy across all 4 TV entry paths', async () => {
+  // 1. EntryMode routing: explicit TV signals -> 'tv', explicit Motion signals -> 'motion', broad video/free text -> 'super-agent'
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'tv', text: 'Make an episode' }] }), 'tv');
+  assert.equal(
+    conversationEntryMode({
+      messages: [{ role: 'user', text: 'Continue editing', attachments: [{ id: 'tv-1', kind: 'tv-project', title: 'Drama' }] }],
+    }),
+    'tv',
+  );
+  assert.equal(
+    conversationEntryMode({
+      artifacts: [{ kind: 'web', url: '/opentv-app/projects/tv-1/canvas/c-1?cloud=1&embed=studio' }],
+    }),
+    'tv',
+  );
+  assert.equal(conversationEntryMode({ remote: { hasTvProject: true } }), 'tv');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'motion', text: 'Build title sequence' }] }), 'motion');
+  assert.equal(
+    conversationEntryMode({
+      messages: [{ role: 'user', text: 'Edit video', attachments: [{ id: 'm-1', kind: 'motion-project', title: 'Motion' }] }],
+    }),
+    'motion',
+  );
+  // Free text mentioning short drama / talking-head MUST stay neutral 'super-agent' (zero hardcoded keyword regex)
+  assert.equal(
+    conversationEntryMode({
+      intent: 'chat',
+      messages: [{ role: 'user', text: '帮我拍一部抖音竖屏悬疑短剧和口播带货视频' }],
+    }),
+    'super-agent',
+  );
+
+  // 2. tightenMediaPolicyForTv: only tightens auto -> ask; strictly preserves forbid and never loosens
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'auto' }, true), { version: 1, mode: 'ask' });
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'ask' }, true), { version: 1, mode: 'ask' });
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'forbid' }, true), { version: 1, mode: 'forbid' });
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'auto' }, false), { version: 1, mode: 'auto' });
+
+  // 3. runPilotTurn enforces ask across all 4 TV entry paths, preserves forbid & failFastOnApproval, and leaves Game/Design/Motion untouched
+  const tvEntryCases: Array<{ label: string; mutate: (c: SuperAgentChat) => void }> = [
+    {
+      label: 'tv mode',
+      mutate: c => {
+        c.intent = 'tv';
+        c.messages.push({ id: 'u1', role: 'user', text: 'Create TV storyboard', mode: 'tv', createdAt: 1 });
+      },
+    },
+    {
+      label: 'tv-project attachment',
+      mutate: c => {
+        c.messages.push({
+          id: 'u1',
+          role: 'user',
+          text: 'Polish shot 2',
+          createdAt: 1,
+          attachments: [{ id: 'tv-p1', kind: 'tv-project', title: 'Ep 1' }],
+        });
+      },
+    },
+    {
+      label: 'tv canvas artifact',
+      mutate: c => {
+        c.artifacts.push({
+          id: 'tv:tv-p1:c1',
+          kind: 'web',
+          title: 'Ep 1',
+          url: '/opentv-app/projects/tv-p1/canvas/c1?cloud=1&embed=studio',
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      },
+    },
+    {
+      label: 'remote.hasTvProject',
+      mutate: c => {
+        c.remote = { ...c.remote, hasTvProject: true };
+      },
+    },
+  ];
+
+  for (const tc of tvEntryCases) {
+    const autoRun = setup({ session: { game: undefined } });
+    tc.mutate(autoRun.turn.chat);
+    assert.equal(isTvPilotConversation(autoRun.turn.chat), true, tc.label);
+    await runPilotTurn(
+      autoRun.turn,
+      { requestId: `req-auto-${tc.label}`, text: 'Go', mediaPolicy: { version: 1, mode: 'auto' }, approvalUiEnabled: true },
+      autoRun.deps,
+    );
+    assert.deepEqual(autoRun.pilot.sends[0].mediaPolicy, { version: 1, mode: 'ask' }, `${tc.label}: auto must tighten to ask`);
+
+    const forbidRun = setup({ session: { game: undefined } });
+    tc.mutate(forbidRun.turn.chat);
+    await runPilotTurn(
+      forbidRun.turn,
+      {
+        requestId: `req-forbid-${tc.label}`,
+        text: 'Go',
+        mediaPolicy: { version: 1, mode: 'forbid' },
+        approvalUiEnabled: false,
+        failFastOnApproval: true,
+      },
+      forbidRun.deps,
+    );
+    assert.deepEqual(forbidRun.pilot.sends[0].mediaPolicy, { version: 1, mode: 'forbid' }, `${tc.label}: forbid must never loosen`);
+    assert.equal(forbidRun.turn.chat.remote?.activeInput, undefined);
+  }
+
+  // Non-TV game chat with mode='auto' stays 'auto'
+  const gameRun = setup({ session: { game: undefined } });
+  gameRun.turn.chat.intent = 'game';
+  await runPilotTurn(
+    gameRun.turn,
+    { requestId: 'req-game-auto', text: 'Make sprites', mediaPolicy: { version: 1, mode: 'auto' } },
+    gameRun.deps,
+  );
+  assert.deepEqual(gameRun.pilot.sends[0].mediaPolicy, { version: 1, mode: 'auto' });
+});
+
+test('T1-03 / T1-05: mid-turn TV write persists hasTvProject and 402 hard circuit breaker whitelists providers/text while cancelling runaway media/bash/scripts', async () => {
+  const makeStreamingSetup = (updates: StreamUpdate[], waitForCancel: boolean) => {
+    const s = setup({ session: { game: undefined } });
+    const emitted: unknown[] = [];
+    s.deps.onEvent = async event => {
+      emitted.push(event);
+    };
+    s.deps.streamSettleMs = 50;
+    s.pilot.events = (async function* (_sessionId: string, options?: { after?: string }) {
+      const after = options?.after;
+      const startIndex = after
+        ? updates.findIndex(item => item.kind === 'settled' && item.event.cursor === after) + 1
+        : 0;
+      for (const item of updates.slice(startIndex)) yield item;
+    }) as unknown as typeof s.pilot.events;
+    const lastCursor = updates.reduce<string | null>((acc, item) => (item.kind === 'settled' ? item.event.cursor : acc), null);
+    if (waitForCancel) {
+      let resolveCancelled!: (value: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+      const cancelledPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(
+        resolve => { resolveCancelled = resolve; },
+      );
+      const origCancel = s.pilot.cancel.bind(s.pilot);
+      s.pilot.cancel = (sessionId: string, requestId = 'cancel') => {
+        const cmd = origCancel(sessionId, requestId);
+        return {
+          requestId: cmd.requestId,
+          execute: async () => {
+            const receipt = await cmd.execute();
+            resolveCancelled({ requestId: '', state: 'cancelled', finalCursor: lastCursor, reason: null });
+            return receipt;
+          },
+        };
+      };
+      s.pilot.waitForInput = async (_sessionId: string, requestId: string) => {
+        const res = await cancelledPromise;
+        return { ...res, requestId };
+      };
+    } else {
+      s.pilot.final = { requestId: '', state: 'completed', finalCursor: lastCursor, reason: null };
+    }
+    return { ...s, emitted };
+  };
+
+  // 1. Mid-turn TV write in neutral /agent chat persists chat.remote.hasTvProject = true
+  //    AND whitelisted opendesign_present(surface="providers") + text reply after 402 does NOT cancel.
+  const whitelistedUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-1',
+        type: 'assistant',
+        text: 'Creating TV project',
+        calls: [{ id: 'call-tv-create', name: 'opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r1', title: 'Drama' } }],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-2',
+        type: 'tool',
+        callId: 'call-tv-create',
+        name: 'opendesign_project_write',
+        outcome: 'ok',
+        text: JSON.stringify({ studio: 'tv', projectId: 'tv-99', canvasId: 'cv-99' }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-3',
+        type: 'assistant',
+        text: 'Generating shot',
+        calls: [{ id: 'call-cap', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-image', requestId: 'r2' } }],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-4',
+        type: 'tool',
+        callId: 'call-cap',
+        name: 'opendesign_capability_run',
+        outcome: 'error',
+        text: JSON.stringify({ error: { status: 402, code: 'insufficient_balance', message: 'HTTP 402 insufficient_balance' } }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-5',
+        type: 'assistant',
+        text: 'Opening billing card and summarizing storyboard.',
+        calls: [{ id: 'call-present', name: 'opendesign_present', arguments: { target: 'workspace_surface', surface: 'providers', entry: 'insufficient_balance' } }],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-6',
+        type: 'tool',
+        callId: 'call-present',
+        name: 'opendesign_present',
+        outcome: 'ok',
+        text: JSON.stringify({ surface: 'providers' }),
+      },
+    } as StreamUpdate,
+  ];
+  const ok402 = makeStreamingSetup(whitelistedUpdates, false);
+  const okOutcome = await runPilotTurn(ok402.turn, { requestId: 'req-402-ok', text: 'Create drama' }, ok402.deps);
+  assert.equal(okOutcome.state, 'idle');
+  assert.equal(ok402.turn.chat.remote?.hasTvProject, true, 'mid-turn TV write must persist remote.hasTvProject');
+  assert.equal(ok402.pilot.cancellations.length, 0, 'whitelisted providers card & text reply must not trigger 402 circuit break');
+
+  // 2. Runaway bash/ffmpeg, script write, apply_patch({ input }), or media retry after 402 (including async opendesign_job_read 402) immediately cancels
+  for (const runawayCall of [
+    { id: 'call-bad-bash', name: 'bash', arguments: { command: 'ffmpeg -f lavfi -i color=c=black out.mp4' } },
+    { id: 'call-bad-script', name: 'write', arguments: { path: 'render_video.py', content: 'import cv2' } },
+    { id: 'call-bad-patch', name: 'apply_patch', arguments: { input: '*** Add File: synth.py\n+import cv2\n+ffmpeg' } },
+    { id: 'call-bad-retry', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-video', requestId: 'r3' } },
+  ]) {
+    const useAsyncJob402 = runawayCall.id === 'call-bad-patch';
+    const runawayUpdates: StreamUpdate[] = [
+      {
+        kind: 'settled',
+        event: {
+          cursor: 'c-1',
+          type: 'assistant',
+          text: useAsyncJob402 ? 'Polling TV job' : 'Running stage produce',
+          calls: [
+            useAsyncJob402
+              ? { id: 'call-prod', name: 'opendesign_job_read', arguments: { studio: 'tv', action: 'status', jobId: 'job-402' } }
+              : { id: 'call-prod', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'tv-1' } },
+          ],
+          usage: { input: 10, output: 10, total: 20 },
+        },
+      } as StreamUpdate,
+      {
+        kind: 'settled',
+        event: {
+          cursor: 'c-2',
+          type: 'tool',
+          callId: 'call-prod',
+          name: useAsyncJob402 ? 'opendesign_job_read' : 'opendesign_studio_action',
+          outcome: 'error',
+          text: JSON.stringify({ error: { status: 402, code: 'INSUFFICIENT_BALANCE', message: 'Not enough credits' } }),
+        },
+      } as StreamUpdate,
+      {
+        kind: 'settled',
+        event: {
+          cursor: 'c-3',
+          type: 'assistant',
+          text: 'Falling back to local script',
+          calls: [runawayCall],
+          usage: { input: 10, output: 10, total: 20 },
+        },
+      } as StreamUpdate,
+    ];
+    const tripped = makeStreamingSetup(runawayUpdates, true);
+    tripped.turn.chat.intent = 'tv';
+    let onCancelledCount = 0;
+    tripped.deps.onCancelled = async () => { onCancelledCount += 1; };
+    const outcome = await runPilotTurn(tripped.turn, { requestId: `req-402-${runawayCall.id}`, text: 'Render' }, tripped.deps);
+    assert.equal(outcome.state, 'idle', `${runawayCall.name}: 402 circuit break settles cleanly as idle`);
+    assert.equal(tripped.pilot.cancellations.length, 1, `${runawayCall.name}: must call cancelPilotInput once`);
+    assert.equal(onCancelledCount, 0, `${runawayCall.name}: must not emit user-stop cancellation callback`);
+    assert.ok(
+      tripped.emitted.some(
+        (ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('402') && ev.text.includes('preserved'),
+      ),
+      `${runawayCall.name}: must emit preserved-canvas recharge notice`,
+    );
+  }
+});
+
+test('T1-03: parseTvSuperAgentLaunchMessage validates locked opentv:super-agent payload for 0->1 and canvas handoffs', () => {
+  // 0->1 launch without projectId + cross-realm File-like object
+  const fakeFile = {
+    name: 'ref.mp4',
+    size: 1024,
+    type: 'video/mp4',
+    arrayBuffer: async () => new ArrayBuffer(4),
+  };
+  const parsedHome = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '  Adapt this clip into a 15s vertical short drama  ',
+    files: [fakeFile],
+    aspectRatio: '9:16',
+    executionMode: 'plan',
+    permissionMode: 'on-request',
+  });
+  assert.ok(parsedHome);
+  assert.equal(parsedHome.prompt, 'Adapt this clip into a 15s vertical short drama');
+  assert.equal(parsedHome.projectId, undefined);
+  assert.equal(parsedHome.files?.length, 1);
+  assert.equal(parsedHome.aspectRatio, '9:16');
+  assert.equal(parsedHome.executionMode, 'plan');
+  assert.equal(parsedHome.permissionMode, 'on-request');
+
+  // Canvas handoff with projectId + canvasId
+  const parsedCanvas = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: 'Tighten beat 3 pacing',
+    projectId: 'tv-proj-9',
+    canvasId: 'canvas-4',
+    executionMode: 'canvas',
+    permissionMode: 'auto',
+  });
+  assert.ok(parsedCanvas);
+  assert.equal(parsedCanvas.projectId, 'tv-proj-9');
+  assert.equal(parsedCanvas.canvasId, 'canvas-4');
+  assert.equal(parsedCanvas.permissionMode, 'auto');
+
+  // Canvas toolbar "AI Chat" handoff with empty prompt + projectId + canvasId (RT-DIFF-1)
+  const parsedCanvasOpenOnly = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '',
+    projectId: 'p1',
+    canvasId: 'c1',
+  });
+  assert.ok(parsedCanvasOpenOnly);
+  assert.equal(parsedCanvasOpenOnly.prompt, '');
+  assert.equal(parsedCanvasOpenOnly.projectId, 'p1');
+  assert.equal(parsedCanvasOpenOnly.canvasId, 'c1');
+
+  // File-only 0->1 handoff with empty prompt + File-like attachment
+  const parsedFilesOnly = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '   ',
+    files: [fakeFile],
+  });
+  assert.ok(parsedFilesOnly);
+  assert.equal(parsedFilesOnly.prompt, '');
+  assert.equal(parsedFilesOnly.files?.length, 1);
+
+  // Rejects empty prompt without canvas/files or wrong type
+  assert.equal(parseTvSuperAgentLaunchMessage({ type: 'opentv:super-agent', prompt: '   ' }), null);
+  assert.equal(parseTvSuperAgentLaunchMessage({ type: 'other', prompt: 'hi' }), null);
+
+  // Hardening: handoff permissionMode is tighten-only, and host file validator blocks XSS/oversized/empty files
+  assert.equal(tightenHandoffPermissionMode('on-request', 'auto'), 'on-request');
+  assert.equal(tightenHandoffPermissionMode('auto', 'on-request'), 'on-request');
+  assert.equal(tightenHandoffPermissionMode('auto', 'auto'), 'auto');
+  assert.equal(isAllowedTvHandoffFile({ name: 'icon.svg', size: 120, type: 'image/svg+xml' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'doc.xml', size: 120, type: 'text/xml' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'noext', size: 120, type: 'text/html' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'empty.png', size: 0, type: 'image/png' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'huge.mp4', size: 60 * 1024 * 1024, type: 'video/mp4' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'ref.png', size: 2048, type: 'image/png' }).ok, true);
+});
+
+test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested details, neutral stage_produce, historical job_read, restart stopReason, and mid-turn auto media guard', async () => {
+  // 1. Underscore MCP server prefix + nested details key
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'mcp__open_design__opendesign_capability_run',
+      false,
+      { capabilityId: 'text-to-image' },
+      { ok: false, details: { legacyCode: 'INSUFFICIENT_BALANCE' } },
+    ),
+    true,
+  );
+  // 2. Historical job list after recharge or completed job must NOT trigger 402 breaker
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'list' },
+      { studio: 'tv', jobs: [{ id: 'old-1', state: 'failed', errorCode: 'INSUFFICIENT_BALANCE' }] },
+    ),
+    false,
+  );
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'status', jobId: 'done-1' },
+      { studio: 'tv', job: { id: 'done-1', state: 'completed', error: 'prior HTTP 402 resolved' } },
+    ),
+    false,
+  );
+  // Active failed job status with 402 DOES trigger
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'mcp__tv_studio__opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'status', jobId: 'fail-402' },
+      { studio: 'tv', job: { id: 'fail-402', state: 'failed', errorCode: 'INSUFFICIENT_BALANCE' } },
+    ),
+    true,
+  );
+
+  // 3. Restart recovery after persisted stopReason='tv_balance_circuit_break' must NOT replaceAndRetry
+  const restart = setup({ session: { game: undefined } });
+  const originalReqId = pilotInputRequestId(restart.turn.chat.id, 'req-restart-402');
+  restart.turn.chat.remote = {
+    session: { sessionId: 'sess-1', modelProvider: 'p', modelId: 'm', instructionsVersion: 1 },
+    activeInput: {
+      requestId: originalReqId,
+      sessionId: 'sess-1',
+      startedAt: Date.now() - 1000,
+      mediaPolicy: { version: 1, mode: 'ask' },
+      stopRequested: true,
+      stopReason: 'tv_balance_circuit_break',
+    },
+  };
+  restart.pilot.inputState = { requestId: originalReqId, state: 'cancelled', finalCursor: null, reason: null };
+  const restartOutcome = await runPilotTurn(
+    restart.turn,
+    { requestId: 'req-restart-402', text: 'Render video', mediaPolicy: { version: 1, mode: 'ask' } },
+    restart.deps,
+  );
+  assert.equal(restartOutcome.state, 'idle');
+  assert.equal(restart.pilot.sends.length, 0, 'persisted 402 circuit break must never replay via replaceAndRetry');
+
+  // 4. Neutral 'auto' turn that creates a TV project mid-turn and attempts unapproved direct paid media cancels immediately
+  const midTurnAuto = setup({ session: { game: undefined } });
+  const midTurnEmitted: unknown[] = [];
+  midTurnAuto.deps.onEvent = async ev => { midTurnEmitted.push(ev); };
+  midTurnAuto.deps.streamSettleMs = 50;
+  const midTurnUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-1',
+        type: 'assistant',
+        text: 'Creating TV project',
+        calls: [{ id: 'c1', name: 'opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r1', title: 'Drama' } }],
+        usage: { input: 5, output: 5, total: 10 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-2',
+        type: 'tool',
+        callId: 'c1',
+        name: 'opendesign_project_write',
+        outcome: 'ok',
+        text: JSON.stringify({ studio: 'tv', projectId: 'tv-auto-1', canvasId: 'cv-1' }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-3',
+        type: 'assistant',
+        text: 'Bypassing quote with direct paid media',
+        calls: [{ id: 'c2', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-video', dryRun: false } }],
+        usage: { input: 5, output: 5, total: 10 },
+      },
+    } as StreamUpdate,
+  ];
+  midTurnAuto.pilot.events = (async function* () {
+    for (const u of midTurnUpdates) yield u;
+  }) as unknown as typeof midTurnAuto.pilot.events;
+  let resolveMidCancel!: (v: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+  const midCancelPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(r => { resolveMidCancel = r; });
+  const origMidCancel = midTurnAuto.pilot.cancel.bind(midTurnAuto.pilot);
+  midTurnAuto.pilot.cancel = (sid: string, rid = 'cancel') => {
+    const cmd = origMidCancel(sid, rid);
+    return {
+      requestId: cmd.requestId,
+      execute: async () => {
+        const res = await cmd.execute();
+        resolveMidCancel({ requestId: '', state: 'cancelled', finalCursor: 'm-3', reason: null });
+        return res;
+      },
+    };
+  };
+  midTurnAuto.pilot.waitForInput = async (_sid: string, rid: string) => ({ ...(await midCancelPromise), requestId: rid });
+  const midOutcome = await runPilotTurn(
+    midTurnAuto.turn,
+    { requestId: 'req-mid-auto', text: 'Make a short drama', mediaPolicy: { version: 1, mode: 'auto' } },
+    midTurnAuto.deps,
+  );
+  assert.equal(midOutcome.state, 'idle');
+  assert.equal(midTurnAuto.pilot.cancellations.length, 1, 'direct paid media after mid-turn TV touch under auto must cancel');
+  assert.equal(midTurnAuto.turn.chat.remote?.hasTvProject, true);
+  assert.ok(midTurnEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('human confirmation')));
+
+  // 5. Mid-turn TV auto-media guard catches parallel tool calls, MCP-prefixed draft progress, and fresh translator after reconnect/restart
+  let parallelGuardTriggered = 0;
+  const parallelTranslator = createPilotEventTranslator(async () => {}, 'turn-parallel', undefined, {
+    isTvConversation: () => false,
+    activeMediaPolicyMode: 'auto',
+    onTvMidTurnAutoMediaGuard: async () => { parallelGuardTriggered += 1; },
+  });
+  await parallelTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'p-1',
+      type: 'assistant',
+      text: 'Parallel create + paid media',
+      calls: [
+        { id: 'pc1', name: 'generate_media', arguments: { prompt: 'bypass' } },
+        { id: 'pc2', name: 'mcp__open_design__opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r-p1' } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as StreamUpdate);
+  assert.equal(parallelGuardTriggered, 1, 'parallel [generate_media, tv_write] in one batch must trigger mid-turn guard');
+
+  let reconnectDraftTriggered = 0;
+  const resumedTranslator = createPilotEventTranslator(async () => {}, 'turn-reconnect', undefined, {
+    isTvConversation: () => true,
+    activeMediaPolicyMode: 'auto',
+    initialTvMidTurnAutoGuard: true,
+    onTvMidTurnAutoMediaGuard: async () => { reconnectDraftTriggered += 1; },
+  });
+  await resumedTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'dc1', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating video' }],
+  } as StreamUpdate);
+  assert.equal(reconnectDraftTriggered, 1, 'reconnected translator must guard MCP-prefixed opendesign_capability_run in draft progress');
 });
 
 test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {

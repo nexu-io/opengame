@@ -11,6 +11,9 @@ import {
   useState,
 } from 'react';
 import { designRoutes } from '../../../shared/design-project';
+import { isTvCanvasArtifact, parseTvCanvasArtifactUrl, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import { fetchTvReferenceProjects } from './useComposerResources';
+import { useAccountSummary } from '../motion/AccountSettings';
 import {
   formatAttachmentBytes,
   type SuperAgentArtifact,
@@ -25,7 +28,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { listAssetsCached } from '../motion/assetClient';
 import { assetAttachments, designTemplateToAttachment, loadCloudMotionTemplatesForMention, motionTemplateToAttachment } from './composerCatalog';
 import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
-import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import {
   ResourceThumbnail,
   resourceDisplaySubtitle,
@@ -163,6 +166,17 @@ function artifactToMentionItem(artifact: SuperAgentArtifact): SuperAgentResource
       subtitle: artifact.subtitle,
     };
   }
+  if (isTvCanvasArtifact(artifact)) {
+    const parsed = parseTvCanvasArtifactUrl(artifact.url);
+    if (parsed?.projectId) {
+      return {
+        id: parsed.projectId,
+        kind: 'tv-project',
+        title: artifact.title,
+        subtitle: artifact.subtitle || 'TV Studio',
+      };
+    }
+  }
   return null;
 }
 
@@ -239,16 +253,16 @@ function interleaveByKind(items: SuperAgentResourceAttachment[]): SuperAgentReso
 
 async function enrichCloudMentionCatalog(
   base: SuperAgentResourceCatalog | null,
-  options: { category: MentionMenuCategory | 'motion-project'; query: string; locale: string },
+  options: { category: MentionMenuCategory | 'motion-project'; query: string; locale: string; workspaceId?: string },
 ): Promise<SuperAgentResourceCatalog | null> {
   if (!getCachedCloudDisklessMode()) return base;
-  const { category, query, locale } = options;
+  const { category, query, locale, workspaceId } = options;
   const guest = isKnownCloudGuest();
   const wantAssets = !guest && (category === 'all' || category === 'asset');
   const wantTemplates = embeddedEditors && (category === 'all' || category === 'template');
   const wantProjects = embeddedEditors && !guest && (category === 'all' || category === 'projects');
 
-  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes] = await Promise.allSettled([
+  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes, tvProjectsRes] = await Promise.allSettled([
     wantAssets
       ? listAssetsCached({ ...(query ? { query } : {}), limit: category === 'asset' ? 60 : 24 })
       : Promise.resolve(null),
@@ -263,6 +277,9 @@ async function enrichCloudMentionCatalog(
       : Promise.resolve(null),
     wantProjects || (embeddedEditors && !guest && category === 'motion-project')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
+      : Promise.resolve(null),
+    !guest && (category === 'all' || category === 'projects' || category === 'motion-project')
+      ? fetchTvReferenceProjects(workspaceId)
       : Promise.resolve(null),
   ]);
 
@@ -301,6 +318,10 @@ async function enrichCloudMentionCatalog(
         subtitle: project.templateId ? `Template · ${project.templateId}` : 'Motion project',
       });
     }
+  }
+
+  if (tvProjectsRes.status === 'fulfilled' && Array.isArray(tvProjectsRes.value)) {
+    tvProjectsRes.value.forEach(pushUnique);
   }
 
   if (assetsRes.status === 'fulfilled' && assetsRes.value?.assets) {
@@ -437,6 +458,12 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const [child, setChild] = useState<Flyout | null>(null);
   const optionId = useId();
   const { t, locale } = useI18n();
+  const cloudDiskless = useCloudDisklessMode();
+  const cloudGuest = useIsKnownCloudGuest();
+  const { account } = useAccountSummary({ eager: false });
+  const activeTvWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  );
   const portalContainer = useStudioPortalContainer();
   const isDesignMenu = source === 'design-attachments';
   const [submenu, setSubmenu] = useState<ComposerSubmenuKind | null>(null);
@@ -555,6 +582,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         category: category === 'assets-projects' ? (kind === 'asset' ? 'asset' : 'motion-project') : category,
         query: searchQuery,
         locale,
+        workspaceId: activeTvWorkspaceId,
       })));
       void Promise.all([
         Promise.allSettled(requests),
@@ -574,7 +602,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [browsesResources, category, locale, query]);
+  }, [browsesResources, category, locale, query, cloudDiskless, cloudGuest, activeTvWorkspaceId]);
 
   const selectedKeys = useMemo(() => new Set(selected.map(resourceKey)), [selected]);
   const queryLower = useMemo(() => query.trim().toLowerCase(), [query]);
@@ -805,7 +833,11 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         'assets', t('Assets'), 'asset', catalogItems.filter(item => item.kind === 'asset'), perSectionCap,
       );
       const projects = toResourceSection(
-        'projects', t('Projects'), 'project', catalogItems.filter(item => item.kind === 'motion-project'), perSectionCap,
+        'projects',
+        t('Projects'),
+        'project',
+        catalogItems.filter(item => item.kind === 'motion-project' || item.kind === 'tv-project'),
+        perSectionCap,
       );
       if (assets) built.push(assets);
       if (projects) built.push(projects);
@@ -816,7 +848,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         item =>
           (wantAssets && item.kind === 'asset')
           || (wantProjects
-            && (item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'game-project')),
+            && (item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'game-project' || item.kind === 'tv-project')),
       );
       const sec = toResourceSection(
         'assets-projects',

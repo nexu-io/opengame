@@ -20,6 +20,8 @@ import { ToolInputError } from '../../shared/tool-input-error.ts';
 import type { AuthContext, PatScope } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../services/game-play-service.ts';
+import type { TvInternalTemplateItem } from '../../packages/opentv-contracts/index.ts';
+import { tvActorFromAuth } from './pilot-tv-kernel.ts';
 import type { McpDomainPorts } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
@@ -409,8 +411,24 @@ async function listOrSearchMotionSkills(
   };
 }
 
+function filterTvTemplates(
+  templates: readonly TvInternalTemplateItem[],
+  options: { query?: string; category?: string },
+): TvInternalTemplateItem[] {
+  const catNeedle = options.category?.trim().toLowerCase();
+  const byCategory = catNeedle
+    ? templates.filter(item =>
+        item.category?.toLowerCase() === catNeedle
+        || item.kind.toLowerCase() === catNeedle)
+    : [...templates];
+  if (!options.query?.trim()) return byCategory;
+  return byCategory.filter(item =>
+    matchesQuery([item.id, item.name, item.description, item.category, item.kind, item.aspectRatio], options.query),
+  );
+}
+
 /**
- * Unified Kernel v2 `opendesign_catalog` handler for cloud deployments across `motion`, `design`, and `game`.
+ * Unified Kernel v2 `opendesign_catalog` handler for cloud deployments across `motion`, `design`, `game`, and `tv`.
  */
 export async function dispatchCloudCatalog(
   auth: AuthContext,
@@ -553,23 +571,11 @@ export async function dispatchCloudCatalog(
       };
     }
 
-    if (studio === 'motion') {
-      if (!ports.catalog) {
-        throw new CloudError('SERVICE_UNAVAILABLE', 'Catalog service is not wired', { status: 503, applied: false });
-      }
-      if (action === 'get') {
-        if (!id) throw new ToolInputError('id is required for motion skill get.', 'id', 'missing');
-        const skill = await ports.catalog.getSkill(auth, { skillId: id });
-        return { studio: 'motion', ...adaptMotionCatalogHintsForKernelV2(skill) };
-      }
-      return listOrSearchMotionSkills(auth, ports.catalog, { query, limit, cursor });
-    }
-
     if (studio === 'tv') {
       if (action === 'get') {
         const targetId = id ?? 'tv';
         const found = CLOUD_TV_SKILLS.find(
-          item => item.id === targetId || targetId === 'opentv' || targetId === 'openmotion-tv',
+          item => item.id === targetId || (item.id === 'tv' && (targetId === 'opentv' || targetId === 'openmotion-tv')),
         );
         if (!found) {
           throw new CloudError('NOT_FOUND', `TV skill '${targetId}' not found. Use id="tv" (with optional referencePath).`, {
@@ -588,6 +594,18 @@ export async function dispatchCloudCatalog(
         skills: page.items,
         nextCursor: page.nextCursor,
       };
+    }
+
+    if (studio === 'motion') {
+      if (!ports.catalog) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Catalog service is not wired', { status: 503, applied: false });
+      }
+      if (action === 'get') {
+        if (!id) throw new ToolInputError('id is required for motion skill get.', 'id', 'missing');
+        const skill = await ports.catalog.getSkill(auth, { skillId: id });
+        return { studio: 'motion', ...adaptMotionCatalogHintsForKernelV2(skill) };
+      }
+      return listOrSearchMotionSkills(auth, ports.catalog, { query, limit, cursor });
     }
 
     // studio omitted: auto-detect on get (design -> game -> tv -> motion), or aggregate on list/search.
@@ -609,7 +627,9 @@ export async function dispatchCloudCatalog(
       }
       const gameSkill = CLOUD_GAME_SKILLS.find(item => item.id === id);
       if (gameSkill) return gameSkillDetail(gameSkill, referencePath);
-      const tvSkill = CLOUD_TV_SKILLS.find(item => item.id === id || id === 'opentv' || id === 'openmotion-tv');
+      const tvSkill = CLOUD_TV_SKILLS.find(
+        item => item.id === id || (item.id === 'tv' && (id === 'opentv' || id === 'openmotion-tv')),
+      );
       if (tvSkill) return tvSkillDetail(tvSkill, referencePath);
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Skill '${id}' not found`, { status: 404, applied: false });
@@ -647,16 +667,6 @@ export async function dispatchCloudCatalog(
   }
 
   if (kind === 'templates') {
-    if (studio === 'tv') {
-      return {
-        kind: 'templates',
-        studio: 'tv',
-        total: 0,
-        templates: [],
-        nextCursor: null,
-        hint: 'TV Studio canvases are authored directly via opendesign_studio_action(studio="tv", action="canvas_author"). Read opendesign_catalog(studio="tv", kind="skills", action="get", id="tv") for TV playbooks.',
-      };
-    }
     if (studio === 'design') {
       if (action === 'get') {
         if (!id) throw new ToolInputError('id is required for design template get.', 'id', 'missing');
@@ -710,13 +720,60 @@ export async function dispatchCloudCatalog(
       return listOrSearchMotionTemplates(auth, ports.catalog, { query, category, limit, cursor });
     }
 
-    // studio omitted: auto-detect on get (design -> game -> motion), or aggregate on list/search.
+    if (studio === 'tv') {
+      if (!ports.pilotTv?.listTemplates) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'TV template catalog is not wired.', { status: 503, applied: false });
+      }
+      const actor = tvActorFromAuth(auth);
+      const listed = await ports.pilotTv.listTemplates(
+        actor,
+        action !== 'get' && query ? { query } : {},
+      );
+      const allTemplates = Array.isArray(listed.templates) ? listed.templates : [];
+      if (action === 'get') {
+        if (!id) throw new ToolInputError('id is required for TV template get.', 'id', 'missing');
+        const found = allTemplates.find(item => item.id === id);
+        if (!found) {
+          throw new CloudError('NOT_FOUND', `TV template '${id}' not found`, { status: 404, applied: false });
+        }
+        return {
+          studio: 'tv',
+          template: found,
+          hint: `Instantiate this TV template via opendesign_project_write(studio="tv", action="create", requestId="<id>", title="${found.name}", templateId="${found.id}").`,
+        };
+      }
+      const matched = filterTvTemplates(allTemplates, { query, category });
+      const page = sliceCatalogItems(matched, limit, cursor);
+      return {
+        kind: 'templates',
+        studio: 'tv',
+        total: page.total,
+        templates: page.items,
+        nextCursor: page.nextCursor,
+      };
+    }
+
+    // studio omitted: auto-detect on get (design -> game -> tv -> motion), or aggregate on list/search.
     if (action === 'get') {
       if (!id) throw new ToolInputError('id is required for templates get.', 'id', 'missing');
       const designDetail = readSafeDesignTemplateDetail(id, referencePath);
       if (designDetail) return { studio: 'design', ...designDetail };
       const gameCard = await getGameTemplateCard(id).catch(() => null);
       if (gameCard) return { studio: 'game', template: gameTemplateEvidenceView(gameCard, args.referencePath) };
+      if (ports.pilotTv?.listTemplates) {
+        const tvListed = await ports.pilotTv.listTemplates(tvActorFromAuth(auth), { query: id }).catch(() => {
+          // fail-open: TV templates are optional during cross-studio template lookup
+          return null;
+        });
+        const tvMatch = tvListed?.templates?.find(item => item.id === id);
+        if (tvMatch) {
+          return {
+            studio: 'tv',
+            template: tvMatch,
+            hint: `Instantiate this TV template via opendesign_project_write(studio="tv", action="create", requestId="<id>", title="${tvMatch.name}", templateId="${tvMatch.id}").`,
+          };
+        }
+      }
       if (!ports.catalog) {
         throw new CloudError('NOT_FOUND', `Template '${id}' not found`, { status: 404, applied: false });
       }
@@ -725,14 +782,23 @@ export async function dispatchCloudCatalog(
     }
 
     const effectiveLimit = limit ?? 20;
-    const [motionResult, gameCatalog] = await Promise.all([
+    const [motionResult, gameCatalog, tvListed] = await Promise.all([
       ports.catalog ? listOrSearchMotionTemplates(auth, ports.catalog, { query, category, limit: effectiveLimit, cursor }) : Promise.resolve(undefined),
       getStatelessGameTemplateSource().catalog().catch(() => ({ games: [] as GameCard[] })),
+      ports.pilotTv?.listTemplates
+        ? ports.pilotTv.listTemplates(tvActorFromAuth(auth), query ? { query } : {}).catch(() => {
+            // fail-open: TV templates are optional when aggregating cross-studio template lists
+            return null;
+          })
+        : Promise.resolve(null),
     ]);
     const designAll = design.templates({ scenario, q: query, limit: 200 });
     const designPage = design.templates({ scenario, q: query, limit: effectiveLimit, cursor });
     const { matches } = searchGameTemplateCards(gameCatalog.games, { query, category });
     const gamePage = sliceCatalogItems(matches, effectiveLimit, cursor);
+    const tvPage = tvListed
+      ? sliceCatalogItems(filterTvTemplates(tvListed.templates ?? [], { query, category }), effectiveLimit, cursor)
+      : undefined;
     return {
       kind: 'templates',
       ...(motionResult ? { motion: motionResult } : {}),
@@ -746,6 +812,15 @@ export async function dispatchCloudCatalog(
         templates: gamePage.items,
         nextCursor: gamePage.nextCursor,
       },
+      ...(tvPage
+        ? {
+            tv: {
+              total: tvPage.total,
+              templates: tvPage.items,
+              nextCursor: tvPage.nextCursor,
+            },
+          }
+        : {}),
     };
   }
 

@@ -368,6 +368,155 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     }
   });
 
+  it('canvas_audit rejects unknown node types and 0-node empty canvases as error, warns on planning-only canvases without blocking, and flags Chinese voiceover mixing (BC_007) without hitting BGM/SFX', () => {
+    // 1. 0-node empty canvas -> error
+    const emptyReport = runTvCanvasAudit({ aspectRatio: '9:16', nodes: [], edges: [] });
+    assert.equal(emptyReport.passed, false);
+    assert.ok(
+      emptyReport.issues.some(i => i.code === 'empty_canvas' && i.severity === 'error'),
+      `expected empty_canvas error, got ${JSON.stringify(emptyReport.issues)}`,
+    );
+
+    // 2. Unknown node type -> error
+    const unknownTypeReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'bad-1', type: 'custom_magic_node', data: { label: 'Mystery Node', prompt: 'Invalid type' } },
+        { id: 'img-1', type: 'image', data: { label: 'Hero', aspectRatio: '9:16', prompt: 'Hero frame', model: 'nano-banana-3' } },
+      ],
+      edges: [],
+    });
+    assert.equal(unknownTypeReport.passed, false);
+    assert.ok(
+      unknownTypeReport.issues.some(i => i.code === 'invalid_node_type' && i.severity === 'error' && i.nodeId === 'bad-1'),
+      `expected invalid_node_type error on bad-1, got ${JSON.stringify(unknownTypeReport.issues)}`,
+    );
+
+    // 3. Planning-only text/script canvas (0 image/video nodes) -> warning only (does not block refusal/planning fallback)
+    const planningOnlyReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'txt-bible', type: 'text', data: { label: '故事圣经', text: '雨夜都市悬疑短剧策划文档' } },
+        { id: 'scr-1', type: 'script', data: { label: '分镜脚本', prompt: '第一场：雨夜天台对峙' } },
+      ],
+      edges: [{ id: 'e-plan', source: 'txt-bible', target: 'scr-1' }],
+    });
+    assert.equal(planningOnlyReport.passed, true, `planning-only canvas must not fail audit: ${JSON.stringify(planningOnlyReport.issues)}`);
+    assert.equal(planningOnlyReport.stats.errorCount, 0);
+    assert.ok(
+      planningOnlyReport.issues.some(i => i.code === 'no_production_media_nodes' && i.severity === 'warning'),
+      `expected no_production_media_nodes warning, got ${JSON.stringify(planningOnlyReport.issues)}`,
+    );
+
+    // 4. BC_007: Chinese voiceover/TTS with mixed English dialogue/stage directions -> warning; BGM/SFX English prompts -> 0 warnings
+    const voiceoverMixedReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'scr-cn', type: 'script', data: { label: '第一集剧本', text: '林夜在雨夜霓虹巷口停下脚步，低声说出真相。' } },
+        { id: 'img-cn', type: 'image', data: { label: '镜头一关键帧', aspectRatio: '9:16', prompt: 'Cyberpunk rain alley detective portrait, neon reflections', model: 'nano-banana-3' } },
+        {
+          id: 'aud-vo-mixed',
+          type: 'audio',
+          data: {
+            label: '中文旁白配音',
+            audioTrackKind: 'voiceover',
+            mode: 'text-to-speech',
+            dialogueText: '林夜回头说道: Please wait for the final reveal scene before walking away.',
+            model: 'minimax-speech-2.6',
+          },
+        },
+        {
+          id: 'aud-bgm-en',
+          type: 'audio',
+          data: {
+            label: '悬疑背景音乐',
+            audioTrackKind: 'bgm',
+            mode: 'music',
+            prompt: 'Dark cyberpunk synth thriller underscore with steady rain percussion and deep sub bass',
+            model: 'minimax-music-2.5',
+          },
+        },
+        {
+          id: 'aud-sfx-en',
+          type: 'audio',
+          data: {
+            label: '雨声环境音效',
+            audioTrackKind: 'sfx',
+            mode: 'sfx',
+            prompt: 'Heavy midnight thunderstorm ambience with distant neon hum and wet footsteps on asphalt',
+            model: 'elevenlabs-sfx',
+          },
+        },
+      ],
+      edges: [{ id: 'e-s-i', source: 'scr-cn', target: 'img-cn' }],
+    });
+    assert.equal(voiceoverMixedReport.passed, true);
+    assert.equal(voiceoverMixedReport.stats.errorCount, 0);
+    const voIssues = voiceoverMixedReport.issues.filter(i => i.code === 'voiceover_language_mixed');
+    assert.equal(voIssues.length, 1, `expected only voiceover node flagged, got ${JSON.stringify(voIssues)}`);
+    assert.equal(voIssues[0].nodeId, 'aud-vo-mixed');
+    assert.equal(voIssues[0].severity, 'warning');
+
+    // Pure Chinese voiceover + English BGM/SFX -> zero warnings
+    const cleanCnWithEnBgmReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'scr-cn', type: 'script', data: { label: '第一集剧本', text: '林夜站在雨夜天台，注视远处的霓虹塔楼。' } },
+        { id: 'img-cn', type: 'image', data: { label: '镜头一关键帧', aspectRatio: '9:16', prompt: 'Rooftop detective overlooking neon skyline in rain', model: 'nano-banana-3' } },
+        {
+          id: 'aud-vo-clean',
+          type: 'audio',
+          data: {
+            label: '中文旁白',
+            audioTrackKind: 'voiceover',
+            mode: 'text-to-speech',
+            dialogueText: '三年前的那场雨夜，改变了一切。',
+            model: 'minimax-speech-2.6',
+          },
+        },
+        {
+          id: 'aud-bgm-en',
+          type: 'audio',
+          data: {
+            label: '背景配乐',
+            audioTrackKind: 'bgm',
+            prompt: 'Slow emotional cello and cyberpunk synth pad in minor key',
+            model: 'minimax-music-2.5',
+          },
+        },
+        {
+          id: 'aud-sfx-en',
+          type: 'audio',
+          data: {
+            label: '音效',
+            audioTrackKind: 'sfx',
+            prompt: 'Soft rain falling on rooftop concrete with distant thunder rumble',
+            model: 'elevenlabs-sfx',
+          },
+        },
+      ],
+      edges: [{ id: 'e-clean', source: 'scr-cn', target: 'img-cn' }],
+    });
+    assert.equal(cleanCnWithEnBgmReport.passed, true);
+    assert.equal(cleanCnWithEnBgmReport.stats.errorCount, 0);
+    assert.equal(cleanCnWithEnBgmReport.stats.warningCount, 0, JSON.stringify(cleanCnWithEnBgmReport.issues));
+
+    // Bilingual canvas: intentional English voiceover tracks must NOT trigger voiceover_language_mixed
+    const bilingualReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'scr-cn', type: 'script', data: { label: '双语剧本', text: '开场中文旁白，第二幕切换英文解说。' } },
+        { id: 'img-1', type: 'image', data: { label: '镜头一', aspectRatio: '9:16', prompt: 'Neon city skyline', model: 'nano-banana-3' } },
+        { id: 'aud-cn', type: 'audio', data: { label: '中文旁白', audioTrackKind: 'voiceover', dialogueText: '夜幕降临，城市苏醒。', model: 'minimax-speech-2.6' } },
+        { id: 'aud-en-lang', type: 'audio', data: { label: '旁白配音', language: 'en-US', audioTrackKind: 'voiceover', dialogueText: 'Welcome to the future of cinema.', model: 'minimax-speech-2.6' } },
+        { id: 'aud-en-label', type: 'audio', data: { label: '英文旁白', audioTrackKind: 'voiceover', dialogueText: 'Every frame tells a story.', model: 'minimax-speech-2.6' } },
+        { id: 'aud-en-plain', type: 'audio', data: { label: 'Narrator Scene 2', audioTrackKind: 'voiceover', dialogueText: 'The train leaves at midnight.', model: 'minimax-speech-2.6' } },
+      ],
+      edges: [{ id: 'e-bi', source: 'scr-cn', target: 'img-1' }],
+    });
+    assert.equal(bilingualReport.issues.filter(i => i.code === 'voiceover_language_mixed').length, 0, JSON.stringify(bilingualReport.issues));
+  });
+
   it('interactive_audit passes a clean branching story with multiple reachable endings', () => {
     const cleanStory: TvInternalInteractiveStoryGraph = {
       id: 'story-clean',

@@ -12,6 +12,16 @@ import { isMountableProjectId, projectMountPath, SANDBOX_PROJECTS_DIR } from '..
 import { CONCURRENCY_GATE_ERROR_CODES } from '../../../shared/monetization-gate.ts';
 import type { SuperAgentFileOperation, SuperAgentLiveMediaModality } from '../../../shared/super-agent.ts';
 import { outputsRelativePath } from '../shelf/outputs.ts';
+import {
+  createTvStudioTurnPolicy,
+  isForbiddenPost402TvToolCall,
+  isInsufficientBalanceToolFailure,
+  isTvWriteToolCall,
+  normalizePilotToolName,
+  SHELL_PROGRESS_TOOLS,
+} from './tv-policy.ts';
+
+export { isForbiddenPost402TvToolCall, isInsufficientBalanceToolFailure, isTvWriteToolCall };
 
 export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
 
@@ -380,8 +390,6 @@ function isStructuredProgressText(text: string): boolean {
   return trimmed.startsWith('{') || trimmed.startsWith('[');
 }
 
-const SHELL_PROGRESS_TOOLS = new Set(['bash', 'shell', 'exec', 'run_command', 'commandexecution', 'command_execution']);
-
 /**
  * True when Pilot's draft ToolProgress.text is safe to show as a temporary single-line title.
  * Filters JSON/NDJSON frames, multi-line stdout/stderr chunks, and shell command streams so raw
@@ -656,6 +664,21 @@ export type PilotTranslatorContext = {
   outputsFileUrl?: PilotOutputsFileUrl;
   /** Called whenever Pilot emits live media job creation, progress, or completion updates. */
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
+  /** Dynamically reports whether this conversation is a TV Studio conversation. */
+  isTvConversation?: () => boolean;
+  /** Immutable paid-media policy mode sent to Pilot for the active turn (`'auto' | 'ask' | 'forbid'`). */
+  activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
+  /** Restored across reconnect/restart when this `'auto'` turn already touched a TV project mid-turn. */
+  initialTvMidTurnAutoGuard?: boolean;
+  /** Called immediately when any `studio="tv"` write tool succeeds so the conversation persists `hasTvProject`. */
+  onTvProjectTouched?: () => Promise<void> | void;
+  /** Called when a TV conversation attempts paid media or programmatic synthesis after an HTTP 402 balance failure. */
+  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<void> | void;
+  /**
+   * Called when a neutral `'auto'` turn creates/mutates a TV project mid-turn and then attempts direct paid media
+   * (`opendesign_capability_run` / `generate_media`) in the same turn before `'ask'` policy takes effect.
+   */
+  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<void> | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */
@@ -691,6 +714,14 @@ export function createPilotEventTranslator(
   const lastMediaProgressSig = new Map<string, string>();
   /** Dynamically discovered gameId when a turn creates or duplicates a game mid-turn. */
   let discoveredGameId: string | undefined;
+  const tvPolicy = createTvStudioTurnPolicy({
+    isTvConversation: context.isTvConversation,
+    activeMediaPolicyMode: context.activeMediaPolicyMode,
+    initialTvMidTurnAutoGuard: context.initialTvMidTurnAutoGuard,
+    onTvProjectTouched: context.onTvProjectTouched,
+    onTvBalanceCircuitBreak: context.onTvBalanceCircuitBreak,
+    onTvMidTurnAutoMediaGuard: context.onTvMidTurnAutoMediaGuard,
+  });
   const mountedGames = new Set<string>();
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
@@ -763,8 +794,11 @@ export function createPilotEventTranslator(
     for (const tool of tools) {
       const safeTitle = tool.text && isSafeDraftToolTitle(tool.name, tool.text) ? clip(tool.text) : undefined;
       await startTool(tool.callId, tool.name, safeTitle);
-      if (PILOT_MEDIA_TOOLS.has(tool.name)) {
-        const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl);
+      const draftToolLower = normalizePilotToolName(tool.name);
+      const draftArgs = callArgs.get(tool.callId);
+      await tvPolicy.onDraftTool(tool.name, draftArgs);
+      if (PILOT_MEDIA_TOOLS.has(draftToolLower)) {
+        const updates = extractMediaProgressUpdates(tool, gameId, draftArgs, context.outputsFileUrl);
         if (updates.length > 0) {
           await emitMediaProgress(tool.callId, updates);
         }
@@ -784,9 +818,11 @@ export function createPilotEventTranslator(
       });
     }
     nextMessage();
+    await tvPolicy.onAssistantBatch(event.calls);
     for (const call of event.calls) {
       callArgs.set(call.id, call.arguments);
       await startTool(call.id, call.name, undefined, call.arguments);
+      await tvPolicy.onAssistantToolCall(call.name, call.arguments);
       if (context.onMediaJobs) {
         const initial = initialMediaJobFromCallArgs(call.name, call.id, call.arguments);
         if (initial) {
@@ -823,6 +859,13 @@ export function createPilotEventTranslator(
         mountedGames.add(createdId);
       }
     }
+    await tvPolicy.onToolSettled({
+      toolName: event.name,
+      ok,
+      args,
+      output,
+      rawText: event.text,
+    });
     const gameId = resolveGameId();
     const mediaFiles = generatedMediaFiles(event.name, ok, output, gameId, context.outputsFileUrl);
     const fileOp = mediaFiles[0];

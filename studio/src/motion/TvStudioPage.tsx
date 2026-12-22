@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { bindTvHostSync, readTvHostTheme, readValidTvWorkspaceId, toTvLocale } from '../../../shared/tv-studio-host';
+import {
+  bindTvHostSync,
+  parseTvSuperAgentLaunchMessage,
+  readTvHostTheme,
+  readValidTvWorkspaceId,
+  toTvLocale,
+  type TvSuperAgentLaunchPayload,
+} from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import './tvStudio.css';
 
-type TvSuperAgentLaunch = {
-  prompt: string;
-  projectId: string;
-  canvasId: string;
-};
+export type TvSuperAgentLaunch = TvSuperAgentLaunchPayload;
+export type TvSuperAgentLaunchResult = { ok: boolean; error?: string };
 
 type TvStudioPageProps = {
   active: boolean;
   subPath?: string | null;
   onSubPathChange?: (nextPath: string | null) => void;
-  onOpenSuperAgent?: (launch: TvSuperAgentLaunch) => void;
+  onOpenSuperAgent?: (launch: TvSuperAgentLaunch) => void | TvSuperAgentLaunchResult | Promise<void | TvSuperAgentLaunchResult>;
 };
 
 function normalizeTvSubPath(raw?: string | null): string {
@@ -97,19 +101,35 @@ export function TvStudioPage({
         }
         return;
       }
-      if (
-        payload.type === 'opentv:super-agent'
-        && typeof payload.prompt === 'string'
-        && typeof payload.projectId === 'string'
-        && typeof payload.canvasId === 'string'
-      ) {
-        if (activeRef.current) {
-          onOpenSuperAgentRef.current?.({
-            prompt: payload.prompt,
-            projectId: payload.projectId,
-            canvasId: payload.canvasId,
-          });
+      const launch = parseTvSuperAgentLaunchMessage(payload);
+      if (launch) {
+        const replyAck = (ok: boolean, error?: string) => {
+          if (!launch.handoffId) return;
+          frameRef.current?.contentWindow?.postMessage(
+            {
+              type: 'opentv:super-agent-ack',
+              handoffId: launch.handoffId,
+              ok,
+              ...(error ? { error } : {}),
+            },
+            window.location.origin,
+          );
+        };
+        if (!activeRef.current || !onOpenSuperAgentRef.current) {
+          replyAck(false);
+          return;
         }
+        void Promise.resolve(onOpenSuperAgentRef.current(launch))
+          .then(result => {
+            if (result && typeof result === 'object' && 'ok' in result) {
+              replyAck(result.ok, result.error);
+            } else {
+              replyAck(true);
+            }
+          })
+          .catch(error => {
+            replyAck(false, error instanceof Error ? error.message : undefined);
+          });
         return;
       }
       if (payload.type !== 'opentv:route' || typeof payload.path !== 'string') return;

@@ -17,11 +17,15 @@ import {
 import {
   isHostedPackageTarget,
   type HostedPackageTarget,
+  type PilotMediaPolicy,
+  type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentContextTag,
   type SuperAgentMessage,
   type SuperAgentResourceAttachment,
 } from '../../../shared/super-agent.ts';
+import { isTvCanvasArtifact } from '../../../shared/tv-studio-host.ts';
+import { attachedTvProjectIds } from './attachments.ts';
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
 import { normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
@@ -77,15 +81,18 @@ type EntryModeContextTag = Pick<SuperAgentContextTag, 'kind'> & {
   designScenario?: string;
   designSystemId?: string;
 };
+type EntryModeAttachment = Pick<SuperAgentResourceAttachment, 'kind' | 'id'>;
 type EntryModeMessage = Pick<SuperAgentMessage, 'role'> & {
   mode?: SuperAgentMessage['mode'] | 'poster';
   contextTags?: readonly EntryModeContextTag[];
-  attachments?: readonly Pick<SuperAgentResourceAttachment, 'kind' | 'id'>[];
+  attachments?: readonly EntryModeAttachment[];
 };
 
 export type EntryModeChat = Pick<SuperAgentChat, 'projectKind'> & {
   intent?: SuperAgentChat['intent'] | 'document' | 'poster';
   messages?: readonly EntryModeMessage[];
+  artifacts?: readonly Pick<SuperAgentArtifact, 'kind' | 'url'>[];
+  remote?: Pick<NonNullable<SuperAgentChat['remote']>, 'hasTvProject'>;
 };
 
 const FINE_GRAINED_DESIGN_MODES = new Set<EntryMode>([
@@ -102,10 +109,10 @@ function normalizeIntentToEntryMode(raw: string | undefined): EntryMode | undefi
   switch (raw?.trim().toLowerCase()) {
     case 'game':
       return 'game';
-    case 'video':
     case 'motion':
-    case 'media':
       return 'motion';
+    case 'tv':
+      return 'tv';
     case 'design':
       return 'design';
     case 'slides':
@@ -174,12 +181,19 @@ function designScenarioToEntryMode(scenario: string | undefined): EntryMode | un
   }
 }
 
+function attachmentEntryMode(attachments: readonly EntryModeAttachment[] | undefined): EntryMode | undefined {
+  if (!attachments?.length) return undefined;
+  if (attachedTvProjectIds(attachments as readonly SuperAgentResourceAttachment[]).length > 0) return 'tv';
+  if (attachments.some(att => att.kind === 'motion-project' || att.kind === 'motion-template')) return 'motion';
+  return undefined;
+}
+
 function userMessageEntryMode(message: EntryModeMessage | undefined): EntryMode | undefined {
   if (!message || message.role !== 'user') return undefined;
   const modeTag = message.contextTags?.find(tag => tag.kind === 'mode');
   const fromScenario = designScenarioToEntryMode(modeTag?.designScenario);
   if (fromScenario) return fromScenario;
-  return normalizeIntentToEntryMode(message.mode);
+  return normalizeIntentToEntryMode(message.mode) ?? attachmentEntryMode(message.attachments);
 }
 
 function lastTaggedUserEntryMode(messages: readonly EntryModeMessage[] | undefined): EntryMode | undefined {
@@ -194,7 +208,8 @@ function lastTaggedUserEntryMode(messages: readonly EntryModeMessage[] | undefin
 /**
  * How the user started the conversation (studio or fine-grained composer mode).
  * Preserves fine-grained modes (`slides`, `document`, `poster`, `website`, `visualization`, `coding`, `research`,
- * `image`, `audio`, `brand`) instead of flattening them to `super-agent` or coarse `design`.
+ * `image`, `audio`, `brand`, `tv`) instead of flattening them to `super-agent` or coarse `design`.
+ * Broad `'video'` intent stays neutral `'super-agent'` so L3 routes cleanly across TV, Motion, and Media.
  */
 export function conversationEntryMode(chat: EntryModeChat): EntryMode {
   const kind = chat.projectKind;
@@ -220,8 +235,48 @@ export function conversationEntryMode(chat: EntryModeChat): EntryMode {
   }
   if (intentMode) return intentMode;
 
+  if ((chat.artifacts ?? []).some(artifact => isTvCanvasArtifact(artifact))) return 'tv';
+  if (chat.remote?.hasTvProject === true) return 'tv';
+
   if (latestTurnMode) return latestTurnMode;
   return lastTaggedUserEntryMode(chat.messages) ?? 'super-agent';
+}
+
+/**
+ * Determines whether a cloud Pilot conversation belongs to TV Studio across all 4 entry paths:
+ * 1. Explicit TV entry mode (`/studios/tv` launch or `mode: 'tv'`),
+ * 2. Attached `tv-project` resource in the current or prior user messages,
+ * 3. Active/recorded TV canvas artifact on the conversation,
+ * 4. Persisted `chat.remote.hasTvProject` marker set when a `studio="tv"` write tool succeeds mid-turn.
+ */
+export function isTvPilotConversation(
+  chat: EntryModeChat,
+  extraAttachments?: readonly SuperAgentResourceAttachment[],
+): boolean {
+  if (chat.remote?.hasTvProject === true) return true;
+  if (conversationEntryMode(chat) === 'tv') return true;
+  if (extraAttachments && attachedTvProjectIds(extraAttachments).length > 0) return true;
+  if ((chat.artifacts ?? []).some(artifact => isTvCanvasArtifact(artifact))) return true;
+  if ((chat.messages ?? []).some(msg =>
+    msg.role === 'user' && attachedTvProjectIds(msg.attachments as readonly SuperAgentResourceAttachment[] | undefined).length > 0)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Tighten-only paid-media policy guard for TV Studio conversations:
+ * downgrades `'auto'` to `'ask'` so paid media generation always requires human confirmation,
+ * while strictly preserving `'forbid'` (highest precedence) and leaving non-TV conversations untouched.
+ */
+export function tightenMediaPolicyForTv(
+  policy: PilotMediaPolicy,
+  isTv: boolean,
+): PilotMediaPolicy {
+  if (isTv && policy.mode === 'auto') {
+    return { version: 1, mode: 'ask' };
+  }
+  return policy;
 }
 
 /** The composer options the user sent with this turn's message (genre, style, layout and the like). */

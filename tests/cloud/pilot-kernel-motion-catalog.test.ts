@@ -426,4 +426,127 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     }
     assert.deepEqual(calls, ['getProject', 'listVersions', 'getProject', 'getProject', 'openPreview:open']);
   });
+
+  it('T1-07: serves opendesign_catalog(studio="tv") templates & skills and merges TV templates in cross-studio lookup', async () => {
+    const config = makeStatelessCloudConfig('opengame');
+    const auth = makePilotAuth();
+    const tvTemplates = [
+      {
+        id: 'tpl-short-drama-9x16',
+        kind: 'workflow' as const,
+        name: 'Urban Suspense Short Drama',
+        description: '9:16 vertical short drama starter graph',
+        category: 'short-drama',
+        aspectRatio: '9:16',
+        tags: ['short-drama', 'vertical'],
+        nodeCount: 12,
+      },
+      {
+        id: 'tpl-comic-changan-16x9',
+        kind: 'workflow' as const,
+        name: 'Changan Motion Comic',
+        description: '16:9 stylized guofeng motion comic',
+        category: 'comic-drama',
+        aspectRatio: '16:9',
+        tags: ['comic', 'guofeng'],
+        nodeCount: 10,
+      },
+    ];
+    const dispatcher = new McpToolDispatcher(config, {
+      pilotTv: {
+        listProjects: async () => ({ projects: [], nextCursor: null }),
+        getCanvas: async () => { throw new Error('unused'); },
+        createProject: async () => { throw new Error('unused'); },
+        authorCanvas: async () => { throw new Error('unused'); },
+        previewQuote: async () => { throw new Error('unused'); },
+        getQuoteStatus: async () => null,
+        executeStageProduce: async () => { throw new Error('unused'); },
+        adaptDrama: async () => ({}),
+        sculta3d: async () => ({}),
+        interactiveStory: async () => ({}),
+        getInteractiveStory: async () => { throw new Error('unused'); },
+        listInteractiveStories: async () => ({ stories: [] }),
+        listJobs: async () => ({ jobs: [] }),
+        getJob: async () => null,
+        cancelJob: async () => { throw new Error('unused'); },
+        listTemplates: async (_actor, query) => {
+          const q = query?.query?.trim().toLowerCase();
+          return {
+            templates: q
+              ? tvTemplates.filter(item => `${item.id} ${item.name} ${item.description} ${item.category}`.toLowerCase().includes(q))
+              : tvTemplates,
+          };
+        },
+      },
+    });
+
+    // Pilot turn catalog schema advertises studio="tv"
+    const catalogTool = pilotTurnTools().find(t => t.name === 'opendesign_catalog')!;
+    const studioEnum = ((catalogTool.inputSchema.properties as Record<string, { enum?: string[] }>).studio)?.enum ?? [];
+    assert.ok(studioEnum.includes('tv'), 'pilotTurnTools opendesign_catalog must include studio="tv"');
+
+    // studio="tv" list / search / get
+    const listed = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'templates', action: 'list' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(listed.isError, true, JSON.stringify(listed.structuredContent));
+    assert.equal((listed.structuredContent as { studio: string; total: number }).studio, 'tv');
+    assert.equal((listed.structuredContent as { total: number }).total, 2);
+
+    const searched = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'templates', action: 'search', query: 'changan' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searched.isError, true, JSON.stringify(searched.structuredContent));
+    assert.equal((searched.structuredContent as { templates: Array<{ id: string }> }).templates[0]?.id, 'tpl-comic-changan-16x9');
+
+    const got = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'templates', action: 'get', id: 'tpl-short-drama-9x16' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(got.isError, true, JSON.stringify(got.structuredContent));
+    assert.equal((got.structuredContent as { template: { id: string } }).template.id, 'tpl-short-drama-9x16');
+    assert.match(String((got.structuredContent as { hint: string }).hint), /templateId="tpl-short-drama-9x16"/);
+
+    // Cross-studio lookup (studio omitted) includes TV templates on list and auto-resolves on get
+    const crossList = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { kind: 'templates', action: 'list', limit: 10 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(crossList.isError, true, JSON.stringify(crossList.structuredContent));
+    assert.equal((crossList.structuredContent as { tv?: { total: number } }).tv?.total, 2);
+
+    const crossGet = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { kind: 'templates', action: 'get', id: 'tpl-short-drama-9x16' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(crossGet.isError, true, JSON.stringify(crossGet.structuredContent));
+    assert.equal((crossGet.structuredContent as { studio: string }).studio, 'tv');
+
+    // studio="tv" skills catalog + cross-studio skills aggregation includes tv
+    const tvSkills = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'tv', kind: 'skills', action: 'list' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(tvSkills.isError, true, JSON.stringify(tvSkills.structuredContent));
+    assert.equal((tvSkills.structuredContent as { studio: string }).studio, 'tv');
+
+    const crossSkills = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { kind: 'skills', action: 'list', limit: 10 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(crossSkills.isError, true, JSON.stringify(crossSkills.structuredContent));
+    assert.ok(
+      ((crossSkills.structuredContent as { tv?: { total: number; skills: unknown[] } }).tv?.total ?? 0) >= 1,
+      'cross-studio skills list must include TV skills',
+    );
+  });
 });

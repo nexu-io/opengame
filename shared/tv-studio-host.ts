@@ -107,3 +107,232 @@ export function isRemoteWebArtifact(
 ): boolean {
   return Boolean(artifact?.kind === 'web' && !isTvCanvasArtifact(artifact));
 }
+
+export interface TvHandoffLimits {
+  readonly maxFiles: number;
+  readonly maxFileBytes: number;
+  readonly maxTotalBytes: number;
+  readonly uploadTimeoutMs: number;
+}
+
+export const DEFAULT_TV_HANDOFF_LIMITS: TvHandoffLimits = {
+  maxFiles: 30,
+  maxFileBytes: 50 * 1024 * 1024,
+  maxTotalBytes: 100 * 1024 * 1024,
+  uploadTimeoutMs: 55_000,
+};
+
+export const TV_HANDOFF_MAX_FILES = DEFAULT_TV_HANDOFF_LIMITS.maxFiles;
+export const TV_HANDOFF_MAX_FILE_BYTES = DEFAULT_TV_HANDOFF_LIMITS.maxFileBytes;
+export const TV_HANDOFF_MAX_TOTAL_BYTES = DEFAULT_TV_HANDOFF_LIMITS.maxTotalBytes;
+export const TV_HANDOFF_UPLOAD_TIMEOUT_MS = DEFAULT_TV_HANDOFF_LIMITS.uploadTimeoutMs;
+
+export function resolveTvHandoffLimits(overrides?: Partial<TvHandoffLimits>): TvHandoffLimits {
+  const positiveInt = (val: unknown, fallback: number): number =>
+    typeof val === 'number' && Number.isFinite(val) && val > 0 ? Math.floor(val) : fallback;
+  return {
+    maxFiles: positiveInt(overrides?.maxFiles, DEFAULT_TV_HANDOFF_LIMITS.maxFiles),
+    maxFileBytes: positiveInt(overrides?.maxFileBytes, DEFAULT_TV_HANDOFF_LIMITS.maxFileBytes),
+    maxTotalBytes: positiveInt(overrides?.maxTotalBytes, DEFAULT_TV_HANDOFF_LIMITS.maxTotalBytes),
+    uploadTimeoutMs: positiveInt(overrides?.uploadTimeoutMs, DEFAULT_TV_HANDOFF_LIMITS.uploadTimeoutMs),
+  };
+}
+
+const TV_HANDOFF_BLOCKED_EXTENSIONS = new Set([
+  'svg', 'svgz', 'xml', 'xhtml', 'htm', 'html', 'mhtml',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx',
+  'exe', 'dll', 'bat', 'cmd', 'msi', 'com', 'scr', 'ps1', 'vbs', 'wsf',
+  'app', 'dmg', 'pkg', 'deb', 'rpm', 'sh', 'bash', 'zsh', 'bin', 'run',
+  'apk', 'ipa', 'so', 'dylib', 'jar', 'class', 'elf', 'sys', 'drv',
+]);
+
+const TV_HANDOFF_ALLOWED_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp',
+  'mp4', 'mov', 'webm', 'm4v', 'mkv', 'avi',
+  'mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac',
+  'txt', 'md', 'markdown', 'csv', 'fountain', 'srt', 'vtt', 'lrc', 'ass', 'ssa',
+  'pdf', 'doc', 'docx', 'rtf', 'json', 'yaml', 'yml',
+  'glb', 'gltf', 'obj', 'stl', '3mf',
+]);
+
+const TV_HANDOFF_BLOCKED_MIMES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'text/xml',
+  'application/xml',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript',
+  'application/x-javascript',
+  'text/ecmascript',
+  'application/ecmascript',
+  'application/x-sh',
+  'application/x-shellscript',
+  'text/x-shellscript',
+]);
+
+function isBlockedTvHandoffMime(mime: string): boolean {
+  if (!mime) return false;
+  if (TV_HANDOFF_BLOCKED_MIMES.has(mime)) return true;
+  if (mime.endsWith('+xml')) return true;
+  if (mime.includes('svg') || mime.includes('html') || mime.includes('javascript') || mime.includes('ecmascript')) {
+    return true;
+  }
+  return /(?:^|[/-])x-?(?:sh|bash|zsh|shell|shellscript)$/.test(mime);
+}
+
+const TV_HANDOFF_SAFE_EXTENSIONLESS_TEXT_MIMES = new Set([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/vtt',
+  'text/srt',
+]);
+
+const TV_HANDOFF_SAFE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+  'image/bmp',
+]);
+
+function extractHandoffFileExtension(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? name;
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot === base.length - 1) return '';
+  return base.slice(dot + 1).toLowerCase();
+}
+
+export function isAllowedTvHandoffFile(
+  file: { name: string; size?: number; type?: string },
+  limits?: Partial<TvHandoffLimits>,
+): {
+  ok: true;
+} | {
+  ok: false;
+  reason: 'empty' | 'too_large' | 'unsupported_type';
+} {
+  const maxFileBytes = resolveTvHandoffLimits(limits).maxFileBytes;
+  if (typeof file.size === 'number') {
+    if (!Number.isFinite(file.size) || file.size <= 0) return { ok: false, reason: 'empty' };
+    if (file.size > maxFileBytes) return { ok: false, reason: 'too_large' };
+  }
+  const mime = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (isBlockedTvHandoffMime(mime)) {
+    return { ok: false, reason: 'unsupported_type' };
+  }
+  const ext = extractHandoffFileExtension(file.name || '');
+  if (ext) {
+    if (TV_HANDOFF_BLOCKED_EXTENSIONS.has(ext) || !TV_HANDOFF_ALLOWED_EXTENSIONS.has(ext)) {
+      return { ok: false, reason: 'unsupported_type' };
+    }
+    return { ok: true };
+  }
+  if (!mime) return { ok: false, reason: 'unsupported_type' };
+  if (
+    TV_HANDOFF_SAFE_IMAGE_MIMES.has(mime)
+    || mime.startsWith('video/')
+    || mime.startsWith('audio/')
+    || mime === 'application/pdf'
+    || mime === 'application/json'
+    || TV_HANDOFF_SAFE_EXTENSIONLESS_TEXT_MIMES.has(mime)
+  ) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'unsupported_type' };
+}
+
+/**
+ * Tighten-only permission mode merge for iframe handoffs:
+ * an embedded studio payload may tighten `'auto'` -> `'on-request'`,
+ * but MUST NEVER relax the host's `'on-request'` back to `'auto'`.
+ */
+export function tightenHandoffPermissionMode(
+  hostMode: TvSuperAgentPermissionMode,
+  handoffMode?: TvSuperAgentPermissionMode,
+): TvSuperAgentPermissionMode {
+  if (hostMode === 'on-request' || handoffMode === 'on-request') {
+    return 'on-request';
+  }
+  return 'auto';
+}
+
+export type TvSuperAgentExecutionMode = 'auto' | 'plan' | 'canvas';
+export type TvSuperAgentPermissionMode = 'on-request' | 'auto';
+
+export type TvSuperAgentLaunchPayload = {
+  handoffId?: string;
+  prompt: string;
+  projectId?: string;
+  canvasId?: string;
+  files?: File[];
+  aspectRatio?: string;
+  executionMode?: TvSuperAgentExecutionMode;
+  permissionMode?: TvSuperAgentPermissionMode;
+};
+
+function isFileLike(value: unknown): value is File {
+  if (!value || typeof value !== 'object') return false;
+  if (typeof File !== 'undefined' && value instanceof File) return true;
+  // Cross-realm structured-cloned File objects from a same-origin iframe may fail `instanceof File`.
+  const candidate = value as Partial<File>;
+  return (
+    typeof candidate.name === 'string'
+    && typeof candidate.size === 'number'
+    && typeof candidate.type === 'string'
+    && typeof candidate.arrayBuffer === 'function'
+  );
+}
+
+/**
+ * Validates and normalizes an incoming `opentv:super-agent` postMessage payload.
+ * Supports both 0->1 home launches (no projectId/canvasId, optional File[]) and
+ * canvas/storyboard follow-up launches (projectId + canvasId).
+ */
+export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunchPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = raw as Record<string, unknown>;
+  if (payload.type !== 'opentv:super-agent' || typeof payload.prompt !== 'string') return null;
+  const prompt = payload.prompt.trim();
+
+  const handoffId = typeof payload.handoffId === 'string' && payload.handoffId.trim()
+    ? payload.handoffId.trim().slice(0, 128)
+    : undefined;
+  const projectId = typeof payload.projectId === 'string' && payload.projectId.trim()
+    ? payload.projectId.trim()
+    : undefined;
+  const canvasId = typeof payload.canvasId === 'string' && payload.canvasId.trim()
+    ? payload.canvasId.trim()
+    : undefined;
+  const aspectRatio = typeof payload.aspectRatio === 'string' && payload.aspectRatio.trim()
+    ? payload.aspectRatio.trim()
+    : undefined;
+  const executionMode =
+    payload.executionMode === 'auto' || payload.executionMode === 'plan' || payload.executionMode === 'canvas'
+      ? payload.executionMode
+      : undefined;
+  const permissionMode =
+    payload.permissionMode === 'on-request' || payload.permissionMode === 'auto'
+      ? payload.permissionMode
+      : undefined;
+  const files = Array.isArray(payload.files)
+    ? payload.files.filter(isFileLike)
+    : undefined;
+
+  if (!prompt && !(projectId && canvasId) && !(files && files.length > 0)) {
+    return null;
+  }
+
+  return {
+    ...(handoffId ? { handoffId } : {}),
+    prompt,
+    ...(projectId ? { projectId } : {}),
+    ...(canvasId ? { canvasId } : {}),
+    ...(files && files.length > 0 ? { files } : {}),
+    ...(aspectRatio ? { aspectRatio } : {}),
+    ...(executionMode ? { executionMode } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+  };
+}

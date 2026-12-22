@@ -14,6 +14,13 @@ import {
   INTERNAL_SERVICE_TOKEN_HEADER,
   OPENTV_APP_PREFIX,
   OPENTV_INTERNAL_PREFIX,
+  QuoteScopeValidationError,
+  SUBSET_SCOPE_PREFIX as TV_QUOTE_SUBSET_PREFIX,
+  TV_PROJECT_ASPECT_RATIOS,
+  TV_QUOTE_MAX_NODES,
+  TV_QUOTE_NODE_ID_RE as TV_NODE_ID_RE,
+  canonicalQuoteNodeScope as sharedCanonicalQuoteNodeScope,
+  parseQuoteNodeScope as sharedParseQuoteNodeScope,
   type TvCanvasGraphDocument,
   type TvCanvasGraphEdge,
   type TvCanvasGraphNode,
@@ -28,15 +35,16 @@ import {
   type TvInternalQuoteCard,
   type TvInternalQuotePreviewRequest,
   type TvInternalCanvasRecord,
+  type TvInternalTemplateListResponse,
   type TvSuperAgentCanvasSummary,
 } from '../../packages/opentv-contracts/index.ts';
 import {
   buildCompactTvCanvasSummary,
+  findBlockedSocialUrlInText,
   findForbiddenTvOutputSlotWrites,
   inspectTvReferenceUrl,
   isTvAdvancedActionEnabled,
   isTvAdvancedActionId,
-  TV_ADVANCED_ACTIONS_ENV,
   TV_CANVAS_SUMMARY_MAX_BYTES,
   TV_RETAKE_CAP_DIVISOR,
   type TvCanvasStage,
@@ -96,6 +104,7 @@ export interface PilotTvActor {
 
 export interface PilotTvPort {
   listProjects(actor: PilotTvActor, options?: { limit?: number; cursor?: string }): Promise<{ projects: TvInternalProjectListItem[]; nextCursor?: string | null }>;
+  listTemplates?(actor: PilotTvActor, options?: { locale?: string; query?: string }): Promise<TvInternalTemplateListResponse>;
   getCanvas(actor: PilotTvActor, input: { projectId: string; canvasId?: string }): Promise<TvInternalCanvasRecord>;
   createProject(
     actor: PilotTvActor,
@@ -106,12 +115,13 @@ export interface PilotTvPort {
       aspectRatio?: string;
       scenario?: string;
       referenceUrl?: string;
+      templateId?: string;
     },
   ): Promise<TvSuperAgentCanvasSummary>;
   updateProjectMeta?(
     actor: PilotTvActor,
-    input: { projectId: string; title?: string; requestId?: string },
-  ): Promise<{ projectId: string; name: string }>;
+    input: { projectId: string; title?: string; aspectRatio?: string; canvasId?: string; requestId?: string },
+  ): Promise<{ projectId: string; name?: string; aspectRatio?: string; revision?: string }>;
   authorCanvas(actor: PilotTvActor, input: TvInternalAuthorRequest): Promise<TvInternalAuthorResponse>;
   /** Read-only staged quote preview (NEVER queues jobs or spends credits). */
   previewQuote(actor: PilotTvActor, input: TvInternalQuotePreviewRequest): Promise<TvInternalQuoteCard>;
@@ -148,6 +158,40 @@ export function canonicalTvGraphJson(graph: TvCanvasGraphDocument): string {
 }
 
 /**
+ * Parses an internal quote node scope (single node ID or `subset:id1,id2,...`) into its member node IDs.
+ * Returns `undefined` for full-canvas batch quotes (`scope === undefined`).
+ */
+export function parseQuoteNodeScopeIds(scope: string | undefined): string[] | undefined {
+  try {
+    return sharedParseQuoteNodeScope(scope);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new ToolInputError(err.message, err.field, err.reason);
+    }
+    throw err;
+  }
+}
+
+/**
+ * Computes the canonical internal quote scope key used in the fingerprint tuple and
+ * `tv_quote_confirmations.node_id` via the shared `packages/opentv-contracts` SSOT.
+ */
+export function canonicalQuoteNodeScope(
+  nodeId: string | undefined,
+  nodeIds: readonly string[] | undefined,
+  allPricedIds: readonly string[],
+): string | undefined {
+  try {
+    return sharedCanonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
+  } catch (err) {
+    if (err instanceof QuoteScopeValidationError) {
+      throw new ToolInputError(err.message, err.field, err.reason);
+    }
+    throw err;
+  }
+}
+
+/**
  * Computes the deterministic SHA-256 fingerprint binding a quote to an exact
  * `(projectId, canvasId, expectedRevision, batchId, nodeId, graphText)` tuple.
  * Uses PostgreSQL's `rawGraphText` (`graph::text`) when available for byte-exact
@@ -159,12 +203,24 @@ export function computeTvQuoteFingerprint(input: {
   expectedRevision: string;
   batchId: string;
   nodeId?: string;
+  nodeIds?: readonly string[];
+  allPricedIds?: readonly string[];
   graph: TvCanvasGraphDocument;
   rawGraphText?: string;
 }): string {
   const graphText = typeof input.rawGraphText === 'string'
     ? input.rawGraphText
     : canonicalTvGraphJson(input.graph);
+  const effectiveNodeScope = input.nodeIds !== undefined
+    ? canonicalQuoteNodeScope(
+        input.nodeId,
+        input.nodeIds,
+        input.allPricedIds
+          ?? (input.graph?.nodes ?? [])
+            .filter(n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0)
+            .map(n => n.id),
+      )
+    : input.nodeId;
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -172,7 +228,7 @@ export function computeTvQuoteFingerprint(input: {
         input.canvasId,
         input.expectedRevision,
         input.batchId,
-        input.nodeId ?? null,
+        effectiveNodeScope ?? null,
         graphText,
       ]),
     )
@@ -419,39 +475,53 @@ function assertValidTvUrlFields(record: Args, options: { videoOnly?: boolean } =
   }
 }
 
-function collectNestedUrlStrings(payload: unknown, out: Array<{ field: string; url: string }>): void {
-  if (!payload || typeof payload !== 'object') return;
+function assertNoSocialUrlsInText(text: unknown, field: string, options: { videoOnly?: boolean } = {}): void {
+  if (typeof text !== 'string' || !text.trim()) return;
+  const blocked = findBlockedSocialUrlInText(text, options);
+  if (blocked) {
+    throw new CloudError('INVALID_ARGUMENT', blocked.message, {
+      status: 422,
+      applied: false,
+      details: {
+        legacyCode: blocked.code,
+        field,
+        platform: blocked.platform,
+        actionRequired: blocked.actionRequired,
+        supportedInputs: blocked.supportedInputs,
+      },
+    });
+  }
+}
+
+const MAX_NESTED_TEXT_SCAN_DEPTH = 16;
+
+function collectNestedTextStrings(
+  payload: unknown,
+  out: Array<{ field: string; text: string }>,
+  depth = 0,
+  seen = new WeakSet<object>(),
+): void {
+  if (depth > MAX_NESTED_TEXT_SCAN_DEPTH || !payload || typeof payload !== 'object') return;
+  if (seen.has(payload)) return;
+  seen.add(payload);
   if (Array.isArray(payload)) {
-    for (const item of payload) collectNestedUrlStrings(item, out);
+    for (const item of payload) collectNestedTextStrings(item, out, depth + 1, seen);
     return;
   }
   for (const [key, value] of Object.entries(payload as Record<string, unknown>)) {
-    if (typeof value === 'string' && /^https?:\/\//i.test(value.trim())) {
-      out.push({ field: key, url: value.trim() });
+    if (typeof value === 'string' && value.trim()) {
+      out.push({ field: key, text: value.trim() });
     } else if (value && typeof value === 'object') {
-      collectNestedUrlStrings(value, out);
+      collectNestedTextStrings(value, out, depth + 1, seen);
     }
   }
 }
 
-function assertNoSocialUrlsInPayload(payload: unknown): void {
-  const found: Array<{ field: string; url: string }> = [];
-  collectNestedUrlStrings(payload, found);
+function assertNoSocialUrlsInPayload(payload: unknown, options: { videoOnly?: boolean } = {}): void {
+  const found: Array<{ field: string; text: string }> = [];
+  collectNestedTextStrings(payload, found);
   for (const entry of found) {
-    const check = inspectTvReferenceUrl(entry.url);
-    if ('code' in check && check.code === 'SOCIAL_VIDEO_URL_UNSUPPORTED') {
-      throw new CloudError('INVALID_ARGUMENT', check.message, {
-        status: 422,
-        applied: false,
-        details: {
-          legacyCode: check.code,
-          field: entry.field,
-          platform: check.platform,
-          actionRequired: check.actionRequired,
-          supportedInputs: check.supportedInputs,
-        },
-      });
-    }
+    assertNoSocialUrlsInText(entry.text, entry.field, options);
   }
 }
 
@@ -474,6 +544,7 @@ function assertNoConfirmationBypass(params: Args): void {
 const TV_REVISION_RE = /^[0-9]{1,19}$/;
 const TV_INTERACTIVE_SUB_ACTIONS = new Set(['get', 'list', 'create', 'replace', 'update', 'link_node', 'import_canvas']);
 const TV_INTERACTIVE_ASPECT_RATIOS = new Set(['9:16', '16:9']);
+const TV_META_ASPECT_RATIOS: ReadonlySet<string> = new Set(TV_PROJECT_ASPECT_RATIOS);
 
 function assertTvRevision(raw: unknown, field = 'expectedRevision'): string {
   const trimmed =
@@ -590,10 +661,13 @@ export async function dispatchPilotTvTool(
 
     case 'opendesign_project_write': {
       requireTvScopes(auth, ['projects:write']);
-      // 0ms URL check before touching backend services.
+      // 0ms URL check before touching backend services (scans explicit URL fields AND embedded links in prompt/title/params).
       assertValidTvUrlFields(rawArgs, { videoOnly: false });
+      assertNoSocialUrlsInText(rawArgs.prompt, 'prompt', { videoOnly: false });
+      assertNoSocialUrlsInText(rawArgs.title, 'title', { videoOnly: false });
       if (isPlainRecord(rawArgs.params)) {
         assertValidTvUrlFields(rawArgs.params, { videoOnly: false });
+        assertNoSocialUrlsInPayload(rawArgs.params, { videoOnly: false });
       }
       const port = requireTvPort(tvPort);
       const action = String(rawArgs.action ?? '');
@@ -606,19 +680,26 @@ export async function dispatchPilotTvTool(
         if (!requestId) {
           throw new ToolInputError('requestId is required to create a TV Studio project.', 'requestId', 'missing');
         }
-        if (rawArgs.templateId !== undefined || (isPlainRecord(rawArgs.params) && rawArgs.params.templateId !== undefined)) {
-          throw new ToolInputError(
-            'templateId is not supported when creating TV Studio projects; author the canvas graph directly with canvas_author.',
-            'templateId',
-            'invalid_combination',
-          );
+        const rawTemplateId =
+          rawArgs.templateId !== undefined
+            ? rawArgs.templateId
+            : isPlainRecord(rawArgs.params)
+              ? rawArgs.params.templateId
+              : undefined;
+        let templateId: string | undefined;
+        if (rawTemplateId !== undefined) {
+          if (typeof rawTemplateId !== 'string' || !rawTemplateId.trim()) {
+            throw new ToolInputError('templateId must be a non-empty string when provided.', 'templateId', 'invalid_format');
+          }
+          templateId = rawTemplateId.trim();
         }
         const title =
           (typeof rawArgs.title === 'string' && rawArgs.title.trim())
           || (typeof rawArgs.prompt === 'string' && rawArgs.prompt.trim().slice(0, 80))
+          || templateId
           || '';
         if (!title) {
-          throw new ToolInputError('title or prompt is required to create a TV Studio project.', 'title', 'missing');
+          throw new ToolInputError('title, prompt, or templateId is required to create a TV Studio project.', 'title', 'missing');
         }
         const created = await port.createProject(actor, {
           requestId,
@@ -627,6 +708,7 @@ export async function dispatchPilotTvTool(
           ...(typeof rawArgs.aspectRatio === 'string' ? { aspectRatio: rawArgs.aspectRatio } : {}),
           ...(typeof rawArgs.scenario === 'string' ? { scenario: rawArgs.scenario } : {}),
           ...(typeof rawArgs.referenceUrl === 'string' ? { referenceUrl: rawArgs.referenceUrl } : {}),
+          ...(templateId ? { templateId } : {}),
         });
         const compact = buildCompactTvCanvasSummary({
           projectId: created.projectId,
@@ -677,9 +759,30 @@ export async function dispatchPilotTvTool(
       if (!port.updateProjectMeta) {
         throw new CloudError('SERVICE_UNAVAILABLE', 'TV project metadata updates are unavailable.', { status: 503, applied: false });
       }
+      const rawAspectRatio =
+        typeof rawArgs.aspectRatio === 'string' && rawArgs.aspectRatio.trim()
+          ? rawArgs.aspectRatio.trim()
+          : isPlainRecord(rawArgs.params) && typeof rawArgs.params.aspectRatio === 'string' && rawArgs.params.aspectRatio.trim()
+            ? rawArgs.params.aspectRatio.trim()
+            : undefined;
+      if (rawAspectRatio && !TV_META_ASPECT_RATIOS.has(rawAspectRatio)) {
+        throw new ToolInputError(
+          `TV project aspectRatio must be one of ${TV_PROJECT_ASPECT_RATIOS.map(r => `"${r}"`).join(', ')} (received "${rawAspectRatio}").`,
+          'aspectRatio',
+          'invalid_enum',
+        );
+      }
+      const metaCanvasId =
+        typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim()
+          ? rawArgs.canvasId.trim()
+          : isPlainRecord(rawArgs.params) && typeof rawArgs.params.canvasId === 'string' && rawArgs.params.canvasId.trim()
+            ? rawArgs.params.canvasId.trim()
+            : undefined;
       const updated = await port.updateProjectMeta(actor, {
         projectId,
         ...(typeof rawArgs.title === 'string' ? { title: rawArgs.title } : {}),
+        ...(rawAspectRatio ? { aspectRatio: rawAspectRatio } : {}),
+        ...(metaCanvasId ? { canvasId: metaCanvasId } : {}),
         ...(requestId ? { requestId } : {}),
       });
       return { workId: projectId, result: { studio: 'tv', ...updated } };
@@ -773,16 +876,21 @@ export async function dispatchPilotTvTool(
 
       // Coupled feature-flag gate for advanced TV actions (`adapt_drama`, `sculta_3d`, `interactive_story`).
       if (isTvAdvancedActionId(action) && !isTvAdvancedActionEnabled(action, env)) {
+        const unavailableMessage =
+          action === 'sculta_3d'
+            ? '3D spatial blocking is currently unavailable in this cloud workspace. Author multi-angle reference keyframes on the canvas instead.'
+            : action === 'adapt_drama'
+              ? 'Short-drama adaptation is currently unavailable in this cloud workspace. Author a storyboard directly on the canvas or upload a local MP4 in OpenTV.'
+              : `Action "${action}" is currently unavailable in this cloud workspace.`;
         throw new CloudError(
           'FORBIDDEN',
-          `TV_ADVANCED_ACTION_DISABLED: Action "${action}" is currently disabled by ${TV_ADVANCED_ACTIONS_ENV}.`,
+          `TV_ADVANCED_ACTION_DISABLED: ${unavailableMessage}`,
           {
             status: 403,
             applied: false,
             details: {
               legacyCode: 'TV_ADVANCED_ACTION_DISABLED',
               action,
-              featureFlag: TV_ADVANCED_ACTIONS_ENV,
             },
           },
         );
@@ -967,15 +1075,65 @@ export async function dispatchPilotTvTool(
               : stage
                 ? `stage-${stage}`
                 : 'stage-default';
-        const nodeId = typeof params.nodeId === 'string' && params.nodeId.trim() ? params.nodeId.trim() : undefined;
-        const rawNodeIds = Array.isArray(params.nodeIds)
-          ? params.nodeIds
-          : Array.isArray(batchObj?.nodeIds)
-            ? batchObj.nodeIds
-            : undefined;
-        const nodeIds = rawNodeIds
-          ? rawNodeIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-          : undefined;
+        const rawNodeIdInput = params.nodeId;
+        if (rawNodeIdInput !== undefined && (typeof rawNodeIdInput !== 'string' || !rawNodeIdInput.trim())) {
+          throw new ToolInputError(
+            'params.nodeId must be a non-empty valid node ID when provided.',
+            'nodeId',
+            'invalid_format',
+          );
+        }
+        const nodeId = typeof rawNodeIdInput === 'string' ? rawNodeIdInput.trim() : undefined;
+        if (nodeId && !TV_NODE_ID_RE.test(nodeId)) {
+          throw new ToolInputError(
+            'params.nodeId must be a single valid node ID (1-128 word/hyphen characters); use params.nodeIds for multi-node subsets.',
+            'nodeId',
+            'invalid_format',
+          );
+        }
+        const rawNodeIdsInput =
+          params.nodeIds !== undefined
+            ? params.nodeIds
+            : batchObj?.nodeIds !== undefined
+              ? batchObj.nodeIds
+              : undefined;
+        let nodeIds: string[] | undefined;
+        if (rawNodeIdsInput !== undefined) {
+          if (!Array.isArray(rawNodeIdsInput) || rawNodeIdsInput.length === 0) {
+            throw new ToolInputError(
+              'INVALID_BATCH: params.nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
+              'nodeIds',
+              'invalid_format',
+            );
+          }
+          const cleaned = rawNodeIdsInput
+            .map(v => (typeof v === 'string' ? v.trim() : ''))
+            .filter(Boolean);
+          if (cleaned.length !== rawNodeIdsInput.length) {
+            throw new ToolInputError('params.nodeIds must contain non-empty node ID strings.', 'nodeIds', 'invalid_format');
+          }
+          if (cleaned.length > TV_QUOTE_MAX_NODES) {
+            throw new ToolInputError(`params.nodeIds supports at most ${TV_QUOTE_MAX_NODES} nodes per quote.`, 'nodeIds', 'invalid_format');
+          }
+          for (const item of cleaned) {
+            if (!TV_NODE_ID_RE.test(item)) {
+              throw new ToolInputError(
+                `Invalid node ID "${item}" in params.nodeIds (must match 1-128 word/hyphen characters).`,
+                'nodeIds',
+                'invalid_format',
+              );
+            }
+          }
+          nodeIds = [...new Set(cleaned)].sort();
+        }
+        const isRetakeAction = subAction === 'retake' || stage === 'retake';
+        if (!isRetakeAction && nodeId && nodeIds && !(nodeIds.length === 1 && nodeIds[0] === nodeId)) {
+          throw new ToolInputError(
+            'Do not pass conflicting params.nodeId and params.nodeIds together; use params.nodeId for one node or params.nodeIds for a subset.',
+            'nodeIds',
+            'invalid_combination',
+          );
+        }
 
         if (isDryRun) {
           // Quote preview is read-only and MUST NEVER dispatch or queue any paid job.
@@ -1091,23 +1249,33 @@ export async function dispatchPilotTvTool(
         if (isRetake && !targetNodeId) {
           throw new ToolInputError('params.targetNodeId (or params.nodeId) is required for retake.', 'targetNodeId', 'missing');
         }
-        if (isRetake && liveQuote.nodeId && targetNodeId && liveQuote.nodeId !== targetNodeId) {
-          throw new ToolInputError(
-            `INVALID_RETAKE: targetNodeId "${targetNodeId}" does not match single-node quote "${liveQuote.nodeId}".`,
-            'targetNodeId',
-            'invalid_combination',
+        const confirmedScopeIds = parseQuoteNodeScopeIds(liveQuote.nodeId);
+        if (isRetake && confirmedScopeIds && targetNodeId && !confirmedScopeIds.includes(targetNodeId)) {
+          throw new CloudError(
+            'INVALID_ARGUMENT',
+            `INVALID_RETAKE: targetNodeId "${targetNodeId}" is outside the confirmed quote scope (${confirmedScopeIds.join(', ')}).`,
+            {
+              status: 400,
+              applied: false,
+              details: { legacyCode: 'INVALID_RETAKE', targetNodeId, confirmedScopeIds, queuedJobs: 0 },
+            },
           );
         }
 
-        // For retakes against a confirmed batch quote (`liveQuote.nodeId === undefined`),
-        // bind the fingerprint to the batch quote's `liveQuote.nodeId` rather than `targetNodeId`.
-        const quoteNodeId = isRetake ? liveQuote.nodeId : nodeId;
+        const allPricedIds = (liveCanvas.graph?.nodes ?? [])
+          .filter(n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0)
+          .map(n => n.id);
+        // For retakes against a confirmed batch or subset quote, bind the fingerprint to the confirmed quote scope
+        // (`liveQuote.nodeId`: undefined for full batch, nodeId for single node, "subset:..." for true subset).
+        const quoteScope = isRetake
+          ? liveQuote.nodeId
+          : canonicalQuoteNodeScope(nodeId, nodeIds, allPricedIds);
         const expectedFingerprint = computeTvQuoteFingerprint({
           projectId,
           canvasId,
           expectedRevision,
           batchId,
-          ...(quoteNodeId ? { nodeId: quoteNodeId } : {}),
+          ...(quoteScope ? { nodeId: quoteScope } : {}),
           graph: liveCanvas.graph,
           ...(typeof liveCanvas.rawGraphText === 'string' ? { rawGraphText: liveCanvas.rawGraphText } : {}),
         });
@@ -1136,15 +1304,13 @@ export async function dispatchPilotTvTool(
         }
 
         if (isRetake && targetNodeId) {
-          if (!liveQuote.nodeId) {
-            const targetNode = (liveCanvas.graph?.nodes ?? []).find(n => n.id === targetNodeId);
-            if (!targetNode || typeof targetNode.data?.model !== 'string' || !targetNode.data.model.trim()) {
-              throw new ToolInputError(
-                `INVALID_RETAKE: targetNodeId "${targetNodeId}" is not a priced model node in the confirmed canvas batch.`,
-                'targetNodeId',
-                'invalid_combination',
-              );
-            }
+          const targetNode = (liveCanvas.graph?.nodes ?? []).find(n => n.id === targetNodeId);
+          if (!targetNode || typeof targetNode.data?.model !== 'string' || !targetNode.data.model.trim()) {
+            throw new ToolInputError(
+              `INVALID_RETAKE: targetNodeId "${targetNodeId}" is not a priced model node in the confirmed canvas batch.`,
+              'targetNodeId',
+              'invalid_combination',
+            );
           }
           const baselineCost = parseNonNegativeBigInt(liveQuote.baselineCost, 'baselineCost');
           const reservedCost = parseNonNegativeBigInt(liveQuote.reservedCost ?? '0', 'reservedCost');
@@ -1178,6 +1344,18 @@ export async function dispatchPilotTvTool(
               ? ('stitch' as const)
               : undefined;
 
+        // Never send internal "subset:..." strings in external request `nodeId`; pass explicit `nodeIds` instead.
+        const produceNodeId =
+          quoteScope && !quoteScope.startsWith(TV_QUOTE_SUBSET_PREFIX)
+            ? quoteScope
+            : undefined;
+        const produceNodeIds =
+          quoteScope?.startsWith(TV_QUOTE_SUBSET_PREFIX)
+            ? parseQuoteNodeScopeIds(quoteScope)
+            : !isRetake && nodeIds && nodeIds.length > 0
+              ? nodeIds
+              : undefined;
+
         const executed = await port.executeStageProduce(actor, {
           requestId,
           workspaceId: actor.workspaceId,
@@ -1189,7 +1367,8 @@ export async function dispatchPilotTvTool(
           batchId,
           quoteId,
           ...(effectiveStage ? { stage: effectiveStage } : {}),
-          ...(quoteNodeId ? { nodeId: quoteNodeId } : {}),
+          ...(produceNodeId ? { nodeId: produceNodeId } : {}),
+          ...(produceNodeIds ? { nodeIds: produceNodeIds } : {}),
           ...(targetNodeId && isRetake ? { targetNodeId } : {}),
         });
         return {
@@ -1211,6 +1390,8 @@ export async function dispatchPilotTvTool(
         // 0ms deterministic anti-bot social URL interception BEFORE any network/DB/service call!
         assertValidTvUrlFields(params, { videoOnly: true });
         assertValidTvUrlFields(rawArgs, { videoOnly: true });
+        assertNoSocialUrlsInPayload(params, { videoOnly: true });
+        assertNoSocialUrlsInText(rawArgs.prompt, 'prompt', { videoOnly: true });
 
         const port = requireTvPort(tvPort);
         if (!port.adaptDrama) {
@@ -1499,6 +1680,12 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       if (opts?.cursor) qs.set('cursor', opts.cursor);
       return requestJson('GET', `/projects?${qs.toString()}`, actor);
     },
+    listTemplates: (actor, opts) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (opts?.locale) qs.set('locale', opts.locale);
+      if (opts?.query) qs.set('query', opts.query);
+      return requestJson<TvInternalTemplateListResponse>('GET', `/templates?${qs.toString()}`, actor);
+    },
     getCanvas: (actor, input) => {
       const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
       if (input.canvasId) qs.set('canvasId', input.canvasId);
@@ -1514,11 +1701,14 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
         ...(input.scenario ? { scenario: input.scenario } : {}),
         ...(input.referenceUrl ? { referenceUrl: input.referenceUrl } : {}),
+        ...(input.templateId ? { templateId: input.templateId } : {}),
       }),
     updateProjectMeta: (actor, input) =>
       requestJson('PATCH', `/projects/${encodeURIComponent(input.projectId)}`, actor, {
         workspaceId: actor.workspaceId,
         ...(input.title ? { title: input.title } : {}),
+        ...(input.aspectRatio ? { aspectRatio: input.aspectRatio } : {}),
+        ...(input.canvasId ? { canvasId: input.canvasId } : {}),
         ...(input.requestId ? { requestId: input.requestId } : {}),
       }),
     authorCanvas: (actor, input) =>

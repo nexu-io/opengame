@@ -39,6 +39,7 @@ export type EntryMode =
   | 'super-agent'
   | 'game'
   | 'motion'
+  | 'tv'
   | 'design'
   | 'slides'
   | 'document'
@@ -55,6 +56,7 @@ export const ENTRY_MODES: readonly EntryMode[] = Object.freeze([
   'super-agent',
   'game',
   'motion',
+  'tv',
   'design',
   'slides',
   'document',
