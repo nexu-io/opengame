@@ -129,6 +129,14 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
       expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-1/canvas/tv-canvas-1');
       expect(iframe?.src).toContain('pane=1');
     });
+
+    // Must render Design-aligned companion empty state (not the creation home landing hero).
+    await vi.waitFor(() => {
+      const empty = container.querySelector('.om-sa-viewer-empty');
+      expect(empty?.textContent).toContain('Neon Rain Short Drama');
+      expect(empty?.textContent).toContain('Describe what you want Super Agent to change');
+    });
+    expect(container.querySelector('.om-sa-home')).toBeNull();
   });
 
   it('reuses an existing SuperAgent conversation bound to the TV project instead of creating duplicates', async () => {
