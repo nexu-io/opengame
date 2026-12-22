@@ -63,6 +63,12 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
+import { TvStageQuoteCard, type TvStageQuoteFocusPayload } from './TvStageQuoteCard';
+import {
+  collectExecutedTvQuoteIds,
+  extractTurnTvStageQuotes,
+  type TvStageQuoteCardData,
+} from './tvStageQuote';
 import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
 
@@ -79,6 +85,7 @@ type TurnGroup = {
   artifacts: SuperAgentArtifact[];
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
+  tvQuoteCards: TvStageQuoteCardData[];
   hasRunning: boolean;
   hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
@@ -266,6 +273,7 @@ export function countConversationTurns(messages: readonly SuperAgentMessage[] | 
 function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): TurnGroup[] {
   const artifactsById = new Map(chat.artifacts.map(a => [a.id, a]));
   const rawTurns = splitMessagesIntoRawTurns(chat.messages);
+  const executedTvQuoteIds = collectExecutedTvQuoteIds(chat.messages);
 
   const claimedArtifactIds = new Set<string>();
   return rawTurns.map((group, idx) => {
@@ -375,6 +383,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       }
     }
     const tuningCards = [...tuningCardsByGame.values()];
+    const tvQuoteCards = extractTurnTvStageQuotes(workItems, chat.artifacts, executedTvQuoteIds);
     const rawActionCards = [...actionCardsByKey.values()];
     // When a turn already surfaces an in-place publish sign-in card, suppress redundant generic sign_in cards from the same turn.
     const hasWebPublishSignIn = rawActionCards.some(card => card.kind === 'web_publish_sign_in');
@@ -438,6 +447,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       artifacts,
       actionCards,
       tuningCards,
+      tvQuoteCards,
       hasRunning,
       hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
@@ -2470,6 +2480,7 @@ export function ExecutionTimeline({
   engineLabel,
   activeViewerArtifactId = null,
   onOpenArtifactId,
+  onFocusTvCanvasNodes,
   onOpenChangedFile,
   onPreviewAttachment,
   onOpenFilePath,
@@ -2505,6 +2516,7 @@ export function ExecutionTimeline({
   engineLabel?: string;
   activeViewerArtifactId?: string | null;
   onOpenArtifactId: (artifactId: string) => void;
+  onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -2663,6 +2675,16 @@ export function ExecutionTimeline({
       if (cards.length > 0) return cards[cards.length - 1]!.id;
     }
     return null;
+  }, [turns]);
+  // Keep only the latest quote card per `(canvasId, batchId)` active across turns so older quotes never compete.
+  const latestTvQuoteIdByScope = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const turn of turns) {
+      for (const card of turn.tvQuoteCards) {
+        map.set(`${card.canvasId}:${card.batchId || card.id}`, card.id);
+      }
+    }
+    return map;
   }, [turns]);
   const explicitIds = useMemo(() => presentedAssetIds(chat), [chat]);
   const lastTurn = turns[turns.length - 1];
@@ -2971,6 +2993,28 @@ export function ExecutionTimeline({
                       ))}
                     </div>
                   )}
+
+                  {turn.tvQuoteCards.length > 0 && (() => {
+                    const activeQuotes = turn.tvQuoteCards.filter((card) => {
+                      const scopeKey = `${card.canvasId}:${card.batchId || card.id}`;
+                      return latestTvQuoteIdByScope.get(scopeKey) === card.id;
+                    });
+                    if (activeQuotes.length === 0) return null;
+                    return (
+                      <div className="om-sa-tv-quote-cards">
+                        {activeQuotes.map(card => (
+                          <TvStageQuoteCard
+                            key={card.id}
+                            card={card}
+                            isLatest={isLastTurn}
+                            onOpenArtifactId={onOpenArtifactId}
+                            onFocusTvCanvasNodes={onFocusTvCanvasNodes}
+                            onNotify={onNotify}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })()}
 
                   {turn.tuningCards.length > 0 && (
                     <div className="om-sa-tuning-cards">

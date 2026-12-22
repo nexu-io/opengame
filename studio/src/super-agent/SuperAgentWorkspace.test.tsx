@@ -5059,6 +5059,83 @@ it('opens only explicit media presentations in a mixed project for the selected 
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
 });
 
+it('keeps an open TV canvas tab in the foreground when a standalone media presentation arrives (OPEND-8433)', async () => {
+  const chatId = 'eeeeeeee-1111-4222-8333-444444444444';
+  const tvArtifact: SuperAgentArtifact = {
+    id: 'tv-canvas-1',
+    kind: 'web',
+    title: 'Short Drama Canvas',
+    url: '/opentv-app/projects/proj-tv-1/canvas/canvas-tv-1?cloud=1&embed=studio',
+    createdAt: 1000,
+    updatedAt: 1000,
+    presentedAt: 1000,
+  };
+  const portraitImage: SuperAgentArtifact = {
+    ...sampleChat.artifacts[1],
+    id: 'img-portrait-1',
+    title: 'Lu Li Portrait',
+    presentedAt: 4000,
+    assetPresentationAt: 4000,
+  };
+  let current: SuperAgentChat = {
+    ...sampleChat,
+    id: chatId,
+    approvals: [],
+    state: 'running',
+    messages: [sampleChat.messages[0]],
+    artifacts: [tvArtifact],
+    activeArtifactId: tvArtifact.id,
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => (
+    String(input) === `${SUPER_AGENT_API}/chats/${chatId}`
+      ? Response.json({ conversation: current })
+      : original(input, init)
+  ));
+  const props = {
+    active: true,
+    chatId,
+    onChatIdChange: vi.fn(),
+    onOpenDesignProject: vi.fn(),
+    onOpenMotionProject: vi.fn(),
+    onOpenAsset: vi.fn(),
+    onOpenBrandKit: vi.fn(),
+    onOpenAgentSettings: vi.fn(),
+    onOpenMcp: vi.fn(),
+  };
+  await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace {...props} /></I18nProvider>));
+  await flush();
+
+  // TV canvas auto-opens in the right viewer.
+  expect(container.querySelector('.om-sa-iframe-stage iframe')?.getAttribute('src')).toContain('/opentv-app/projects/proj-tv-1/canvas/canvas-tv-1');
+
+  // Incoming presented image joins open tabs without hijacking active focus away from the TV canvas.
+  current = {
+    ...current,
+    artifacts: [tvArtifact, portraitImage],
+    activeArtifactId: portraitImage.id,
+    messages: [
+      ...current.messages,
+      { id: `presentation:${portraitImage.id}`, role: 'assistant', text: '', createdAt: 4000, artifactIds: [portraitImage.id] },
+    ],
+  };
+  await act(async () => {
+    for (const fn of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      fn({ data: JSON.stringify(current) } as MessageEvent);
+    }
+  });
+  await flush();
+
+  // TV canvas remains active in the foreground.
+  expect(container.querySelector('.om-sa-iframe-stage iframe')?.getAttribute('src')).toContain('/opentv-app/projects/proj-tv-1/canvas/canvas-tv-1');
+  expect(container.querySelector('.om-sa-media-stage img')).toBeNull();
+
+  // Explicit user click on the chat presentation link still switches to the image preview.
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-presented-assets .om-sa-link')!.click());
+  await flush();
+  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(portraitImage.url);
+});
+
 it.each(['create response', 'live update'] as const)('waits for a playable cloud game when the draft arrives in the %s', async arrival => {
   const id = 'dadadada-dada-4ada-8ada-dadadadadada';
   const game: SuperAgentArtifact = {

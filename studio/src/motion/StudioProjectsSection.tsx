@@ -7,7 +7,7 @@ import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
-import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
+import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { workspacePageHref } from './workspacePageRouting';
 import { projectHref } from './workspaceRouting';
@@ -295,7 +295,7 @@ function MotionProjectThumb({
   project: SavedProject;
   active?: boolean;
 }) {
-  const cloudWeb = getCachedCloudDisklessMode();
+  const cloudWeb = useCloudDisklessMode();
   const cacheKey = `${project.id}:${project.revision ?? ''}`;
   const thumbUrl = useMemo(() => {
     const params = new URLSearchParams({ w: '640', h: '360', t: '1.2' });
@@ -335,14 +335,23 @@ function MotionProjectThumb({
   }, [cloudWeb, active]);
 
   useEffect(() => {
-    if (!cloudWeb || !active || !inView || status === 'ready' || status === 'missing') return;
+    if (!cloudWeb || !active || !inView) return;
+    const cached = motionThumbStateCache.get(cacheKey);
+    if (cached === 'ready') {
+      setStatus('ready');
+      return;
+    }
+    if (cached === 'missing') {
+      setStatus('missing');
+      return;
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const pollHead = async (attempt: number) => {
       try {
-        const res = await fetch(thumbUrl, { method: 'HEAD', credentials: 'include' });
+        const res = await fetch(thumbUrl, { method: 'HEAD', credentials: 'include', redirect: 'manual' });
         if (cancelled) return;
-        if (res.ok) {
+        if (res.type === 'opaqueredirect' || res.status === 302 || res.ok) {
           motionThumbStateCache.set(cacheKey, 'ready');
           setStatus('ready');
           return;
@@ -386,7 +395,7 @@ function MotionProjectThumb({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [cloudWeb, active, inView, status, thumbUrl, cacheKey]);
+  }, [cloudWeb, active, inView, thumbUrl, cacheKey]);
 
   return (
     <span ref={hostRef} className="om-asset-preview om-media-surface" data-kind="motion">
@@ -402,6 +411,8 @@ function MotionProjectThumb({
             setStatus('missing');
           }}
         />
+      ) : status === 'pending' ? (
+        <Skeleton className="om-asset-poster-skeleton" />
       ) : (
         <RemixIcon name="film-line" size={30} />
       )}

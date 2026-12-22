@@ -512,7 +512,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "游戏角色原生 8K 直出，真实拆层、Alpha透明底",
     "{count} games": "{count} 个游戏",
     "Hide instruction": "收起指令内容",
-    "TV Studio": "TV 工作室"
+    "TV Studio": "TV 工作室",
+    "Delete \"{title}\"? This cannot be undone.": "确定删除「{title}」吗？此操作无法撤销。",
+    "Move \"{title}\" to trash?": "确定将「{title}」移至回收站吗？"
   },
   "ja": {
     "Open Motion Editor": "Motion エディターを開く",
@@ -1027,7 +1029,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "ゲームキャラをネイティブ8K直出し、リアルなレイヤー分割と透過Alpha背景",
     "{count} games": "{count} 本のゲーム",
     "Hide instruction": "手順を隠す",
-    "TV Studio": "TV スタジオ"
+    "TV Studio": "TV スタジオ",
+    "Delete \"{title}\"? This cannot be undone.": "「{title}」を削除しますか？この操作は取り消せません。",
+    "Move \"{title}\" to trash?": "「{title}」をゴミ箱に移動しますか？"
   },
   "ko": {
     "Open Motion Editor": "Motion 편집기 열기",
@@ -1542,7 +1546,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "게임 캐릭터 네이티브 8K 출력, 실제 레이어 분리·깔끔한 Alpha 투명 배경",
     "{count} games": "게임 {count}개",
     "Hide instruction": "지침 숨기기",
-    "TV Studio": "TV 스튜디오"
+    "TV Studio": "TV 스튜디오",
+    "Delete \"{title}\"? This cannot be undone.": "\"{title}\"을(를) 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "Move \"{title}\" to trash?": "\"{title}\"을(를) 휴지통으로 이동하시겠습니까?"
   },
   "de": {
     "Open Motion Editor": "Motion-Editor öffnen",
@@ -2057,7 +2063,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "Native 8K-Spielcharaktere mit echter Ebenentrennung & sauberem Alpha-Hintergrund",
     "{count} games": "{count} Spiele",
     "Hide instruction": "Anweisung ausblenden",
-    "TV Studio": "TV-Studio"
+    "TV Studio": "TV-Studio",
+    "Delete \"{title}\"? This cannot be undone.": "„{title}“ löschen? Dies kann nicht rückgängig gemacht werden.",
+    "Move \"{title}\" to trash?": "„{title}“ in den Papierkorb verschieben?"
   },
   "fr": {
     "Open Motion Editor": "Ouvrir l’éditeur Motion",
@@ -2572,7 +2580,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personnages de jeu en 8K natif, calques réels séparés et fond Alpha propre",
     "{count} games": "{count} jeux",
     "Hide instruction": "Masquer l’instruction",
-    "TV Studio": "Studio TV"
+    "TV Studio": "Studio TV",
+    "Delete \"{title}\"? This cannot be undone.": "Supprimer « {title} » ? Cette action est irréversible.",
+    "Move \"{title}\" to trash?": "Déplacer « {title} » vers la corbeille ?"
   },
   "ru": {
     "Open Motion Editor": "Открыть редактор Motion",
@@ -3087,7 +3097,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "Игровые персонажи в нативном 8K, разделение на слои и чистый Alpha-фон",
     "{count} games": "Игр: {count}",
     "Hide instruction": "Скрыть инструкцию",
-    "TV Studio": "ТВ-студия"
+    "TV Studio": "ТВ-студия",
+    "Delete \"{title}\"? This cannot be undone.": "Удалить «{title}»? Это действие нельзя отменить.",
+    "Move \"{title}\" to trash?": "Переместить «{title}» в корзину?"
   },
   "es": {
     "Open Motion Editor": "Abrir el editor de Motion",
@@ -3602,7 +3614,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personajes de juego en 8K nativo, capas reales y fondo Alpha limpio",
     "{count} games": "{count} juegos",
     "Hide instruction": "Ocultar instrucción",
-    "TV Studio": "Estudio TV"
+    "TV Studio": "Estudio TV",
+    "Delete \"{title}\"? This cannot be undone.": "¿Eliminar \"{title}\"? Esta acción no se puede deshacer.",
+    "Move \"{title}\" to trash?": "¿Mover \"{title}\" a la papelera?"
   },
   "pt-BR": {
     "Open Motion Editor": "Abrir o editor do Motion",
@@ -4117,7 +4131,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personagens de jogo em 8K nativo, camadas reais e fundo Alpha limpo",
     "{count} games": "{count} jogos",
     "Hide instruction": "Ocultar instrução",
-    "TV Studio": "Estúdio de TV"
+    "TV Studio": "Estúdio de TV",
+    "Delete \"{title}\"? This cannot be undone.": "Excluir \"{title}\"? Esta ação não pode ser desfeita.",
+    "Move \"{title}\" to trash?": "Mover \"{title}\" para a lixeira?"
   },
   "it": {
     "Open Motion Editor": "Apri l’editor di Motion",
@@ -4632,7 +4648,9 @@
     "Native 8K game characters with real layer split & clean Alpha": "Personaggi di gioco in 8K nativo, livelli reali separati e sfondo Alpha pulito",
     "{count} games": "{count} giochi",
     "Hide instruction": "Nascondi istruzione",
-    "TV Studio": "Studio TV"
+    "TV Studio": "Studio TV",
+    "Delete \"{title}\"? This cannot be undone.": "Eliminare \"{title}\"? Questa azione non può essere annullata.",
+    "Move \"{title}\" to trash?": "Spostare \"{title}\" nel cestino?"
   },
   "tr": {
     "Open Motion Editor": "Motion düzenleyicisini aç",
@@ -5147,6 +5165,8 @@
     "Native 8K game characters with real layer split & clean Alpha": "Doğal 8K oyun karakterleri, gerçek katman ayrımı ve temiz Alpha şeffaf arka plan",
     "{count} games": "{count} oyun",
     "Hide instruction": "Talimatı gizle",
-    "TV Studio": "TV Stüdyosu"
+    "TV Studio": "TV Stüdyosu",
+    "Delete \"{title}\"? This cannot be undone.": "\"{title}\" silinsin mi? Bu işlem geri alınamaz.",
+    "Move \"{title}\" to trash?": "\"{title}\" çöp kutusuna taşınsın mı?"
   }
 }

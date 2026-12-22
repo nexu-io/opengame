@@ -52,6 +52,38 @@ export function bindTvHostSync(
   return () => observer.disconnect();
 }
 
+export interface TvCanvasFocusNodesMessage {
+  type: 'opentv:focus-nodes';
+  projectId?: string;
+  canvasId?: string;
+  nodeIds: string[];
+  force?: boolean;
+}
+
+/** Sends a same-origin `opentv:focus-nodes` command to an embedded TV Studio canvas iframe. */
+export function postTvCanvasFocusNodes(
+  frame: HTMLIFrameElement | null,
+  payload: Omit<TvCanvasFocusNodesMessage, 'type'>,
+): boolean {
+  const target = frame?.contentWindow;
+  if (!target || typeof window === 'undefined') return false;
+  const cleanIds = payload.nodeIds
+    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    .map(id => id.trim());
+  if (cleanIds.length === 0) return false;
+  target.postMessage(
+    {
+      type: 'opentv:focus-nodes',
+      ...(payload.projectId ? { projectId: payload.projectId } : {}),
+      ...(payload.canvasId ? { canvasId: payload.canvasId } : {}),
+      nodeIds: cleanIds,
+      force: payload.force ?? true,
+    } satisfies TvCanvasFocusNodesMessage,
+    window.location.origin,
+  );
+  return true;
+}
+
 export function buildTvCanvasArtifactUrl(
   projectId: string,
   canvasId: string,

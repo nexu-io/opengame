@@ -203,7 +203,7 @@ it('refreshes Go on checkout return and updates providers only after the plan ch
   const billingReads = () => hooks.request.mock.calls.filter(([route]) => route === 'settings/account?refresh=true').length;
   expect(billingReads()).toBe(1);
   expect(page.querySelector('[data-guide="upgrade"]')).toBeNull();
-  expect(page.querySelector('.om-account-metrics')?.textContent).toContain('plus');
+  expect(page.querySelector('.om-account-metrics')?.textContent).toContain('Plus');
   expect(notifyProvidersChanged).toHaveBeenCalledTimes(1);
   await act(async () => window.dispatchEvent(new Event('focus')));
   expect(billingReads()).toBe(1);
@@ -369,7 +369,7 @@ it('offers Free and Go accounts an upgrade through the registered entry source, 
     const modelIcons = guide.querySelectorAll('p [data-brand="true"]');
     expect([...modelIcons].map(icon => icon.getAttribute('data-provider'))).toEqual(['nano-banana', 'sandai', 'bytedance', 'bytedance']);
     expect(guide.textContent).not.toContain('Current plan');
-    expect(page.querySelector('.om-account-metrics')?.textContent).toContain(plan === 'free' ? 'Free plan' : 'go');
+    expect(page.querySelector('.om-account-metrics')?.textContent).toContain(plan === 'free' ? 'Free plan' : 'Go');
     expect(actions(guide)).toEqual(['Upgrade to Plus']);
     expect([...guide.querySelectorAll('li')].map(item => item.textContent)).toEqual([
       'Go from $7/mo', 'Pro / Max / Ultra up to 60% off',
@@ -1475,6 +1475,9 @@ it.each(['ultra_400', 'ultra', 'ultra_annual'])('hides Go to upgrade for top-tie
     await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} /></I18nProvider>));
     const subscription = container.querySelector('[data-testid="subscription-current-plan"]')!;
     const balance = container.querySelector('[data-testid="subscription-available-balance"]')!;
+    const planTitle = subscription.querySelector('h3')?.textContent ?? '';
+    expect(planTitle).not.toContain('_');
+    expect(planTitle).toBe(planTier === 'ultra_400' ? 'Ultra 400' : planTier === 'ultra_annual' ? 'Ultra Annual' : 'Ultra');
     expect([...subscription.querySelectorAll('button')].find(item => item.textContent === 'Go to upgrade')).toBeUndefined();
     expect([...balance.querySelectorAll('button')].find(item => item.textContent === 'Go to top up')).toBeDefined();
     expect([...container.querySelectorAll('button')].find(item => item.textContent === 'Manage subscription')).toBeDefined();

@@ -21,6 +21,7 @@ import {
   setCloudObservabilityContext,
 } from './observability/cloudSentry';
 import { isStudioEmbed } from './utils/studioEmbed';
+import { queueHostFocusRequest } from './utils/remoteCanvasFocus';
 
 installVitePreloadErrorHandler();
 const initialUrl = new URL(window.location.href);
@@ -47,8 +48,28 @@ if (studioEmbed) {
   }
   window.addEventListener('message', (event) => {
     if (event.origin !== window.location.origin) return;
-    const data = event.data as { type?: unknown; theme?: unknown; locale?: unknown; workspaceId?: unknown } | null;
-    if (!data || data.type !== 'opentv:host-sync') return;
+    const data = event.data as {
+      type?: unknown;
+      theme?: unknown;
+      locale?: unknown;
+      workspaceId?: unknown;
+      projectId?: unknown;
+      canvasId?: unknown;
+      nodeIds?: unknown;
+      force?: unknown;
+    } | null;
+    if (!data) return;
+    if (data.type === 'opentv:focus-nodes') {
+      if (!Array.isArray(data.nodeIds)) return;
+      queueHostFocusRequest({
+        ...(typeof data.projectId === 'string' && data.projectId.trim() ? { projectId: data.projectId.trim() } : {}),
+        ...(typeof data.canvasId === 'string' && data.canvasId.trim() ? { canvasId: data.canvasId.trim() } : {}),
+        nodeIds: data.nodeIds.filter((id): id is string => typeof id === 'string'),
+        force: data.force !== false,
+      });
+      return;
+    }
+    if (data.type !== 'opentv:host-sync') return;
     if (data.theme === 'light' || data.theme === 'dark') {
       useAppStore.getState().setTheme(data.theme);
     }

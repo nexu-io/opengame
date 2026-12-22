@@ -13118,6 +13118,39 @@
   color: var(--motion-muted);
 }
 
+.om-sa-tv-quote-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-8);
+}
+
+.om-super-agent .om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] {
+  background: color-mix(in srgb, var(--motion-success) 9%, var(--motion-inset));
+}
+
+.om-sa-approval.om-sa-tv-quote[data-tv-quote-state='confirmed'] .om-sa-approval-icon {
+  background: color-mix(in srgb, var(--motion-success) 16%, transparent);
+  color: var(--motion-success);
+}
+
+.om-sa-tv-quote-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--motion-space-8);
+  padding: var(--motion-space-8) var(--motion-space-12);
+  border: 0;
+  border-radius: var(--motion-radius-md);
+  background: color-mix(in srgb, var(--motion-danger) 10%, var(--motion-inset));
+  color: var(--motion-danger);
+  font-size: var(--motion-text-xs);
+  line-height: 1.5;
+}
+
+.om-sa-tv-quote-error svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
 .om-sa-approval-btn[data-quiet]:hover:not(:disabled) {
   background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
   color: var(--motion-strong);

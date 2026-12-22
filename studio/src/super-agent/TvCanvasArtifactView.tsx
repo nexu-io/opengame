@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   bindTvHostSync,
+  parseTvCanvasArtifactUrl,
+  postTvCanvasFocusNodes,
   readTvHostTheme,
   readValidTvWorkspaceId,
   toTvLocale,
@@ -9,20 +11,38 @@ import {
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from '../motion/AccountSettings';
 
+export type PendingTvCanvasFocus = {
+  projectId: string;
+  canvasId: string;
+  nodeIds: string[];
+  nonce: number;
+};
+
 type TvCanvasArtifactViewProps = {
   url: string;
   title: string;
   reloadKey: number;
   workspaceId?: string | null;
+  pendingFocus?: PendingTvCanvasFocus | null;
+  onConsumePendingFocus?: (nonce: number) => void;
 };
 
-export function TvCanvasArtifactView({ url, title, reloadKey, workspaceId }: TvCanvasArtifactViewProps) {
+export function TvCanvasArtifactView({
+  url,
+  title,
+  reloadKey,
+  workspaceId,
+  pendingFocus,
+  onConsumePendingFocus,
+}: TvCanvasArtifactViewProps) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
   const effectiveWorkspaceId = readValidTvWorkspaceId(
     workspaceId ?? account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const loadedRef = useRef(false);
+  const parsedTarget = useMemo(() => parseTvCanvasArtifactUrl(url), [url]);
 
   const iframeSrc = useMemo(() => {
     const embedPath = tvCanvasEmbedPath(url);
@@ -42,10 +62,38 @@ export function TvCanvasArtifactView({ url, title, reloadKey, workspaceId }: TvC
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, [url, reloadKey]);
 
+  useEffect(() => {
+    loadedRef.current = false;
+  }, [iframeSrc]);
+
   useEffect(
     () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId),
     [locale, effectiveWorkspaceId],
   );
+
+  const flushPendingFocus = useCallback(() => {
+    if (!pendingFocus || !loadedRef.current || !parsedTarget) return;
+    if (
+      pendingFocus.projectId !== parsedTarget.projectId
+      || pendingFocus.canvasId !== parsedTarget.canvasId
+    ) {
+      return;
+    }
+    if (
+      postTvCanvasFocusNodes(frameRef.current, {
+        projectId: pendingFocus.projectId,
+        canvasId: pendingFocus.canvasId,
+        nodeIds: pendingFocus.nodeIds,
+        force: true,
+      })
+    ) {
+      onConsumePendingFocus?.(pendingFocus.nonce);
+    }
+  }, [onConsumePendingFocus, parsedTarget, pendingFocus]);
+
+  useEffect(() => {
+    flushPendingFocus();
+  }, [flushPendingFocus]);
 
   if (!iframeSrc) return null;
 
@@ -58,6 +106,10 @@ export function TvCanvasArtifactView({ url, title, reloadKey, workspaceId }: TvC
           src={iframeSrc}
           title={title || t('TV Studio')}
           allow="clipboard-read; clipboard-write"
+          onLoad={() => {
+            loadedRef.current = true;
+            flushPendingFocus();
+          }}
         />
       </div>
     </div>

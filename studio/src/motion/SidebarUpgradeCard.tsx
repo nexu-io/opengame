@@ -92,8 +92,9 @@ export function SidebarUpgradeCard({
   const collapsed = manuallyCollapsed || (isCreatePage && createMode === 'collapsed');
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
   const campaign = useBlackFridayActive();
-  const { account } = useAccountSummary();
+  const { account, error: accountError } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
+  const accountPending = cloudWeb && account === null && !accountError;
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const source = productCampaignSource('header_pricing');
 
@@ -110,7 +111,7 @@ export function SidebarUpgradeCard({
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
-  const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
+  const hidden = accountPending || Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
   const isYearEndActive = campaign;
 
   useEffect(() => {

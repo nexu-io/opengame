@@ -747,6 +747,8 @@ export interface AppState extends ConfirmationState {
   activeProjectId: string | null;
   activeCanvasId: string | null;
   canvases: Record<string, CanvasDocument>;
+  remoteCanvasSyncSeq: number;
+  lastRemoteCanvasSyncKey: string | null;
   selectedNodeId: string | null;
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
@@ -1311,7 +1313,11 @@ function createAppStore(
     if (current && canvas.updatedAt < current.updatedAt) return;
     if (isCloud() && current?.revision && canvas.revision && BigInt(canvas.revision) < BigInt(current.revision)) return;
     rememberCanvasBase(undefined, canvas);
-    store.setState(state => ({ canvases: { ...state.canvases, [key]: canvas } }));
+    store.setState(state => ({
+      canvases: { ...state.canvases, [key]: canvas },
+      remoteCanvasSyncSeq: state.remoteCanvasSyncSeq + 1,
+      lastRemoteCanvasSyncKey: key,
+    }));
     const active = store.getState();
     if (active.activeProjectId === projectId && active.activeCanvasId === canvasId) {
       void active.refreshCanvasMediaHealth(projectId, canvasId, canvas);
@@ -1721,6 +1727,8 @@ function createAppStore(
   activeProjectId: null,
   activeCanvasId: null,
   canvases: {},
+  remoteCanvasSyncSeq: 0,
+  lastRemoteCanvasSyncKey: null,
   selectedNodeId: null,
   selectedNodeIds: [],
   selectedEdgeIds: [],

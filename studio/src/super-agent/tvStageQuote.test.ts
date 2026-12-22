@@ -1,0 +1,303 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { SuperAgentArtifact, SuperAgentMessage, SuperAgentToolEvent } from '../../../shared/super-agent';
+import {
+  buildTvQuoteConfirmRequestBody,
+  collectExecutedTvQuoteIds,
+  confirmTvStageQuote,
+  extractTurnTvStageQuotes,
+  fetchTvQuoteConfirmationStatus,
+  parseTvStageQuoteFromToolEvent,
+} from './tvStageQuote';
+
+const QUOTE_ID_A = 'a'.repeat(128);
+const QUOTE_ID_B = 'b'.repeat(128);
+const FINGERPRINT_A = '1'.repeat(64);
+
+const TV_ARTIFACT: SuperAgentArtifact = {
+  id: 'art-tv-1',
+  kind: 'web',
+  title: 'Short Drama Canvas',
+  url: 'https://open-design.example/opentv-app/projects/proj-drama-1/canvas/canvas-1?cloud=1&embed=studio&workspaceId=ws-123',
+  createdAt: 1000,
+};
+
+function makeQuoteEvent(overrides: Partial<SuperAgentToolEvent> = {}): SuperAgentToolEvent {
+  return {
+    callId: 'call-quote-1',
+    tool: 'opendesign_studio_action',
+    label: 'stage_produce',
+    status: 'completed',
+    inputPreview: JSON.stringify({
+      studio: 'tv',
+      projectId: 'proj-drama-1',
+      action: 'stage_produce',
+      params: { dryRun: true, stage: 'casting', nodeIds: ['char_luli', 'char_suyao'] },
+    }),
+    outputPreview: JSON.stringify({
+      studio: 'tv',
+      action: 'stage_produce',
+      dryRun: true,
+      confirmationRequired: true,
+      queuedJobs: 0,
+      retakeCapPercent: 20,
+      quote: {
+        quoteId: QUOTE_ID_A,
+        inputFingerprint: FINGERPRINT_A,
+        baselineCost: '2352',
+        retakeCap: '470',
+        reservedCost: '0',
+        confirmed: false,
+        canvasId: 'canvas-1',
+        expectedRevision: '15',
+        batchId: 'stage-casting',
+        nodeIds: ['char_luli', 'char_suyao'],
+        pricedNodeIds: ['char_luli', 'char_suyao'],
+      },
+    }, null, 2),
+    ...overrides,
+  };
+}
+
+describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
+  it('parses a complete subset dry-run quote and builds a strict confirm body', () => {
+    const parsed = parseTvStageQuoteFromToolEvent(makeQuoteEvent(), [TV_ARTIFACT]);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.quoteId).toBe(QUOTE_ID_A);
+    expect(parsed!.projectId).toBe('proj-drama-1');
+    expect(parsed!.canvasWorkspaceId).toBe('ws-123');
+    expect(parsed!.canConfirmInChat).toBe(true);
+    expect(parsed!.nodeIds).toEqual(['char_luli', 'char_suyao']);
+    expect(parsed!.stage).toBe('casting');
+
+    const body = buildTvQuoteConfirmRequestBody(parsed!);
+    expect(body).toEqual({
+      canvasId: 'canvas-1',
+      expectedRevision: '15',
+      batchId: 'stage-casting',
+      nodeIds: ['char_luli', 'char_suyao'],
+    });
+    expect('pricedNodeIds' in body).toBe(false);
+    expect('nodeId' in body).toBe(false);
+  });
+
+  it('resolves projectId from matching TV canvas artifact when inputPreview omits projectId', () => {
+    const ev = makeQuoteEvent({ inputPreview: JSON.stringify({ studio: 'tv', action: 'stage_produce' }) });
+    const parsed = parseTvStageQuoteFromToolEvent(ev, [TV_ARTIFACT]);
+    expect(parsed?.projectId).toBe('proj-drama-1');
+    expect(parsed?.canConfirmInChat).toBe(true);
+    expect(parsed?.canvasArtifactId).toBe('art-tv-1');
+  });
+
+  it('fails closed when multiple TV artifacts exist but none matches the quoted canvasId', () => {
+    const otherArtifactA: SuperAgentArtifact = {
+      id: 'art-tv-other-a',
+      kind: 'web',
+      title: 'Other Drama A',
+      url: 'https://open-design.example/opentv-app/projects/proj-other-a/canvas/canvas-other-a?cloud=1&embed=studio&workspaceId=ws-a',
+      createdAt: 900,
+    };
+    const otherArtifactB: SuperAgentArtifact = {
+      id: 'art-tv-other-b',
+      kind: 'web',
+      title: 'Other Drama B',
+      url: 'https://open-design.example/opentv-app/projects/proj-other-b/canvas/canvas-other-b?cloud=1&embed=studio&workspaceId=ws-b',
+      createdAt: 950,
+    };
+    const ev = makeQuoteEvent({
+      inputPreview: '{"studio":"tv","action":"stage_produce","params":{"dryRun":true',
+    });
+    const parsed = parseTvStageQuoteFromToolEvent(ev, [otherArtifactA, otherArtifactB]);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.canvasId).toBe('canvas-1');
+    expect(parsed!.projectId).toBeUndefined();
+    expect(parsed!.canvasArtifactId).toBeUndefined();
+    expect(parsed!.canvasWorkspaceId).toBeUndefined();
+    expect(parsed!.canConfirmInChat).toBe(false);
+  });
+
+  it('fails closed (canConfirmInChat=false) when outputPreview truncates subset nodeIds', () => {
+    const truncated = `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "retakeCapPercent": 20,
+  "quote": {
+    "quoteId": "${QUOTE_ID_A}",
+    "inputFingerprint": "${FINGERPRINT_A}",
+    "baselineCost": "12000",
+    "retakeCap": "2400",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-keyframes",
+    "nodeIds": [
+      "ep1_s01",
+      "ep1_s02",
+…`;
+    const parsed = parseTvStageQuoteFromToolEvent(makeQuoteEvent({ outputPreview: truncated }), [TV_ARTIFACT]);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.canConfirmInChat).toBe(false);
+    expect(parsed!.baselineCost).toBe('12000');
+    expect(parsed!.canvasArtifactId).toBe('art-tv-1');
+  });
+
+  it('safely recovers a full-canvas quote when only trailing pricedNodeIds was truncated', () => {
+    const truncatedFull = `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "retakeCapPercent": 20,
+  "quote": {
+    "quoteId": "${QUOTE_ID_A}",
+    "inputFingerprint": "${FINGERPRINT_A}",
+    "baselineCost": "21000",
+    "retakeCap": "4200",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "pricedNodeIds": [
+      "char_luli",
+      "char_suyao",
+…`;
+    const parsed = parseTvStageQuoteFromToolEvent(makeQuoteEvent({ outputPreview: truncatedFull }), [TV_ARTIFACT]);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.canConfirmInChat).toBe(true);
+    expect(buildTvQuoteConfirmRequestBody(parsed!)).toEqual({
+      canvasId: 'canvas-1',
+      expectedRevision: '15',
+      batchId: 'stage-default',
+    });
+  });
+
+  it('deduplicates repeated dry-run quotes per (canvasId, batchId) and detects already-executed quotes', () => {
+    const firstMsg: SuperAgentMessage = {
+      id: 'm1',
+      role: 'tool',
+      text: '',
+      createdAt: 1,
+      toolEvent: makeQuoteEvent({ callId: 'c1' }),
+    };
+    const secondEvent = makeQuoteEvent({
+      callId: 'c2',
+      outputPreview: makeQuoteEvent().outputPreview!.replace(QUOTE_ID_A, QUOTE_ID_B),
+    });
+    const secondMsg: SuperAgentMessage = {
+      id: 'm2',
+      role: 'tool',
+      text: '',
+      createdAt: 2,
+      toolEvent: secondEvent,
+    };
+    const execMsg: SuperAgentMessage = {
+      id: 'm3',
+      role: 'tool',
+      text: '',
+      createdAt: 3,
+      toolEvent: {
+        callId: 'c3',
+        tool: 'opendesign_studio_action',
+        label: 'stage_produce',
+        status: 'completed',
+        outputPreview: JSON.stringify({
+          studio: 'tv',
+          action: 'stage_produce',
+          dryRun: false,
+          quoteId: QUOTE_ID_B,
+        }),
+      },
+    };
+    const executed = collectExecutedTvQuoteIds([firstMsg, secondMsg, execMsg]);
+    expect(executed.has(QUOTE_ID_B)).toBe(true);
+
+    const cards = extractTurnTvStageQuotes([firstMsg, secondMsg], [TV_ARTIFACT], executed);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.quoteId).toBe(QUOTE_ID_B);
+    expect(cards[0]!.alreadyExecutedInChat).toBe(true);
+  });
+
+  it('checks GET confirmation status and maps POST confirm responses accurately', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ quote_id: QUOTE_ID_A }), { status: 200 }))
+      .mockResolvedValueOnce(new Response('', { status: 404 }));
+
+    expect(await fetchTvQuoteConfirmationStatus(QUOTE_ID_A, 'ws-123', undefined, fetchMock)).toBe('confirmed');
+    expect(await fetchTvQuoteConfirmationStatus(QUOTE_ID_A, 'ws-123', undefined, fetchMock)).toBe('unconfirmed');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/opentv/quotes/${QUOTE_ID_A}`,
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'include',
+        headers: { 'x-od-workspace-id': 'ws-123' },
+      }),
+    );
+
+    const card = parseTvStageQuoteFromToolEvent(makeQuoteEvent(), [TV_ARTIFACT])!;
+
+    const okFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ executedRunId: 'run-1' }), { status: 200 }),
+    );
+    const okRes = await confirmTvStageQuote(card, 'ws-123', okFetch);
+    expect(okRes).toEqual({ ok: true, executedRunId: 'run-1' });
+    expect(okFetch).toHaveBeenCalledWith(
+      `/api/opentv/projects/proj-drama-1/quote-confirmations/${QUOTE_ID_A}/confirm`,
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-od-workspace-id': 'ws-123',
+        },
+        body: JSON.stringify({
+          canvasId: 'canvas-1',
+          expectedRevision: '15',
+          batchId: 'stage-casting',
+          nodeIds: ['char_luli', 'char_suyao'],
+        }),
+      }),
+    );
+
+    const balanceFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'INSUFFICIENT_BALANCE' }), { status: 402 }),
+    );
+    expect(await confirmTvStageQuote(card, 'ws-123', balanceFetch)).toMatchObject({
+      ok: false,
+      kind: 'balance',
+      status: 402,
+    });
+
+    const conflictFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'REVISION_CONFLICT' }), { status: 409 }),
+    );
+    expect(await confirmTvStageQuote(card, 'ws-123', conflictFetch)).toMatchObject({
+      ok: false,
+      kind: 'expired_or_conflict',
+      status: 409,
+    });
+
+    const alreadyConfirmedFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'BATCH_ALREADY_CONFIRMED' }), { status: 409 }),
+    );
+    expect(await confirmTvStageQuote(card, 'ws-123', alreadyConfirmedFetch)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it('ignores malformed tool events with missing or non-string tool names', () => {
+    const malformedEvent = {
+      callId: 'c-malformed',
+      status: 'completed',
+    } as unknown as SuperAgentToolEvent;
+    const msg: SuperAgentMessage = {
+      id: 'm-malformed',
+      role: 'tool',
+      text: '',
+      createdAt: 1,
+      toolEvent: malformedEvent,
+    };
+
+    expect(parseTvStageQuoteFromToolEvent(malformedEvent, [TV_ARTIFACT])).toBeNull();
+    expect(collectExecutedTvQuoteIds([msg]).size).toBe(0);
+    expect(extractTurnTvStageQuotes([msg], [TV_ARTIFACT], new Set())).toEqual([]);
+  });
+});

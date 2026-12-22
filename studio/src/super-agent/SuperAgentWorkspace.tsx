@@ -62,6 +62,8 @@ import {
   parseTvCanvasArtifactUrl,
   tightenHandoffPermissionMode,
 } from '../../../shared/tv-studio-host';
+import type { PendingTvCanvasFocus } from './TvCanvasArtifactView';
+import type { TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import { fetchTvProjectOverview } from './useComposerResources';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { bundledGames, communityGames, gameApi, gameRemixIntent, gameTrialPath, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalog';
@@ -944,6 +946,10 @@ export function SuperAgentWorkspace({
   const [{ width: containerWidth, height: containerHeight }, setContainerSize] = useState({ width: 0, height: 0 });
   const [sidebarOpen, setSidebarOpen] = useState(!narrow);
   const [viewerOpen, setViewerOpen] = useState(false);
+  const viewerOpenRef = useRef(viewerOpen);
+  viewerOpenRef.current = viewerOpen;
+  const [pendingTvFocus, setPendingTvFocus] = useState<PendingTvCanvasFocus | null>(null);
+  const tvFocusNonceRef = useRef(0);
   const [viewerExpanded, setViewerExpanded] = useState(false);
   const viewerChoices = useRef(new Map<string, boolean>());
   const rememberViewerChoice = (open: boolean) => {
@@ -1093,6 +1099,14 @@ export function SuperAgentWorkspace({
     viewedPresentations.current.set(key, receipt);
     try { writeStorage('session', key, receipt); } catch { /* Storage can be disabled. */ }
     setOpenTabIds(current => current.includes(latest.id) ? current : [...current, latest.id]);
+    const currentActiveTab = activeTabIdRef.current !== NEW_VIEWER_TAB_ID
+      ? availableArtifacts(activeChat.artifacts).find(item => item.id === activeTabIdRef.current)
+        ?? previewArtifactsRef.current.find(item => item.id === activeTabIdRef.current)
+      : undefined;
+    // OPEND-8433: keep an open TV canvas in the foreground when background media/file artifacts present.
+    if (viewerOpenRef.current && isTvCanvasArtifact(currentActiveTab) && !isTvCanvasArtifact(latest)) {
+      return;
+    }
     setActiveTabId(latest.id);
     setViewerOpen(true);
   }, [active, activeChat, chatId]);
@@ -1630,7 +1644,20 @@ export function SuperAgentWorkspace({
         }
         return merged;
       });
-      if (shouldPresent && activeId) {
+      const currentActiveArtifact = activeTabIdRef.current !== NEW_VIEWER_TAB_ID
+        ? artifacts.find(item => item.id === activeTabIdRef.current)
+          ?? previewArtifactsRef.current.find(item => item.id === activeTabIdRef.current)
+        : undefined;
+      const keepTvCanvasForeground = Boolean(
+        viewerOpenRef.current
+        && isTvCanvasArtifact(currentActiveArtifact)
+        && activeArtifact
+        && !isTvCanvasArtifact(activeArtifact)
+        && activeArtifact.kind !== 'game-project'
+        && activeArtifact.kind !== 'design-project'
+        && activeArtifact.kind !== 'motion-project',
+      );
+      if (shouldPresent && activeId && !keepTvCanvasForeground) {
         setAutomaticallyOpenedMotionId(
           activeArtifact.kind === 'motion-project' && (activeRePresented || newIds.includes(activeId)) ? activeId : null,
         );
@@ -2492,6 +2519,29 @@ export function SuperAgentWorkspace({
           }
         })
         .catch(() => { /* local tab already focused */ });
+    }
+  };
+
+  const handleFocusTvCanvasNodes = (payload: TvStageQuoteFocusPayload) => {
+    const matchingArtifact = (payload.artifactId
+      ? viewerArtifacts.find(item => item.id === payload.artifactId)
+      : undefined)
+      ?? viewerArtifacts.find((item) => {
+        if (!isTvCanvasArtifact(item)) return false;
+        const parsed = parseTvCanvasArtifactUrl(item.url);
+        return Boolean(parsed && parsed.projectId === payload.projectId && parsed.canvasId === payload.canvasId);
+      });
+    if (matchingArtifact) {
+      void handleOpenArtifactId(matchingArtifact.id);
+    }
+    if (payload.nodeIds.length > 0) {
+      tvFocusNonceRef.current += 1;
+      setPendingTvFocus({
+        projectId: payload.projectId,
+        canvasId: payload.canvasId,
+        nodeIds: payload.nodeIds,
+        nonce: tvFocusNonceRef.current,
+      });
     }
   };
 
@@ -4784,6 +4834,7 @@ export function SuperAgentWorkspace({
             onResourcesUploaded={refreshResources}
             onAttachmentsChange={setAttachments}
             onOpenArtifactId={artifactId => void handleOpenArtifactId(artifactId)}
+            onFocusTvCanvasNodes={handleFocusTvCanvasNodes}
             onOpenChangedFile={handleOpenChangedFile}
             onPreviewAttachment={att => void handleOpenResource(att)}
             onOpenFilePath={handleOpenFilePath}
@@ -4959,6 +5010,8 @@ export function SuperAgentWorkspace({
               onConsumeDeployRequest={() => setPendingDeployArtifactId(null)}
               pendingCodeFile={pendingCodeFile}
               onConsumePendingCodeFile={() => setPendingCodeFile(null)}
+              pendingTvFocus={pendingTvFocus}
+              onConsumePendingTvFocus={nonce => setPendingTvFocus(current => (current?.nonce === nonce ? null : current))}
               onOpenAccountSettings={onOpenAccountSettings}
               onOpenActionCardSettings={handleOpenActionCardSettings}
               onAttachBrowserAnnotation={handleAttachBrowserAnnotation}

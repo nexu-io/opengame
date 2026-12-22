@@ -130,7 +130,7 @@ import {
   tryUploadSuperAgentAnnotationScreenshot,
 } from './superAgentClient';
 import { MotionProjectArtifactView, type MotionProjectArtifactHandle } from './MotionProjectArtifactView';
-import { TvCanvasArtifactView } from './TvCanvasArtifactView';
+import { TvCanvasArtifactView, type PendingTvCanvasFocus } from './TvCanvasArtifactView';
 import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLinkContext } from './PreviewLink';
@@ -2947,6 +2947,8 @@ export function ArtifactBrowserPane({
   onConsumeDeployRequest,
   pendingCodeFile,
   onConsumePendingCodeFile,
+  pendingTvFocus,
+  onConsumePendingTvFocus,
   onOpenAccountSettings,
   onOpenActionCardSettings,
   onAttachBrowserAnnotation,
@@ -2994,6 +2996,8 @@ export function ArtifactBrowserPane({
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
   onConsumePendingCodeFile?: () => void;
+  pendingTvFocus?: PendingTvCanvasFocus | null;
+  onConsumePendingTvFocus?: (nonce: number) => void;
   onOpenAccountSettings?: () => void;
   /** Opens the settings a Super Agent account card points at (account or Model providers). */
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
@@ -5842,7 +5846,13 @@ export function ArtifactBrowserPane({
           />
           </GameRemixHost>
         ) : activeArtifact.kind === 'web' && activeArtifact.url && isTvCanvas ? (
-          <TvCanvasArtifactView url={activeArtifact.url} title={activeArtifact.title} reloadKey={reloadKey} />
+          <TvCanvasArtifactView
+            url={activeArtifact.url}
+            title={activeArtifact.title}
+            reloadKey={reloadKey}
+            pendingFocus={pendingTvFocus}
+            onConsumePendingFocus={onConsumePendingTvFocus}
+          />
         ) : activeArtifact.kind === 'web' && activeArtifact.url ? (
           (() => {
             const activeWebChatId = localPreviewArtifactIds?.has(activeArtifact.id) ? null : chatId;

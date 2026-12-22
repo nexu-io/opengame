@@ -660,7 +660,7 @@ export const api = {
     fps?: number;
   }> {
     return request(
-      `/api/projects/${encodeURIComponent(projectId)}/media/probe?path=${encodeURIComponent(relativePath)}`,
+      `/projects/${encodeURIComponent(projectId)}/media/probe?path=${encodeURIComponent(relativePath)}`,
     );
   },
 
