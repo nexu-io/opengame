@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
+import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel } from '../../pilot/media.ts';
 
@@ -34,6 +35,7 @@ export interface Step {
   parents: string[];
   body: string;
   modality?: StepModality;
+  batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
   editorInputs?: StepEditorInputs;
@@ -404,9 +406,12 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
       || (data.aspectRatio !== undefined && typeof data.aspectRatio !== 'string')
       || (data.resolution !== undefined && typeof data.resolution !== 'string')
       || (data.generateAudio !== undefined && typeof data.generateAudio !== 'boolean')
+      || (data.batchCount !== undefined && (typeof data.batchCount !== 'number' || !Number.isInteger(data.batchCount) || data.batchCount < 1 || data.batchCount > TV_MAX_BATCH_COUNT))
     ) {
       throw new InvalidGraph();
     }
+    const batchCount = typeof data.batchCount === 'number' && data.batchCount > 1 ? data.batchCount : undefined;
+    const batchMeta = batchCount ? { batchCount } : {};
 
     const joinedPrompt = prompts.filter(Boolean).join('\n');
     const bareModel = hasModel ? normalizeCloudMediaModel(String(data.model)) : 'google/gemini-3.8-flash';
@@ -424,7 +429,7 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
         prompt: joinedPrompt,
         output: { aspect_ratio: aspectRatio, resolution },
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image', ...mediaMeta });
+      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta });
       return;
     }
 
@@ -445,7 +450,7 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
         : isMusic
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
           : JSON.stringify({ model: bareModel, voice, parameters: { text: joinedPrompt } });
-      steps.push({ nodeId: id, parents, body, modality: 'audio' });
+      steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
       return;
     }
 
@@ -466,7 +471,7 @@ export function planSteps(graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] }, 
       resolution: data.resolution,
       generate_audio: data.generateAudio,
     });
-    steps.push({ nodeId: id, parents, body, modality: 'video', ...mediaMeta });
+    steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

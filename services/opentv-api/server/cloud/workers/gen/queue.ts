@@ -110,7 +110,12 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
         inspect_at=CASE WHEN inspect_at>now()+interval '30 seconds' THEN inspect_at ELSE now() END
         WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','submitting','running')`, [ws, cancel.id, cancel.status]);
     }
-    const nodes = new Map(rows.map(j => [j.nodeId, j]));
+    const jobsByNode = new Map<string, JobView[]>();
+    for (const row of rows) {
+      const list = jobsByNode.get(row.nodeId);
+      if (list) list.push(row);
+      else jobsByNode.set(row.nodeId, [row]);
+    }
     if (!plan) {
       await cx.query(`UPDATE tv_video_orders o SET status='failed' FROM tv_jobs j
         WHERE j.workspace_id=$1 AND j.run_id=$2 AND j.status='queued' AND o.workspace_id=j.workspace_id
@@ -118,15 +123,32 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
       await cx.query(`UPDATE tv_jobs SET status='failed' WHERE workspace_id=$1 AND run_id=$2 AND status='queued'`, [ws, run]);
       for (const job of rows) if (job.status === 'queued') job.status = 'failed';
     }
+    const inFlightStates = new Set<JobStatus>(['queued', 'submitting', 'running', 'cancelling']);
+    const parentOutcome = (parentId: string): 'ready' | 'blocked' | 'pending' => {
+      const group = jobsByNode.get(parentId) ?? [];
+      if (group.length === 0) return 'blocked';
+      const hasInFlight = group.some((j) => inFlightStates.has(j.status));
+      const hasSucceeded = group.some((j) => j.status === 'succeeded');
+      const hasCancelling = group.some((j) => j.status === 'cancelling');
+      if (hasCancelling && !hasSucceeded) return 'blocked';
+      if (hasInFlight) return 'pending';
+      return hasSucceeded ? 'ready' : 'blocked';
+    };
     for (const step of plan?.steps ?? []) {
-      const job = nodes.get(step.nodeId)!;
-      if (job.status !== 'queued') continue;
-      const parents = step.parents.map(id => nodes.get(id)!.status);
-      if (parents.some(status => blocked.has(status))) {
-        job.status = 'skipped_upstream_failed';
-        await cx.query(`UPDATE tv_jobs SET status='skipped_upstream_failed' WHERE workspace_id=$1 AND job_id=$2`, [ws, job.id]);
-        await cx.query(`UPDATE tv_video_orders SET status='cancelled' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'`, [ws, job.id]);
-      } else if (parents.every(status => status === 'succeeded')) ready.add(job.id);
+      const stepJobs = jobsByNode.get(step.nodeId) ?? [];
+      const outcomes = step.parents.map(parentOutcome);
+      const anyBlocked = outcomes.some((state) => state === 'blocked');
+      const allReady = outcomes.every((state) => state === 'ready');
+      for (const job of stepJobs) {
+        if (job.status !== 'queued') continue;
+        if (anyBlocked) {
+          job.status = 'skipped_upstream_failed';
+          await cx.query(`UPDATE tv_jobs SET status='skipped_upstream_failed' WHERE workspace_id=$1 AND job_id=$2`, [ws, job.id]);
+          await cx.query(`UPDATE tv_video_orders SET status='cancelled' WHERE workspace_id=$1 AND job_id=$2 AND status='queued'`, [ws, job.id]);
+        } else if (allReady) {
+          ready.add(job.id);
+        }
+      }
     }
     const states = new Set(rows.map(j => j.status));
     const status = states.has('cancelling') ? 'cancelling'

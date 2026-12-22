@@ -56,12 +56,15 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     await cx.query(`INSERT INTO tv_dag_runs(workspace_id,project_id,canvas_id,run_id,revision)
       VALUES ($1,$2,$3,$4,$5)`, [ws, project, canvas, run, row.revision]);
     for (const step of steps) {
-      const id = randomUUID();
-      const orderSeq = String(++seq);
-      await cx.query(`INSERT INTO tv_jobs(workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
-        VALUES ($1,$2,$3,$4,$5,$6)`, [ws, id, run, step.nodeId, memberId, role]);
-      await cx.query(`INSERT INTO tv_video_orders(workspace_id,job_id,project_id,canvas_id,node_id,order_seq,idempotency_key,request_body_sha256,quote_id,status,inspect_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',now())`, [ws, id, project, canvas, step.nodeId, orderSeq, orderKey(ws, id, orderSeq), digest(step.body), quoteId]);
+      const count = step.batchCount ?? 1;
+      for (let i = 0; i < count; i++) {
+        const id = randomUUID();
+        const orderSeq = String(++seq);
+        await cx.query(`INSERT INTO tv_jobs(workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
+          VALUES ($1,$2,$3,$4,$5,$6)`, [ws, id, run, step.nodeId, memberId, role]);
+        await cx.query(`INSERT INTO tv_video_orders(workspace_id,job_id,project_id,canvas_id,node_id,order_seq,idempotency_key,request_body_sha256,quote_id,status,inspect_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',now())`, [ws, id, project, canvas, step.nodeId, orderSeq, orderKey(ws, id, orderSeq), digest(step.body), quoteId]);
+      }
     }
     await bus.save(ws, run, { steps, sessionHash });
     return { jobs: (await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run])).rows };

@@ -1,9 +1,12 @@
 import { z } from 'zod';
+import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quote-scope.ts';
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import type { WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { Denied, id, type DeniedStatus } from './access.ts';
+import { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud } from './template-models.ts';
+
+export { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud };
 
 export const node = z.looseObject({ id, type: z.string().optional(), data: z.record(z.string(), z.unknown()) });
 export const edge = z.looseObject({ source: id, target: id });
@@ -22,7 +25,7 @@ const mediaInput = z.object({
   prompt: z.string().max(16_000).optional(),
   dialogueText: z.string().max(16_000).optional(),
   text: z.string().max(16_000).optional(),
-  batchCount: z.literal(1).optional(),
+  batchCount: z.number().int().min(1).max(TV_MAX_BATCH_COUNT).optional(),
 });
 
 const MAX_UPSTREAM_ERROR_BYTES = 4096;
@@ -173,16 +176,6 @@ const DEFAULT_CLOUD_MODEL_ALIASES: Record<string, string> = {
   'doubao-seedance-2-5-flash': 'doubao-seedance-2-5-flash-261115',
 };
 
-/**
- * Explicit template-only fallbacks for desktop-bundled workflow templates whose default model ID
- * is not part of the cloud AMR catalog. Kept strictly separate from `DEFAULT_CLOUD_MODEL_ALIASES`
- * so billing/quoting (`normalizeCloudMediaModel`) never silently swaps cross-vendor user selections.
- */
-const DESKTOP_TEMPLATE_CLOUD_MODEL_FALLBACKS: Record<string, string> = {
-  'google/gemini-2.5-flash-tts': 'byteplus-tts-2',
-  'gemini-2.5-flash-tts': 'byteplus-tts-2',
-};
-
 export interface CloudCatalogModelEntry {
   id: string;
   name: string;
@@ -258,85 +251,6 @@ export function normalizeCloudMediaModel(raw: string, env: NodeJS.ProcessEnv = p
   const bare = raw.trim().replace(/^opendesign:/, '');
   const aliases = resolveCloudModelAliases(env);
   return aliases[bare.toLowerCase()] ?? bare;
-}
-
-/**
- * Adapts a built-in/desktop workflow template to cloud-native `opendesign:*` model IDs.
- * When the workspace's live `/models` catalog is available, prefers authorized live models
- * matching the mapped slug or same modality/audioSubKind; otherwise uses deterministic cloud defaults.
- */
-export function adaptWorkflowTemplateForCloud(
-  template: WorkflowTemplate,
-  liveCatalog?: readonly CloudCatalogModelEntry[],
-  env: NodeJS.ProcessEnv = process.env,
-): WorkflowTemplate {
-  if (!Array.isArray(template.nodes) || template.nodes.length === 0) return template;
-  const aliases = resolveCloudModelAliases(env);
-  const liveByBare = new Map<string, CloudCatalogModelEntry>();
-  if (liveCatalog) {
-    for (const entry of liveCatalog) {
-      liveByBare.set(entry.id.replace(/^opendesign:/, '').toLowerCase(), entry);
-    }
-  }
-
-  const pickCloudModel = (rawModel: string, nodeType: string, mode?: string): string => {
-    const trimmed = rawModel.trim();
-    if (!trimmed) return trimmed;
-    const nt = nodeType.trim().toLowerCase();
-    if (nt === 'text' || nt === 'script' || nt === 'director' || nt === 'editor' || nt === 'stage3d') {
-      return trimmed;
-    }
-    const bareLower = trimmed.replace(/^opendesign:/, '').toLowerCase();
-    const mappedBare =
-      aliases[bareLower]
-      ?? DESKTOP_TEMPLATE_CLOUD_MODEL_FALLBACKS[bareLower]
-      ?? (trimmed.startsWith('opendesign:') ? bareLower : undefined);
-    const candidateBare = mappedBare ?? bareLower;
-
-    // 1. Exact match in the workspace's live authorized catalog.
-    const liveExact = liveByBare.get(candidateBare.toLowerCase());
-    if (liveExact) return liveExact.id;
-
-    // 2. Known desktop->cloud alias (works deterministically even when catalog is offline).
-    if (mappedBare) {
-      if (liveCatalog && liveCatalog.length > 0) {
-        const wantedModality = nt === 'image' || nt === 'video' || nt === 'audio' ? nt : undefined;
-        const wantedAudioSubKind =
-          wantedModality === 'audio'
-            ? (mode?.includes('music') ? 'music' : mode?.includes('sfx') ? 'sfx' : 'tts')
-            : undefined;
-        const fallbackLive = liveCatalog.find(
-          entry =>
-            entry.modality === wantedModality
-            && (!wantedAudioSubKind || !entry.audioSubKind || entry.audioSubKind === wantedAudioSubKind),
-        );
-        if (fallbackLive) return fallbackLive.id;
-      }
-      return `opendesign:${mappedBare}`;
-    }
-
-    // 3. Preserve already-cloud or specialized third-party identifiers (e.g. `veed/lipsync`).
-    return trimmed;
-  };
-
-  let changed = false;
-  const adaptedNodes = template.nodes.map(node => {
-    const rawData = node.data as unknown as Record<string, unknown> | undefined;
-    if (!rawData || typeof rawData.model !== 'string' || !rawData.model.trim()) return node;
-    const nodeType = String(node.type ?? rawData.nodeType ?? '');
-    const mode = typeof rawData.mode === 'string' ? rawData.mode.toLowerCase() : undefined;
-    const nextModel = pickCloudModel(rawData.model, nodeType, mode);
-    if (nextModel === rawData.model) return node;
-    changed = true;
-    return {
-      ...node,
-      data: {
-        ...node.data,
-        model: nextModel,
-      },
-    };
-  });
-  return changed ? { ...template, nodes: adaptedNodes } : template;
 }
 
 function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'image' | 'video' | 'audio' | 'text' {
@@ -443,7 +357,92 @@ const DEFAULT_CLOUD_TEXT_MODELS: CloudCatalogModelEntry[] = [
   },
 ];
 
+const DEFAULT_AMR_REQUEST_TIMEOUT_MS = 15_000;
+const TRANSIENT_AMR_RETRY_DELAY_MS = 250;
+
+function resolveAmrRequestTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const parsed = Number(env.OPENTV_AMR_TIMEOUT_MS);
+  if (Number.isFinite(parsed) && parsed >= 3_000 && parsed <= 60_000) {
+    return Math.floor(parsed);
+  }
+  return DEFAULT_AMR_REQUEST_TIMEOUT_MS;
+}
+
+export interface PreparedMediaEstimateSpec {
+  modality: 'image' | 'video' | 'audio' | 'text';
+  bareModel: string;
+  batchCount: number;
+  amrBody: Record<string, unknown> | null;
+  cacheKey: string;
+}
+
+/**
+ * Pure SSOT builder for AMR `pricing/estimate` request bodies and exact deduplication keys.
+ * Guarantees two nodes share a cached estimate if and only if their AMR payload is byte-identical.
+ */
+export function prepareMediaEstimateSpec(
+  data: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): PreparedMediaEstimateSpec {
+  const spec = mediaInput.parse(data);
+  const batchCount = spec.batchCount ?? 1;
+  const bareModel = normalizeCloudMediaModel(spec.model, env);
+  const modality = inferModality(spec, bareModel);
+  if (modality === 'text') {
+    return {
+      modality,
+      bareModel,
+      batchCount,
+      amrBody: null,
+      cacheKey: 'text:0',
+    };
+  }
+  const rawResolution =
+    spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
+  // MiniMax H3 standard-definition tier is 768p rather than 720p.
+  const resolution =
+    bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
+      ? '768p'
+      : rawResolution;
+  const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
+  const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
+  const audioText =
+    modality === 'audio'
+      ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
+      : undefined;
+  const inputCharacters =
+    modality === 'audio' && !isMusicModel && !isSfxModel && audioText
+      ? Array.from(audioText).length
+      : undefined;
+  const duration =
+    modality === 'video'
+      ? (spec.durationSec ?? 5)
+      : isMusicModel || isSfxModel
+        ? (spec.durationSec ?? 5)
+        : spec.durationSec;
+  const amrBody: Record<string, unknown> = {
+    mode: 'exact',
+    model: bareModel,
+    ...(resolution ? { resolution } : {}),
+    ...(spec.aspectRatio ? { ratio: spec.aspectRatio } : {}),
+    ...((modality === 'video' || modality === 'audio') && duration ? { duration } : {}),
+    ...(modality === 'image' && resolution ? { size: resolution } : {}),
+    ...(modality === 'video' && spec.generateAudio !== undefined
+      ? { audio: spec.generateAudio ? 'on' : 'off' }
+      : {}),
+    ...(inputCharacters ? { input_characters: inputCharacters } : {}),
+  };
+  return {
+    modality,
+    bareModel,
+    batchCount,
+    amrBody,
+    cacheKey: JSON.stringify(amrBody),
+  };
+}
+
 export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
+  const timeoutMs = resolveAmrRequestTimeoutMs(env);
   return async function call(actor: WorkspaceActor, path: string, body?: object) {
     const origin = new URL(env.AMR_API_INTERNAL_URL!);
     if (
@@ -452,24 +451,43 @@ export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
       !['https:', 'http:'].includes(origin.protocol)
     )
       throw new Denied(503, 'INVALID_AMR');
-    let response: Response;
-    try {
-      response = await request(new URL(standaloneApiPrefix + '/v1/media/' + path, origin), {
-        method: body ? 'POST' : 'GET',
-        body: body ? JSON.stringify(body) : undefined,
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          'x-internal-token': env.AMR_INTERNAL_TOKEN,
-          'x-workspace-team-id': actor.workspaceId,
-          'x-workspace-member-id': actor.memberId,
-          'x-workspace-role': actor.role,
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-      });
-    } catch {
-      throw new Denied(503, 'MEDIA_UNAVAILABLE');
+
+    const isIdempotentReadOrEstimate = !body || path === 'pricing/estimate';
+    const maxAttempts = isIdempotentReadOrEstimate ? 2 : 1;
+    let response: Response | undefined;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        response = await request(new URL(standaloneApiPrefix + '/v1/media/' + path, origin), {
+          method: body ? 'POST' : 'GET',
+          body: body ? JSON.stringify(body) : undefined,
+          redirect: 'error',
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: {
+            'x-internal-token': env.AMR_INTERNAL_TOKEN,
+            'x-workspace-team-id': actor.workspaceId,
+            'x-workspace-member-id': actor.memberId,
+            'x-workspace-role': actor.role,
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+          },
+        });
+      } catch {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, TRANSIENT_AMR_RETRY_DELAY_MS));
+          continue;
+        }
+        throw new Denied(503, 'MEDIA_UNAVAILABLE');
+      }
+      if (
+        attempt < maxAttempts
+        && (response.status === 502 || response.status === 503 || response.status === 504)
+      ) {
+        await response.body?.cancel().catch(() => {});
+        await new Promise((r) => setTimeout(r, TRANSIENT_AMR_RETRY_DELAY_MS));
+        continue;
+      }
+      break;
     }
+    if (!response) throw new Denied(503, 'MEDIA_UNAVAILABLE');
     if (response.status !== 200) {
       if (response.status === 402 && path === 'pricing/estimate') {
         const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
@@ -492,6 +510,23 @@ export function mediaRequest(env: NodeJS.ProcessEnv, request = fetch) {
 
 export function media(env: NodeJS.ProcessEnv, request = fetch) {
   const call = mediaRequest(env, request);
+  async function estimatePreparedUnit(
+    actor: WorkspaceActor,
+    prepared: PreparedMediaEstimateSpec,
+  ): Promise<bigint> {
+    if (prepared.modality === 'text' || !prepared.amrBody) {
+      return 0n;
+    }
+    const price = await call(actor, 'pricing/estimate', prepared.amrBody);
+    // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
+    // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
+    const validZeroWaiver = price?.exact === true && !price.range && price.credits === 0;
+    const validPaidQuote = !price?.range && Number.isSafeInteger(price?.credits) && price.credits > 0;
+    if (!validZeroWaiver && !validPaidQuote) {
+      throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+    }
+    return BigInt(price.credits);
+  }
   return {
     async models(actor: WorkspaceActor) {
       const result = await call(actor, 'models?include_audio=true');
@@ -503,57 +538,17 @@ export function media(env: NodeJS.ProcessEnv, request = fetch) {
       const mediaModels = rawRows.map(normalizeCloudCatalogRow).filter((m): m is CloudCatalogModelEntry => m !== null);
       return [...resolveCloudTextModels(env), ...mediaModels];
     },
+    prepareEstimate(data: unknown) {
+      return prepareMediaEstimateSpec(data, env);
+    },
+    async estimateUnit(actor: WorkspaceActor, data: unknown) {
+      const prepared = prepareMediaEstimateSpec(data, env);
+      return estimatePreparedUnit(actor, prepared);
+    },
     async estimate(actor: WorkspaceActor, data: unknown) {
-      const spec = mediaInput.parse(data);
-      const bareModel = normalizeCloudMediaModel(spec.model, env);
-      const modality = inferModality(spec, bareModel);
-      if (modality === 'text') {
-        return 0n;
-      }
-      const rawResolution =
-        spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
-      // MiniMax H3 standard-definition tier is 768p rather than 720p.
-      const resolution =
-        bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
-          ? '768p'
-          : rawResolution;
-      const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
-      const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
-      const audioText =
-        modality === 'audio'
-          ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
-          : undefined;
-      const inputCharacters =
-        modality === 'audio' && !isMusicModel && !isSfxModel && audioText
-          ? Array.from(audioText).length
-          : undefined;
-      const duration =
-        modality === 'video'
-          ? (spec.durationSec ?? 5)
-          : isMusicModel || isSfxModel
-            ? (spec.durationSec ?? 5)
-            : spec.durationSec;
-      const body: Record<string, unknown> = {
-        mode: 'exact',
-        model: bareModel,
-        ...(resolution ? { resolution } : {}),
-        ...(spec.aspectRatio ? { ratio: spec.aspectRatio } : {}),
-        ...((modality === 'video' || modality === 'audio') && duration ? { duration } : {}),
-        ...(modality === 'image' && resolution ? { size: resolution } : {}),
-        ...(modality === 'video' && spec.generateAudio !== undefined
-          ? { audio: spec.generateAudio ? 'on' : 'off' }
-          : {}),
-        ...(inputCharacters ? { input_characters: inputCharacters } : {}),
-      };
-      const price = await call(actor, 'pricing/estimate', body);
-      // 0-credit waivers strictly require exact=true; positive single-point AMR estimates
-      // (exact=false, range=false, integer credits > 0) are accepted per media-estimate.ts.
-      const validZeroWaiver = price?.exact === true && !price.range && price.credits === 0;
-      const validPaidQuote = !price?.range && Number.isSafeInteger(price?.credits) && price.credits > 0;
-      if (!validZeroWaiver && !validPaidQuote) {
-        throw new Denied(409, 'EXACT_PRICE_REQUIRED');
-      }
-      return BigInt(price.credits);
+      const prepared = prepareMediaEstimateSpec(data, env);
+      const unitCost = await estimatePreparedUnit(actor, prepared);
+      return unitCost * BigInt(prepared.batchCount);
     },
   };
 }

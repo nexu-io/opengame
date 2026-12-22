@@ -14,7 +14,8 @@ import { digest, type Amr } from '../auth/amr.ts';
 import { InvalidGraph, isRenderableEditorNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
-import { graphSchema, type Media } from './media.ts';
+import { graphSchema, prepareMediaEstimateSpec, type Media } from './media.ts';
+import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
 
@@ -201,9 +202,9 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
 ): T[] {
   const scopedIds = parseQuoteNodeScope(nodeScope);
   if (scopedIds) {
-    if (!scopedIds.length || scopedIds.length > 100) {
+    if (!scopedIds.length || scopedIds.length > TV_QUOTE_MAX_NODES) {
       throw new Denied(400, 'INVALID_BATCH', {
-        detail: 'INVALID_BATCH: Requested node subset is empty or exceeds the 100-node batch limit.',
+        detail: `INVALID_BATCH: Requested node subset is empty or exceeds the ${TV_QUOTE_MAX_NODES}-node batch limit. Select fewer nodes via nodeIds or run in batches.`,
       });
     }
     const byId = new Map<string, T>();
@@ -246,15 +247,15 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
   }
 
   const selected = nodes.filter((n) => hasPricedModel(n));
-  if (!selected.length || selected.length > 100 || new Set(selected.map((n) => n.id)).size !== selected.length) {
+  if (!selected.length || selected.length > TV_QUOTE_MAX_NODES || new Set(selected.map((n) => n.id)).size !== selected.length) {
     const unpricedNodeIds = nodes.filter((n) => !hasPricedModel(n)).map((n) => n.id);
     const detail =
       nodes.length === 0
         ? 'INVALID_BATCH: Canvas has no nodes. Author priced image/video/audio nodes with data.model first.'
         : selected.length === 0
           ? `INVALID_BATCH: No priced nodes have data.model configured (unpriced nodes: ${unpricedNodeIds.slice(0, 12).join(', ')}). Configure data.model on each image/video/audio node first.`
-          : selected.length > 100
-            ? `INVALID_BATCH: Canvas has ${selected.length} priced nodes, exceeding the maximum batch size of 100.`
+          : selected.length > TV_QUOTE_MAX_NODES
+            ? `INVALID_BATCH: Canvas has ${selected.length} priced nodes, exceeding the maximum batch size of ${TV_QUOTE_MAX_NODES}. Quote a subset via nodeIds.`
             : 'INVALID_BATCH: Duplicate node IDs found in canvas batch.';
     throw new Denied(400, 'INVALID_BATCH', {
       detail,
@@ -283,7 +284,17 @@ export function signQuoteCard(
     .digest('hex');
 }
 
-async function price(db: Pool, media: Media, secret: string, actor: WorkspaceActor, project: string, input: Batch) {
+export type QuoteMediaEstimator = Pick<Media, 'estimate'> &
+  Partial<Pick<Media, 'prepareEstimate' | 'estimateUnit'>>;
+
+async function price(
+  db: Pool,
+  media: QuoteMediaEstimator,
+  secret: string,
+  actor: WorkspaceActor,
+  project: string,
+  input: Batch,
+) {
   const {
     rows: [canvas],
   } = await db.query(
@@ -307,20 +318,39 @@ async function price(db: Pool, media: Media, secret: string, actor: WorkspaceAct
   const selected = isSingleEditorTarget
     ? nodes.filter((n) => n.id === input.nodeId)
     : selectQuotedNodes(nodes, nodeScope);
-  const costs = new Map<string, bigint>();
-  let baseline = 0n;
-  for (const item of selected) {
-    if (isSingleEditorTarget) {
-      costs.set(item.id, 0n);
-      continue;
-    }
-    const cost = await media.estimate(actor, {
-      ...item.data,
-      ...(item.type ? { nodeType: item.type } : {}),
-    });
-    costs.set(item.id, cost);
-    baseline += cost;
-  }
+  const pricing = isSingleEditorTarget
+    ? {
+        costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
+        baseline: 0n,
+      }
+    : await priceNodesWithDedup(selected, {
+        getCacheKey: (item) => {
+          const payload = {
+            ...item.data,
+            ...(item.type ? { nodeType: item.type } : {}),
+          };
+          const prepared =
+            typeof media.prepareEstimate === 'function'
+              ? media.prepareEstimate(payload)
+              : prepareMediaEstimateSpec(payload);
+          return {
+            key: prepared.cacheKey,
+            batchCount: prepared.batchCount,
+            zeroCost: prepared.modality === 'text',
+          };
+        },
+        estimateUnit: (item) => {
+          const unitPayload = {
+            ...item.data,
+            ...(item.type ? { nodeType: item.type } : {}),
+            batchCount: 1,
+          };
+          return typeof media.estimateUnit === 'function'
+            ? media.estimateUnit(actor, unitPayload)
+            : media.estimate(actor, unitPayload);
+        },
+      });
+  const { costs, baseline } = pricing;
   const extraEditorNodeIds = !nodeScope
     ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
     : [];
@@ -358,6 +388,7 @@ async function queue(
   input: Batch,
   runId: string,
   nodeIds: string[],
+  nodeBatchCounts?: ReadonlyMap<string, number>,
 ) {
   const created = await client.query(
     `INSERT INTO tv_dag_runs (workspace_id,project_id,canvas_id,run_id,revision)
@@ -365,10 +396,17 @@ async function queue(
     [actor.workspaceId, project, input.canvasId, runId, input.expectedRevision],
   );
   if (created.rowCount) {
+    const expandedNodeIds: string[] = [];
+    for (const nodeId of nodeIds) {
+      const count = nodeBatchCounts?.get(nodeId) ?? 1;
+      for (let i = 0; i < count; i++) {
+        expandedNodeIds.push(nodeId);
+      }
+    }
     await client.query(
       `INSERT INTO tv_jobs (workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
       SELECT $1,gen_random_uuid()::text,$2,node_id,$3,$4 FROM unnest($5::text[]) AS node_id`,
-      [actor.workspaceId, runId, actor.memberId, actor.role, nodeIds],
+      [actor.workspaceId, runId, actor.memberId, actor.role, expandedNodeIds],
     );
   }
   return Boolean(created.rowCount);
@@ -388,7 +426,12 @@ async function stageOrders(
     [actor.workspaceId, runId],
   );
   if (!jobRows.length) return false;
-  const byNode = new Map(jobRows.map(r => [r.node_id, r.job_id]));
+  const byNode = new Map<string, string[]>();
+  for (const row of jobRows) {
+    const list = byNode.get(row.node_id);
+    if (list) list.push(row.job_id);
+    else byNode.set(row.node_id, [row.job_id]);
+  }
   const latest = await client.query<{ seq: string }>(
     `SELECT COALESCE(max(order_seq), 0)::text AS seq FROM tv_video_orders
      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
@@ -397,25 +440,33 @@ async function stageOrders(
   let seq = BigInt(latest.rows[0]?.seq ?? '0');
   let inserted = false;
   for (const step of steps) {
-    const jobId = byNode.get(step.nodeId);
-    if (!jobId) continue;
-    const orderSeq = String(++seq);
-    const res = await client.query(
-      `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-         idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,status,inspect_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())
-       ON CONFLICT DO NOTHING`,
-      [
-        actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
-        orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId,
-      ],
-    );
-    if (res.rowCount) inserted = true;
+    const jobIds = byNode.get(step.nodeId);
+    if (!jobIds?.length) continue;
+    for (const jobId of jobIds) {
+      const orderSeq = String(++seq);
+      const res = await client.query(
+        `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
+           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,status,inspect_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())
+         ON CONFLICT DO NOTHING`,
+        [
+          actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
+          orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId,
+        ],
+      );
+      if (res.rowCount) inserted = true;
+    }
   }
   return inserted;
 }
 
-export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?: () => Transport | null) {
+export function quotes(
+  db: Pool,
+  amr: Amr,
+  media: QuoteMediaEstimator,
+  secret: string,
+  getBus?: () => Transport | null,
+) {
   return router()
     .post(quotePath, async (c) => {
       cookieHash(c);
@@ -494,9 +545,17 @@ export function quotes(db: Pool, amr: Amr, media: Media, secret: string, getBus?
         );
         if (!confirmed.rowCount) throw new Denied(409, 'QUOTE_EXPIRED');
         const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
+        const nodeBatchCounts = new Map<string, number>();
+        for (const node of parsedGraph.nodes) {
+          if (!costs.has(node.id)) continue;
+          const rawKind = String(node.type ?? (node.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+          if (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio') {
+            nodeBatchCounts.set(node.id, normalizeBatchCount((node.data as Record<string, unknown>)?.batchCount));
+          }
+        }
         if (
           inserted.rowCount &&
-          !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds))
+          !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds, nodeBatchCounts))
         ) {
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }

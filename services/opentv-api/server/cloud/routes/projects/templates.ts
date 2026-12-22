@@ -5,7 +5,12 @@ import { z } from 'zod';
 import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { adaptWorkflowTemplateForCloud, type CloudCatalogModelEntry, type Media } from '../../pilot/media.ts';
+import {
+  adaptCanvasNodesForCloud,
+  adaptWorkflowTemplateForCloud,
+  type CloudCatalogModelEntry,
+  type Media,
+} from '../../pilot/media.ts';
 import {
   DEFAULT_PRISM_OPENTV_RESOURCE_ID as resource, OPENTV_PRISM_PUBLIC_ORIGIN,
   mapPrismPublicationToTemplates, parsePrismTemplatePublication, prismChannelBaseUrl,
@@ -370,7 +375,7 @@ export function mergeBuiltinWithPrismTemplates(
   for (const item of prismTemplates) {
     if (!item?.id || seen.has(item.id)) continue;
     seen.add(item.id);
-    merged.push(item);
+    merged.push(adaptWorkflowTemplateForCloud(item, liveCatalog, process.env, { fallbackUnknownModels: true }));
   }
   return merged;
 }
@@ -482,6 +487,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
     }
     const { workspaceId, memberId } = c.get('actor');
+    let liveCatalog: CloudCatalogModelEntry[] | undefined;
+    if (cloudMedia) {
+      try {
+        liveCatalog = await cloudMedia.catalog(c.get('actor'));
+      } catch {
+        // fail-open: fall back to deterministic cloud model mappings when live catalog is unavailable
+        liveCatalog = undefined;
+      }
+    }
+    extracted = {
+      ...extracted,
+      canvases: extracted.canvases.map((doc) => ({
+        ...doc,
+        nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
+      })),
+    };
     const store = stores.get(db);
     if (extracted.assets.length > 0) {
       if (!store) return c.json({ error: 'storage_unavailable' }, 503);
@@ -507,7 +528,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     if (template.bundleUrl && store) {
       const zipBytes = await downloadBundle(template, request);
       if (zipBytes) {
-        extracted = await extractTemplateBundle(zipBytes, input.name ?? template.name);
+        let liveCatalog: CloudCatalogModelEntry[] | undefined;
+        if (cloudMedia) {
+          try {
+            liveCatalog = await cloudMedia.catalog(actor);
+          } catch {
+            liveCatalog = undefined;
+          }
+        }
+        const rawExtracted = await extractTemplateBundle(zipBytes, input.name ?? template.name);
+        extracted = {
+          ...rawExtracted,
+          canvases: rawExtracted.canvases.map((doc) => ({
+            ...doc,
+            nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
+          })),
+        };
         await uploadBundleBlobs(store, workspaceId, extracted.assets);
       }
     }

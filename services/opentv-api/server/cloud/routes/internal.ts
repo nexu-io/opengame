@@ -30,6 +30,8 @@ import {
 import type { WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { digest } from '../auth/amr.ts';
 import { Denied, id as strictId } from '../pilot/access.ts';
+import { prepareMediaEstimateSpec } from '../pilot/media.ts';
+import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   canonicalQuoteNodeScope,
   computeTransitiveParents,
@@ -1239,85 +1241,61 @@ export function internalSuperAgentRoutes(
       throw error;
     }
 
-    const costs = new Map<string, bigint>();
-    let baseline = 0n;
-    const QUOTE_CONCURRENCY = 6;
-    const orderedResults: Array<
-      | { ok: true; nodeId: string; cost: bigint }
-      | { ok: false; status: 400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 423 | 429 | 503; body: Record<string, unknown> }
-    > = new Array(selected.length);
+    let costs: Map<string, bigint>;
+    let baseline: bigint;
     try {
-      for (let start = 0; start < selected.length; start += QUOTE_CONCURRENCY) {
-        const chunk = selected.slice(start, start + QUOTE_CONCURRENCY);
-        await Promise.all(
-          chunk.map(async (node, offset) => {
-            const idx = start + offset;
-            const modelStr = String(node.data?.model ?? '');
-            const nodeTypeStr = node.type ?? 'unknown';
-            try {
-              const cost = await estimateCredits(node, {
-                workspaceId: input.workspaceId,
-                memberId: input.memberId,
-                role,
-              });
-              if (cost < 0n) {
-                orderedResults[idx] = {
-                  ok: false,
-                  status: 409,
-                  body: {
-                    error: 'EXACT_PRICE_REQUIRED',
-                    code: 'EXACT_PRICE_REQUIRED',
-                    nodeId: node.id,
-                    model: modelStr,
-                    message: `EXACT_PRICE_REQUIRED: Node "${node.id}" returned negative exact price. Configure a supported priced data.model via canvas_author.`,
-                  },
-                };
-                return;
-              }
-              orderedResults[idx] = { ok: true, nodeId: node.id, cost };
-            } catch (nodeErr) {
-              if (nodeErr instanceof Denied && nodeErr.message === 'EXACT_PRICE_REQUIRED') {
-                orderedResults[idx] = {
-                  ok: false,
-                  status: 409,
-                  body: {
-                    error: 'EXACT_PRICE_REQUIRED',
-                    code: 'EXACT_PRICE_REQUIRED',
-                    nodeId: node.id,
-                    model: modelStr,
-                    message: `EXACT_PRICE_REQUIRED: Node "${node.id}" (type="${nodeTypeStr}", model="${modelStr}") could not be priced. Configure a supported priced model ID on data.model (e.g. "nano-banana-3" for image or "happywan" for video).`,
-                  },
-                };
-                return;
-              }
-              if (nodeErr instanceof Denied) {
-                const detailSuffix = nodeErr.detail ? ` (${nodeErr.detail})` : '';
-                orderedResults[idx] = {
-                  ok: false,
-                  status: nodeErr.status,
-                  body: {
-                    error: nodeErr.message,
-                    code: nodeErr.message,
-                    nodeId: node.id,
-                    model: modelStr,
-                    message: `${nodeErr.message}: Failed to price node "${node.id}" (type="${nodeTypeStr}", model="${modelStr}")${detailSuffix}.`,
-                  },
-                };
-                return;
-              }
-              throw nodeErr;
-            }
-          }),
+      const pricing = await priceNodesWithDedup(selected, {
+        getCacheKey: (node) => {
+          const prepared = prepareMediaEstimateSpec({
+            ...node.data,
+            ...(node.type ? { nodeType: node.type } : {}),
+          });
+          const explicitEst =
+            typeof node.data?.estimatedCredits === 'number' ? `#est=${node.data.estimatedCredits}` : '';
+          return {
+            key: `${prepared.cacheKey}${explicitEst}`,
+            batchCount: prepared.batchCount,
+            zeroCost: prepared.modality === 'text',
+          };
+        },
+        estimateUnit: (node) =>
+          estimateCredits(
+            {
+              ...node,
+              data: { ...node.data, batchCount: 1 },
+            },
+            {
+              workspaceId: input.workspaceId,
+              memberId: input.memberId,
+              role,
+            },
+          ),
+      });
+      costs = pricing.costs;
+      baseline = pricing.baseline;
+    } catch (error) {
+      if (error instanceof NodePricingDenied) {
+        return c.json(
+          {
+            error: error.message,
+            code: error.message,
+            nodeId: error.nodeId,
+            model: error.model,
+            message: error.detail ?? error.message,
+          },
+          error.status,
         );
       }
-      for (const entry of orderedResults) {
-        if (!entry.ok) {
-          return c.json(entry.body, entry.status);
-        }
-        costs.set(entry.nodeId, entry.cost);
-        baseline += entry.cost;
+      if (error instanceof Denied) {
+        return c.json(
+          {
+            error: error.message,
+            code: error.message,
+            message: error.detail ?? error.message,
+          },
+          error.status,
+        );
       }
-    } catch (error) {
       const mapped = mapRouteError(error);
       if (mapped) return c.json(mapped.body, mapped.status);
       throw error;

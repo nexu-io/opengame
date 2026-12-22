@@ -693,9 +693,14 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
   const plan = await bus.load(ws, order.run_id);
   const step = plan?.steps.find(s => s.nodeId === order.node_id);
   if (!plan || !step || digest(step.body) !== order.request_body_sha256) throw new Error('Invalid generation plan');
-  const parents = await db.query(`SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2
-    AND node_id=ANY($3) AND status='succeeded'`, [ws, order.run_id, step.parents]);
-  if (parents.rowCount !== step.parents.length) return;
+  if (step.parents.length > 0) {
+    const parents = await db.query(`SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2
+      AND node_id=ANY($3) GROUP BY node_id
+      HAVING bool_or(status='succeeded')
+        AND NOT bool_or(status IN ('queued','submitting','running','cancelling'))`,
+      [ws, order.run_id, step.parents]);
+    if (parents.rowCount !== step.parents.length) return;
+  }
 
   // Reserve a workspace concurrency slot BEFORE calling AMR identity/upload/submit (OPEND-8353).
   // Jobs beyond the slot limit cleanly yield back to BullMQ delayed queue without stampeding AMR.
