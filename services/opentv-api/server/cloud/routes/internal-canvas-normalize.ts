@@ -232,13 +232,17 @@ function preprocessAuthorEdge(rawEdge: unknown): unknown {
       : typeof rec.toHandle === 'string'
         ? rec.toHandle
         : undefined;
-  return {
+  const cleaned: Record<string, unknown> = {
     ...rec,
     ...(source ? { source } : {}),
     ...(target ? { target } : {}),
     ...(sourceHandle !== undefined ? { sourceHandle } : {}),
     ...(targetHandle !== undefined ? { targetHandle } : {}),
   };
+  for (const aliasKey of ['from', 'fromNodeId', 'fromId', 'sourceNodeId', 'to', 'toNodeId', 'toId', 'targetNodeId', 'fromHandle', 'toHandle']) {
+    delete cleaned[aliasKey];
+  }
+  return cleaned;
 }
 
 function preprocessAuthorGraph(rawGraph: unknown): unknown {
@@ -319,22 +323,60 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
     return { op: 'delete_node', nodeId: rec.id };
   }
   if (op === 'connect_nodes') {
-    if (rec.edge) {
-      return { ...rec, edge: preprocessAuthorEdge(rec.edge) };
+    const rawEdge = rec.edge && typeof rec.edge === 'object' && !Array.isArray(rec.edge)
+      ? (rec.edge as Record<string, unknown>)
+      : undefined;
+    const mergedEdgeCandidate: Record<string, unknown> = {
+      ...(rawEdge ?? {}),
+      ...(rawEdge?.source === undefined && rec.source !== undefined ? { source: rec.source } : {}),
+      ...(rawEdge?.from === undefined && rec.from !== undefined ? { from: rec.from } : {}),
+      ...(rawEdge?.fromNodeId === undefined && rec.fromNodeId !== undefined ? { fromNodeId: rec.fromNodeId } : {}),
+      ...(rawEdge?.fromId === undefined && rec.fromId !== undefined ? { fromId: rec.fromId } : {}),
+      ...(rawEdge?.sourceNodeId === undefined && rec.sourceNodeId !== undefined ? { sourceNodeId: rec.sourceNodeId } : {}),
+      ...(rawEdge?.target === undefined && rec.target !== undefined ? { target: rec.target } : {}),
+      ...(rawEdge?.to === undefined && rec.to !== undefined ? { to: rec.to } : {}),
+      ...(rawEdge?.toNodeId === undefined && rec.toNodeId !== undefined ? { toNodeId: rec.toNodeId } : {}),
+      ...(rawEdge?.toId === undefined && rec.toId !== undefined ? { toId: rec.toId } : {}),
+      ...(rawEdge?.targetNodeId === undefined && rec.targetNodeId !== undefined ? { targetNodeId: rec.targetNodeId } : {}),
+      ...(rawEdge?.id === undefined && typeof rec.id === 'string' ? { id: rec.id } : {}),
+      ...(rawEdge?.id === undefined && typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
+      ...(rawEdge?.sourceHandle === undefined && typeof rec.sourceHandle === 'string'
+        ? { sourceHandle: rec.sourceHandle }
+        : rawEdge?.sourceHandle === undefined && typeof rec.fromHandle === 'string'
+          ? { sourceHandle: rec.fromHandle }
+          : {}),
+      ...(rawEdge?.targetHandle === undefined && typeof rec.targetHandle === 'string'
+        ? { targetHandle: rec.targetHandle }
+        : rawEdge?.targetHandle === undefined && typeof rec.toHandle === 'string'
+          ? { targetHandle: rec.toHandle }
+          : {}),
+      ...(rawEdge?.label === undefined && typeof rec.label === 'string' ? { label: rec.label } : {}),
+    };
+    const normalizedEdge = preprocessAuthorEdge(mergedEdgeCandidate) as Record<string, unknown>;
+    if (rawEdge || (typeof normalizedEdge.source === 'string' && typeof normalizedEdge.target === 'string')) {
+      return { op: 'connect_nodes', edge: normalizedEdge };
     }
-    const source = [rec.source, rec.from, rec.fromNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
-    const target = [rec.target, rec.to, rec.toNodeId].find(v => typeof v === 'string' && v.trim()) as string | undefined;
-    if (source && target) {
-      const edge: Record<string, unknown> = {
-        source,
-        target,
-        ...(typeof rec.id === 'string' ? { id: rec.id } : {}),
-        ...(typeof rec.edgeId === 'string' ? { id: rec.edgeId } : {}),
-        ...(typeof rec.sourceHandle === 'string' ? { sourceHandle: rec.sourceHandle } : typeof rec.fromHandle === 'string' ? { sourceHandle: rec.fromHandle } : {}),
-        ...(typeof rec.targetHandle === 'string' ? { targetHandle: rec.targetHandle } : typeof rec.toHandle === 'string' ? { targetHandle: rec.toHandle } : {}),
-        ...(typeof rec.label === 'string' ? { label: rec.label } : {}),
+  }
+  if (op === 'disconnect_nodes') {
+    const rawEdge = rec.edge && typeof rec.edge === 'object' && !Array.isArray(rec.edge)
+      ? (rec.edge as Record<string, unknown>)
+      : undefined;
+    const edgeId = [rec.edgeId, rec.id, rawEdge?.id].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    const source = [
+      rec.source, rec.from, rec.fromNodeId, rec.fromId, rec.sourceNodeId,
+      rawEdge?.source, rawEdge?.from, rawEdge?.fromNodeId, rawEdge?.fromId, rawEdge?.sourceNodeId,
+    ].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    const target = [
+      rec.target, rec.to, rec.toNodeId, rec.toId, rec.targetNodeId,
+      rawEdge?.target, rawEdge?.to, rawEdge?.toNodeId, rawEdge?.toId, rawEdge?.targetNodeId,
+    ].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (edgeId || (source && target)) {
+      return {
+        op: 'disconnect_nodes',
+        ...(edgeId ? { edgeId } : {}),
+        ...(source ? { source } : {}),
+        ...(target ? { target } : {}),
       };
-      return { op: 'connect_nodes', edge };
     }
   }
   return rawOp;

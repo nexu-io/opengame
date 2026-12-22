@@ -37,12 +37,12 @@ import {
 import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
-  canonicalQuoteNodeScope,
   computeTransitiveParents,
   fingerprint,
   hasPricedModel,
   isNodeInQuoteScope,
   parseQuoteNodeScope,
+  resolveQuoteBatchSelection,
   selectQuotedNodes,
   signQuoteCard,
 } from '../pilot/quotes.ts';
@@ -1327,13 +1327,16 @@ export function internalSuperAgentRoutes(
 
     const graph = (canvas.graph ?? { nodes: [], edges: [] }) as TvCanvasGraphDocument;
     const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
-    const allPricedIds = new Set(nodes.filter(hasPricedModel).map(n => n.id));
 
     let effectiveNodeScope: string | undefined;
     let selected: typeof nodes;
     try {
-      effectiveNodeScope = canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-      selected = selectQuotedNodes(nodes, effectiveNodeScope);
+      const resolvedBatch = resolveQuoteBatchSelection(nodes, {
+        nodeId: input.nodeId,
+        nodeIds: input.nodeIds,
+      });
+      effectiveNodeScope = resolvedBatch.nodeScope;
+      selected = resolvedBatch.selected;
     } catch (error) {
       if (error instanceof Denied && error.message === 'INVALID_BATCH') {
         const availableIds = nodes.map(
@@ -1615,15 +1618,33 @@ export function internalSuperAgentRoutes(
       }
       const graphNodes = Array.isArray(canvas.graph?.nodes) ? canvas.graph.nodes : [];
       const graphEdges = Array.isArray(canvas.graph?.edges) ? canvas.graph.edges : [];
-      const allPricedIds = new Set(graphNodes.filter(hasPricedModel).map(n => n.id));
       const quoteRow = quoteRes.rows[0];
       const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
       const confirmedNodeScope = quoteRow.node_id ?? undefined;
       const hasExplicitScope = Boolean(input.nodeId || input.nodeIds !== undefined);
-      const requestedNodeScope =
-        !isRetake && hasExplicitScope
-          ? canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds)
-          : undefined;
+      let requestedNodeScope: string | undefined;
+      if (!isRetake && hasExplicitScope) {
+        try {
+          requestedNodeScope = resolveQuoteBatchSelection(graphNodes, {
+            nodeId: input.nodeId,
+            nodeIds: input.nodeIds,
+          }).nodeScope;
+        } catch (error) {
+          if (error instanceof Denied) {
+            return {
+              status: error.status,
+              body: {
+                error: error.message,
+                code: error.message,
+                ...(error.detail ? { message: error.detail } : {}),
+                ...(error.missingNodeIds?.length ? { missingNodeIds: error.missingNodeIds } : {}),
+                ...(error.unpricedNodeIds?.length ? { unpricedNodeIds: error.unpricedNodeIds } : {}),
+              },
+            };
+          }
+          throw error;
+        }
+      }
       const fingerprintNodeScope = isRetake
         ? confirmedNodeScope
         : hasExplicitScope

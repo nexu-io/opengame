@@ -33,6 +33,12 @@ const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
+const NON_BILLABLE_QUOTED_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group']);
+
+export function isNonBillableQuotedNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  return rawKind.length > 0 && NON_BILLABLE_QUOTED_NODE_TYPES.has(rawKind);
+}
 
 export function hasPricedModel(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
@@ -268,6 +274,64 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
   return selected;
 }
 
+/**
+ * Resolves explicit `nodeId` / `nodeIds` against canvas nodes, filtering out
+ * non-billable structural/local nodes (e.g. `editor`, `director`, `note`) when
+ * mixed with priced media nodes so subset quotes match full-canvas quoting
+ * semantics while still rejecting missing IDs and unconfigured media nodes.
+ */
+export function resolveQuoteBatchSelection<T extends { id: string; type?: unknown; data: Record<string, unknown> }>(
+  nodes: readonly T[],
+  input: { nodeId?: string; nodeIds?: readonly string[] },
+): {
+  nodeScope: string | undefined;
+  selected: T[];
+  skippedNonBillableIds: string[];
+} {
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  if (input.nodeId !== undefined && input.nodeIds !== undefined) {
+    // Delegate conflict error to the canonical scope validator.
+    canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
+  }
+  const hasExplicit = input.nodeId !== undefined || input.nodeIds !== undefined;
+  if (!hasExplicit) {
+    const nodeScope = canonicalQuoteNodeScope(undefined, undefined, allPricedIds);
+    return { nodeScope, selected: selectQuotedNodes(nodes, nodeScope), skippedNonBillableIds: [] };
+  }
+
+  const byId = new Map<string, T>();
+  for (const item of nodes) {
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+
+  const rawIds = input.nodeIds !== undefined ? [...input.nodeIds] : [input.nodeId!];
+  const remainingIds: string[] = [];
+  const skippedNonBillableIds: string[] = [];
+  for (const requestedId of rawIds) {
+    const found = byId.get(requestedId);
+    if (found && isNonBillableQuotedNode(found)) {
+      if (!skippedNonBillableIds.includes(requestedId)) {
+        skippedNonBillableIds.push(requestedId);
+      }
+    } else {
+      remainingIds.push(requestedId);
+    }
+  }
+
+  if (remainingIds.length === 0 && skippedNonBillableIds.length > 0) {
+    throw new Denied(400, 'INVALID_BATCH', {
+      detail: `INVALID_BATCH: node(s) ${skippedNonBillableIds.join(', ')} are non-billable structural/editor nodes and do not require a media quote (omit them from nodeIds or run stitch directly).`,
+      unpricedNodeIds: skippedNonBillableIds,
+    });
+  }
+
+  const effectiveNodeId = input.nodeIds === undefined ? remainingIds[0] : undefined;
+  const effectiveNodeIds = input.nodeIds !== undefined ? remainingIds : undefined;
+  const nodeScope = canonicalQuoteNodeScope(effectiveNodeId, effectiveNodeIds, allPricedIds);
+  const selected = selectQuotedNodes(nodes, nodeScope);
+  return { nodeScope, selected, skippedNonBillableIds };
+}
+
 export function signQuoteCard(
   secret: string,
   actor: Pick<WorkspaceActor, 'workspaceId' | 'memberId'>,
@@ -315,15 +379,18 @@ async function price(
   const renderableEditorIds = new Set(
     fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
   );
-  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
   const isSingleEditorTarget =
     typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
-  const nodeScope = isSingleEditorTarget
-    ? input.nodeId
-    : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allPricedIds);
-  const rawSelected = isSingleEditorTarget
-    ? nodes.filter((n) => n.id === input.nodeId)
-    : selectQuotedNodes(nodes, nodeScope);
+  const batchSelection = isSingleEditorTarget
+    ? {
+        nodeScope: input.nodeId,
+        selected: nodes.filter((n) => n.id === input.nodeId),
+        skippedNonBillableIds: [] as string[],
+      }
+    : resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
+  const nodeScope = batchSelection.nodeScope;
+  const rawSelected = batchSelection.selected;
+  const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
   const needsLegacyResolution =
     !isSingleEditorTarget &&
     rawSelected.some(
@@ -375,7 +442,7 @@ async function price(
   const { costs, baseline } = pricing;
   const extraEditorNodeIds = !nodeScope
     ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
-    : [];
+    : skippedNonBillableIds.filter((editorId) => renderableEditorIds.has(editorId) && !costs.has(editorId));
   const inputFingerprint = fingerprint(
     project,
     {
