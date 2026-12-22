@@ -1508,7 +1508,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     opts?: { connectNodeId?: string; attachAsset?: AssetItem },
   ) => {
     if (opts?.connectNodeId && opts.connectNodeId !== node.id) {
-      connectNodes(opts.connectNodeId, node.id);
+      if (!connectNodes(opts.connectNodeId, node.id)) {
+        return;
+      }
     }
     if (
       opts?.attachAsset &&

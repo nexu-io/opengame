@@ -16,6 +16,7 @@ import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs'
 import type { AssetItem, AssetRef, ProjectArchiveMode } from '@shared/types';
 import { PortalContainer } from '../../productRoot';
 import { api } from '../../api/client';
+import { isCloud } from '../../api/cloud';
 import { canOpenExport, planLabel, useCanvasSaveStatus, useAppStore, type ExportModalTab } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { displayNodeLabel } from '../../utils/nodeVisuals';
@@ -386,10 +387,16 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                 </div>
               )}
               {!result && <div className="otv-export-notice" role="status">
-                {sync === 'error' ? (zh ? '画布保存失败，请检查本地服务。' : 'Save failed. Check the local service.')
+                {sync === 'error'
+                  ? isCloud()
+                    ? (zh ? '画布保存失败，请检查网络连接后重试。' : 'Save failed. Check your network connection and retry.')
+                    : (zh ? '画布保存失败，请检查本地服务。' : 'Save failed. Check the local service.')
                   : sync === 'syncing' ? (zh ? '正在保存画布…' : 'Saving canvas…')
                   : !sources.length ? null
-                  : failed ? (zh ? '导出失败，请检查素材和本地服务后重试。' : 'Export failed. Check your files and local service, then retry.')
+                  : failed
+                    ? isCloud()
+                      ? (zh ? '云端成片合成失败，请检查素材或稍后重试。' : 'Cloud export failed. Check your media assets and retry.')
+                      : (zh ? '导出失败，请检查素材和本地服务后重试。' : 'Export failed. Check your files and local service, then retry.')
                   : local && !file ? (zh ? '请输入文件名。' : 'Enter a file name.')
                   : stills ? (zh ? '将图片合成为视频，每张显示 3 秒。' : 'Each image appears for 3 seconds in the video.')
                   : missing ? (zh ? `将跳过 ${missing} 个缺少素材的视频节点。` : `Skipping ${missing} video node${missing === 1 ? '' : 's'} without media.`)
@@ -482,7 +489,9 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
               {sync !== 'synced' && (
                 <div className="otv-export-notice" role="status">
                   {sync === 'error'
-                    ? (zh ? '画布保存失败，请检查本地服务。' : 'Save failed. Check the local service.')
+                    ? isCloud()
+                      ? (zh ? '画布保存失败，请检查网络连接后重试。' : 'Save failed. Check your network connection and retry.')
+                      : (zh ? '画布保存失败，请检查本地服务。' : 'Save failed. Check the local service.')
                     : (zh ? '正在保存画布…' : 'Saving canvas…')}
                 </div>
               )}

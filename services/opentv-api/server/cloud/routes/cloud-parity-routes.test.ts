@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Hono } from 'hono';
+import JSZip from 'jszip';
+import type { Pool } from 'pg';
+import type { CloudEnv } from '../auth/session.ts';
+import type { Storage } from '../storage/index.ts';
+import type { MediaJob } from '../workers/media/jobs.ts';
+import { assets } from './assets/index.ts';
+import { listAssets, stores } from './assets/media.ts';
+import { projects } from './projects/index.ts';
+
+function createActorApp() {
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', {
+      workspaceId: 'ws_test',
+      memberId: 'mem_test',
+      role: 'owner',
+      appUserId: 'usr_test',
+      writable: true,
+    });
+    await next();
+  });
+  return app;
+}
+
+test('OPEND-8385: POST node takes switches activeTakeIndex, propagates stale, and supports project-level alias', async () => {
+  const imgAssetV1 = { id: 'a1', relativePath: 'a1.png', kind: 'image', name: 'a1.png', createdAt: '2026-12-22T00:00:00Z' };
+  const imgAssetV2 = { id: 'a2', relativePath: 'a2.png', kind: 'image', name: 'a2.png', createdAt: '2026-12-22T00:01:00Z' };
+  let storedGraph: Record<string, unknown> = {
+    name: 'Canvas 1',
+    nodes: [
+      {
+        id: 'n-img',
+        type: 'image',
+        data: {
+          label: 'Hero Keyframe',
+          activeTakeIndex: 1,
+          outputAssets: [imgAssetV2],
+          takeHistory: [
+            { index: 0, outputAssets: [imgAssetV1], costUsd: 0.04, durationMs: 1200 },
+            { index: 1, outputAssets: [imgAssetV2], costUsd: 0.04, durationMs: 1100 },
+          ],
+        },
+      },
+      {
+        id: 'n-vid',
+        type: 'video',
+        data: {
+          label: 'Hero Clip',
+          outputAssets: [{ id: 'v1', relativePath: 'v1.mp4', kind: 'video', name: 'v1.mp4', createdAt: '2026-12-22T00:02:00Z' }],
+        },
+      },
+    ],
+    edges: [{ id: 'e1', source: 'n-img', target: 'n-vid' }],
+  };
+  let revision = 3;
+
+  const client = {
+    async query(sql: string, params?: unknown[]) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (text.includes('SELECT canvas_id AS id, graph') && text.includes('FOR UPDATE')) {
+        return {
+          rows: [{ id: 'c1', graph: storedGraph, nodePositions: {}, revision: String(revision) }],
+          rowCount: 1,
+        };
+      }
+      if (text.startsWith('UPDATE tv_canvases SET graph')) {
+        storedGraph = params?.[3] as Record<string, unknown>;
+        revision += 1;
+        return {
+          rows: [{ id: 'c1', graph: storedGraph, nodePositions: {}, revision: String(revision) }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('SELECT canvas_id AS "canvasId", graph FROM tv_canvases')) {
+        return { rows: [{ canvasId: 'c1', graph: storedGraph }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  const db = {
+    async connect() {
+      return client;
+    },
+    query: client.query.bind(client),
+  } as unknown as Pool;
+
+  const app = createActorApp();
+  app.route('/projects', projects(db));
+
+  // Revision mismatch returns 409
+  const conflict = await app.request('/projects/p1/canvases/c1/nodes/n-img/takes/0', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedRevision: '999' }),
+  });
+  assert.equal(conflict.status, 409);
+
+  // Valid switch via canonical canvas path
+  const okRes = await app.request('/projects/p1/canvases/c1/nodes/n-img/takes/0', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedRevision: '3', selectionSeq: 2 }),
+  });
+  assert.equal(okRes.status, 200);
+  const okBody = (await okRes.json()) as { node: { data: Record<string, unknown> }; canvas: { revision: string; graph: { nodes: Array<{ id: string; data: Record<string, unknown> }> } } };
+  assert.equal(okBody.node.data.activeTakeIndex, 0);
+  assert.deepEqual(okBody.node.data.outputAssets, [imgAssetV1]);
+  assert.equal(okBody.canvas.revision, '4');
+  const downstream = okBody.canvas.graph.nodes.find(n => n.id === 'n-vid');
+  assert.equal(downstream?.data.stale, true);
+
+  // Stale selectionSeq is ignored cleanly
+  const staleRes = await app.request('/projects/p1/nodes/n-img/takes/1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ selectionSeq: 1 }),
+  });
+  assert.equal(staleRes.status, 200);
+  const staleBody = (await staleRes.json()) as { ignored?: boolean };
+  assert.equal(staleBody.ignored, true);
+
+  // Project-level compatibility alias switches to take 1
+  const aliasRes = await app.request('/projects/p1/nodes/n-img/takes/1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ selectionSeq: 3 }),
+  });
+  assert.equal(aliasRes.status, 200);
+  const aliasBody = (await aliasRes.json()) as { node: { data: Record<string, unknown> } };
+  assert.equal(aliasBody.node.data.activeTakeIndex, 1);
+  assert.deepEqual(aliasBody.node.data.outputAssets, [imgAssetV2]);
+});
+
+test('OPEND-8374: listAssets enriches bare UUID generated assets with kind, mimeType, name, and previewUrl', async () => {
+  const imgUuid = '11111111-2222-3333-4444-555555555555';
+  const vidUuid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const audUuid = '99999999-8888-7777-6666-555555555555';
+
+  const db = {
+    async query(sql: string) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text.includes('FROM tv_project_assets a')) {
+        return {
+          rows: [
+            { projectId: 'p1', projectName: 'Demo', assetId: imgUuid, blobSha256: 'a'.repeat(64), remoteCdnUrl: null, sizeBytes: '1234', createdAt: '2026-12-22T00:00:00Z' },
+            { projectId: 'p1', projectName: 'Demo', assetId: vidUuid, blobSha256: 'b'.repeat(64), remoteCdnUrl: null, sizeBytes: '5678', createdAt: '2026-12-22T00:00:00Z' },
+            { projectId: 'p1', projectName: 'Demo', assetId: audUuid, blobSha256: 'c'.repeat(64), remoteCdnUrl: null, sizeBytes: '900', createdAt: '2026-12-22T00:00:00Z' },
+          ],
+          rowCount: 3,
+        };
+      }
+      if (text.includes('FROM tv_canvases')) {
+        return {
+          rows: [
+            {
+              projectId: 'p1',
+              canvasId: 'c1',
+              graph: {
+                nodes: [
+                  {
+                    id: 'n1',
+                    type: 'image',
+                    data: {
+                      prompt: 'cyberpunk neon alley',
+                      outputAssets: [{ id: imgUuid, relativePath: `${imgUuid}.png`, kind: 'image', mimeType: 'image/png', name: 'shot1.png' }],
+                    },
+                  },
+                  {
+                    id: 'n2',
+                    type: 'video',
+                    data: {
+                      outputAssets: [{ id: vidUuid, relativePath: `${vidUuid}.mp4`, kind: 'video', category: 'final' }],
+                    },
+                  },
+                  {
+                    id: 'n3',
+                    type: 'audio',
+                    data: {
+                      takeHistory: [{ outputAssets: [{ id: audUuid, relativePath: `${audUuid}.mp3`, kind: 'audio' }] }],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const mockStorage = {
+    async signGet(key: string) {
+      return `https://cdn.example.test/${key}?X-Amz-Expires=900`;
+    },
+  } as unknown as Storage;
+  stores.set(db, mockStorage);
+
+  const items = await listAssets(db, 'ws_test');
+  assert.equal(items.length, 3);
+  const byId = new Map(items.map(i => [i.assetId, i]));
+  assert.equal(byId.get(imgUuid)?.kind, 'image');
+  assert.equal(byId.get(imgUuid)?.mimeType, 'image/png');
+  assert.equal(byId.get(imgUuid)?.name, 'shot1.png');
+  assert.match(byId.get(imgUuid)?.previewUrl ?? '', /^https:\/\/cdn\.example\.test\//);
+  assert.equal(byId.get(vidUuid)?.kind, 'video');
+  assert.equal(byId.get(vidUuid)?.category, 'final');
+  assert.equal(byId.get(audUuid)?.kind, 'audio');
+  assert.equal(byId.get(audUuid)?.mimeType, 'audio/mpeg');
+
+  // Verify GET /assets route returns enriched metadata
+  const app = createActorApp();
+  app.route('/assets', assets(db, mockStorage));
+  const res = await app.request('/assets');
+  assert.equal(res.status, 200);
+  const payload = (await res.json()) as { assets: Array<{ kind: string; previewUrl: string }> };
+  assert.equal(payload.assets.every(a => a.kind !== 'other' && a.previewUrl.startsWith('https://')), true);
+});
+
+test('OPEND-8373: POST /projects/:id/export packages project.json, canvases, and assets into valid zip', async () => {
+  const blobBytes = Buffer.from('FAKE_PNG_BYTES');
+  const db = {
+    async query(sql: string) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text.includes('FROM tv_projects')) {
+        return { rows: [{ id: 'p1', title: 'Neon Rain', createdAt: '2026-12-22T00:00:00Z' }], rowCount: 1 };
+      }
+      if (text.includes('FROM tv_canvases')) {
+        return {
+          rows: [
+            {
+              id: 'c1',
+              graph: {
+                name: 'Main Canvas',
+                nodes: [
+                  {
+                    id: 'n1',
+                    type: 'image',
+                    data: {
+                      outputAssets: [{ id: 'img1', relativePath: 'img1.png', kind: 'image' }],
+                      takeHistory: [{ outputAssets: [{ id: 'old1', relativePath: 'old1.png', kind: 'image' }] }],
+                    },
+                  },
+                ],
+                edges: [],
+              },
+              nodePositions: { n1: { x: 120, y: 240 } },
+              revision: '2',
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('FROM tv_project_assets')) {
+        return {
+          rows: [
+            { assetId: 'img1', blobSha256: '1'.repeat(64), remoteCdnUrl: null, sizeBytes: String(blobBytes.length) },
+            { assetId: 'old1', blobSha256: '2'.repeat(64), remoteCdnUrl: null, sizeBytes: String(blobBytes.length) },
+          ],
+          rowCount: 2,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const mockStorage = {
+    client: {
+      async send() {
+        return { Body: { async transformToByteArray() { return new Uint8Array(blobBytes); } } };
+      },
+    },
+    async signGet() {
+      return '';
+    },
+  } as unknown as Storage;
+
+  const app = createActorApp();
+  app.route('/projects', projects(db, fetch, undefined, { storage: mockStorage, env: { S3_BUCKET: 'test-bucket' } }));
+
+  const res = await app.request('/projects/p1/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'lightweight' }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/zip');
+  const buf = await res.arrayBuffer();
+  const zip = await JSZip.loadAsync(buf);
+  const projectJson = JSON.parse(await zip.file('project.json')!.async('string')) as { name: string; canvases: Array<{ file: string }> };
+  assert.equal(projectJson.name, 'Neon Rain');
+  assert.equal(projectJson.canvases.length, 1);
+  const canvasJson = JSON.parse(await zip.file(projectJson.canvases[0].file)!.async('string')) as { nodes: Array<{ position: { x: number; y: number }; data: Record<string, unknown> }> };
+  assert.deepEqual(canvasJson.nodes[0].position, { x: 120, y: 240 });
+  // Lightweight mode omits takeHistory and unreferenced historical asset old1
+  assert.equal(canvasJson.nodes[0].data.takeHistory, undefined);
+  assert.ok(zip.file('assets/img1.png'));
+  assert.equal(zip.file('assets/old1.png'), null);
+});
+
+test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch job and GET status returns completed asset', async () => {
+  const clipA = '11111111-1111-1111-1111-111111111111';
+  const clipB = '22222222-2222-2222-2222-222222222222';
+  const audioA = '33333333-3333-3333-3333-333333333333';
+  const queuedJobs: Array<{ name: string; data: MediaJob }> = [];
+  let createdJobId = '';
+
+  const client = {
+    async query(sql: string, params?: unknown[]) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (text.includes('SELECT graph, node_positions AS "nodePositions", revision::text FROM tv_canvases')) {
+        return {
+          rows: [{ graph: { nodes: [], edges: [] }, nodePositions: {}, revision: '5' }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('SELECT asset_id FROM tv_project_assets')) {
+        return { rows: [{ asset_id: clipA }, { asset_id: clipB }, { asset_id: audioA }], rowCount: 3 };
+      }
+      if (text.startsWith('INSERT INTO tv_jobs')) {
+        createdJobId = String(params?.[1] ?? '');
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes('SELECT j.status, j.node_id AS "nodeId" FROM tv_jobs j')) {
+        return { rows: [{ status: 'succeeded', nodeId: 'editor-1' }], rowCount: 1 };
+      }
+      if (text.includes('SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text FROM tv_project_assets')) {
+        return { rows: [{ blob_sha256: 'd'.repeat(64), remote_cdn_url: null, size_bytes: '42000' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  const db = {
+    async connect() {
+      return client;
+    },
+    query: client.query.bind(client),
+  } as unknown as Pool;
+
+  stores.set(db, {
+    async signGet(key: string) {
+      return `https://cdn.example.test/${key}?X-Amz-Expires=900`;
+    },
+  } as unknown as Storage);
+
+  const app = createActorApp();
+  app.route(
+    '/projects',
+    projects(db, fetch, undefined, {
+      stitchQueue: {
+        async add(name, data) {
+          queuedJobs.push({ name, data });
+        },
+      },
+    }),
+  );
+
+  const submitRes = await app.request('/projects/p1/canvases/c1/stitch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nodeId: 'editor-1',
+      clipPaths: [`${clipA}.mp4`, `${clipB}.mp4`],
+      audioPaths: [`${audioA}.mp3`],
+      subtitlesSrt: '1\n00:00:00,000 --> 00:00:02,500\n第一句字幕\n',
+    }),
+  });
+  assert.equal(submitRes.status, 202);
+  const submitBody = (await submitRes.json()) as { jobId: string; status: string };
+  assert.equal(submitBody.status, 'queued');
+  assert.equal(submitBody.jobId, createdJobId);
+  assert.equal(queuedJobs.length, 1);
+  assert.equal(queuedJobs[0].data.kind, 'stitch');
+  if (queuedJobs[0].data.kind === 'stitch') {
+    assert.deepEqual(queuedJobs[0].data.clips, [clipA, clipB]);
+    assert.deepEqual(queuedJobs[0].data.audio, [audioA]);
+    assert.equal(queuedJobs[0].data.subtitles?.length, 1);
+    assert.deepEqual(queuedJobs[0].data.subtitles?.[0], { start: 0, end: 2500, text: '第一句字幕' });
+  }
+
+  const pollRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(submitBody.jobId)}`);
+  assert.equal(pollRes.status, 200);
+  const pollBody = (await pollRes.json()) as { job: { status: string }; asset: { id: string; url: string; kind: string } };
+  assert.equal(pollBody.job.status, 'completed');
+  assert.equal(pollBody.asset.id, submitBody.jobId);
+  assert.equal(pollBody.asset.kind, 'video');
+  assert.match(pollBody.asset.url, /^https:\/\/cdn\.example\.test\//);
+});
+
+test('OPEND-8388: DELETE /projects/:id cleans up non-cascading FK children before deleting project', async () => {
+  const executedSql: string[] = [];
+  const client = {
+    async query(sql: string) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      executedSql.push(text);
+      if (text.includes('SELECT 1 FROM tv_projects')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  };
+  const db = {
+    async connect() {
+      return client;
+    },
+    query: client.query.bind(client),
+  } as unknown as Pool;
+
+  const app = createActorApp();
+  app.route('/projects', projects(db));
+
+  const res = await app.request('/projects/p-with-runs', { method: 'DELETE' });
+  assert.equal(res.status, 204);
+
+  const idxOrders = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_video_orders'));
+  const idxJobs = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_jobs'));
+  const idxRuns = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_dag_runs'));
+  const idxQuotes = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_quote_confirmations'));
+  const idxAdapt = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_adapt_runs'));
+  const idxProj = executedSql.findIndex(s => s.startsWith('DELETE FROM tv_projects'));
+  assert.ok(idxOrders > 0 && idxJobs > idxOrders && idxRuns > idxJobs && idxQuotes > idxRuns && idxAdapt > idxQuotes && idxProj > idxAdapt);
+});

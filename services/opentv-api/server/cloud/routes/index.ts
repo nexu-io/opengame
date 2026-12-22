@@ -210,7 +210,7 @@ export function cloudApp(
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia));
+  app.route(cloudPrefix + '/projects', projects(db, undefined, cloudMedia, { storage, env }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db));
   app.route(cloudPrefix + '/materials', materials(db));

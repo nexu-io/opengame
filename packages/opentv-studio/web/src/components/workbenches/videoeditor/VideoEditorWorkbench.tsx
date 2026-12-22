@@ -69,6 +69,33 @@ const ASPECT_OPTIONS: ReadonlyArray<EditorTimelineState['aspectRatio']> = [
 
 const RESOLUTION_OPTIONS: ReadonlyArray<EditorTimelineState['resolution']> = ['720p', '1080p'];
 
+function formatSrtTime(seconds: number): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalMs = Math.round(safe * 1000);
+  const ms = totalMs % 1000;
+  const totalSec = Math.floor(totalMs / 1000);
+  const sec = totalSec % 60;
+  const totalMin = Math.floor(totalSec / 60);
+  const min = totalMin % 60;
+  const hrs = Math.floor(totalMin / 60);
+  return `${String(hrs).padStart(2, '0')}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function buildSrtContent(
+  subtitles: ReadonlyArray<{ startSec: number; endSec: number; text: string }>,
+): string {
+  const sorted = [...subtitles]
+    .filter((sub) => sub.text.trim().length > 0 && sub.endSec > sub.startSec)
+    .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+  return sorted
+    .map(
+      (sub, idx) =>
+        `${idx + 1}\n${formatSrtTime(sub.startSec)} --> ${formatSrtTime(sub.endSec)}\n${sub.text.trim()}`,
+    )
+    .join('\n\n')
+    .concat(sorted.length ? '\n' : '');
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -1186,6 +1213,39 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
                   onClick={handleImportScriptSubtitles}
                 >
                   {isZh ? '导入脚本' : 'From Script'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  data-testid="workbench-export-srt"
+                  disabled={timeline.subtitles.length === 0}
+                  icon={<RiDownload2Line size={12} aria-hidden="true" />}
+                  onClick={() => {
+                    const srt = buildSrtContent(timeline.subtitles);
+                    if (!srt.trim()) {
+                      pushToast(
+                        isZh ? '暂无可导出的字幕内容' : 'No subtitle cues to export',
+                        'warning',
+                      );
+                      return;
+                    }
+                    const blob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const safeStem =
+                      (nodeTitle || 'subtitles')
+                        .replace(/[\r\n\t/\\:*?"<>|]+/g, ' ')
+                        .trim()
+                        .slice(0, 64) || 'subtitles';
+                    downloadExport(url, `${safeStem}.srt`);
+                    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                    pushToast(
+                      isZh ? 'SRT 字幕文件已导出' : 'Exported .srt subtitle file',
+                      'success',
+                    );
+                  }}
+                >
+                  {isZh ? '导出 SRT' : 'Export SRT'}
                 </Button>
               </div>
 

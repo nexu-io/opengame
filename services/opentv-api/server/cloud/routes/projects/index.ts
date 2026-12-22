@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { projectAssets } from '../assets/project-assets.ts';
 import type { Media } from '../../pilot/media.ts';
-import { canvases } from './canvases.ts';
+import type { Storage } from '../../storage/index.ts';
+import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
 import { body, name, router, transaction } from './common.ts';
+import { exportCloudProjectBundle, type CloudProjectExportOptions } from './export.ts';
 import { createCanvas, createProject, projectFields, templates } from './templates.ts';
 
 const internalProjectId = 'adapt-studio';
@@ -31,10 +33,21 @@ const projectPatch = z.object({
   message: 'At least one of title, name, or aspectRatio is required',
 });
 
-export function projects(db: Pool, fetchTemplates = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
+export interface ProjectRouteOptions {
+  storage?: Storage;
+  env?: NodeJS.ProcessEnv;
+  stitchQueue?: StitchQueueLike;
+}
+
+export function projects(
+  db: Pool,
+  fetchTemplates = fetch,
+  cloudMedia?: Pick<Media, 'catalog'>,
+  opts: ProjectRouteOptions = {},
+) {
   const app = router();
   app.route('/', templates(db, fetchTemplates, cloudMedia));
-  app.route('/', canvases(db));
+  app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue }));
   app.route('/', projectAssets(db));
 
   app.get('/', async c => {
@@ -112,6 +125,41 @@ export function projects(db: Pool, fetchTemplates = fetch, cloudMedia?: Pick<Med
     });
   });
 
+  // Compatibility alias when callers omit the canvasId segment for node take switching.
+  app.post('/:project/nodes/:node/takes/:index', async c => {
+    const projectId = c.req.param('project');
+    if (projectId === internalProjectId) return c.notFound();
+    const nodeId = c.req.param('node');
+    const workspaceId = c.get('actor').workspaceId;
+    const { rows } = await db.query<{ canvasId: string; graph: { nodes?: Array<{ id?: string }> } | null }>(
+      `SELECT canvas_id AS "canvasId", graph FROM tv_canvases
+       WHERE workspace_id = $1 AND project_id = $2
+       ORDER BY canvas_id`,
+      [workspaceId, projectId],
+    );
+    const match = rows.find(row =>
+      Array.isArray(row.graph?.nodes) && row.graph.nodes.some(node => node?.id === nodeId),
+    );
+    if (!match) return c.notFound();
+    return selectCanvasNodeTake(c, db, projectId, match.canvasId, nodeId, c.req.param('index'));
+  });
+
+  app.on(['POST', 'GET'], '/:project/export', async c => {
+    const projectId = c.req.param('project');
+    if (projectId === internalProjectId) return c.notFound();
+    const rawBody = c.req.method === 'POST'
+      ? ((await c.req.json().catch(() => ({}))) as { mode?: unknown; includeSessions?: unknown })
+      : {};
+    const rawMode = rawBody.mode ?? c.req.query('mode');
+    const rawIncludeSessions = rawBody.includeSessions ?? c.req.query('includeSessions');
+    const exportOpts: CloudProjectExportOptions = {};
+    if (rawMode === 'lightweight' || rawMode === 'full') exportOpts.mode = rawMode;
+    if (typeof rawIncludeSessions === 'boolean') exportOpts.includeSessions = rawIncludeSessions;
+    else if (rawIncludeSessions === '0' || rawIncludeSessions === 'false') exportOpts.includeSessions = false;
+    else if (rawIncludeSessions === '1' || rawIncludeSessions === 'true') exportOpts.includeSessions = true;
+    return exportCloudProjectBundle(c, db, projectId, exportOpts, opts.storage, opts.env);
+  });
+
   app.delete('/:project', async c => {
     const projectId = c.req.param('project');
     if (projectId === internalProjectId) return c.notFound();
@@ -123,6 +171,37 @@ export function projects(db: Pool, fetchTemplates = fetch, cloudMedia?: Pick<Med
       if (!project.rowCount) return c.notFound();
       await client.query(`UPDATE tv_upload_sessions SET project_id = NULL, expires_at = now()
         WHERE workspace_id = $1 AND project_id = $2`, key);
+      // Clean up child tables whose foreign keys do not specify ON DELETE CASCADE
+      // (tv_video_orders -> tv_jobs -> tv_dag_runs -> tv_canvases, tv_quote_confirmations, tv_adapt_runs).
+      await client.query(
+        `DELETE FROM tv_video_orders
+         WHERE workspace_id = $1 AND job_id IN (
+           SELECT j.job_id FROM tv_jobs j
+           JOIN tv_dag_runs r USING (workspace_id, run_id)
+           WHERE r.workspace_id = $1 AND r.project_id = $2
+         )`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_jobs
+         WHERE workspace_id = $1 AND run_id IN (
+           SELECT run_id FROM tv_dag_runs
+           WHERE workspace_id = $1 AND project_id = $2
+         )`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_dag_runs WHERE workspace_id = $1 AND project_id = $2`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_quote_confirmations WHERE workspace_id = $1 AND project_id = $2`,
+        key,
+      );
+      await client.query(
+        `DELETE FROM tv_adapt_runs WHERE workspace_id = $1 AND project_id = $2`,
+        key,
+      );
       await client.query('DELETE FROM tv_projects WHERE workspace_id = $1 AND project_id = $2', key);
       return c.body(null, 204);
     });

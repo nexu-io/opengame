@@ -58,9 +58,170 @@ export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string,
   return file(c, db, rows[0]);
 }
 
+export type CloudAssetMetadata = {
+  kind: 'image' | 'video' | 'audio' | 'script' | 'model3d' | 'other';
+  mimeType?: string;
+  name?: string;
+  relativePath?: string;
+  category?: string;
+  prompt?: string;
+  source?: 'generated' | 'uploaded';
+  canvasId?: string;
+};
+
+const EXT_METADATA: Record<string, { kind: CloudAssetMetadata['kind']; mimeType: string }> = {
+  png: { kind: 'image', mimeType: 'image/png' },
+  jpg: { kind: 'image', mimeType: 'image/jpeg' },
+  jpeg: { kind: 'image', mimeType: 'image/jpeg' },
+  webp: { kind: 'image', mimeType: 'image/webp' },
+  gif: { kind: 'image', mimeType: 'image/gif' },
+  svg: { kind: 'image', mimeType: 'image/svg+xml' },
+  mp4: { kind: 'video', mimeType: 'video/mp4' },
+  webm: { kind: 'video', mimeType: 'video/webm' },
+  mov: { kind: 'video', mimeType: 'video/quicktime' },
+  mp3: { kind: 'audio', mimeType: 'audio/mpeg' },
+  wav: { kind: 'audio', mimeType: 'audio/wav' },
+  m4a: { kind: 'audio', mimeType: 'audio/mp4' },
+  aac: { kind: 'audio', mimeType: 'audio/aac' },
+  ogg: { kind: 'audio', mimeType: 'audio/ogg' },
+  srt: { kind: 'script', mimeType: 'application/x-subrip' },
+  vtt: { kind: 'script', mimeType: 'text/vtt' },
+  txt: { kind: 'script', mimeType: 'text/plain' },
+  md: { kind: 'script', mimeType: 'text/markdown' },
+  json: { kind: 'script', mimeType: 'application/json' },
+  glb: { kind: 'model3d', mimeType: 'model/gltf-binary' },
+  gltf: { kind: 'model3d', mimeType: 'model/gltf+json' },
+};
+
+const DEFAULT_MIME_BY_KIND: Record<CloudAssetMetadata['kind'], string | undefined> = {
+  image: 'image/png',
+  video: 'video/mp4',
+  audio: 'audio/mpeg',
+  script: 'text/plain',
+  model3d: 'model/gltf-binary',
+  other: undefined,
+};
+
+const DEFAULT_EXT_BY_KIND: Record<CloudAssetMetadata['kind'], string> = {
+  image: '.png',
+  video: '.mp4',
+  audio: '.mp3',
+  script: '.txt',
+  model3d: '.glb',
+  other: '',
+};
+
+function inferFromPath(value: string | null | undefined): { kind: CloudAssetMetadata['kind']; mimeType: string } | undefined {
+  if (!value) return undefined;
+  const clean = value.split(/[?#]/)[0] ?? '';
+  const match = /\.([a-z0-9]{2,5})$/i.exec(clean);
+  if (!match) return undefined;
+  return EXT_METADATA[match[1].toLowerCase()];
+}
+
+function normalizeAssetKind(value: unknown): CloudAssetMetadata['kind'] | undefined {
+  if (typeof value !== 'string') return undefined;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'image' || lower === 'video' || lower === 'audio' || lower === 'script' || lower === 'model3d') {
+    return lower;
+  }
+  if (lower === 'editor' || lower === 'stitch') return 'video';
+  if (lower === 'text') return 'script';
+  return undefined;
+}
+
+function extractCanvasAssetMetadata(
+  rows: Array<{ projectId: string; canvasId: string; graph: Record<string, unknown> | null }>,
+): Map<string, CloudAssetMetadata> {
+  const index = new Map<string, CloudAssetMetadata>();
+  const record = (
+    projectId: string,
+    canvasId: string,
+    rawAsset: unknown,
+    fallbackKind: CloudAssetMetadata['kind'] | undefined,
+    source: 'generated' | 'uploaded',
+    nodePrompt?: string,
+  ) => {
+    if (!rawAsset || typeof rawAsset !== 'object') return;
+    const item = rawAsset as Record<string, unknown>;
+    const rawRel = typeof item.relativePath === 'string' ? item.relativePath.trim() : '';
+    const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+    const leaf = (rawRel || rawId).split('/').pop() ?? '';
+    if (!leaf || /^https?:\/\//i.test(leaf)) return;
+    const normalized = normalizeGeneratedAssetId(leaf);
+    const inferred = inferFromPath(rawRel) ?? inferFromPath(rawId) ?? inferFromPath(typeof item.name === 'string' ? item.name : '');
+    const kind = normalizeAssetKind(item.kind) ?? inferred?.kind ?? fallbackKind ?? 'other';
+    const mimeType =
+      (typeof item.mimeType === 'string' && item.mimeType.trim())
+      || inferred?.mimeType
+      || DEFAULT_MIME_BY_KIND[kind];
+    const name =
+      (typeof item.name === 'string' && item.name.trim())
+      || (rawRel ? rawRel.split('/').pop() : undefined)
+      || (DEFAULT_EXT_BY_KIND[kind] && !leaf.includes('.') ? `${leaf}${DEFAULT_EXT_BY_KIND[kind]}` : leaf);
+    const category = typeof item.category === 'string' && item.category.trim() ? item.category.trim() : undefined;
+    const prompt =
+      (typeof item.prompt === 'string' && item.prompt.trim())
+      || (nodePrompt && nodePrompt.trim())
+      || undefined;
+    const meta: CloudAssetMetadata = {
+      kind,
+      ...(mimeType ? { mimeType } : {}),
+      ...(name ? { name } : {}),
+      ...(rawRel ? { relativePath: rawRel } : {}),
+      ...(category ? { category } : {}),
+      ...(prompt ? { prompt } : {}),
+      source,
+      canvasId,
+    };
+    for (const candidateKey of new Set([leaf, normalized])) {
+      const composite = `${projectId}:${candidateKey}`;
+      const existing = index.get(composite);
+      if (!existing || (existing.kind === 'other' && meta.kind !== 'other')) {
+        index.set(composite, meta);
+      }
+    }
+  };
+
+  for (const row of rows) {
+    const nodes = Array.isArray(row.graph?.nodes) ? row.graph.nodes : [];
+    for (const rawNode of nodes) {
+      if (!rawNode || typeof rawNode !== 'object') continue;
+      const node = rawNode as { type?: unknown; data?: Record<string, unknown> };
+      const data = node.data && typeof node.data === 'object' ? node.data : {};
+      const nodeKind = normalizeAssetKind(node.type ?? data.kind);
+      const nodePrompt = typeof data.prompt === 'string' ? data.prompt : undefined;
+      if (Array.isArray(data.outputAssets)) {
+        for (const item of data.outputAssets) record(row.projectId, row.canvasId, item, nodeKind, 'generated', nodePrompt);
+      }
+      if (Array.isArray(data.takeHistory)) {
+        for (const take of data.takeHistory) {
+          if (take && typeof take === 'object' && Array.isArray((take as { outputAssets?: unknown }).outputAssets)) {
+            for (const item of (take as { outputAssets: unknown[] }).outputAssets) {
+              record(row.projectId, row.canvasId, item, nodeKind, 'generated', nodePrompt);
+            }
+          }
+        }
+      }
+      if (Array.isArray(data.inputAssets)) {
+        for (const item of data.inputAssets) record(row.projectId, row.canvasId, item, undefined, 'uploaded');
+      }
+    }
+  }
+  return index;
+}
+
 export async function listAssets(db: Pool, workspace: string, project?: string) {
   if (project === internalProjectId) return [];
-  const { rows } = await db.query(`SELECT a.project_id AS "projectId", p.title AS "projectName",
+  const { rows } = await db.query<{
+    projectId: string;
+    projectName: string;
+    assetId: string;
+    blobSha256: string | null;
+    remoteCdnUrl: string | null;
+    sizeBytes: string | null;
+    createdAt: string;
+  }>(`SELECT a.project_id AS "projectId", p.title AS "projectName",
     a.asset_id AS "assetId", a.blob_sha256 AS "blobSha256", a.remote_cdn_url AS "remoteCdnUrl",
     b.size_bytes::text AS "sizeBytes", p.created_at AS "createdAt"
     FROM tv_project_assets a
@@ -69,5 +230,54 @@ export async function listAssets(db: Pool, workspace: string, project?: string) 
     WHERE a.workspace_id = $1 AND a.project_id <> $3 AND ($2::text IS NULL OR a.project_id = $2)
     ORDER BY p.created_at DESC, a.project_id, a.asset_id`,
     [workspace, project ?? null, internalProjectId]);
-  return rows;
+
+  if (!rows.length) return [];
+
+  const projectIds = [...new Set(rows.map(r => r.projectId))];
+  const canvasRes = await db.query<{ projectId: string; canvasId: string; graph: Record<string, unknown> | null }>(
+    `SELECT project_id AS "projectId", canvas_id AS "canvasId", graph
+     FROM tv_canvases
+     WHERE workspace_id = $1 AND project_id = ANY($2::text[])`,
+    [workspace, projectIds],
+  );
+  const metadataByKey = extractCanvasAssetMetadata(canvasRes.rows);
+  const store = stores.get(db);
+
+  return Promise.all(
+    rows.map(async row => {
+      const normalized = normalizeGeneratedAssetId(row.assetId);
+      const fromCanvas =
+        metadataByKey.get(`${row.projectId}:${row.assetId}`)
+        ?? metadataByKey.get(`${row.projectId}:${normalized}`);
+      const fromExt = inferFromPath(row.assetId) ?? inferFromPath(row.remoteCdnUrl);
+      const kind = fromCanvas?.kind ?? fromExt?.kind ?? 'other';
+      const mimeType = fromCanvas?.mimeType ?? fromExt?.mimeType ?? DEFAULT_MIME_BY_KIND[kind];
+      const ext = DEFAULT_EXT_BY_KIND[kind];
+      const displayName =
+        fromCanvas?.name
+        ?? (ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId);
+      const relativePath = fromCanvas?.relativePath ?? displayName;
+      let previewUrl = row.remoteCdnUrl ?? `/api/opentv/assets/${encodeURIComponent(row.projectId)}/${encodeURIComponent(row.assetId)}/file`;
+      if (store && (row.blobSha256 || row.remoteCdnUrl)) {
+        const signedEntry = await signed(store, workspace, {
+          blob_sha256: row.blobSha256,
+          remote_cdn_url: row.remoteCdnUrl,
+        }).catch(() => undefined);
+        if (signedEntry?.url) previewUrl = signedEntry.url;
+      }
+      return {
+        ...row,
+        kind,
+        ...(mimeType ? { mimeType } : {}),
+        name: displayName,
+        relativePath,
+        source: fromCanvas?.source ?? (fromCanvas ? 'generated' : 'uploaded'),
+        ...(fromCanvas?.category ? { category: fromCanvas.category } : {}),
+        ...(fromCanvas?.prompt ? { prompt: fromCanvas.prompt } : {}),
+        ...(fromCanvas?.canvasId ? { canvasId: fromCanvas.canvasId } : {}),
+        url: previewUrl,
+        previewUrl,
+      };
+    }),
+  );
 }

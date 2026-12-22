@@ -13,6 +13,16 @@ export type AssetRow = {
   remoteCdnUrl?: string;
   sizeBytes?: string | number;
   createdAt?: string;
+  kind?: AssetItem['kind'];
+  mimeType?: string;
+  name?: string;
+  relativePath?: string;
+  category?: AssetItem['category'];
+  prompt?: string;
+  source?: AssetItem['source'];
+  canvasId?: string;
+  url?: string;
+  previewUrl?: string;
 };
 type Bound = { blobSha256: string; asset?: AssetRow };
 type Plan = { deduplicated: true } & Bound | {
@@ -49,19 +59,31 @@ export async function upload(request: CloudRequest, file: Blob, projectId?: stri
 }
 
 export function assetItem(row: AssetRow, file?: File): AssetItem {
-  const leaf = file?.name ?? row.assetId.split('/').pop() ?? row.assetId;
+  const leaf = file?.name ?? row.name ?? row.assetId.split('/').pop() ?? row.assetId;
   const size = file?.size ?? (row.sizeBytes !== undefined ? Number(row.sizeBytes) : undefined);
+  const mimeType = file?.type || row.mimeType;
+  const inferredKind = classifyDroppedFile(leaf, mimeType)?.assetKind;
+  const kind: AssetItem['kind'] =
+    (row.kind && row.kind !== 'other' ? row.kind : undefined)
+    ?? inferredKind
+    ?? row.kind
+    ?? 'other';
+  const resolvedUrl = row.url || row.previewUrl || row.remoteCdnUrl;
   return {
     id: row.assetId,
     projectId: row.projectId,
     projectName: row.projectName,
-    relativePath: row.assetId,
+    canvasId: row.canvasId,
+    relativePath: row.relativePath || row.assetId,
     name: leaf,
-    kind: classifyDroppedFile(leaf, file?.type)?.assetKind ?? 'other',
-    mimeType: file?.type,
+    kind,
+    category: row.category,
+    mimeType,
     sizeBytes: Number.isFinite(size) ? size : undefined,
-    source: 'uploaded',
+    prompt: row.prompt,
+    source: row.source ?? 'uploaded',
     sha256: row.blobSha256,
+    url: resolvedUrl,
     createdAt: row.createdAt ?? new Date().toISOString(),
   };
 }
@@ -105,7 +127,8 @@ export async function signAssets(request: CloudRequest, projectId: string, ids: 
 export async function signCanvases(request: CloudRequest, docs: CanvasDocument[]) {
   const groups = new Map<string, string[]>();
   for (const doc of docs) for (const { data } of doc.nodes) {
-    for (const asset of [...data.inputAssets ?? [], ...data.outputAssets ?? []]) {
+    const takeOutputs = (data.takeHistory ?? []).flatMap(take => take.outputAssets ?? []);
+    for (const asset of [...data.inputAssets ?? [], ...data.outputAssets ?? [], ...takeOutputs]) {
       const project = asset.sourceProjectId || doc.projectId;
       const ids = groups.get(project) ?? [];
       ids.push(asset.relativePath || asset.id);

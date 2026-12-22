@@ -165,6 +165,28 @@ export interface RefreshTemplatesResult {
   aborted?: boolean;
 }
 
+export function wouldCreateCanvasCycle(
+  edges: ReadonlyArray<{ source: string; target: string }>,
+  source: string,
+  target: string,
+): boolean {
+  if (!source || !target) return false;
+  if (source === target) return true;
+  const visited = new Set<string>();
+  const queue: string[] = [target];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const edge of edges) {
+      if (edge.source !== current) continue;
+      if (edge.target === source) return true;
+      if (!visited.has(edge.target)) queue.push(edge.target);
+    }
+  }
+  return false;
+}
+
 export interface ToastItem {
   id: string;
   kind: 'info' | 'success' | 'warning' | 'error';
@@ -893,7 +915,7 @@ export interface AppState extends ConfirmationState {
     measured: Record<string, { width?: number; height?: number }>,
   ) => void;
   branchNode: (nodeId: string) => CanvasNode | undefined;
-  connectNodes: (source: string, target: string, sourceHandle?: string | null, targetHandle?: string | null) => void;
+  connectNodes: (source: string, target: string, sourceHandle?: string | null, targetHandle?: string | null) => boolean;
   selectNode: (nodeId: string | null) => void;
   setSelectedNodeIds: (ids: string[]) => void;
   setSelectedEdgeIds: (ids: string[]) => void;
@@ -3059,16 +3081,26 @@ function createAppStore(
 
   connectNodes: (source, target, sourceHandle, targetHandle) => {
     const { activeProjectId, activeCanvasId, canvases, locale } = get();
-    if (!activeProjectId || !activeCanvasId || source === target) return;
+    if (!activeProjectId || !activeCanvasId || source === target) return false;
     const key = canvasKey(activeProjectId, activeCanvasId);
     const current = canvases[key];
-    if (!current) return;
+    if (!current) return false;
 
     let srcNode = current.nodes.find((n) => n.id === source);
     let tgtNode = current.nodes.find((n) => n.id === target);
-    if (!srcNode || !tgtNode) return;
+    if (!srcNode || !tgtNode) return false;
 
     const isZh = locale === 'zh-CN';
+    if (wouldCreateCanvasCycle(current.edges, source, target)) {
+      get().pushToast(
+        isZh
+          ? '不能形成循环连线，请保持工作流为单向依赖'
+          : 'Cannot create a circular connection (DAG cycle)',
+        'warning',
+      );
+      return false;
+    }
+
     if (srcNode.data.uploadState === 'uploading' || tgtNode.data.uploadState === 'uploading') {
       const involvesEditor = tgtNode.type === 'editor' || srcNode.type === 'editor';
       get().pushToast(
@@ -3081,7 +3113,7 @@ function createAppStore(
             : 'Please wait for asset upload to finish before connecting',
         'warning',
       );
-      return;
+      return false;
     }
 
     const normalizedSourceHandle =
@@ -3098,7 +3130,7 @@ function createAppStore(
         isZh ? '暂不支持将此类节点直接相连' : 'These nodes cannot be connected directly',
         'warning',
       );
-      return;
+      return false;
     }
 
     let nodesWorking = current.nodes;
@@ -3177,7 +3209,7 @@ function createAppStore(
       const alreadyLinked = edgesWorking.some(
         (e) => e.source === srcNode!.id && e.target === tgtNode!.id,
       );
-      if (alreadyLinked) return;
+      if (alreadyLinked) return true;
       const srcPort = getNodeOutputPorts(srcNode.type)[0];
       const fallbackChannel = srcPort?.channel ?? 'text';
       plan = {
@@ -3193,9 +3225,9 @@ function createAppStore(
         isZh ? '暂不支持将此类节点直接相连' : 'These nodes cannot be connected directly',
         'warning',
       );
-      return;
+      return false;
     }
-    if (plan.status === 'duplicate') return;
+    if (plan.status === 'duplicate') return true;
 
     get().pushHistorySnapshot();
     trackUiClick('canvas_create', 'connect_nodes', {
@@ -3238,6 +3270,7 @@ function createAppStore(
       selectedEdgeIds: state.selectedEdgeIds.filter((id) => validEdgeIds.has(id)),
     }));
     void get().saveActiveCanvas();
+    return true;
   },
 
   selectNode: (nodeId) => {
