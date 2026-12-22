@@ -1520,4 +1520,87 @@ describe('OPEND-8361 generation recovery', () => {
     );
     assert.equal(magiAlwaysAudio.generate_audio, undefined, 'magi-2 must omit generate_audio: false');
   });
+
+  it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {
+    const f = fixture('image');
+    const stepBody = JSON.stringify({
+      model: 'seedream-5.0',
+      prompt: 'rain alley',
+      output: { aspect_ratio: '9:16', resolution: '1K' },
+    });
+    f.order.request_body_sha256 = digest(stepBody);
+    f.bus.load = async () => ({
+      sessionHash: 'hash',
+      steps: [{ nodeId: 'node', body: stepBody, parents: [], modality: 'image' }],
+    });
+    const submitted: Array<{ key: string | null; body: Record<string, unknown> }> = [];
+    const customApi = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        const headers = new Headers(init?.headers);
+        submitted.push({ key: headers.get('idempotency-key'), body: parsed });
+        if (submitted.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'invalid_request',
+                message:
+                  'unpublished output profile ({ aspect_ratio: "9:16", resolution: "1K" }) for model; supported { aspect_ratio, resolution } profiles: { aspect_ratio: "1:1", resolution: "2K" }, { aspect_ratio: "9:16", resolution: "2K" }',
+              },
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return Response.json({
+          assets: [{ b64_json: Buffer.from('fake-png-bytes').toString('base64'), content_type: 'image/png' }],
+        });
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    };
+
+    const savedBlobs: number[] = [];
+    const db = {
+      query: async (sql: string, args?: unknown[]) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...f.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes('SELECT status FROM tv_jobs') || sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...f.job }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) f.job.status = 'submitting';
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) f.order.status = 'submitting';
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code')) {
+          Object.assign(f.job, { status: args?.[2], errorCode: args?.[3], errorMessage: args?.[4] });
+        }
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) {
+          return { rows: [{ project_id: 'p', canvas_id: 'c', node_id: 'node' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({
+        query: (sql: string, args?: unknown[]) => db.query(sql, args),
+        release() {},
+      }),
+    } as unknown as Pool;
+
+    await dispatch(
+      db,
+      customApi,
+      {
+        bus: f.bus,
+        media: {
+          cancel: async () => {},
+          save: async () => ({ sha: 'a'.repeat(64), size: 14 }),
+          saveBytes: async (_actor, bytes) => {
+            savedBlobs.push(bytes.byteLength);
+            return { sha: 'b'.repeat(64), size: bytes.byteLength };
+          },
+        },
+      },
+      { workspaceId: 'ws', jobId: 'job' },
+    );
+    assert.equal(submitted.length, 2, 'must retry once pre-billing with adapted profile');
+    assert.deepEqual(submitted[0].body.output, { aspect_ratio: '9:16', resolution: '1K' });
+    assert.deepEqual(submitted[1].body.output, { aspect_ratio: '9:16', resolution: '2K' });
+    assert.notEqual(submitted[1].key, submitted[0].key, 'must rotate idempotency key on adapted resubmit');
+    assert.equal(savedBlobs.length, 1);
+    assert.equal(f.job.status, 'succeeded');
+  });
 });

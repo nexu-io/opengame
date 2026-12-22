@@ -7,7 +7,8 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
-import { CREDITS_PER_USD, type DetailedMediaEstimate, type Media } from '../pilot/media.ts';
+import { CREDITS_PER_USD, type CloudCatalogModelEntry, type DetailedMediaEstimate, type Media } from '../pilot/media.ts';
+import { findCatalogModel } from '../pilot/model-capabilities.ts';
 
 const MAX_CACHE_ENTRIES = 2_000;
 const DEFAULT_CACHE_TTL_MS = 60_000;
@@ -92,7 +93,8 @@ function toPricingSpec(input: ModelEstimateInput): Record<string, unknown> {
   };
 }
 
-export type EstimateMediaService = Pick<Media, 'prepareEstimate' | 'estimateDetailed'>;
+export type EstimateMediaService = Pick<Media, 'prepareEstimate' | 'estimateDetailed'> &
+  Partial<Pick<Media, 'catalog'>>;
 
 /**
  * Creates a bounded TTL + in-flight deduplicated estimator over AMR `pricing/estimate`
@@ -140,11 +142,12 @@ export function createCachedModelEstimator(
   async function estimateOne(
     actor: WorkspaceActor,
     input: ModelEstimateInput,
+    preloadedCatalog?: readonly CloudCatalogModelEntry[],
   ): Promise<ModelEstimateResponse> {
     const batchCount = Math.max(1, Math.min(4, Math.round(input.batchCount ?? 1)));
     const spec = toPricingSpec(input);
-    const prepared = mediaService.prepareEstimate(spec);
-    if (prepared.modality === 'text' || !prepared.amrBody) {
+    const initialPrepared = mediaService.prepareEstimate(spec);
+    if (initialPrepared.modality === 'text' || !initialPrepared.amrBody) {
       return {
         ...(input.id ? { id: input.id } : {}),
         costUsd: 0,
@@ -156,6 +159,13 @@ export function createCachedModelEstimator(
         cached: true,
       };
     }
+
+    let catalog = preloadedCatalog;
+    if (!catalog && (initialPrepared.modality === 'image' || initialPrepared.modality === 'video') && mediaService.catalog) {
+      catalog = await mediaService.catalog(actor).catch(() => undefined);
+    }
+    const catalogEntry = findCatalogModel(catalog, initialPrepared.bareModel, initialPrepared.modality);
+    const prepared = catalogEntry ? mediaService.prepareEstimate(spec, catalogEntry) : initialPrepared;
 
     const extraKey = JSON.stringify({
       inputImages: input.inputImages ?? 0,
@@ -170,7 +180,7 @@ export function createCachedModelEstimator(
     let pending = inFlight.get(cacheKey);
     if (!pending) {
       pending = mediaService
-        .estimateDetailed(actor, spec)
+        .estimateDetailed(actor, spec, catalogEntry)
         .then((result) => {
           writeCache(cacheKey, result);
           return result;
@@ -249,6 +259,9 @@ export function modelEstimateRoutes(mediaService?: EstimateMediaService) {
     }
     const actor = c.get('actor');
     const items = parsed.data.items;
+    const preloadedCatalog = mediaService?.catalog
+      ? await mediaService.catalog(actor).catch(() => undefined)
+      : undefined;
     const results: ModelEstimateResponse[] = new Array(items.length);
     let cursor = 0;
     const workers = Array.from({ length: Math.min(BATCH_CONCURRENCY, items.length) }, async () => {
@@ -256,7 +269,7 @@ export function modelEstimateRoutes(mediaService?: EstimateMediaService) {
         const idx = cursor++;
         const item = items[idx];
         try {
-          results[idx] = await estimator.estimateOne(actor, item);
+          results[idx] = await estimator.estimateOne(actor, item, preloadedCatalog);
         } catch (err) {
           const code = err instanceof Denied ? err.message.toLowerCase() : 'estimate_unavailable';
           results[idx] = {

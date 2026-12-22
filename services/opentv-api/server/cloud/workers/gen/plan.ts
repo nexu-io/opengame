@@ -3,6 +3,14 @@ import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-s
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
+import {
+  findCatalogModel,
+  resolveCloudImageOutput,
+  resolveCloudVideoAudioParam,
+  resolveCloudVideoDuration,
+  resolveCloudVideoResolution,
+  type CloudModelCapabilities,
+} from '../../pilot/model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
@@ -102,22 +110,31 @@ export function buildCloudVideoBody(
   prompt: string,
   data: Record<string, unknown>,
   hasFrameInput: boolean,
+  capabilities?: CloudModelCapabilities,
 ): Record<string, unknown> {
-  const duration =
+  const rawDuration =
     typeof data.durationSec === 'number' && Number.isFinite(data.durationSec)
       ? data.durationSec
       : typeof data.duration === 'number' && Number.isFinite(data.duration)
         ? data.duration
         : undefined;
+  const duration = resolveCloudVideoDuration(rawDuration, capabilities);
   const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
   const followsFrame = hasFrameInput && followsFirstFrameRatio(bareModel);
   const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
-  const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
-  let generateAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
-  if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
-    generateAudio = undefined;
-  } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
-    generateAudio = undefined;
+  const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
+  const resolution = rawResolution !== undefined
+    ? resolveCloudVideoResolution(rawResolution, capabilities)
+    : undefined;
+  const requestedAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
+  const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities);
+  let generateAudio = dynamicAudio.value;
+  if (!dynamicAudio.handled) {
+    if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
+      generateAudio = undefined;
+    } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
+      generateAudio = undefined;
+    }
   }
   return {
     model: bareModel,
@@ -520,12 +537,15 @@ export function planSteps(
     };
 
     if (rawKind === 'image') {
-      const aspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : '9:16';
-      const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : '1K';
+      const requestedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+      const requestedResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
+      const catalogEntry = findCatalogModel(catalog, bareModel, 'image');
+      const hasInputImage = mediaInputs.length > 0 || staticAssets.length > 0;
+      const output = resolveCloudImageOutput(requestedAspectRatio, requestedResolution, catalogEntry?.capabilities, hasInputImage);
       const body = JSON.stringify({
         model: bareModel,
         prompt: joinedPrompt,
-        output: { aspect_ratio: aspectRatio, resolution },
+        output,
       });
       steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta });
       return;
@@ -562,7 +582,10 @@ export function planSteps(
     const hasFrameInput = [...mediaInputs, ...staticAssets].some(
       (item) => item.role === 'first_frame' || item.role === 'last_frame',
     );
-    const body = JSON.stringify(buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput));
+    const videoCatalogEntry = findCatalogModel(catalog, bareModel, 'video');
+    const body = JSON.stringify(
+      buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput, videoCatalogEntry?.capabilities),
+    );
     steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
   }
   if (target) visit(target);

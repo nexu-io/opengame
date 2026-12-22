@@ -5,6 +5,13 @@ import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-p
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { mapStatusToFailureCode, type CloudMonitor, type OpenTvCallerSource, type OpenTvModality } from '../metrics.ts';
 import { Denied, id, type DeniedStatus } from './access.ts';
+import {
+  extractCloudModelCapabilities,
+  resolveCloudImageOutput,
+  resolveCloudVideoDuration,
+  resolveCloudVideoResolution,
+  type CloudModelCapabilities,
+} from './model-capabilities.ts';
 import { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud } from './template-models.ts';
 
 export { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud };
@@ -206,11 +213,7 @@ export interface CloudCatalogModelEntry {
   categories: string[];
   description: string;
   supportedModes: string[];
-  capabilities?: {
-    resolutions?: unknown[];
-    durations?: unknown[];
-    aspectRatios?: unknown[];
-  };
+  capabilities?: CloudModelCapabilities;
   source: 'live';
 }
 
@@ -379,11 +382,7 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,
-    capabilities: {
-      ...(Array.isArray(caps.resolutions) ? { resolutions: caps.resolutions } : {}),
-      ...(Array.isArray(caps.durations) ? { durations: caps.durations } : {}),
-      ...(Array.isArray(caps.ratios) ? { aspectRatios: caps.ratios } : {}),
-    },
+    capabilities: extractCloudModelCapabilities(row),
     source: 'live',
   };
 }
@@ -441,6 +440,7 @@ export interface PreparedMediaEstimateSpec {
 export function prepareMediaEstimateSpec(
   data: unknown,
   env: NodeJS.ProcessEnv = process.env,
+  catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
 ): PreparedMediaEstimateSpec {
   const spec = mediaInput.parse(data);
   const batchCount = spec.batchCount ?? 1;
@@ -455,13 +455,31 @@ export function prepareMediaEstimateSpec(
       cacheKey: 'text:0',
     };
   }
-  const rawResolution =
-    spec.resolution ?? (modality === 'image' ? '1K' : modality === 'video' ? '720p' : undefined);
-  // MiniMax H3 standard-definition tier is 768p rather than 720p.
-  const resolution =
-    bareModel === 'minimax-h3' && (!rawResolution || rawResolution.toLowerCase() === '720p')
-      ? '768p'
-      : rawResolution;
+  const caps = catalogEntry?.capabilities;
+  const normalizedRatio = spec.aspectRatio?.trim();
+  const effectiveRatioInput =
+    normalizedRatio && !/^(?:auto|adaptive)$/i.test(normalizedRatio) ? normalizedRatio : undefined;
+  let resolution: string | undefined;
+  let effectiveRatio = effectiveRatioInput;
+  if (modality === 'image') {
+    const resolvedImage = resolveCloudImageOutput(
+      effectiveRatioInput,
+      spec.resolution,
+      caps,
+      Boolean(spec.inputImages && spec.inputImages > 0),
+    );
+    resolution = resolvedImage.resolution;
+    if (effectiveRatioInput) effectiveRatio = resolvedImage.aspect_ratio;
+  } else if (modality === 'video') {
+    const fallbackVideoRes = bareModel === 'minimax-h3' ? '768p' : '720p';
+    const requestedVideoRes =
+      bareModel === 'minimax-h3' && spec.resolution?.toLowerCase() === '720p' && !caps?.resolutions?.length
+        ? '768p'
+        : spec.resolution;
+    resolution = resolveCloudVideoResolution(requestedVideoRes, caps, fallbackVideoRes);
+  } else {
+    resolution = spec.resolution;
+  }
   const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
   const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
   const audioText =
@@ -474,13 +492,10 @@ export function prepareMediaEstimateSpec(
       : undefined;
   const duration =
     modality === 'video'
-      ? (spec.durationSec ?? 5)
+      ? resolveCloudVideoDuration(spec.durationSec ?? 5, caps)
       : isMusicModel || isSfxModel
         ? (spec.durationSec ?? 5)
         : spec.durationSec;
-  const normalizedRatio = spec.aspectRatio?.trim();
-  const effectiveRatio =
-    normalizedRatio && !/^(?:auto|adaptive)$/i.test(normalizedRatio) ? normalizedRatio : undefined;
   const amrBody: Record<string, unknown> = {
     mode: 'exact',
     model: bareModel,
@@ -747,19 +762,31 @@ export function media(
         return [...models.values()];
       });
     },
-    prepareEstimate(data: unknown) {
-      return prepareMediaEstimateSpec(data, env);
+    prepareEstimate(data: unknown, catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>) {
+      return prepareMediaEstimateSpec(data, env, catalogEntry);
     },
-    async estimateDetailed(actor: WorkspaceActor, data: unknown) {
-      const prepared = prepareMediaEstimateSpec(data, env);
+    async estimateDetailed(
+      actor: WorkspaceActor,
+      data: unknown,
+      catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+    ) {
+      const prepared = prepareMediaEstimateSpec(data, env, catalogEntry);
       return estimatePreparedDetailed(actor, prepared);
     },
-    async estimateUnit(actor: WorkspaceActor, data: unknown) {
-      const prepared = prepareMediaEstimateSpec(data, env);
+    async estimateUnit(
+      actor: WorkspaceActor,
+      data: unknown,
+      catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+    ) {
+      const prepared = prepareMediaEstimateSpec(data, env, catalogEntry);
       return estimatePreparedUnit(actor, prepared);
     },
-    async estimate(actor: WorkspaceActor, data: unknown) {
-      const prepared = prepareMediaEstimateSpec(data, env);
+    async estimate(
+      actor: WorkspaceActor,
+      data: unknown,
+      catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+    ) {
+      const prepared = prepareMediaEstimateSpec(data, env, catalogEntry);
       const unitCost = await estimatePreparedUnit(actor, prepared);
       return unitCost * BigInt(prepared.batchCount);
     },

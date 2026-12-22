@@ -24,7 +24,8 @@ import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
 import { mapStatusToFailureCode, metrics, type CloudMonitor, type OpenTvMcpCallerSource } from '../metrics.ts';
 import { pilot } from '../pilot/index.ts';
-import { media } from '../pilot/media.ts';
+import { media, normalizeCloudMediaModel } from '../pilot/media.ts';
+import { findCatalogModel } from '../pilot/model-capabilities.ts';
 import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
@@ -213,8 +214,16 @@ export function cloudApp(
         storage,
         ...(pricing
           ? {
-              estimateNodeCredits: async (node, actor) =>
-                pricing.estimate(
+              estimateNodeCredits: async (node, actor) => {
+                const liveCatalog = cachedCatalogLoader
+                  ? await cachedCatalogLoader(actor).catch(() => undefined)
+                  : undefined;
+                const rawModel = typeof node.data?.model === 'string' ? node.data.model : '';
+                const mod = node.type === 'image' || node.type === 'video' || node.type === 'audio' ? node.type : undefined;
+                const catalogEntry = rawModel && liveCatalog?.length
+                  ? findCatalogModel(liveCatalog, normalizeCloudMediaModel(rawModel), mod)
+                  : undefined;
+                return pricing.estimate(
                   {
                     workspaceId: actor.workspaceId,
                     memberId: actor.memberId,
@@ -226,7 +235,9 @@ export function cloudApp(
                     ...node.data,
                     ...(node.type ? { nodeType: node.type } : {}),
                   },
-                ),
+                  catalogEntry,
+                );
+              },
               listCloudModels: cachedCatalogLoader,
             }
           : {}),

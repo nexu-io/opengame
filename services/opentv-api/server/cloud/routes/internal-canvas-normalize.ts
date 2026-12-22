@@ -83,6 +83,15 @@ const NODE_TYPE_ALIASES: Record<string, string> = {
   blocking: 'stage3d',
 };
 
+const CANONICAL_AUTHOR_OPS = new Set([
+  'replace_graph',
+  'add_node',
+  'update_node',
+  'delete_node',
+  'connect_nodes',
+  'disconnect_nodes',
+]);
+
 const AUTHOR_OP_ALIASES: Record<string, string> = {
   patch_node: 'update_node',
   edit_node: 'update_node',
@@ -258,20 +267,43 @@ function preprocessAuthorGraph(rawGraph: unknown): unknown {
 function preprocessAuthorOperation(rawOp: unknown): unknown {
   if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) return rawOp;
   const rawRec = rawOp as Record<string, unknown>;
-  const rawOpName = typeof rawRec.op === 'string'
-    ? rawRec.op.trim().toLowerCase()
-    : typeof rawRec.action === 'string'
-      ? rawRec.action.trim().toLowerCase()
-      : '';
-  const mappedOp = AUTHOR_OP_ALIASES[rawOpName] ?? rawRec.op;
-  const rec: Record<string, unknown> = mappedOp !== rawRec.op ? { ...rawRec, op: mappedOp } : rawRec;
+  const hasExplicitOp = typeof rawRec.op === 'string' && rawRec.op.trim().length > 0;
+  let opSourceKey: 'op' | 'action' | 'type' | null = null;
+  let rawOpName = '';
+  if (hasExplicitOp) {
+    opSourceKey = 'op';
+    rawOpName = (rawRec.op as string).trim().toLowerCase();
+  } else if (typeof rawRec.action === 'string' && rawRec.action.trim()) {
+    opSourceKey = 'action';
+    rawOpName = rawRec.action.trim().toLowerCase();
+  } else if (typeof rawRec.type === 'string' && rawRec.type.trim()) {
+    const candidate = rawRec.type.trim().toLowerCase();
+    if (CANONICAL_AUTHOR_OPS.has(candidate) || Object.hasOwn(AUTHOR_OP_ALIASES, candidate)) {
+      opSourceKey = 'type';
+      rawOpName = candidate;
+    }
+  }
+  const canonicalOp = CANONICAL_AUTHOR_OPS.has(rawOpName)
+    ? rawOpName
+    : Object.hasOwn(AUTHOR_OP_ALIASES, rawOpName)
+      ? AUTHOR_OP_ALIASES[rawOpName]
+      : rawRec.op;
+  const rec: Record<string, unknown> = opSourceKey && opSourceKey !== 'op'
+    ? (() => {
+        const copy: Record<string, unknown> = { ...rawRec, op: canonicalOp };
+        delete copy[opSourceKey];
+        return copy;
+      })()
+    : canonicalOp !== rawRec.op
+      ? { ...rawRec, op: canonicalOp }
+      : rawRec;
   const op = rec.op;
   if (op === 'replace_graph' && rec.graph) {
     return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
   }
   if (op === 'add_node') {
     if (rec.node) {
-      return { ...rec, node: preprocessAuthorNode(rec.node) };
+      return { op: 'add_node', node: preprocessAuthorNode(rec.node) };
     }
     if (typeof rec.id === 'string' || typeof rec.nodeId === 'string') {
       const { op: _op, ...rest } = rec;
@@ -379,7 +411,7 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       };
     }
   }
-  return rawOp;
+  return rec;
 }
 
 export function preprocessAuthorRequestBody(raw: unknown): unknown {

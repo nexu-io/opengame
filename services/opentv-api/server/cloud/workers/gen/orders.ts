@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
+import { adaptImageBodyFromAmrProfileError } from '../../pilot/model-capabilities.ts';
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
@@ -691,6 +692,29 @@ async function send(
     await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
     if (!services) throw error;
     return;
+  }
+  // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
+  // image output profiles shifted ahead of our catalog cache, adapt once to the closest
+  // published { aspect_ratio, resolution } profile reported by AMR and resubmit pre-billing.
+  if (modality === 'image' && response.status === 400) {
+    let rawMessage = '';
+    try {
+      const parsed = await parseUpstreamErrorBody(response.clone());
+      rawMessage = parsed.rawMessage;
+    } catch {
+      // Ignore clone read issues and let normal persistResponse surface the original error.
+    }
+    const adaptedBody = rawMessage ? adaptImageBodyFromAmrProfileError(body, rawMessage) : null;
+    if (adaptedBody) {
+      await response.body?.cancel().catch(() => {});
+      try {
+        response = await api.submit(order, `${order.idempotency_key}:profile-adapt`, adaptedBody, modality);
+      } catch (error) {
+        await recordUncertainOutcome(db, order, services, modality, requestFailure(error));
+        if (!services) throw error;
+        return;
+      }
+    }
   }
   if (response.status === 429) {
     const retry = response.headers.get('retry-after');

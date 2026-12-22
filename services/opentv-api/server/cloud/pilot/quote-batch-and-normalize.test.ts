@@ -138,3 +138,33 @@ test('OPEND-8556: preprocessAuthorRequestBody lifts targetHandle/sourceHandle cl
   });
   assert.equal('targetHandle' in out.operations[2], false);
 });
+
+test('preprocessAuthorRequestBody lifts type/action op aliases cleanly without clobbering flat add_node node.type', () => {
+  const out = preprocessAuthorRequestBody({
+    operations: [
+      { type: 'update_node', nodeId: 'shot-1', data: { prompt: 'Updated prompt' } },
+      { type: 'add_edge', source: 'img-1', target: 'shot-1', targetHandle: 'first_frame' },
+      { action: 'delete_node', nodeId: 'old-1' },
+      { op: 'add_node', id: 'img-2', type: 'image', label: 'Hero', prompt: 'Neon rain' },
+    ],
+  }) as { operations: Array<Record<string, unknown>> };
+
+  assert.deepEqual(out.operations[0], {
+    op: 'update_node',
+    nodeId: 'shot-1',
+    data: { prompt: 'Updated prompt' },
+  });
+  assert.equal('type' in out.operations[0], false);
+
+  assert.deepEqual(out.operations[1], {
+    op: 'connect_nodes',
+    edge: { source: 'img-1', target: 'shot-1', targetHandle: 'first_frame' },
+  });
+  assert.equal('type' in out.operations[1], false);
+
+  assert.deepEqual(out.operations[2], { op: 'delete_node', nodeId: 'old-1' });
+  assert.equal('action' in out.operations[2], false);
+
+  assert.equal(out.operations[3].op, 'add_node');
+  assert.equal((out.operations[3].node as { type?: string }).type, 'image');
+});
