@@ -33,6 +33,7 @@ import {
   inspectTvReferenceUrl,
 } from '../../shared/tv-capabilities.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import {
   LEGACY_CHATTY_TV_TOOL_NAMES,
@@ -1893,5 +1894,143 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(forbidden.isError, true);
     assert.equal((forbidden.structuredContent?.error as { code?: string })?.code, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
     assert.equal(mock.calls.authorCanvas, 2);
+  });
+
+  it('OPEND-8555: bind_node_asset bridges OpenGame workspace library assets into OpenTV when OpenTV returns WORKSPACE_ASSET_NOT_FOUND', async () => {
+    const mock = createMockTvPort();
+    const libAssetId = '98019cb9-b54c-40d0-a111-222222222222';
+    const ingestedAssetId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    const sha = 'f'.repeat(64);
+
+    let bindAttempts = 0;
+    let ingestCalls = 0;
+    let readBytesCalls = 0;
+
+    const portWithBridge: PilotTvPort = {
+      ...mock.port,
+      bindNodeAsset: async (_actor, input) => {
+        bindAttempts += 1;
+        if (input.assetId !== ingestedAssetId) {
+          throw new CloudError('NOT_FOUND', 'Referenced asset was not found in this workspace.', {
+            status: 404,
+            applied: false,
+            details: { legacyCode: 'WORKSPACE_ASSET_NOT_FOUND' },
+          });
+        }
+        assert.equal(input.assetId, ingestedAssetId);
+        assert.equal(input.blobSha256, undefined);
+        assert.equal(input.name, 'product_F018.png');
+        return {
+          projectId: input.projectId,
+          canvasId: input.canvasId,
+          nodeId: input.nodeId,
+          revision: '4',
+          assetId: ingestedAssetId,
+          kind: 'image',
+          activeTakeIndex: 0,
+          embedPath: `/opentv-app/projects/${input.projectId}/canvas/${input.canvasId}?cloud=1&embed=studio`,
+        };
+      },
+      ingestProjectAsset: async (_actor, input) => {
+        ingestCalls += 1;
+        assert.equal(input.projectId, 'tv-proj-1');
+        assert.equal(input.filename, 'product_F018.png');
+        assert.equal(input.expectedSha256, sha);
+        assert.deepEqual(Buffer.from(input.bytes), pngBytes);
+        return {
+          projectId: input.projectId,
+          assetId: ingestedAssetId,
+          blobSha256: sha,
+          kind: 'image',
+          sizeBytes: pngBytes.byteLength,
+          deduplicated: false,
+        };
+      },
+    };
+
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), {
+      pilotTv: portWithBridge,
+      assets: {
+        handleAssetsUse: async () => ({}),
+        readAssetBytes: async (_auth, input) => {
+          readBytesCalls += 1;
+          if (input.assetId !== libAssetId) {
+            throw new CloudError('ASSET_NOT_FOUND', 'Asset not found', { status: 404 });
+          }
+          return {
+            assetId: libAssetId,
+            versionId: 'ver-1',
+            filename: 'product_F018.png',
+            mimeType: 'image/png',
+            sha256: sha,
+            sizeBytes: pngBytes.byteLength,
+            bytes: pngBytes,
+          };
+        },
+      },
+    });
+
+    const auth = makePilotAuth();
+
+    // 1. Workspace library asset UUID (even with .png suffix) bridges cleanly and binds in one tool call
+    const res = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'bind_node_asset',
+        params: {
+          nodeId: 'img-hero',
+          assetId: `${libAssetId}.png`,
+          expectedRevision: '3',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(res.isError, true, JSON.stringify(res.structuredContent));
+    assert.equal(bindAttempts, 2);
+    assert.equal(readBytesCalls, 1);
+    assert.equal(ingestCalls, 1);
+    assert.equal((res.structuredContent as { assetId?: string }).assetId, ingestedAssetId);
+
+    // 2. Non-existent UUID in both OpenTV and OpenGame preserves clean 404 WORKSPACE_ASSET_NOT_FOUND
+    const missingRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'bind_node_asset',
+        params: {
+          nodeId: 'img-hero',
+          assetId: '11111111-1111-4111-8111-111111111111',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(missingRes.isError, true);
+    assert.equal((missingRes.structuredContent?.error as { status?: number })?.status, 404);
+    assert.equal(ingestCalls, 1);
+
+    // 3. External URL still rejected at 0ms before touching OpenTV or OpenGame asset reader
+    const extRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'bind_node_asset',
+        params: {
+          nodeId: 'img-hero',
+          assetId: 'https://evil.example/a.png',
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(extRes.isError, true);
+    assert.equal((extRes.structuredContent?.error as { code?: string })?.code, 'TV_UNVERIFIED_EXTERNAL_ASSET_FORBIDDEN');
+    assert.equal(ingestCalls, 1);
   });
 });

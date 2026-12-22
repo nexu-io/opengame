@@ -31,6 +31,7 @@ import {
   type TvInternalAuthorResponse,
   type TvInternalBindNodeAssetRequest,
   type TvInternalBindNodeAssetResponse,
+  type TvInternalIngestProjectAssetResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
   type TvInternalProduceRequest,
@@ -130,6 +131,17 @@ export interface PilotTvPort {
   authorCanvas(actor: PilotTvActor, input: TvInternalAuthorRequest): Promise<TvInternalAuthorResponse>;
   /** Controlled binding of an existing verified workspace asset onto a target canvas node output slot (OPEND-8432). */
   bindNodeAsset?(actor: PilotTvActor, input: TvInternalBindNodeAssetRequest): Promise<TvInternalBindNodeAssetResponse>;
+  /** Controlled S2S ingestion of an authenticated workspace library asset into OpenTV storage (OPEND-8555). */
+  ingestProjectAsset?(
+    actor: PilotTvActor,
+    input: {
+      projectId: string;
+      bytes: Uint8Array;
+      filename?: string;
+      mimeType?: string;
+      expectedSha256?: string;
+    },
+  ): Promise<TvInternalIngestProjectAssetResponse>;
   /** Read-only staged quote preview (NEVER queues jobs or spends credits). */
   previewQuote(actor: PilotTvActor, input: TvInternalQuotePreviewRequest): Promise<TvInternalQuoteCard>;
   /** Read-only lookup of a quote's human confirmation status and reserved retake budget. */
@@ -611,6 +623,27 @@ function requireTvPort(port: PilotTvPort | undefined): PilotTvPort {
 
 export interface DispatchPilotTvOptions {
   readonly env?: Record<string, string | undefined>;
+  /** Optional OpenGame workspace asset byte reader for bridging unified library assets into OpenTV (OPEND-8555). */
+  readonly readWorkspaceAssetBytes?: (
+    auth: AuthContext,
+    input: { assetId: string; versionId?: string; maxBytes?: number },
+  ) => Promise<{
+    assetId: string;
+    versionId: string;
+    filename: string;
+    mimeType: string;
+    sha256: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
+}
+
+const BRIDGEABLE_ASSET_UUID_RE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.(?:png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg|flac))?$/i;
+
+function extractBridgeableWorkspaceAssetUuid(rawAssetId: string): string | null {
+  const match = BRIDGEABLE_ASSET_UUID_RE.exec(rawAssetId.trim());
+  return match ? match[1].toLowerCase() : null;
 }
 
 /**
@@ -1177,7 +1210,7 @@ export async function dispatchPilotTvTool(
         const name = typeof params.name === 'string' && params.name.trim()
           ? params.name.trim()
           : undefined;
-        const bound = await port.bindNodeAsset(actor, {
+        const bindPayload: TvInternalBindNodeAssetRequest = {
           ...(requestId ? { requestId } : {}),
           workspaceId: actor.workspaceId,
           projectId,
@@ -1189,7 +1222,52 @@ export async function dispatchPilotTvTool(
           ...(expectedRevision ? { expectedRevision } : {}),
           ...(rawKind ? { kind: rawKind as 'image' | 'video' | 'audio' } : {}),
           ...(name ? { name } : {}),
-        });
+        };
+        let bound: TvInternalBindNodeAssetResponse;
+        try {
+          bound = await port.bindNodeAsset(actor, bindPayload);
+        } catch (error) {
+          const isOpenTvAssetNotFound =
+            error instanceof CloudError
+            && error.status === 404
+            && error.details?.legacyCode === 'WORKSPACE_ASSET_NOT_FOUND';
+          const candidateUuid = rawAssetId ? extractBridgeableWorkspaceAssetUuid(rawAssetId) : null;
+          if (
+            !isOpenTvAssetNotFound
+            || !candidateUuid
+            || rawBlobSha256
+            || !options?.readWorkspaceAssetBytes
+            || !port.ingestProjectAsset
+          ) {
+            throw error;
+          }
+          // Cross-studio bridge (OPEND-8555): resolve verified OpenGame workspace/upload library asset
+          // under the same authenticated workspace, ingest into OpenTV content-addressed storage, then bind.
+          requireTvScopes(auth, ['assets:read', 'projects:write']);
+          let libraryAsset: Awaited<ReturnType<NonNullable<DispatchPilotTvOptions['readWorkspaceAssetBytes']>>>;
+          try {
+            libraryAsset = await options.readWorkspaceAssetBytes(auth, { assetId: candidateUuid });
+          } catch (readErr) {
+            if (readErr instanceof CloudError && readErr.status === 404) {
+              throw error;
+            }
+            throw readErr;
+          }
+          const ingested = await port.ingestProjectAsset(actor, {
+            projectId,
+            bytes: libraryAsset.bytes,
+            filename: libraryAsset.filename,
+            mimeType: libraryAsset.mimeType,
+            expectedSha256: libraryAsset.sha256,
+          });
+          bound = await port.bindNodeAsset(actor, {
+            ...bindPayload,
+            assetId: ingested.assetId,
+            blobSha256: undefined,
+            sourceProjectId: undefined,
+            name: name ?? libraryAsset.filename,
+          });
+        }
         return {
           workId: bound.projectId,
           result: {
@@ -1936,6 +2014,43 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         actor,
         input,
       ),
+    ingestProjectAsset: async (actor, input) => {
+      const url = new URL(
+        `${OPENTV_INTERNAL_PREFIX}/projects/${encodeURIComponent(input.projectId)}/assets/ingest`,
+        base,
+      );
+      const res = await fetchFn(url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(Math.max(timeoutMs, 60_000)),
+        headers: {
+          [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
+          'x-od-workspace-id': actor.workspaceId,
+          'x-od-member-id': actor.memberId,
+          'x-od-member-role': actor.role,
+          'x-od-workspace-type': actor.workspaceType ?? 'personal',
+          'x-od-writable': actor.writable ? '1' : '0',
+          'Content-Type': 'application/octet-stream',
+          ...(input.filename ? { 'x-od-asset-filename': encodeURIComponent(input.filename) } : {}),
+          ...(input.mimeType ? { 'x-od-asset-mime': input.mimeType } : {}),
+          ...(input.expectedSha256 ? { 'x-od-asset-sha256': input.expectedSha256 } : {}),
+        },
+        body: Buffer.from(input.bytes),
+      });
+      const rawText = await res.text();
+      let parsed: unknown = {};
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText);
+        } catch {
+          parsed = { message: rawText.slice(0, 240) };
+        }
+      }
+      if (!res.ok) {
+        throw mapInternalTvError(res.status, parsed);
+      }
+      return parsed as TvInternalIngestProjectAssetResponse;
+    },
     previewQuote: (actor, input) =>
       requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/quotes/preview`, actor, input),
     getQuoteStatus: async (actor, input) => {

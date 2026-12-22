@@ -3209,6 +3209,9 @@ export function createMcpDomainPorts(deps: {
         const res = await deps.assets.importFromPublicUrl(auth, input);
         return res as unknown as Record<string, unknown>;
       },
+      async readAssetBytes(auth, input) {
+        return deps.assets.readAssetVersionBytes(auth, input, { maxBytes: input.maxBytes });
+      },
     },
 
     archive: {

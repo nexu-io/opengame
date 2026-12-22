@@ -536,3 +536,150 @@ test('OPEND-8432 hardening: blobSha256 never trusts caller kind; sniffs S3 magic
   const out = ((charNode.data as Record<string, unknown>).outputAssets as Array<Record<string, unknown>>)[0];
   assert.equal(out.relativePath, `${pngBody.assetId}.png`);
 });
+
+test('OPEND-8555: internal S2S POST /projects/:projectId/assets/ingest verifies magic bytes & SHA-256, deduplicates S3 blobs, and bridges cleanly into bind-asset', async () => {
+  const { createHash } = await import('node:crypto');
+  const { internalSuperAgentRoutes } = await import('./internal.ts');
+
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  ]);
+  const pngSha = createHash('sha256').update(pngBytes).digest('hex');
+
+  const storedKeys = new Map<string, { body: Uint8Array; contentType?: string }>();
+  const blobs = new Map<string, { size: number; s3Key: string }>();
+  let putCalls = 0;
+
+  const mock = createBindAssetMockDb({});
+  const baseQuery = mock.db.query.bind(mock.db);
+  const patchedQuery = async (sql: string, params: unknown[] = []) => {
+    const q = sql.replace(/\s+/g, ' ').trim();
+    if (q.startsWith('SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2')) {
+      return { rows: params[1] === 'proj_1' ? [{ '?column?': 1 }] : [], rowCount: params[1] === 'proj_1' ? 1 : 0 };
+    }
+    if (q.startsWith('INSERT INTO tv_workspace_blobs')) {
+      const [ws, sha, s3Key, size] = params as [string, string, string, number];
+      blobs.set(`${ws}:${sha}`, { size, s3Key });
+      return { rows: [], rowCount: 1 };
+    }
+    if (q.startsWith('SELECT asset_id FROM tv_project_assets WHERE workspace_id = $1 AND project_id = $2 AND blob_sha256 = $3')) {
+      const [ws, proj, sha] = params as [string, string, string];
+      const hit = mock.assets.find(a => a.workspace_id === ws && a.project_id === proj && a.blob_sha256 === sha);
+      return { rows: hit ? [{ asset_id: hit.asset_id }] : [], rowCount: hit ? 1 : 0 };
+    }
+    if (q.startsWith('INSERT INTO tv_project_assets(workspace_id, project_id, asset_id, blob_sha256)')) {
+      const [ws, proj, aid, sha] = params as [string, string, string, string];
+      mock.assets.push({ workspace_id: ws, project_id: proj, asset_id: aid, blob_sha256: sha, remote_cdn_url: null });
+      return { rows: [], rowCount: 1 };
+    }
+    if (q.startsWith('SELECT sha256 FROM tv_workspace_blobs WHERE workspace_id = $1 AND sha256 = $2')) {
+      const [ws, sha] = params as [string, string];
+      return { rows: blobs.has(`${ws}:${sha}`) ? [{ sha256: sha }] : [], rowCount: blobs.has(`${ws}:${sha}`) ? 1 : 0 };
+    }
+    return baseQuery(sql, params);
+  };
+  const db = {
+    query: patchedQuery,
+    connect: async () => ({ query: patchedQuery, release: () => {} }),
+  } as unknown as Pool;
+
+  const storage = {
+    signGet: async (key: string) => `https://s3.local/test-bucket/${key}`,
+    client: {
+      send: async (cmd: { input?: { Key?: string } }) => {
+        const hit = cmd.input?.Key ? storedKeys.get(cmd.input.Key) : undefined;
+        if (!hit) throw new Error('NoSuchKey');
+        return { ContentType: hit.contentType, Body: { transformToByteArray: async () => hit.body } };
+      },
+    },
+    exists: async (key: string) => storedKeys.has(key),
+    put: async (key: string, body: Uint8Array, contentType?: string) => {
+      putCalls += 1;
+      storedKeys.set(key, { body: new Uint8Array(body), contentType });
+    },
+  } as unknown as Storage;
+
+  const internalApp = internalSuperAgentRoutes(db, 'svc-secret', { storage });
+  const baseHeaders = {
+    'x-internal-service-token': 'svc-secret',
+    'x-od-workspace-id': 'ws_test',
+    'x-od-member-id': 'mem_1',
+    'x-od-workspace-type': 'personal',
+    'x-od-writable': '1',
+  };
+
+  // 1. Reject spoofed SVG payload before touching S3 or DB
+  const svgRes = await internalApp.request('/projects/proj_1/assets/ingest', {
+    method: 'POST',
+    headers: { ...baseHeaders, 'x-od-asset-filename': 'spoof.png', 'x-od-asset-mime': 'image/png' },
+    body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+  });
+  assert.equal(svgRes.status, 400);
+  assert.equal(((await svgRes.json()) as Record<string, unknown>).error, 'UNSUPPORTED_MEDIA_TYPE');
+  assert.equal(putCalls, 0);
+
+  // 2. Reject digest mismatch
+  const badShaRes = await internalApp.request('/projects/proj_1/assets/ingest', {
+    method: 'POST',
+    headers: { ...baseHeaders, 'x-od-asset-sha256': '0'.repeat(64) },
+    body: pngBytes,
+  });
+  assert.equal(badShaRes.status, 400);
+  assert.equal(((await badShaRes.json()) as Record<string, unknown>).error, 'DIGEST_MISMATCH');
+  assert.equal(putCalls, 0);
+
+  // 3. Reject read-only workspace
+  const roRes = await internalApp.request('/projects/proj_1/assets/ingest', {
+    method: 'POST',
+    headers: { ...baseHeaders, 'x-od-writable': '0' },
+    body: pngBytes,
+  });
+  assert.equal(roRes.status, 403);
+
+  // 4. First valid ingest uploads to S3 and creates tv_project_assets row
+  const ingest1 = await internalApp.request('/projects/proj_1/assets/ingest', {
+    method: 'POST',
+    headers: {
+      ...baseHeaders,
+      'x-od-asset-filename': encodeURIComponent('product_F018.png'),
+      'x-od-asset-mime': 'image/png',
+      'x-od-asset-sha256': pngSha,
+    },
+    body: pngBytes,
+  });
+  assert.equal(ingest1.status, 201);
+  const body1 = (await ingest1.json()) as Record<string, unknown>;
+  assert.equal(body1.kind, 'image');
+  assert.equal(body1.blobSha256, pngSha);
+  assert.equal(body1.deduplicated, false);
+  assert.equal(putCalls, 1);
+
+  // 5. Repeat ingest of identical bytes is idempotent and deduplicated (0 extra S3 puts)
+  const ingest2 = await internalApp.request('/projects/proj_1/assets/ingest', {
+    method: 'POST',
+    headers: { ...baseHeaders, 'x-od-asset-sha256': pngSha },
+    body: pngBytes,
+  });
+  assert.equal(ingest2.status, 201);
+  const body2 = (await ingest2.json()) as Record<string, unknown>;
+  assert.equal(body2.assetId, body1.assetId);
+  assert.equal(body2.deduplicated, true);
+  assert.equal(putCalls, 1);
+
+  // 6. Subsequent internal bind-asset binds the ingested asset onto char_luli cleanly
+  const bindRes = await internalApp.request('/projects/proj_1/canvases/canvas_1/nodes/char_luli/bind-asset', {
+    method: 'POST',
+    headers: { ...baseHeaders, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      workspaceId: 'ws_test',
+      assetId: body1.assetId,
+      name: 'product_F018.png',
+    }),
+  });
+  assert.equal(bindRes.status, 200);
+  const bindBody = (await bindRes.json()) as Record<string, unknown>;
+  assert.equal(bindBody.assetId, body1.assetId);
+  assert.equal(bindBody.kind, 'image');
+});

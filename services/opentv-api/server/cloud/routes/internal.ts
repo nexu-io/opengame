@@ -78,7 +78,13 @@ import {
   normalizeNodeDataFields,
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
-import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './projects/bind-asset.ts';
+import {
+  MAX_INTERNAL_ASSET_INGEST_BYTES,
+  bindNodeAssetInputSchema,
+  bindVerifiedWorkspaceAssetToNode,
+  ingestVerifiedWorkspaceBlob,
+} from './projects/bind-asset.ts';
+import type { Storage } from '../storage/index.ts';
 import { publishCanvasUpdated } from './projects/canvas-mutations.ts';
 import {
   createCloudTemplateCatalog,
@@ -415,6 +421,8 @@ export interface InternalSuperAgentRoutesOptions {
   readonly listCloudModels?: (
     actor: { workspaceId: string; memberId: string; role: string },
   ) => Promise<readonly CloudCatalogModelEntry[] | undefined>;
+  /** Optional storage override for S2S workspace asset ingestion and header sniffing. */
+  readonly storage?: Storage;
 }
 
 export async function defaultEstimateNodeCredits(node: { type?: string; data: Record<string, unknown> }): Promise<bigint> {
@@ -2842,6 +2850,7 @@ export function internalSuperAgentRoutes(
       db,
       { workspaceId: scope.workspaceId, projectId, canvasId, nodeId },
       parsed.data,
+      { storage: options.storage },
     );
     if (!outcome.ok) {
       return c.json(
@@ -2857,6 +2866,60 @@ export function internalSuperAgentRoutes(
       nodeId,
     });
     return c.json(outcome.body, 200);
+  });
+
+  // 13. Controlled S2S workspace asset bridge (OpenGame library -> OpenTV content-addressed blob + project asset) (OPEND-8555)
+  app.post('/projects/:projectId/assets/ingest', async c => {
+    const projectId = c.req.param('projectId');
+    const scopeRes = resolveInternalScope(c);
+    if (!scopeRes.ok) {
+      return c.json({ error: scopeRes.error }, scopeRes.status);
+    }
+    const { scope } = scopeRes;
+    if (!scope.writable) {
+      return c.json({ error: 'read_only', code: 'read_only' }, 403);
+    }
+    const access = await checkInternalProjectAccess(db, scope, projectId, 'write');
+    if (!access.ok) return c.json(access.body, access.status);
+
+    const declaredLen = Number(c.req.header('content-length'));
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_INTERNAL_ASSET_INGEST_BYTES) {
+      return c.json(
+        {
+          error: 'ASSET_TOO_LARGE',
+          code: 'ASSET_TOO_LARGE',
+          message: `Asset exceeds ${MAX_INTERNAL_ASSET_INGEST_BYTES} bytes.`,
+        },
+        413,
+      );
+    }
+
+    const rawFilename = c.req.header('x-od-asset-filename');
+    let filename: string | undefined;
+    if (rawFilename) {
+      try {
+        filename = decodeURIComponent(rawFilename);
+      } catch {
+        filename = rawFilename;
+      }
+    }
+    const mimeType = c.req.header('x-od-asset-mime') || undefined;
+    const expectedSha256 = c.req.header('x-od-asset-sha256') || undefined;
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+
+    const outcome = await ingestVerifiedWorkspaceBlob(
+      db,
+      { workspaceId: scope.workspaceId, projectId },
+      { bytes, filename, mimeType, expectedSha256 },
+      { storage: options.storage },
+    );
+    if (!outcome.ok) {
+      return c.json(
+        { error: outcome.error, code: outcome.error, ...(outcome.details ?? {}) },
+        outcome.status,
+      );
+    }
+    return c.json(outcome.body, outcome.status);
   });
 
   return app;

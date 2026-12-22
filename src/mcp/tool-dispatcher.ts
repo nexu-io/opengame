@@ -173,6 +173,18 @@ export interface McpDomainPorts {
         parentVersionId?: string;
       },
     ): Promise<Record<string, unknown>>;
+    readAssetBytes?(
+      auth: AuthContext,
+      input: { assetId: string; versionId?: string; maxBytes?: number },
+    ): Promise<{
+      assetId: string;
+      versionId: string;
+      filename: string;
+      mimeType: string;
+      sha256: string;
+      sizeBytes: number;
+      bytes: Buffer;
+    }>;
   };
   archive?: {
     handleProjectArchive(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
@@ -767,6 +779,12 @@ export class McpToolDispatcher {
             tvInput,
             ctx.auth,
             this.ports.pilotTv,
+            this.ports.assets?.readAssetBytes
+              ? {
+                  readWorkspaceAssetBytes: (authCtx, input) =>
+                    this.ports.assets!.readAssetBytes!(authCtx, input),
+                }
+              : undefined,
           );
           const result = publicToolResult(rawResult) as Record<string, unknown>;
           emitToolFinished('success', workId ? { workId } : undefined);

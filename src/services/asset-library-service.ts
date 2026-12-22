@@ -2440,6 +2440,71 @@ export class AssetLibraryService {
   }
 
   /**
+   * Read verified workspace asset bytes for controlled internal cross-studio bridges
+   * (e.g. attaching a workspace-library or chat-uploaded image/video/audio into an OpenTV
+   * canvas node via `bind_node_asset` — OPEND-8555). Enforces full workspace isolation,
+   * team visibility, non-trash status, and an upper byte bound before reading.
+   */
+  async readAssetVersionBytes(
+    ctx: AuthContext,
+    reference: { assetId: string; versionId?: string },
+    options: { maxBytes?: number } = {},
+  ): Promise<{
+    assetId: string;
+    versionId: string;
+    filename: string;
+    mimeType: string;
+    sha256: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }> {
+    const maxBytes = options.maxBytes ?? 50 * 1024 * 1024;
+    let versionId = reference.versionId?.trim() || undefined;
+    if (!versionId) {
+      const { asset } = await this.getAsset(ctx, reference.assetId);
+      if (asset.trashedAt !== undefined) {
+        throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset is in trash', { status: 404 });
+      }
+      versionId = asset.currentVersionId?.trim() || undefined;
+      if (!versionId) {
+        throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset has no readable version', { status: 404 });
+      }
+    }
+    const metadata = await this.getAssetVersionMetadata(ctx, {
+      assetId: reference.assetId,
+      versionId,
+    });
+    if (metadata.sizeBytes > maxBytes) {
+      throw new CloudError(
+        'ASSET_TOO_LARGE',
+        `Asset '${reference.assetId}' (${metadata.sizeBytes} bytes) exceeds the ${maxBytes}-byte bridge limit.`,
+        { status: 413, applied: false },
+      );
+    }
+    const body = await this.openFileBodyFromMetadata(ctx, metadata, { moveToShelf: false });
+    let bytes: Buffer;
+    try {
+      bytes = await collectChunksBounded(body, maxBytes);
+    } catch (error) {
+      if (isCloudError(error)) throw error;
+      throw new CloudError(
+        'ASSET_TOO_LARGE',
+        `Asset '${reference.assetId}' exceeded the ${maxBytes}-byte bridge limit.`,
+        { status: 413, applied: false },
+      );
+    }
+    return {
+      assetId: metadata.assetId,
+      versionId: metadata.versionId,
+      filename: metadata.filename,
+      mimeType: metadata.mimeType,
+      sha256: metadata.sha256,
+      sizeBytes: bytes.byteLength,
+      bytes,
+    };
+  }
+
+  /**
    * A version's file in Shelf, for handing it to an Agent turn, which reads library files from Shelf only. A version
    * still in the S3 blob store is moved to Shelf first.
    */

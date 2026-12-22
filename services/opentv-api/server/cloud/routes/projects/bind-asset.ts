@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import type { Pool } from 'pg';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import {
   TV_ASSET_SHA256_RE,
   isUnsafeExternalAssetRef,
   type TvInternalBindNodeAssetResponse,
+  type TvInternalIngestProjectAssetResponse,
 } from '../../../../../../packages/opentv-contracts/index.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import {
@@ -180,6 +181,159 @@ function inferExtFromHints(hints: Array<string | undefined>, kind: NodeMediaKind
     if (kind === 'audio' && /\.(mp3|wav|m4a|aac|ogg)$/.test(ext)) return ext;
   }
   return kind === 'image' ? '.png' : kind === 'audio' ? '.mp3' : '.mp4';
+}
+
+export const MAX_INTERNAL_ASSET_INGEST_BYTES = 50 * 1024 * 1024;
+
+const EXT_TO_CANONICAL_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+};
+
+export type IngestProjectAssetOutcome =
+  | { ok: true; status: 201; body: TvInternalIngestProjectAssetResponse }
+  | { ok: false; status: 400 | 404 | 413 | 503; error: string; details?: Record<string, unknown> };
+
+/**
+ * Controlled S2S ingestion of an already-authenticated workspace library asset
+ * (e.g. OpenGame chat upload or workspace library media) into OpenTV's content-addressed
+ * blob store (`tv_workspace_blobs` + `tv_project_assets`) so `bind_node_asset` can bind it
+ * seamlessly without exposing external URL fetching (OPEND-8555).
+ */
+export async function ingestVerifiedWorkspaceBlob(
+  db: Pool,
+  scope: { workspaceId: string; projectId: string },
+  input: {
+    bytes: Uint8Array;
+    filename?: string;
+    mimeType?: string;
+    expectedSha256?: string;
+  },
+  opts?: { storage?: Storage },
+): Promise<IngestProjectAssetOutcome> {
+  if (scope.projectId === INTERNAL_ADAPT_PROJECT_ID) {
+    return { ok: false, status: 404, error: 'PROJECT_NOT_FOUND' };
+  }
+  const { bytes } = input;
+  if (!bytes || bytes.byteLength === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'EMPTY_ASSET',
+      details: { message: 'Ingested asset payload must not be empty.' },
+    };
+  }
+  if (bytes.byteLength > MAX_INTERNAL_ASSET_INGEST_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: 'ASSET_TOO_LARGE',
+      details: {
+        message: `Asset size (${bytes.byteLength} bytes) exceeds the ${MAX_INTERNAL_ASSET_INGEST_BYTES}-byte limit.`,
+      },
+    };
+  }
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (input.expectedSha256 && input.expectedSha256.trim().toLowerCase() !== sha256) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'DIGEST_MISMATCH',
+      details: { message: 'Asset SHA-256 digest does not match expectedSha256.' },
+    };
+  }
+
+  const sniffed = sniffMediaKindFromHeader(bytes.subarray(0, 32), input.mimeType);
+  if (!sniffed || sniffed.kind === 'unsupported') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'UNSUPPORTED_MEDIA_TYPE',
+      details: {
+        message: 'Only verified image, video, and audio assets may be ingested into OpenTV.',
+      },
+    };
+  }
+  const mediaKind: NodeMediaKind = sniffed.kind;
+
+  const activeStorage = opts?.storage ?? stores.get(db);
+  if (!activeStorage) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'STORAGE_UNAVAILABLE',
+      details: { message: 'OpenTV asset storage is not configured.' },
+    };
+  }
+
+  const dest = blobKey(scope.workspaceId, sha256);
+  const canonicalMime = (sniffed.ext && EXT_TO_CANONICAL_MIME[sniffed.ext])
+    || (mediaKind === 'image' ? 'image/png' : mediaKind === 'audio' ? 'audio/mpeg' : 'video/mp4');
+
+  return transaction(db, async client => {
+    const projectRes = await client.query(
+      `SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`,
+      [scope.workspaceId, scope.projectId],
+    );
+    if (!projectRes.rows.length) {
+      return { ok: false as const, status: 404 as const, error: 'PROJECT_NOT_FOUND' };
+    }
+
+    await client.query(
+      `INSERT INTO tv_workspace_blobs(workspace_id, sha256, s3_key, size_bytes)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (workspace_id, sha256) DO UPDATE
+       SET unreferenced_at = CASE WHEN tv_workspace_blobs.ref_count = 0 THEN now() END`,
+      [scope.workspaceId, sha256, dest, bytes.byteLength],
+    );
+
+    const existing = await client.query<{ asset_id: string }>(
+      `SELECT asset_id FROM tv_project_assets
+       WHERE workspace_id = $1 AND project_id = $2 AND blob_sha256 = $3
+       LIMIT 1`,
+      [scope.workspaceId, scope.projectId, sha256],
+    );
+    let assetId: string;
+    if (existing.rows.length) {
+      assetId = existing.rows[0].asset_id;
+    } else {
+      assetId = randomUUID();
+      await client.query(
+        `INSERT INTO tv_project_assets(workspace_id, project_id, asset_id, blob_sha256)
+         VALUES ($1, $2, $3, $4)`,
+        [scope.workspaceId, scope.projectId, assetId, sha256],
+      );
+    }
+
+    const alreadyStored = await activeStorage.exists(dest);
+    if (!alreadyStored) {
+      await activeStorage.put(dest, bytes, canonicalMime);
+    }
+
+    return {
+      ok: true as const,
+      status: 201 as const,
+      body: {
+        projectId: scope.projectId,
+        assetId,
+        blobSha256: sha256,
+        kind: mediaKind,
+        sizeBytes: bytes.byteLength,
+        deduplicated: alreadyStored,
+      },
+    };
+  });
 }
 
 export type BindNodeAssetOutcome =

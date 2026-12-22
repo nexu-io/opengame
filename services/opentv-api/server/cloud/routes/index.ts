@@ -210,6 +210,7 @@ export function cloudApp(
       OPENTV_INTERNAL_PREFIX,
       internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
         quoteSecret: env.SESSION_SECRET,
+        storage,
         ...(pricing
           ? {
               estimateNodeCredits: async (node, actor) =>
