@@ -197,6 +197,7 @@ export const UI_CLICK_REGISTRY = {
   },
   template_detail: {
     use_template: { tier: 'core', navTarget: 'canvas' },
+    preview_template_canvas: { tier: 'core', navTarget: 'canvas' },
     dismiss: { tier: 'core', navTarget: 'none' },
   },
   project_create: {

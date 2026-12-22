@@ -3,6 +3,7 @@ import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiExternalLinkLine from 'open-design-ui/icons/external-link-line';
+import RiEyeLine from 'open-design-ui/icons/eye-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiFullscreenExitLine from 'open-design-ui/icons/fullscreen-exit-line';
 import RiFullscreenLine from 'open-design-ui/icons/fullscreen-line';
@@ -507,6 +508,7 @@ interface TemplateDetailModalProps {
   onSelect: (next: FeaturedCanvasCase) => void;
   onSelectCategory: (cat: Exclude<FeaturedCategory, 'recommended'>) => void;
   onRemix: (item: FeaturedCanvasCase) => void;
+  onPreviewCanvas?: (item: FeaturedCanvasCase) => void;
 }
 
 export function TemplateDetailModal({
@@ -519,6 +521,7 @@ export function TemplateDetailModal({
   onSelect,
   onSelectCategory,
   onRemix,
+  onPreviewCanvas,
 }: TemplateDetailModalProps) {
   const t = useI18n();
   const featuredHref = useHref('/featured');
@@ -883,8 +886,26 @@ export function TemplateDetailModal({
                           onRemix(item);
                         }}
                       >
-                        {zh ? '一键做同款' : 'Remix Template'}
+                        {mode === 'canvas' ? (zh ? '复制项目' : 'Copy Project') : (zh ? '一键做同款' : 'Remix Template')}
                       </Button>
+
+                      {onPreviewCanvas && Boolean(item.serverTemplateId) && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="lg"
+                          data-testid="preview-template-canvas"
+                          disabled={busy}
+                          onClick={() => {
+                            closingViaActionRef.current = true;
+                            onClose();
+                            onPreviewCanvas(item);
+                          }}
+                        >
+                          <RiEyeLine size={16} aria-hidden="true" />
+                          {zh ? '预览画布' : 'Preview Canvas'}
+                        </Button>
+                      )}
 
                       {!canOpenCanvas && (
                         <IconButton
@@ -1014,9 +1035,29 @@ export function TemplateDetailModal({
                       {item.nodeCount > previewNodes.length && (
                         <p className="otv-tpl-workflow-note" style={{ marginBottom: 0 }}>
                           {zh
-                            ? `当前展示前 ${previewNodes.length} 个核心节点（打开画布后包含完整 ${item.nodeCount} 个节点）。`
+                            ? `当前展示前 ${previewNodes.length} 个核心节点（完整画布共 ${item.nodeCount} 个节点）。`
                             : `Showing ${previewNodes.length} key preview nodes (${item.nodeCount} total in full canvas).`}
                         </p>
+                      )}
+
+                      {onPreviewCanvas && Boolean(item.serverTemplateId) && (
+                        <div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="preview-template-canvas-inline"
+                            onClick={() => {
+                              closingViaActionRef.current = true;
+                              onClose();
+                              onPreviewCanvas(item);
+                            }}
+                          >
+                            <RiEyeLine size={14} aria-hidden="true" />
+                            {zh ? '免建项查看完整画布与全部提示词' : 'Inspect Full Read-Only Canvas'}
+                            <RiArrowRightLine size={13} aria-hidden="true" />
+                          </Button>
+                        </div>
                       )}
 
                       <p className="otv-tpl-workflow-note">

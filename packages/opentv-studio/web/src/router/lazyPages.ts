@@ -53,6 +53,10 @@ export const InteractiveWorkspacePage = lazyWithRetry(
   () => import('../pages/InteractiveWorkspacePage'),
   { name: 'InteractiveWorkspacePage' },
 );
+export const TemplatePreviewPage = lazyWithRetry(
+  () => import('../pages/TemplatePreviewPage'),
+  { name: 'TemplatePreviewPage' },
+);
 
 const HOME_TAB_PRELOADERS: Record<HomeTab, () => Promise<void>> = {
   home: HomePage.preload,

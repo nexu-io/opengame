@@ -57,6 +57,10 @@ export function buildProjectPath(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}`;
 }
 
+export function buildTemplatePreviewPath(templateId: string): string {
+  return `/templates/${encodeURIComponent(templateId)}/preview`;
+}
+
 export function buildSettingsPath(section?: string): string {
   if (section && section.trim().length > 0) {
     return `/settings/${encodeURIComponent(section.trim())}`;

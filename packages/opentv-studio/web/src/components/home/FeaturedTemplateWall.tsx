@@ -13,7 +13,7 @@ import type { WorkflowTemplateCategory } from '@shared/types';
 import {
   FEATURED_CANVAS_CASES, FEATURED_CATEGORIES as CATEGORIES, remixMetaLine, type FeaturedCanvasCase, type FeaturedCategory,
 } from '../../data/featuredCases';
-import { buildWorkspacePath } from '../../router/paths';
+import { buildTemplatePreviewPath, buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { markCanvasPendingTemplateLayout } from '../canvas/useTemplateAutoLayout';
@@ -588,6 +588,15 @@ export function FeaturedTemplateWall({
         onSelect={(next) => setPreviewId(next.id)}
         onSelectCategory={(nextCat) => setCategory(nextCat)}
         onRemix={(target) => void onOpenCanvas(target, 'detail_modal')}
+        onPreviewCanvas={(target) => {
+          const targetId = target.serverTemplateId ?? target.id;
+          const trackedTemplateId = normalizeTrackingTemplateId(targetId, true);
+          trackUiClick('template_detail', 'preview_template_canvas', {
+            ...(trackedTemplateId ? { template_id: trackedTemplateId } : {}),
+            option_value: resolveTemplateMode(target),
+          });
+          void navigate(buildTemplatePreviewPath(targetId));
+        }}
       />
     </section>
   );

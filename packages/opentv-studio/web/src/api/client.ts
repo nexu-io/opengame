@@ -53,6 +53,7 @@ import type {
   ProviderTestResult,
   ScultaBuildResult,
   ScultaPreset,
+  TemplatePreviewResponse,
   ScultaStatus,
   StoryEntity,
   UsageAnalyticsSummary,
@@ -855,6 +856,62 @@ export const api = {
   async listTemplates(opts?: { locale?: string; refresh?: boolean }): Promise<WorkflowTemplate[]> {
     const { templates } = await this.listTemplatesWithStatus(opts);
     return templates;
+  },
+
+  async getTemplatePreview(
+    templateId: string,
+    opts?: { locale?: string; signal?: AbortSignal },
+  ): Promise<TemplatePreviewResponse> {
+    const query = opts?.locale ? `?locale=${encodeURIComponent(opts.locale)}` : '';
+    try {
+      return await request<TemplatePreviewResponse>(
+        `/projects/templates/${encodeURIComponent(templateId)}/preview${query}`,
+        { signal: opts?.signal },
+      );
+    } catch (error) {
+      // Desktop / standalone fallback when the local server has not exposed /preview yet.
+      if (!isCloud() && error instanceof ApiError && error.status === 404) {
+        const list = await this.listTemplates({ locale: opts?.locale });
+        const tpl = list.find((item) => item.id === templateId);
+        if (tpl) {
+          return {
+            template: {
+              id: tpl.id,
+              name: tpl.name,
+              description: tpl.description,
+              category: tpl.category,
+              kind: tpl.kind,
+              aspectRatio: tpl.aspectRatio,
+              workflowMode: tpl.workflowMode,
+              source: tpl.source,
+              author: tpl.author,
+              badge: tpl.badge,
+              estCost: tpl.estCost,
+              durationLabel: tpl.durationLabel,
+              episodesLabel: tpl.episodesLabel,
+              coverImageUrl: tpl.coverImageUrl,
+              previewVideoUrl: tpl.previewVideoUrl,
+              sourceUrl: tpl.sourceUrl,
+              creationPrompt: tpl.creationPrompt,
+              models: tpl.models,
+              tags: tpl.tags,
+              nodeCount: tpl.nodes.length || tpl.nodeCount || 0,
+              canvasCount: 1,
+            },
+            canvases: [
+              {
+                id: 'preview-canvas-1',
+                name: tpl.name,
+                nodes: tpl.nodes,
+                edges: tpl.edges,
+              },
+            ],
+            readOnly: true,
+          };
+        }
+      }
+      throw error;
+    }
   },
 
   async saveTemplate(input: {

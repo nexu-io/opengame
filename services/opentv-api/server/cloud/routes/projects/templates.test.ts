@@ -422,3 +422,192 @@ test('OPEND-8456: POST /projects with initialPrompt and 0-node AI remix template
   assert.equal(g2.nodes?.[0]?.id, INITIAL_BRIEF_NODE_ID);
   assert.match(String(g2.nodes?.[0]?.data?.prompt), /4幕高反转短剧分镜/);
 });
+
+test('OPEND-8410: GET /projects/templates/:id/preview returns full bundle canvas & assets with zero DB/S3 writes and works for read-only actors', async () => {
+  const embeddedImgBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+  const bundleZip = buildStoredZip([
+    {
+      name: 'bundle-root/project.json',
+      data: Buffer.from(JSON.stringify({
+        name: '别姬完整工程',
+        canvases: [{ file: 'canvases/canvas-1.canvas.json', name: '第一幕完整画布' }],
+      })),
+    },
+    {
+      name: 'bundle-root/canvases/canvas-1.canvas.json',
+      data: Buffer.from(JSON.stringify({
+        name: '第一幕完整画布',
+        nodes: [
+          {
+            id: 'n-text',
+            type: 'text',
+            position: { x: 40, y: 80 },
+            data: { label: '分镜脚本', prompt: '霓虹雨夜开场，戏台光影交错', lastJobId: 'stale-job', errorMessage: 'old' },
+          },
+          {
+            id: 'n-img',
+            type: 'image',
+            position: { x: 420, y: 80 },
+            data: {
+              label: '角色定妆',
+              model: 'libtv/image',
+              prompt: '京剧花旦雨夜定妆特写',
+              outputAssets: [
+                { id: 'a1', relativePath: 'assets/images/hero.png', kind: 'image', name: 'hero.png' },
+                { id: 'a2', relativePath: 'remote/cdn.png', url: 'https://r.open-design.ai/files/cdn.png', kind: 'image', name: 'cdn.png' },
+              ],
+            },
+          },
+        ],
+        edges: [{ id: 'e-1', source: 'n-text', target: 'n-img', label: '脚本参考' }],
+      })),
+    },
+    {
+      name: 'bundle-root/assets/images/hero.png',
+      data: embeddedImgBytes,
+    },
+  ]);
+
+  let bundleFetchCount = 0;
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/main.json')) {
+      return Response.json({
+        resourceId: DEFAULT_PRISM_OPENTV_RESOURCE_ID,
+        environment: 'prod',
+        channel: 'default',
+        publicationId: 'pub-preview-8410',
+        defaultLocale: 'zh-CN',
+        content: {
+          'zh-CN': {
+            pageId: OPENTV_PRISM_PAGE_ID,
+            templates: [
+              {
+                id: 'canvas-bieji-preview',
+                name: '《别姬》',
+                summary: '国风戏曲短片模板',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                workflowMode: 'canvas',
+                nodeCount: 2,
+                bundleUrl: 'https://r.open-design.ai/files/bieji.zip',
+                workflow: { nodes: [{ id: 'n-text', type: 'text', position: { x: 0, y: 0 }, data: { label: 'Truncated' } }], edges: [] },
+              },
+              {
+                id: 'remix-prompt-only',
+                name: '悬疑口播模板',
+                summary: 'AI 复刻模板',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                workflowMode: 'agent-remix',
+                creationPrompt: '3秒反转悬疑开场提示词',
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (url === 'https://r.open-design.ai/files/bieji.zip') {
+      bundleFetchCount += 1;
+      return new Response(new Uint8Array(bundleZip), { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const writeQueries: string[] = [];
+  const fakeDb = {
+    async query(sql: string) {
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+        writeQueries.push(sql);
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  let storagePutCalls = 0;
+  stores.set(fakeDb, {
+    exists: async () => false,
+    put: async () => { storagePutCalls += 1; },
+    signGet: async (k: string) => `https://signed.invalid/${k}`,
+  } as unknown as Storage);
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    // Even read-only workspace viewers can preview templates cleanly.
+    c.set('actor', {
+      appUserId: 'u-viewer',
+      memberId: 'm-viewer',
+      workspaceId: 'ws-preview-1',
+      workspaceType: 'team',
+      role: 'viewer',
+      writable: false,
+    });
+    await next();
+  });
+  app.route('/projects', templates(fakeDb, fakeFetch));
+
+  // 1. Full Prism bundle read-only preview returns ALL nodes, edges, prompts, adapted models & asset URLs
+  const res = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview?locale=zh-CN');
+  assert.equal(res.status, 200);
+  const body = await res.json() as {
+    readOnly: boolean;
+    template: { id: string; nodeCount: number; canvasCount: number };
+    canvases: Array<{
+      name: string;
+      nodes: Array<{ id: string; data: { prompt?: string; model?: string; lastJobId?: string; outputAssets?: Array<{ url?: string }> } }>;
+      edges: Array<{ id: string; source: string; target: string }>;
+    }>;
+  };
+  assert.equal(body.readOnly, true);
+  assert.equal(body.template.id, 'canvas-bieji-preview');
+  assert.equal(body.template.nodeCount, 2);
+  assert.equal(body.template.canvasCount, 1);
+  assert.equal(body.canvases[0].name, '第一幕完整画布');
+  assert.equal(body.canvases[0].nodes.length, 2);
+  assert.equal(body.canvases[0].edges.length, 1);
+  assert.equal(body.canvases[0].nodes[0].data.prompt, '霓虹雨夜开场，戏台光影交错');
+  assert.equal(body.canvases[0].nodes[0].data.lastJobId, undefined, 'transient runtime fields must be stripped');
+  assert.notEqual(body.canvases[0].nodes[1].data.model, 'libtv/image', 'legacy model must be adapted for cloud');
+  assert.equal(
+    body.canvases[0].nodes[1].data.outputAssets?.[0]?.url,
+    '/api/opentv/projects/templates/canvas-bieji-preview/preview-asset?path=assets%2Fimages%2Fhero.png&workspaceId=ws-preview-1',
+  );
+  assert.equal(body.canvases[0].nodes[1].data.outputAssets?.[1]?.url, 'https://r.open-design.ai/files/cdn.png');
+
+  // 2. Repeated preview hits LRU cache (bundle downloaded only once) and zero DB/S3 writes occurred
+  const res2 = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview?locale=zh-CN');
+  assert.equal(res2.status, 200);
+  assert.equal(bundleFetchCount, 1, 'bundle preview must reuse LRU cache');
+  assert.equal(writeQueries.length, 0, 'preview must perform zero DB writes');
+  assert.equal(storagePutCalls, 0, 'preview must perform zero S3 uploads');
+
+  // 3. Preview asset serves embedded image with nosniff and rejects unsafe/non-asset paths
+  const assetRes = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview-asset?path=assets/images/hero.png');
+  assert.equal(assetRes.status, 200);
+  assert.equal(assetRes.headers.get('content-type'), 'image/png');
+  assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await assetRes.arrayBuffer()), embeddedImgBytes);
+
+  const badTraversal = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview-asset?path=assets/../project.json');
+  assert.equal(badTraversal.status, 400);
+  const badRoot = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview-asset?path=project.json');
+  assert.equal(badRoot.status, 400);
+
+  // 4. Built-in & 0-node agent-remix templates also render cleanly without DB writes
+  const builtinRes = await app.request('http://opentv.test/projects/templates/tpl-short-drama-9x16/preview');
+  assert.equal(builtinRes.status, 200);
+  const builtinBody = await builtinRes.json() as { canvases: Array<{ nodes: unknown[]; edges: unknown[] }> };
+  assert.ok(builtinBody.canvases[0].nodes.length >= 4);
+  assert.ok(builtinBody.canvases[0].edges.length >= 3);
+
+  const remixRes = await app.request('http://opentv.test/projects/templates/remix-prompt-only/preview');
+  assert.equal(remixRes.status, 200);
+  const remixBody = await remixRes.json() as { canvases: Array<{ nodes: Array<{ id: string; data: { prompt?: string } }> }> };
+  assert.equal(remixBody.canvases[0].nodes[0].id, INITIAL_BRIEF_NODE_ID);
+  assert.equal(remixBody.canvases[0].nodes[0].data.prompt, '3秒反转悬疑开场提示词');
+
+  // 5. Unknown template returns 404
+  const missingRes = await app.request('http://opentv.test/projects/templates/does-not-exist/preview');
+  assert.equal(missingRes.status, 404);
+  assert.equal(writeQueries.length, 0);
+});

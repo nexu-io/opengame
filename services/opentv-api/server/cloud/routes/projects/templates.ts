@@ -28,6 +28,7 @@ import {
 } from '../templates/index.ts';
 import { body, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { canvasFields } from './canvases.ts';
+import { createTemplatePreviewService } from './template-preview.ts';
 
 export const projectFields =
   'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
@@ -52,7 +53,7 @@ const assetMimeByExt: Record<string, string> = {
   '.srt': 'text/plain', '.vtt': 'text/vtt', '.glb': 'model/gltf-binary', '.json': 'application/json',
 };
 
-interface ExtractedBundleCanvas {
+export interface ExtractedBundleCanvas {
   name: string;
   nodes: CanvasNode[];
   edges: unknown[];
@@ -60,19 +61,19 @@ interface ExtractedBundleCanvas {
   consistencyLock?: unknown;
 }
 
-interface ExtractedBundleAsset {
+export interface ExtractedBundleAsset {
   relativePath: string;
   bytes: Buffer;
   sha256: string;
   contentType?: string;
 }
 
-interface ExtractedBundleRemoteAsset {
+export interface ExtractedBundleRemoteAsset {
   relativePath: string;
   url: string;
 }
 
-interface ExtractedBundle {
+export interface ExtractedBundle {
   projectName?: string;
   canvases: ExtractedBundleCanvas[];
   assets: ExtractedBundleAsset[];
@@ -539,6 +540,7 @@ export async function extractCloudTemplateBundle(
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   const app = router();
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
+  const previewService = createTemplatePreviewService(db, catalog, request, cloudMedia);
 
   app.post('/import', async c => {
     const actor = c.get('actor');
@@ -640,6 +642,43 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     const seen = new Set(custom.map(t => t.id));
     const templates = [...custom, ...published.filter(t => !seen.has(t.id))];
     return c.json({ templates });
+  });
+  app.get('/templates/:templateId/preview', async c => {
+    const actor = c.get('actor');
+    const templateId = c.req.param('templateId');
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const preview = await previewService.getPreview(actor, templateId, c.req.query('locale'));
+      if (!preview) return c.json({ error: 'template_not_found' }, 404);
+      c.header('Cache-Control', 'private, max-age=300');
+      return c.json(preview);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_preview_unavailable';
+      return c.json({ error: 'template_preview_unavailable', message: msg }, 502);
+    }
+  });
+  app.get('/templates/:templateId/preview-asset', async c => {
+    const actor = c.get('actor');
+    const templateId = c.req.param('templateId');
+    const relPath = c.req.query('path') ?? '';
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const result = await previewService.getPreviewAsset(actor, templateId, relPath, c.req.query('locale'));
+      if (result.status !== 200) {
+        return c.json({ error: result.status === 400 ? 'invalid_asset_path' : 'asset_not_found' }, result.status);
+      }
+      c.header('Content-Type', result.contentType);
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Cache-Control', 'private, max-age=600');
+      return c.body(new Uint8Array(result.bytes), 200);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_asset_unavailable';
+      return c.json({ error: 'template_asset_unavailable', message: msg }, 502);
+    }
   });
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));

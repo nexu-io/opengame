@@ -540,6 +540,45 @@ export interface WorkflowTemplate {
   updatedAt?: string;
 }
 
+export interface TemplatePreviewCanvas {
+  id: string;
+  name: string;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  viewport?: CanvasViewport;
+  consistencyLock?: ConsistencyLock;
+}
+
+export interface TemplatePreviewMetadata {
+  id: string;
+  name: string;
+  description: string;
+  category: WorkflowTemplateCategory;
+  kind?: ProjectMetadata['kind'];
+  aspectRatio: AspectRatio;
+  workflowMode?: 'canvas' | 'agent-remix';
+  source?: WorkflowTemplate['source'];
+  author?: string;
+  badge?: string;
+  estCost?: string;
+  durationLabel?: string;
+  episodesLabel?: string;
+  coverImageUrl?: string;
+  previewVideoUrl?: string;
+  sourceUrl?: string;
+  creationPrompt?: string;
+  models?: string[];
+  tags: string[];
+  nodeCount: number;
+  canvasCount: number;
+}
+
+export interface TemplatePreviewResponse {
+  template: TemplatePreviewMetadata;
+  canvases: TemplatePreviewCanvas[];
+  readOnly: true;
+}
+
 export interface UsageCostSources {
   /** Portion of the local total backed by receipts. Absent when none are available. */
   settledCostUsd?: number;

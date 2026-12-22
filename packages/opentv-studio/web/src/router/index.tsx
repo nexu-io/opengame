@@ -26,6 +26,7 @@ import {
   SettingsPage,
   SkillsPage,
   StoryboardPage,
+  TemplatePreviewPage,
   UsagePage,
   WorkspaceLayout,
 } from './lazyPages';
@@ -73,6 +74,10 @@ export const appRoutes: RouteObject[] = [
       {
         path: 'settings/:section?',
         element: <SettingsPage />,
+      },
+      {
+        path: 'templates/:templateId/preview',
+        element: <TemplatePreviewPage />,
       },
       {
         path: 'projects/:projectId',
