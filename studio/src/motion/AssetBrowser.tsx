@@ -193,10 +193,9 @@ export function useAssetBrowser({ kind, revision = 0, active = true, lockedSourc
     return subscribePrivateCacheInvalidation(onAccountChanged);
   }, []);
   const stale = Boolean(result && result.key !== requestKey);
-  const resultKind = result?.key.split('|')[0];
-  const kindChanged = Boolean(resultKind && resultKind !== kind);
-  // Search results, source-locked collections, and switched asset-kind tabs must match the current request.
-  const data = (query || lockedSource || kindChanged) && (stale || error) ? undefined : result;
+  // Search results and source-locked collections must match the current request; stale
+  // unfiltered assets must never surface as search matches or leak into another tab.
+  const data = (query || lockedSource) && (stale || error) ? undefined : result;
   useEffect(() => {
     if (!active) return;
     if (cloudGuest) {
