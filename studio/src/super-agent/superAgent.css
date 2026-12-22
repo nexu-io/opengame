@@ -967,6 +967,13 @@
   text-align: center;
 }
 
+.om-sa-empty-state-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+  margin-top: var(--motion-space-8);
+}
+
 .om-sa-tone-icon {
   display: inline-flex;
   align-items: center;
