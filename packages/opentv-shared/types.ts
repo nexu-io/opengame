@@ -611,6 +611,20 @@ export interface UsageAnalyticsSummary extends UsageCostSources {
 export type AssetRecoveryStatus =
   | 'missing' | 'unverified-missing' | 'ready' | 'unverified' | 'mismatch' | 'changed' | 'manual-restore';
 
+export type CrossStudioSource = 'all' | 'design' | 'game' | 'motion' | 'upload';
+
+export interface CrossStudioAssetOrigin {
+  studio: Exclude<CrossStudioSource, 'all'>;
+  workspaceAssetId: string;
+  versionId: string;
+  /** Authenticated same-origin file stream path (`/motion-api/assets/.../file`). */
+  fileUrl: string;
+  /** Authenticated same-origin thumbnail preview path. */
+  thumbnailUrl?: string;
+  /** Origin game/project title when available. */
+  originTitle?: string;
+}
+
 export interface AssetItem extends AssetRef {
   /** Recorded at ingestion. Older project files may not have a digest. */
   sha256?: string;
@@ -621,6 +635,8 @@ export interface AssetItem extends AssetRef {
   model?: string;
   prompt?: string;
   source: 'generated' | 'uploaded' | 'local';
+  /** Present on read-only items browsed from the cross-studio workspace library before import into a TV project. */
+  crossStudio?: CrossStudioAssetOrigin;
 }
 
 export type ProviderKind =

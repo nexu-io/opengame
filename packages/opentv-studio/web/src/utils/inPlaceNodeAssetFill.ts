@@ -66,6 +66,7 @@ export function mergeCopiedAssetMetadata(source: AssetItem, copied: AssetItem): 
   return {
     ...source,
     ...copied,
+    crossStudio: undefined,
     kind: copied.kind && copied.kind !== 'other' ? copied.kind : source.kind,
     name: source.name || copied.name,
     mimeType: copied.mimeType || source.mimeType,

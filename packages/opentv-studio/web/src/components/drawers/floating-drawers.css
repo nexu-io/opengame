@@ -622,6 +622,29 @@
   flex-shrink: 0;
 }
 
+.otv-asset-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-2);
+  flex-shrink: 0;
+}
+
+.otv-asset-studio-badge {
+  max-width: calc(100% - var(--od-space-12));
+}
+
+.otv-asset-badge-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otv-asset-load-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--od-space-8) 0 var(--od-space-4);
+}
+
 .otv-asset-tile:hover {
   background: var(--otv-hover);
 }

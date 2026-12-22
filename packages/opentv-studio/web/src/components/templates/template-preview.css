@@ -117,6 +117,22 @@
   height: 100%;
 }
 
+.otv-tpl-preview-stage .react-flow__minimap {
+  background: var(--otv-surface-1);
+  border: 1px solid var(--otv-border-subtle);
+  border-radius: var(--otv-radius-sm);
+}
+
+.otv-tpl-preview-stage .react-flow__minimap-mask {
+  fill: var(--otv-inset);
+  fill-opacity: 0.72;
+}
+
+.otv-tpl-preview-stage .react-flow__minimap-node {
+  fill: var(--otv-surface-2);
+  stroke: var(--otv-border-strong);
+}
+
 .otv-tpl-preview-floating-note {
   position: absolute;
   left: var(--od-space-16);

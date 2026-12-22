@@ -9,6 +9,13 @@ import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import {
+  exportTvAssetToWorkspaceLibrary,
+  importWorkspaceAssetToProject,
+  listWorkspaceLibraryAssets,
+  type ListWorkspaceLibraryAssetsOptions,
+} from './workspaceAssets';
+import { isCrossStudioAsset } from '@shared/workspace-assets';
 import { apiFetch, apiUrl } from './transport';
 import { extractApiErrorCode, extractApiErrorMessage } from './apiError';
 import { ApiError, JobCancelledError, pollJob } from './job-poll';
@@ -562,7 +569,33 @@ export const api = {
     );
   },
 
+  listWorkspaceLibraryAssets(options?: ListWorkspaceLibraryAssetsOptions) {
+    return listWorkspaceLibraryAssets(options);
+  },
+
+  importWorkspaceAsset(projectId: string, source: AssetItem): Promise<AssetItem> {
+    return importWorkspaceAssetToProject(projectId, source, (pid, file) => api.uploadAsset(pid, file));
+  },
+
+  exportAssetToWorkspaceLibrary(projectId: string, asset: AssetItem, signal?: AbortSignal) {
+    return exportTvAssetToWorkspaceLibrary(
+      projectId,
+      asset,
+      async (pid, item) => {
+        const existing = api.getAssetFileUrl(pid, item);
+        if (existing) return existing;
+        await signAssets(request, pid, [item.relativePath], true);
+        return api.getAssetFileUrl(pid, item);
+      },
+      signal,
+    );
+  },
+
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
+    if (typeof asset === 'object' && asset && 'crossStudio' in asset && isCrossStudioAsset(asset as AssetItem)) {
+      const origin = (asset as AssetItem).crossStudio!;
+      return origin.thumbnailUrl || origin.fileUrl;
+    }
     if (isCloud()) {
       const ref = typeof asset === 'string' ? { relativePath: asset } : asset;
       const owner = ref.sourceProjectId || projectId;
@@ -915,6 +948,7 @@ export const api = {
   },
 
   async saveTemplate(input: {
+    id?: string;
     name: string;
     description?: string;
     category?: WorkflowTemplate['category'];
@@ -929,6 +963,79 @@ export const api = {
       body: JSON.stringify(input),
     });
     return unwrap<WorkflowTemplate>(data, 'template');
+  },
+
+  async prepareInsertTemplate(
+    templateId: string,
+    targetProjectId?: string,
+  ): Promise<{
+    template: Pick<WorkflowTemplate, 'id' | 'name' | 'description' | 'tags' | 'nodeCount' | 'updatedAt'>;
+    nodes: CanvasNode[];
+    edges: CanvasEdge[];
+  }> {
+    if (isCloud()) {
+      const res = await request<{
+        template: Pick<WorkflowTemplate, 'id' | 'name' | 'description' | 'tags' | 'nodeCount' | 'updatedAt'>;
+        nodes: CanvasNode[];
+        edges: CanvasEdge[];
+      }>(`/templates/${encodeURIComponent(templateId)}/prepare-insert`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(targetProjectId ? { targetProjectId } : {}),
+        }),
+      });
+      if (targetProjectId && res.nodes.length > 0) {
+        const nowIso = new Date().toISOString();
+        await signCanvases(request, [
+          {
+            id: 'snippet-insert',
+            projectId: targetProjectId,
+            name: res.template.name,
+            nodes: res.nodes,
+            edges: res.edges,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ]);
+      }
+      return res;
+    }
+    const list = await this.listTemplates();
+    const found = list.find((t) => t.id === templateId);
+    if (!found) throw new ApiError('Template not found', 404);
+    const idMap = new Map<string, string>();
+    const stamp = Date.now().toString(36);
+    const nodes: CanvasNode[] = (found.nodes ?? []).map((n, idx) => {
+      const nextId = `node-${n.type}-${stamp}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
+      idMap.set(n.id, nextId);
+      const cloned = structuredClone(n);
+      return {
+        ...cloned,
+        id: nextId,
+        data: { ...cloned.data, status: 'idle', stale: false, errorMessage: undefined, lastJobId: undefined },
+      };
+    });
+    const edges: CanvasEdge[] = (found.edges ?? [])
+      .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+      .map((e, idx) => ({
+        ...structuredClone(e),
+        id: `edge-${stamp}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        source: idMap.get(e.source)!,
+        target: idMap.get(e.target)!,
+        animated: false,
+      }));
+    return {
+      template: {
+        id: found.id,
+        name: found.name,
+        description: found.description,
+        tags: found.tags,
+        nodeCount: nodes.length,
+        updatedAt: found.updatedAt,
+      },
+      nodes,
+      edges,
+    };
   },
 
   async deleteTemplate(templateId: string): Promise<void> {

@@ -4,6 +4,12 @@ import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CloudEnv } from '../../auth/session.ts';
+import {
+  extractSelectedSubgraph,
+  layoutSubgraphForInsertion,
+  SUBGRAPH_SNIPPET_TAG,
+  AGENT_SKILL_TAG,
+} from '../../../../../../packages/opentv-shared/subgraph-snippet.ts';
 import { templates as projectTemplates } from '../projects/templates.ts';
 import { customTemplates, MAX_CUSTOM_TEMPLATES_PER_WORKSPACE } from './index.ts';
 
@@ -63,6 +69,10 @@ function makeTemplateDb() {
 
   const queryImpl = async (sql: string, params: unknown[] = []) => {
     if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+    if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+      const ok = ownedProjects.has(key(String(params[0]), String(params[1])));
+      return ok ? { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
     if (sql.replace(/\s+/g, ' ').includes('SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2')) {
       const ok = ownedProjects.has(key(String(params[0]), String(params[1])));
       return ok ? { rows: [{ '?column?': 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
@@ -490,5 +500,123 @@ describe('OPEND-8398: Cloud workspace-isolated custom workflow templates', () =>
       body: JSON.stringify({ name: 'One Too Many', nodes: [], edges: [] }),
     });
     assert.equal(overCap.status, 409);
+  });
+
+  it('OPEND-8411: saves multi-select subgraph snippet, filters by q/tag, prepares fresh-ID insert with assets, and enforces workspace isolation', async () => {
+    const { db, projectAssets } = makeTemplateDb();
+    let actor: WorkspaceActor = WS1_OWNER;
+    const app = makeApp(db, () => actor);
+
+    // 1. Extract only selected subgraph nodes + internal edges with normalized origin
+    const allNodes = [
+      { id: 'n-outside', type: 'text' as const, position: { x: 0, y: 0 }, data: { nodeType: 'text' as const, status: 'idle' as const, label: 'Outside', prompt: 'ignore me' } },
+      {
+        id: 'n-char',
+        type: 'image' as const,
+        position: { x: 240, y: 120 },
+        data: {
+          nodeType: 'image' as const,
+          status: 'idle' as const,
+          label: '角色三视图',
+          model: 'opendesign:seedream-5.0',
+          prompt: '赛博女主三视图设定',
+          outputAssets: [{ id: 'a1', relativePath: 'assets/a1.png', kind: 'image' as const, name: 'a1.png', url: 'https://signed.invalid/a1', createdAt: '2026-12-22T00:00:00Z' }],
+        },
+      },
+      {
+        id: 'n-shot',
+        type: 'video' as const,
+        position: { x: 620, y: 180 },
+        data: { nodeType: 'video' as const, status: 'idle' as const, label: '动态镜头', model: 'opendesign:happywan', prompt: '推镜特写', durationSec: 5 },
+      },
+    ];
+    const allEdges = [
+      { id: 'e-external', source: 'n-outside', target: 'n-char' },
+      { id: 'e-internal', source: 'n-char', target: 'n-shot', sourceHandle: 'out-image', targetHandle: 'in-first-frame', label: '首帧' },
+    ];
+    const extracted = extractSelectedSubgraph(allNodes, allEdges, ['n-char', 'n-shot']);
+    assert.equal(extracted.nodes.length, 2);
+    assert.deepEqual(extracted.nodes[0].position, { x: 0, y: 0 });
+    assert.deepEqual(extracted.nodes[1].position, { x: 380, y: 60 });
+    assert.equal(extracted.edges.length, 1);
+    assert.equal(extracted.edges[0].id, 'e-internal');
+
+    // 2. Save subgraph snippet with workflow-snippet + agent-skill tags
+    const createRes = await app.request('http://opentv.test/templates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: '角色三视图生视频流',
+        description: '固定角色一致性后衔接首帧生视频',
+        sourceProjectId: 'proj-origin-a',
+        tags: ['自定义', SUBGRAPH_SNIPPET_TAG, AGENT_SKILL_TAG],
+        nodes: extracted.nodes,
+        edges: extracted.edges,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const { template: saved } = (await createRes.json()) as { template: { id: string; tags: string[]; updatedAt?: string } };
+    assert.ok(saved.updatedAt);
+    assert.ok(saved.tags.includes(SUBGRAPH_SNIPPET_TAG));
+
+    // 3. Search & tag filtering on GET /templates
+    const tagFiltered = (await (await app.request(`http://opentv.test/templates?tag=${AGENT_SKILL_TAG}&q=${encodeURIComponent('三视图')}`)).json()) as {
+      templates: Array<{ id: string }>;
+    };
+    assert.deepEqual(tagFiltered.templates.map((t) => t.id), [saved.id]);
+    const missSearch = (await (await app.request('http://opentv.test/templates?q=doesnotmatch')).json()) as {
+      templates: Array<{ id: string }>;
+    };
+    assert.equal(missSearch.templates.length, 0);
+
+    // 4. Prepare insert into another project copies assets, issues fresh node/edge IDs, and preserves handles/params
+    const targetProj = 'proj-origin-a';
+    const prepRes = await app.request(`http://opentv.test/templates/${saved.id}/prepare-insert`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ targetProjectId: targetProj }),
+    });
+    assert.equal(prepRes.status, 200);
+    const prep = (await prepRes.json()) as {
+      nodes: Array<{ id: string; position: { x: number; y: number }; data: { prompt?: string; model?: string; durationSec?: number } }>;
+      edges: Array<{ id: string; source: string; target: string; sourceHandle?: string; targetHandle?: string; label?: string }>;
+    };
+    assert.equal(prep.nodes.length, 2);
+    assert.notEqual(prep.nodes[0].id, 'n-char');
+    assert.notEqual(prep.nodes[1].id, 'n-shot');
+    assert.equal(prep.nodes[0].data.prompt, '赛博女主三视图设定');
+    assert.equal(prep.nodes[1].data.durationSec, 5);
+    assert.equal(prep.edges.length, 1);
+    assert.equal(prep.edges[0].source, prep.nodes[0].id);
+    assert.equal(prep.edges[0].target, prep.nodes[1].id);
+    assert.equal(prep.edges[0].targetHandle, 'in-first-frame');
+    assert.equal(prep.edges[0].label, '首帧');
+
+    // Layout placement keeps relative offsets cleanly beside existing nodes
+    const placed = layoutSubgraphForInsertion(prep.nodes as never, prep.edges as never, [allNodes[0] as never]);
+    assert.equal(placed.nodes[1].position.x - placed.nodes[0].position.x, 380);
+    assert.equal(placed.nodes[1].position.y - placed.nodes[0].position.y, 60);
+    assert.ok(placed.nodes[0].position.x >= 400);
+    assert.ok(projectAssets.length >= 3);
+
+    // 5. Workspace isolation & read-only enforcement on prepare-insert
+    actor = WS2_OWNER;
+    assert.equal(
+      (await app.request(`http://opentv.test/templates/${saved.id}/prepare-insert`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })).status,
+      404,
+    );
+    actor = WS1_READONLY;
+    assert.equal(
+      (await app.request(`http://opentv.test/templates/${saved.id}/prepare-insert`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })).status,
+      403,
+    );
   });
 });
