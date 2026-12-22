@@ -278,20 +278,27 @@ export const api = {
     if (isCloud()) {
       const canvases = await api.listCanvases(projectId);
       const project = projectDocument('project' in data ? data.project : data, canvases);
-      return { project, canvases, activeCanvas: canvases[0], draftScope: undefined };
+      const activeCanvas = canvases.find((item) => item.id === project.activeCanvasId) ?? canvases[0];
+      return { project, canvases, activeCanvas, draftScope: undefined };
     }
     return 'project' in data ? data : { project: data };
   },
 
   async updateProject(
     projectId: string,
-    patch: Partial<Pick<ProjectMetadata, 'name' | 'description' | 'aspectRatio' | 'activeCanvasId' | 'tags'>>,
+    patch: Partial<Pick<ProjectMetadata, 'name' | 'description' | 'aspectRatio' | 'kind' | 'activeCanvasId' | 'tags'>>,
   ): Promise<ProjectMetadata> {
     const data = await request<unknown>(`/projects/${encodeURIComponent(projectId)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     });
-    if (isCloud()) return (await api.getProject(projectId)).project;
+    if (isCloud()) {
+      const keys = Object.keys(patch);
+      if (keys.length === 1 && keys[0] === 'activeCanvasId' && data && typeof data === 'object' && 'project' in data) {
+        return projectDocument((data as { project: Parameters<typeof projectDocument>[0] }).project);
+      }
+      return (await api.getProject(projectId)).project;
+    }
     return unwrap<ProjectMetadata>(data, 'project');
   },
 

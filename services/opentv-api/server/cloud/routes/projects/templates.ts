@@ -29,7 +29,8 @@ import {
 import { body, name, router, transaction } from './common.ts';
 import { canvasFields } from './canvases.ts';
 
-export const projectFields = 'project_id AS id, title, title AS name, created_at AS "createdAt"';
+export const projectFields =
+  'project_id AS id, title, title AS name, created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -244,9 +245,32 @@ async function uploadBundleBlobs(store: Storage, workspace: string, assets: Extr
   }
 }
 
-export async function createProject(client: PoolClient, workspace: string, member: string, title: string) {
-  const { rows } = await client.query(`INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title)
-    VALUES ($1, $2, $3, $4) RETURNING ${projectFields}`, [workspace, randomUUID(), member, title]);
+export interface CloudProjectMetadataInit {
+  aspectRatio?: TvProjectAspectRatio;
+  kind?: string;
+  activeCanvasId?: string;
+}
+
+export async function createProject(
+  client: PoolClient,
+  workspace: string,
+  member: string,
+  title: string,
+  metadata?: CloudProjectMetadataInit,
+) {
+  const { rows } = await client.query(
+    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${projectFields}`,
+    [
+      workspace,
+      randomUUID(),
+      member,
+      title,
+      metadata?.aspectRatio ?? null,
+      metadata?.kind ?? null,
+      metadata?.activeCanvasId ?? null,
+    ],
+  );
   return rows[0];
 }
 
@@ -299,6 +323,12 @@ export async function createCanvas(
         [workspace, project, randomUUID(), graph, positions],
       );
       firstCanvas ??= rows[0];
+    }
+    if (firstCanvas?.id) {
+      await client.query(
+        `UPDATE tv_projects SET active_canvas_id = $3 WHERE workspace_id = $1 AND project_id = $2`,
+        [workspace, project, firstCanvas.id],
+      );
     }
     return { canvas: firstCanvas, assets: persistedAssets };
   }
@@ -353,6 +383,12 @@ export async function createCanvas(
     await client.query(`INSERT INTO tv_project_assets(workspace_id, project_id, asset_id, remote_cdn_url)
       VALUES ($1, $2, $3, $4)`, [workspace, project, assetId, url]);
     assets.push({ assetId, kind });
+  }
+  if (canvas?.id) {
+    await client.query(
+      `UPDATE tv_projects SET active_canvas_id = $3 WHERE workspace_id = $1 AND project_id = $2`,
+      [workspace, project, canvas.id],
+    );
   }
   return { canvas, assets };
 }
@@ -584,12 +620,25 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
 
     const id = c.req.param('project');
     return transaction(db, async client => {
+      const templateRatio =
+        template.aspectRatio && ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9'].includes(template.aspectRatio)
+          ? (template.aspectRatio as TvProjectAspectRatio)
+          : undefined;
       const project = id
         ? (await client.query(`SELECT ${projectFields} FROM tv_projects
             WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`, [workspaceId, id])).rows[0]
-        : await createProject(client, workspaceId, memberId, input.name ?? template.name);
+        : await createProject(client, workspaceId, memberId, input.name ?? template.name, {
+            aspectRatio: templateRatio,
+          });
       if (!project) return c.notFound();
-      return c.json({ project, ...await createCanvas(client, workspaceId, project.id, template, extracted) }, 201);
+      const created = await createCanvas(client, workspaceId, project.id, template, extracted);
+      return c.json({
+        project: {
+          ...project,
+          ...(created.canvas?.id ? { activeCanvasId: created.canvas.id } : {}),
+        },
+        ...created,
+      }, 201);
     });
   });
   return app;

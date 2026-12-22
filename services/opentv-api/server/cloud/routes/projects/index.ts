@@ -31,10 +31,13 @@ const projectPatch = z.object({
   title: name.optional(),
   name: name.optional(),
   aspectRatio: aspectRatio.optional(),
+  kind: projectKind.optional(),
+  activeCanvasId: name.optional(),
   canvasId: name.optional(),
-}).refine(input => Boolean(input.title || input.name || input.aspectRatio), {
-  message: 'At least one of title, name, or aspectRatio is required',
-});
+}).refine(
+  input => Boolean(input.title || input.name || input.aspectRatio || input.kind || input.activeCanvasId),
+  { message: 'At least one of title, name, aspectRatio, kind, or activeCanvasId is required' },
+);
 
 export interface ProjectRouteOptions {
   storage?: Storage;
@@ -66,7 +69,10 @@ export function projects(
     const { workspaceId, memberId } = c.get('actor');
     const value = await body(c, projectCreate);
     return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, value.title);
+      const project = await createProject(client, workspaceId, memberId, value.title, {
+        aspectRatio: value.aspectRatio,
+        kind: value.kind,
+      });
       const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
         aspectRatio: value.aspectRatio,
         kind: value.kind,
@@ -74,6 +80,7 @@ export function projects(
       return c.json({
         project: {
           ...project,
+          ...(canvas?.id ? { activeCanvasId: canvas.id } : {}),
           ...(value.aspectRatio ? { aspectRatio: value.aspectRatio } : {}),
           ...(value.kind ? { kind: value.kind } : {}),
         },
@@ -97,20 +104,35 @@ export function projects(
     const nextTitle = patch.title ?? patch.name;
     const workspaceId = c.get('actor').workspaceId;
     return transaction(db, async client => {
-      if (patch.aspectRatio && patch.canvasId) {
+      const canvasIdsToVerify = [...new Set([
+        ...(patch.aspectRatio && patch.canvasId ? [patch.canvasId] : []),
+        ...(patch.activeCanvasId ? [patch.activeCanvasId] : []),
+      ])];
+      for (const targetId of canvasIdsToVerify) {
         const targetCanvas = await client.query(
           `SELECT 1 FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
-          [workspaceId, projectId, patch.canvasId],
+          [workspaceId, projectId, targetId],
         );
         if (!targetCanvas.rowCount) return c.notFound();
       }
-      const { rows } = nextTitle
-        ? await client.query(`UPDATE tv_projects SET title = $3
-            WHERE workspace_id = $1 AND project_id = $2 RETURNING ${projectFields}`,
-            [workspaceId, projectId, nextTitle])
-        : await client.query(`SELECT ${projectFields} FROM tv_projects
-            WHERE workspace_id = $1 AND project_id = $2`,
-            [workspaceId, projectId]);
+      const { rows } = await client.query(
+        `UPDATE tv_projects
+         SET
+           title = COALESCE($3, title),
+           aspect_ratio = COALESCE($4, aspect_ratio),
+           kind = COALESCE($5, kind),
+           active_canvas_id = COALESCE($6, active_canvas_id)
+         WHERE workspace_id = $1 AND project_id = $2
+         RETURNING ${projectFields}`,
+        [
+          workspaceId,
+          projectId,
+          nextTitle ?? null,
+          patch.aspectRatio ?? null,
+          patch.kind ?? null,
+          patch.activeCanvasId ?? null,
+        ],
+      );
       if (!rows.length) return c.notFound();
       if (patch.aspectRatio) {
         // The tv_canvas_revision BEFORE UPDATE trigger automatically bumps revision when graph changes.
@@ -125,6 +147,8 @@ export function projects(
         project: {
           ...rows[0],
           ...(patch.aspectRatio ? { aspectRatio: patch.aspectRatio } : {}),
+          ...(patch.kind ? { kind: patch.kind } : {}),
+          ...(patch.activeCanvasId ? { activeCanvasId: patch.activeCanvasId } : {}),
         },
       });
     });

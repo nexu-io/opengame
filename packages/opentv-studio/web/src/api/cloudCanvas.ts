@@ -92,6 +92,10 @@ export function projectDocument(row: ProjectRow, docs: CanvasDocument[] = []): P
     row.kind && VALID_PROJECT_KINDS.has(row.kind)
       ? row.kind
       : inferProjectKindFromDocs(docs) ?? 'short-drama';
+  const resolvedActiveCanvasId =
+    row.activeCanvasId && (!docs.length || docs.some((doc) => doc.id === row.activeCanvasId))
+      ? row.activeCanvasId
+      : docs[0]?.id || '';
   return {
     rootDir: '',
     totalCostUsd: 0,
@@ -99,7 +103,7 @@ export function projectDocument(row: ProjectRow, docs: CanvasDocument[] = []): P
     ...row,
     kind,
     aspectRatio,
-    activeCanvasId: row.activeCanvasId || docs[0]?.id || '',
+    activeCanvasId: resolvedActiveCanvasId,
     canvases: docs.map(({ id, name, updatedAt, nodes }, order) => ({
       id,
       name: resolveCanvasDisplayName(name, id, order),
