@@ -3800,7 +3800,7 @@ export function SuperAgentWorkspace({
         const handoffStudioId = payload.sourceStudio ?? (payload.requestId?.startsWith('ads-hub-') || handoffAttachments.some(item => item.kind === 'workflow') ? 'ads' : payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' ? payload.mode : undefined);
         const gateHandled = handleMonetizationGateError(error, {
           provider: selection.runtimeId === PILOT_RUNTIME_ID ? 'opendesign' : undefined, pageName: 'creative_studio',
-          ...(handoffStudioId ? { studioId: handoffStudioId } : {}), ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
+          ...(handoffStudioId ? { studioId: handoffStudioId } : {}), workType: payload.mode === 'game' || payload.mode === 'motion' || payload.mode === 'design' || payload.mode === 'website' ? payload.mode : payload.mode === 'deck' ? 'ppt' : undefined, ...(activeRunning > 0 ? { activeCount: activeRunning } : {}),
         });
         if (!existingChatId) { setAttachments(handoffAttachments); setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, payload)); }
         if (!gateHandled) showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent'));

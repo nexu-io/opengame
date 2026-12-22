@@ -162,9 +162,11 @@ describe('DeliverableKitBundleCard', () => {
     );
   });
 
-  it('attributes 402 ZIP refusals to ads only for scenario bundles and leaves generic workspace kits unforced', async () => {
-    vi.spyOn(ArtifactCardModule, 'triggerFetchDownload')
+  it('attributes 402 ZIP refusals to ads only for scenario bundles, preserves workType, and auto-retries without duplicating clicks', async () => {
+    const v2ClickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked').mockReturnValue('queued');
+    const downloadSpy = vi.spyOn(ArtifactCardModule, 'triggerFetchDownload')
       .mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { status: 402 }))
+      .mockResolvedValueOnce('white-musk-kit.zip')
       .mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { status: 402 }));
 
     const genericZip: SuperAgentArtifact = {
@@ -189,7 +191,15 @@ describe('DeliverableKitBundleCard', () => {
       );
     });
     await act(async () => host.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!.click());
-    expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', studioId: 'ads' });
+    const adsGate = getMonetizationGateSnapshot();
+    expect(adsGate).toMatchObject({ kind: 'balance', studioId: 'ads', workType: 'design' });
+    expect(v2ClickSpy.mock.calls.filter(([p]) => p.element === 'download_package')).toHaveLength(1);
+
+    await act(async () => {
+      await adsGate?.onRecovered?.();
+    });
+    expect(downloadSpy).toHaveBeenCalledTimes(2);
+    expect(v2ClickSpy.mock.calls.filter(([p]) => p.element === 'download_package')).toHaveLength(1);
 
     closeMonetizationGate();
     await act(async () => {
@@ -209,5 +219,6 @@ describe('DeliverableKitBundleCard', () => {
     });
     await act(async () => host.querySelector<HTMLButtonElement>('.om-sa-kit-bundle-cta')!.click());
     expect(getMonetizationGateSnapshot()?.studioId).not.toBe('ads');
+    expect(getMonetizationGateSnapshot()?.workType).toBe('design');
   });
 });

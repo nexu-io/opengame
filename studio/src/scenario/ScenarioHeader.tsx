@@ -12,6 +12,7 @@ import { FieldInput } from '../components/ui/FormField';
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { reportAdsClick } from './adsTracking';
 import { PoolItemPreviewDialog, PoolThumb } from './PoolItemPreview';
 
 const QUICK_RUN_MENU_LIMIT = 5;
@@ -410,7 +411,10 @@ export function ScenarioHeader({
             className="om-scenario-export-cta"
             loading={exporting}
             icon={<RemixIcon name="download-2-line" size={15} />}
-            onClick={onExportBundle}
+            onClick={() => {
+              reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
+              onExportBundle();
+            }}
           >
             {exporting ? t('Packing…') : t('Export all')}
           </Button>
@@ -439,7 +443,10 @@ export function ScenarioHeader({
             {showExportAll && (
               <MenuItem
                 icon={<RemixIcon name="download-2-line" size={14} />}
-                onClick={onExportBundle}
+                onClick={() => {
+                  reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
+                  onExportBundle();
+                }}
               >
                 {t('Export all')}
               </MenuItem>

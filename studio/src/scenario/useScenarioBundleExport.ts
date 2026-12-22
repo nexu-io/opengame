@@ -5,7 +5,6 @@ import type { ScenarioDefinition } from '../../../shared/scenarios';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { handleAdsMonetizationError } from './adsMonetization';
-import { reportAdsClick } from './adsTracking';
 import { requestBundleDownloadLink, ScenarioApiError, verifyBundleDownloadLink } from './scenarioClient';
 import { isScenarioConflictError } from './steps/stepUtils';
 
@@ -53,6 +52,7 @@ export function useScenarioBundleExport({
       includeMotionSource?: boolean;
     }) => Promise<ScenarioBundleReceipt | null>) | null
   >(null);
+  const retryDownloadRef = useRef<(() => Promise<void>) | null>(null);
 
   const triggerBrowserDownload = useCallback((href: string, filename: string) => {
     const link = document.createElement('a');
@@ -63,21 +63,17 @@ export function useScenarioBundleExport({
     link.remove();
   }, []);
 
-  const runExportBundle = useCallback(
+  const handleExportBundle = useCallback(
     async (
-      options: {
+      options?: {
         poolItemIds?: string[];
         stepIds?: string[];
         activeOnly?: boolean;
         includeStandaloneHtml?: boolean;
         includeMotionSource?: boolean;
-      } | undefined,
-      isRetry: boolean,
+      },
     ): Promise<ScenarioBundleReceipt | null> => {
       if (exportingBundle || !run) return null;
-      if (!isRetry) {
-        reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' });
-      }
       setExportingBundle(true);
       setExportState({
         status: 'packing',
@@ -168,18 +164,7 @@ export function useScenarioBundleExport({
     },
     [exportingBundle, locale, mutate, run, scenario, t, toast, triggerBrowserDownload],
   );
-  retryExportRef.current = options => runExportBundle(options, true);
-
-  const handleExportBundle = useCallback(
-    (options?: {
-      poolItemIds?: string[];
-      stepIds?: string[];
-      activeOnly?: boolean;
-      includeStandaloneHtml?: boolean;
-      includeMotionSource?: boolean;
-    }) => runExportBundle(options, false),
-    [runExportBundle],
-  );
+  retryExportRef.current = handleExportBundle;
 
   const handleDownloadCurrentBundle = useCallback(async () => {
     if (!run || !exportState.bundle || exportState.runId !== run.id) {
@@ -193,6 +178,9 @@ export function useScenarioBundleExport({
         const status = await verifyBundleDownloadLink(exportState.signedDownloadUrl);
         if (status === 'expired') isExpired = true;
       } catch (err) {
+        if (handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'all', onRetry: () => retryDownloadRef.current?.() })) {
+          return;
+        }
         if (err instanceof ScenarioApiError) {
           setExportState(prev => ({ ...prev, status: 'error', error: err.message }));
           toast.showToast(err.message, 'error', 'feedback');
@@ -221,9 +209,12 @@ export function useScenarioBundleExport({
     } catch (err) {
       const message = err instanceof Error ? err.message : t('Could not refresh download link');
       setExportState(prev => ({ ...prev, status: 'error', error: message }));
-      toast.showToast(message, 'error', 'feedback');
+      if (!handleAdsMonetizationError(err, { sceneId: scenario.id, modality: 'all', onRetry: () => retryDownloadRef.current?.() })) {
+        toast.showToast(message, 'error', 'feedback');
+      }
     }
-  }, [exportState, handleExportBundle, run, t, toast, triggerBrowserDownload]);
+  }, [exportState, handleExportBundle, run, scenario.id, t, toast, triggerBrowserDownload]);
+  retryDownloadRef.current = handleDownloadCurrentBundle;
 
   const scopedExportState = exportState.runId && run && exportState.runId === run.id ? exportState : null;
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
@@ -131,6 +131,31 @@ function DeliverableKitBundleCard({
     [listedDeliverables],
   );
 
+  const retryDownloadRef = useRef<(() => Promise<void>) | null>(null);
+  const executeZipDownload = useCallback(async () => {
+    if (!zipArtifact?.downloadUrl || downloadingZip) return;
+    setDownloadingZip(true);
+    try {
+      const fallback = zipArtifact.title.toLowerCase().endsWith('.zip')
+        ? zipArtifact.title
+        : `${safeFilenameSlug(kitTitle, zipArtifact.id)}.zip`;
+      const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
+      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
+    } catch (error) {
+      const workType = resolveArtifactWorkType(primaryProject);
+      const onRecovered = () => retryDownloadRef.current?.();
+      const gateContext = isScenarioBundleUrl(zipArtifact.downloadUrl)
+        ? { pageName: 'creative_studio' as const, studioId: 'ads', workType, modality: 'all' as const, onRecovered }
+        : { pageName: 'creative_studio' as const, workType, modality: 'all' as const, onRecovered };
+      if (!handleMonetizationGateError(error, gateContext)) {
+        onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
+      }
+    } finally {
+      setDownloadingZip(false);
+    }
+  }, [downloadingZip, kitTitle, onNotify, primaryProject, t, zipArtifact]);
+  retryDownloadRef.current = executeZipDownload;
+
   const handleDownloadZip = useCallback(async () => {
     if (!zipArtifact?.downloadUrl || downloadingZip) return;
     const primaryWorkId = sanitizeV2EntityId(primaryProject?.projectId);
@@ -144,24 +169,8 @@ function DeliverableKitBundleCard({
       },
       { studio: 'super_agent', workType: resolveArtifactWorkType(primaryProject) },
     );
-    setDownloadingZip(true);
-    try {
-      const fallback = zipArtifact.title.toLowerCase().endsWith('.zip')
-        ? zipArtifact.title
-        : `${safeFilenameSlug(kitTitle, zipArtifact.id)}.zip`;
-      const filename = await triggerFetchDownload(zipArtifact.downloadUrl, fallback);
-      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-    } catch (error) {
-      const gateContext = isScenarioBundleUrl(zipArtifact.downloadUrl)
-        ? { pageName: 'creative_studio' as const, studioId: 'ads', modality: 'all' as const }
-        : { pageName: 'creative_studio' as const, modality: 'all' as const };
-      if (!handleMonetizationGateError(error, gateContext)) {
-        onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-      }
-    } finally {
-      setDownloadingZip(false);
-    }
-  }, [downloadingZip, kitTitle, onNotify, primaryProject, t, zipArtifact]);
+    await executeZipDownload();
+  }, [downloadingZip, executeZipDownload, primaryProject, zipArtifact]);
 
   const handleOpenEditor = useCallback((artifact: SuperAgentArtifact) => {
     const workId = sanitizeV2EntityId(artifact.projectId);

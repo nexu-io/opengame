@@ -21,20 +21,26 @@ const ADS_V2_STUDIO = 'motion' as const;
 
 export type AdsWorkTypeHint = {
   workTypeHint?: 'image' | 'video' | 'landing';
-  modality?: Click['modality'] | 'landing';
+  modality?: Click['modality'] | 'landing' | 'all';
   filterValue?: string;
   sceneId?: string;
+  workType?: V2WorkType;
 };
 
 export function resolveAdsV2WorkType(hints: AdsWorkTypeHint = {}): V2WorkType {
+  if (hints.workType) return hints.workType;
   const hint = hints.workTypeHint ?? hints.modality;
   if (hint === 'landing') return 'website';
   if (hint === 'image') return 'design';
   if (hint === 'video') return 'motion';
-  const tag = (hints.filterValue ?? hints.sceneId ?? '').toLowerCase();
-  if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
-  if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema')) return 'motion';
-  if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
+  if (hint === 'audio') return 'other';
+  for (const candidate of [hints.filterValue, hints.sceneId]) {
+    const tag = (candidate ?? '').toLowerCase();
+    if (!tag) continue;
+    if (tag === 'landing' || tag.includes('landing') || tag.includes('website') || tag.includes('shopify')) return 'website';
+    if (tag === 'video' || tag.includes('video') || tag.includes('reel') || tag.includes('cinema') || tag.includes('motion') || tag === 'gemini-4-neon') return 'motion';
+    if (tag === 'image' || tag.includes('poster') || tag.includes('photo') || tag.includes('image') || tag.includes('design')) return 'design';
+  }
   return 'none';
 }
 
@@ -120,7 +126,7 @@ export function reportAdsDismiss(
 export function reportAdsTemplateSearch(
   queryText: string,
   resultCount: number,
-  durationMs: number,
+  durationMs = 0,
   workType: V2WorkType = 'none',
 ): void {
   trackV2SearchFinished({
@@ -145,8 +151,11 @@ export function reportAdsTemplateFilterClear(workType: V2WorkType = 'none'): voi
 /** One surface_view when the "Recreate this template" modal opens for a curated template slug. */
 export function reportAdsRecreateModalShown(
   templateId: string,
-  modality?: Click['modality'] | 'landing',
+  modalityOrOptions?: Click['modality'] | 'landing' | 'all' | AdsWorkTypeHint,
 ): void {
+  const hints: AdsWorkTypeHint = typeof modalityOrOptions === 'string'
+    ? { modality: modalityOrOptions }
+    : (modalityOrOptions ?? {});
   send('surface_view', {
     ...ADS_PAGE,
     area: 'ads_recreate',
@@ -161,7 +170,7 @@ export function reportAdsRecreateModalShown(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
   }, {
     viewKey: `ads_recreate:${validTemplateId ?? 'default'}`,
-    ...adsV2Context({ modality }),
+    ...adsV2Context(hints),
   });
 }
 
@@ -170,8 +179,11 @@ export function reportAdsWorkbenchSurfaceShown(
   element: 'modal' | 'detail',
   filterValue?: string,
   sceneId?: string,
-  modality?: Click['modality'] | 'landing',
+  modalityOrOptions?: Click['modality'] | 'landing' | 'all' | AdsWorkTypeHint,
 ): void {
+  const hints: AdsWorkTypeHint = typeof modalityOrOptions === 'string'
+    ? { modality: modalityOrOptions }
+    : (modalityOrOptions ?? {});
   send('surface_view', {
     ...ADS_PAGE,
     area: 'ads_workbench',
@@ -179,13 +191,19 @@ export function reportAdsWorkbenchSurfaceShown(
     ...slugField('scene_id', sceneId),
     ...(filterValue === undefined ? {} : optionId(filterValue)),
   });
+  const inferredModality = hints.modality ?? (filterValue === 'video' || filterValue === 'image' ? filterValue : undefined);
   trackV2ElementViewed({
     page: 'studio',
     area: 'modal',
     element: element === 'detail' ? 'detail' : 'open',
   }, {
     viewKey: `ads_workbench:${element}:${sanitizeSnakeEnum(sceneId) ?? 'default'}:${sanitizeSnakeEnum(filterValue) ?? 'default'}`,
-    ...adsV2Context({ modality, filterValue, sceneId }),
+    ...adsV2Context({
+      filterValue,
+      sceneId,
+      ...hints,
+      ...(inferredModality ? { modality: inferredModality } : {}),
+    }),
   });
 }
 
@@ -197,6 +215,7 @@ export type AdsClickFields = {
   position?: number;
   chapterIndex?: number;
   modality?: Click['modality'];
+  workType?: V2WorkType;
   workTypeHint?: 'image' | 'video' | 'landing';
   templateAction?: Click['template_action'];
   promptEdited?: boolean;
@@ -216,6 +235,7 @@ export function reportAdsClick(
     position,
     chapterIndex,
     modality,
+    workType,
     workTypeHint,
     templateAction,
     promptEdited,
@@ -251,7 +271,7 @@ export function reportAdsClick(
     ...(validTemplateId ? { template_id: validTemplateId } : {}),
     ...(optionValue ? { option_value: optionValue } : {}),
     ...(v2Position !== undefined ? { position: v2Position } : {}),
-  }, adsV2Context({ workTypeHint, modality, filterValue: resolvedFilter, sceneId }));
+  }, adsV2Context({ workType, workTypeHint, modality, filterValue: resolvedFilter, sceneId }));
 }
 
 /** Observed reference upload outcome in Ads Studio recreate modal or 3-step workbench. */

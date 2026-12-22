@@ -1370,7 +1370,7 @@ export function ScenarioStudioView({
                       loading={exportingBundle}
                       disabled={exportingBundle}
                       icon={<RemixIcon name="download-2-line" size={14} />}
-                      onClick={() => void onExportBundle()}
+                      onClick={() => { reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip' }); void onExportBundle(); }}
                     >
                       {exportingBundle ? t('Packing…') : t('Export all')}
                     </Button>
@@ -1484,7 +1484,7 @@ export function ScenarioStudioView({
                           variant="secondary"
                           size="sm"
                           type="button"
-                          onClick={() => void onDownloadBundle()}
+                          onClick={() => { reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: exportState.status === 'expired' ? 'zip_refresh' : 'zip_redownload' }); void onDownloadBundle(); }}
                         >
                           {exportState.status === 'expired'
                             ? t('Refresh signed link')
@@ -1496,7 +1496,7 @@ export function ScenarioStudioView({
                           variant="secondary"
                           size="sm"
                           type="button"
-                          onClick={() => void onExportBundle()}
+                          onClick={() => { reportAdsClick('ads_workbench', 'download_package', { sceneId: scenario.id, filterValue: 'zip_retry' }); void onExportBundle(); }}
                         >
                           {t('Retry export')}
                         </Button>

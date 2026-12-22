@@ -26,7 +26,7 @@ import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { normalizeHookId } from '../../../../tracking/v2/contract.ts';
 import { notifyProvidersChanged } from '../useProviderDirectory';
-import { closeMonetizationGate, defaultGateHookId, notifyEntitlementStateChanged, openMonetizationGate, readPreviewGateFromSearch, useMonetizationGate, type MonetizationGateKind, type MonetizationGateRequest } from './monetizationGateBus';
+import { closeMonetizationGate, defaultGateHookId, gateV2Context, notifyEntitlementStateChanged, openMonetizationGate, readPreviewGateFromSearch, useMonetizationGate, type MonetizationGateKind, type MonetizationGateRequest } from './monetizationGateBus';
 import { adsBalanceDescription, adsPlanDescription, gateBundlePerk, gateHighResPerk, gateYearEndPromoCopy, isMarketingStudioGate } from './monetizationGateCopy';
 import './monetizationGate.css';
 
@@ -256,7 +256,7 @@ export function MonetizationGateModal() {
         entry_id: resolvedEntryIdRef.current,
         ...templateTrackingIds(),
       },
-      { studio: gate.studioId, viewKey },
+      { ...gateV2Context(gate), viewKey },
     );
     const effectiveEntryId =
       v2Result.status === 'duplicate' && v2Result.entryId ? v2Result.entryId : resolvedEntryIdRef.current;
@@ -492,7 +492,7 @@ export function MonetizationGateModal() {
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
-      { studio: gate?.studioId },
+      gateV2Context(gate),
     );
     setPolling(false);
     closeMonetizationGate();
@@ -511,7 +511,7 @@ export function MonetizationGateModal() {
         hook_id: normalizeHookId(hookId),
         entry_id: activeEntryId,
       },
-      { studio: gate?.studioId },
+      gateV2Context(gate),
     );
     if (isMediaTopUp) {
       if (useHostedRechargeHandoff) {
