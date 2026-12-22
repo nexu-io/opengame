@@ -231,3 +231,54 @@ test('OPEND-8397: prompt routes enforce per-member sliding-window rate limits wi
   clock += 61_000;
   assert.equal((await post('mem_a')).status, 200);
 });
+
+test('OPEND-8397: reserves reasoning-model max_tokens headroom and retries fallback if primary truncates with finish_reason=length', async () => {
+  const sentBodies: Array<{ model: string; max_tokens?: number }> = [];
+  const app = createTestApp(async (_actor, _key, body) => {
+    const parsed = JSON.parse(body) as { model: string; max_tokens?: number };
+    sentBodies.push(parsed);
+    if (sentBodies.length === 1) {
+      return new Response(
+        JSON.stringify({
+          model: parsed.model,
+          choices: [
+            {
+              message: { content: '@[陆离] 9:16竖屏电影级构图，赛博朋' },
+              finish_reason: 'length',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        model: parsed.model,
+        choices: [
+          {
+            message: { content: '@[陆离] 9:16竖屏电影级构图，赛博朋克霓虹雨夜小巷，低角度仰拍。' },
+            finish_reason: 'stop',
+          },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  });
+
+  const res = await app.request('/prompt/optimize', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      prompt: '赛博朋克雨夜小巷里的 @[陆离]',
+      nodeType: 'image',
+      aspectRatio: '9:16',
+      locale: 'zh',
+    }),
+  });
+  assert.equal(res.status, 200);
+  const data = (await res.json()) as { optimizedPrompt: string; source: string };
+  assert.equal(data.source, 'llm');
+  assert.equal(sentBodies.length, 2, 'must reject finish_reason=length and try secondary candidate');
+  assert.ok((sentBodies[0].max_tokens ?? 0) >= 2048, `expected reasoning headroom >= 2048, got ${sentBodies[0].max_tokens}`);
+  assert.ok(data.optimizedPrompt.includes('低角度仰拍'));
+});

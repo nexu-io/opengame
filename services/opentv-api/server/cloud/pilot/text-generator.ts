@@ -12,10 +12,33 @@ import type { Amr, Attribution } from '../auth/amr.ts';
 import { normalizeCloudMediaModel, resolveCloudTextModels } from './media.ts';
 
 const MAX_FALLBACK_CANDIDATES = 2;
+const MIN_CLOUD_COMPLETION_MAX_TOKENS = 2048;
+const MAX_CLOUD_COMPLETION_MAX_TOKENS = 8192;
 
 export interface CloudTextGeneratorOptions {
   env?: NodeJS.ProcessEnv;
   defaultModel?: string;
+}
+
+function resolveMaxTokens(requested?: number): number | undefined {
+  if (typeof requested !== 'number' || !Number.isFinite(requested) || requested <= 0) {
+    return undefined;
+  }
+  // Cloud default text models (e.g. Gemini 3.8 Flash, DeepSeek V4.1 Flash) charge hidden
+  // reasoning tokens against `max_tokens`; reserve headroom so short prompt/JSON calls
+  // are never truncated mid-sentence.
+  return Math.min(
+    MAX_CLOUD_COMPLETION_MAX_TOKENS,
+    Math.max(MIN_CLOUD_COMPLETION_MAX_TOKENS, Math.floor(requested)),
+  );
+}
+
+function extractFinishReason(payload: unknown): string {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
+  const choices = (payload as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return '';
+  const first = choices[0] as { finish_reason?: unknown } | undefined;
+  return typeof first?.finish_reason === 'string' ? first.finish_reason.trim().toLowerCase() : '';
 }
 
 function extractCompletionText(payload: unknown): string {
@@ -96,6 +119,7 @@ export function createCloudTextGenerator(
       for (let i = 0; i < candidates.length; i++) {
         input.signal?.throwIfAborted();
         const model = candidates[i];
+        const maxTokens = resolveMaxTokens(input.maxTokens);
         const body = JSON.stringify({
           model,
           messages,
@@ -103,9 +127,7 @@ export function createCloudTextGenerator(
           ...(typeof input.temperature === 'number' && Number.isFinite(input.temperature)
             ? { temperature: input.temperature }
             : {}),
-          ...(typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens)
-            ? { max_tokens: Math.max(1, Math.min(4096, Math.floor(input.maxTokens))) }
-            : {}),
+          ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         });
         const response = await amr.submit(actor, randomUUID(), body, 'text');
         input.signal?.throwIfAborted();
@@ -120,6 +142,12 @@ export function createCloudTextGenerator(
         }
 
         const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+        const finishReason = extractFinishReason(payload);
+        if (finishReason === 'length' || finishReason === 'max_tokens') {
+          lastError = new Error(`Cloud text model ${model} truncated output (${finishReason})`);
+          if (i + 1 < candidates.length) continue;
+          throw lastError;
+        }
         const text = extractCompletionText(payload);
         if (!text) {
           lastError = new Error(`Cloud text model ${model} returned empty content`);
