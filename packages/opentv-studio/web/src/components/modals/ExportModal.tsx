@@ -164,7 +164,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const url = (asset: AssetRef) => api.getAssetFileUrl(project.id, asset);
   const allAssets = projectAssets[project.id] ?? [];
   const videos = allAssets.filter(a => a.kind === 'video')
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    .sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
   const finished = videos.filter(a => a.category === 'final' || a.role === 'final');
   const originals = videos.filter(a => a.category !== 'final' && a.role !== 'final');
   const groups = [

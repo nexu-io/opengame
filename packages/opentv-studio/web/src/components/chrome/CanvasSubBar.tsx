@@ -284,20 +284,21 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   );
   const activeWorkflowIdSet = new Set(activeWorkflowJobs.map((j) => j.id));
   const nonPinnedJobs = jobs.filter((j) => !activeWorkflowIdSet.has(j.id));
+  const compareIso = (a?: string | null, b?: string | null) => (a ?? '').localeCompare(b ?? '');
   const activeRunningJobs = nonPinnedJobs
     .filter((j) => j.status === 'running')
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    .sort((a, b) => compareIso(a.startedAt, b.startedAt));
   const activeQueuedJobs = nonPinnedJobs
     .filter((j) => j.status === 'queued')
     .sort((a, b) => {
       const aAhead = typeof a.queueAhead === 'number' ? a.queueAhead : Number.MAX_SAFE_INTEGER;
       const bAhead = typeof b.queueAhead === 'number' ? b.queueAhead : Number.MAX_SAFE_INTEGER;
       if (aAhead !== bAhead) return aAhead - bAhead;
-      return a.startedAt.localeCompare(b.startedAt);
+      return compareIso(a.startedAt, b.startedAt);
     });
   const terminalJobs = nonPinnedJobs
     .filter((j) => j.status !== 'running' && j.status !== 'queued')
-    .sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt));
+    .sort((a, b) => compareIso(b.finishedAt ?? b.startedAt, a.finishedAt ?? a.startedAt));
   const activeDisplayJobs = [...activeRunningJobs, ...activeQueuedJobs];
   const visibleJobs = [
     ...activeDisplayJobs,

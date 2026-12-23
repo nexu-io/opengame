@@ -94,6 +94,7 @@ export function buildAutoSendTurnPayload(params: {
   const requestId = payload.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const effectiveTurnModel = payload.modelId?.trim() || turnModel;
   const turn: SuperAgentTurnInput = {
     requestId,
     text: payload.prompt,
@@ -103,12 +104,12 @@ export function buildAutoSendTurnPayload(params: {
     ...(existingChatId ? {
       followUpBehavior: 'queue' as const,
       ...(!reuse?.threadId
-        ? { model: selection.runtimeId === PILOT_RUNTIME_ID ? turnModel : 'default' }
+        ? { model: selection.runtimeId === PILOT_RUNTIME_ID ? effectiveTurnModel : 'default' }
         : {}),
     } : {
       ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
       engine: selection.engine,
-      model: turnModel,
+      model: effectiveTurnModel,
       reasoning: selection.reasoning,
       permissionMode,
     }),

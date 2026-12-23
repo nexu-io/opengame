@@ -14,6 +14,7 @@ export interface SuperAgentHandoffPayload {
   aspectRatio?: string;
   executionMode?: SuperAgentExecutionMode;
   permissionMode?: SuperAgentPermissionMode;
+  modelId?: string;
 }
 
 export type SuperAgentMessage = {
@@ -65,6 +66,7 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
   if (payload.aspectRatio) msg.aspectRatio = payload.aspectRatio;
   if (payload.executionMode) msg.executionMode = payload.executionMode;
   if (payload.permissionMode) msg.permissionMode = payload.permissionMode;
+  if (payload.modelId) msg.modelId = payload.modelId;
   return msg;
 }
 

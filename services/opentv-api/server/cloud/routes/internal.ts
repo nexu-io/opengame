@@ -44,15 +44,19 @@ import {
   buildQuoteDisplayMetadata,
   classifyNodeOverlap,
   computeTransitiveParents,
+  countRemainingUnfinishedPricedNodes,
   findActiveCanvasJobNodeIds,
   findAutoReadyEditorNodeIds,
   fingerprint,
   hasPricedModel,
   isNodeInQuoteScope,
   parseQuoteNodeScope,
+  priceSelectedCanvasNodes,
+  resolveAudioEstimateTextForGraph,
   resolveQuoteBatchSelection,
   selectQuotedNodes,
   signQuoteCard,
+  type QuoteMediaEstimator,
 } from '../pilot/quotes.ts';
 import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
 import { channel, transport, type Transport } from '../workers/gen/queue.ts';
@@ -538,6 +542,8 @@ export interface InternalSuperAgentRoutesOptions {
   readonly bus?: Transport;
   /** Optional fetch implementation used to load remote Prism workflow templates. */
   readonly fetchTemplates?: typeof fetch;
+  /** Optional full Media estimator shared with `pilot/quotes.ts` for bit-for-bit preview/confirm parity (OPEND-8758). */
+  readonly media?: QuoteMediaEstimator;
   /** Optional node cost estimator returning exact positive integer credits per priced node. */
   readonly estimateNodeCredits?: (
     node: { id: string; type?: string; data: Record<string, unknown> },
@@ -1715,35 +1721,60 @@ export function internalSuperAgentRoutes(
     let costs: Map<string, bigint>;
     let baseline: bigint;
     try {
-      const pricing = await priceNodesWithDedup(selected, {
-        getCacheKey: (node) => {
-          const prepared = prepareMediaEstimateSpec({
-            ...node.data,
-            ...(node.type ? { nodeType: node.type } : {}),
-          });
-          const explicitEst =
-            typeof node.data?.estimatedCredits === 'number' ? `#est=${node.data.estimatedCredits}` : '';
-          return {
-            key: `${prepared.cacheKey}${explicitEst}`,
-            batchCount: prepared.batchCount,
-            zeroCost: prepared.modality === 'text',
-          };
-        },
-        estimateUnit: (node) =>
-          estimateCredits(
-            {
-              ...node,
-              data: { ...node.data, batchCount: 1 },
-            },
-            {
-              workspaceId: input.workspaceId,
-              memberId: input.memberId,
-              role,
-            },
-          ),
-      });
-      costs = pricing.costs;
-      baseline = pricing.baseline;
+      if (options.media) {
+        const pricing = await priceSelectedCanvasNodes(
+          graph,
+          selected,
+          options.media,
+          {
+            workspaceId: input.workspaceId,
+            memberId: input.memberId,
+            role,
+            appUserId: input.memberId,
+            writable: true,
+          },
+        );
+        costs = pricing.costs;
+        baseline = pricing.baseline;
+      } else {
+        const pricing = await priceNodesWithDedup(selected, {
+          getCacheKey: (node) => {
+            const upstreamText = resolveAudioEstimateTextForGraph(graph, node);
+            const prepared = prepareMediaEstimateSpec({
+              ...node.data,
+              ...(node.type ? { nodeType: node.type } : {}),
+              ...(upstreamText ? { prompt: upstreamText } : {}),
+            });
+            const explicitEst =
+              typeof node.data?.estimatedCredits === 'number' ? `#est=${node.data.estimatedCredits}` : '';
+            return {
+              key: `${prepared.cacheKey}${explicitEst}`,
+              batchCount: prepared.batchCount,
+              zeroCost: prepared.modality === 'text',
+            };
+          },
+          estimateUnit: (node) => {
+            const upstreamText = resolveAudioEstimateTextForGraph(graph, node);
+            return estimateCredits(
+              {
+                ...node,
+                data: {
+                  ...node.data,
+                  ...(upstreamText ? { prompt: upstreamText } : {}),
+                  batchCount: 1,
+                },
+              },
+              {
+                workspaceId: input.workspaceId,
+                memberId: input.memberId,
+                role,
+              },
+            );
+          },
+        });
+        costs = pricing.costs;
+        baseline = pricing.baseline;
+      }
     } catch (error) {
       if (error instanceof NodePricingDenied) {
         return c.json(
@@ -1791,6 +1822,11 @@ export function internalSuperAgentRoutes(
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
     const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
     const selectedOverlap = classifyNodeOverlap(nodes, new Set(costs.keys()), activeJobNodeIds);
+    const remainingUnfinishedNodeCount = countRemainingUnfinishedPricedNodes(
+      nodes,
+      new Set(costs.keys()),
+      activeJobNodeIds,
+    );
     const allExplicitlyActive =
       hasExplicitSelection
       && selected.length > 0
@@ -1814,6 +1850,7 @@ export function internalSuperAgentRoutes(
       ...(previewScopedIds && previewScopedIds.length > 1 ? { nodeIds: previewScopedIds } : {}),
       pricedNodeIds: [...costs.keys()],
       totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
+      remainingUnfinishedNodeCount,
       ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
       ...(selectedOverlap.activeNodeIds.length > 0 ? { activeNodeIds: selectedOverlap.activeNodeIds } : {}),
       ...(selectedOverlap.completedNodeIds.length > 0 ? { completedNodeIds: selectedOverlap.completedNodeIds } : {}),

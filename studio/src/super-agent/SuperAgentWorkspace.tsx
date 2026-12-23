@@ -2152,6 +2152,11 @@ export function SuperAgentWorkspace({
     const entry = consumeSuperAgentHandoffEntry();
     if (!entry) return;
     const { payload } = entry;
+    const handoffModelId = payload.modelId?.trim();
+    if (handoffModelId) {
+      userPickedEngineRef.current = true;
+      setSelection(prev => (prev.model === handoffModelId ? prev : { ...prev, model: handoffModelId }));
+    }
     const seq = ++handoffSeqRef.current;
     if (payload.existingChatId) {
       // A publish panel opened outside its conversation (a standalone preview): go there first.

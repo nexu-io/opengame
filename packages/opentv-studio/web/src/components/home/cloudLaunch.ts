@@ -42,6 +42,7 @@ export async function launchCloudPrompt(options: {
   aspectRatio?: string;
   executionMode?: string;
   permissionMode?: SuperAgentPermissionMode;
+  modelId?: string;
   createProject: (input: {
     name: string;
     aspectRatio?: AspectRatio;
@@ -65,6 +66,7 @@ export async function launchCloudPrompt(options: {
       aspectRatio: options.aspectRatio,
       executionMode: mapExecutionModeForSuperAgent(options.executionMode),
       permissionMode: options.permissionMode,
+      ...(options.modelId ? { modelId: options.modelId } : {}),
     });
     if (handoff.handedOff) {
       if (handoff.ok) {

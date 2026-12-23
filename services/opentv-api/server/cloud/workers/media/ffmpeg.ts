@@ -577,7 +577,7 @@ export async function stitch(
     '-t', String(plan.totalDuration),
     '-r', String(plan.fps),
     '-c:v', 'libx264',
-    '-preset', 'medium',
+    '-preset', config.stitchPreset || 'medium',
     '-crf', '18',
     '-threads', config.threads,
     '-pix_fmt', 'yuv420p',
@@ -588,7 +588,6 @@ export async function stitch(
     '-movflags', '+faststart',
     file,
   ]);
-
   const info = await probe(s, file);
   if (!info.width || !info.hasAudio || Math.abs(info.duration - plan.totalDuration) > Math.max(0.25, clips.length / plan.fps)) {
     throw new Error('Incomplete export');

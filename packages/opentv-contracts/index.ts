@@ -271,6 +271,8 @@ export interface TvInternalQuoteCard {
   pricedNodeIds?: string[];
   pricedNodeLabels?: Record<string, string>;
   totalCanvasNodeCount?: number;
+  /** Count of billable media nodes on the canvas that are neither in this batch nor already completed/running (OPEND-8762). */
+  remainingUnfinishedNodeCount?: number;
   activeNodeIds?: string[];
   completedNodeIds?: string[];
   alreadyCovered?: boolean;
@@ -397,6 +399,12 @@ export interface TvInternalInteractiveStoryGraph {
 }
 
 /** Thin-adapter iframe postMessage contract between `studio/` and `packages/opentv-studio/`. */
+export interface TvStudioHostAgentModel {
+  id: string;
+  label: string;
+  provider?: string;
+}
+
 export type TvStudioHostLocale =
   | 'zh-CN'
   | 'en'
@@ -415,6 +423,8 @@ export interface TvStudioHostSyncMessage {
   theme: 'light' | 'dark';
   locale: TvStudioHostLocale;
   workspaceId?: string;
+  agentModels?: TvStudioHostAgentModel[];
+  defaultAgentModelId?: string;
 }
 
 export interface TvStudioAuthRequiredMessage {
@@ -441,6 +451,7 @@ export interface TvStudioSuperAgentLaunchMessage {
   aspectRatio?: string;
   executionMode?: 'auto' | 'plan' | 'canvas';
   permissionMode?: 'on-request' | 'auto';
+  modelId?: string;
 }
 
 export type TvStudioEmbedMessage =

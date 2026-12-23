@@ -49,11 +49,23 @@ export function readValidTvWorkspaceId(value?: string | null): string | undefine
   return TV_WORKSPACE_ID_RE.test(trimmed) ? trimmed : undefined;
 }
 
+export interface TvHostAgentModelOption {
+  id: string;
+  label: string;
+  provider?: string;
+}
+
+export interface TvHostAgentModelsSync {
+  models: readonly TvHostAgentModelOption[];
+  defaultModelId?: string;
+}
+
 export function bindTvHostSync(
   getFrame: () => HTMLIFrameElement | null,
   locale: string,
   workspaceId?: string | null,
   effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown' | null,
+  agentModels?: TvHostAgentModelsSync | null,
 ): () => void {
   const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
   const pushSync = () => {
@@ -66,11 +78,32 @@ export function bindTvHostSync(
         locale: toTvLocale(locale),
         ...(validWorkspaceId ? { workspaceId: validWorkspaceId } : {}),
         ...(effectiveWriteAccess ? { effectiveWriteAccess } : {}),
+        ...(agentModels?.models.length
+          ? {
+              agentModels: agentModels.models.map((m) => ({
+                id: m.id,
+                label: m.label,
+                ...(m.provider ? { provider: m.provider } : {}),
+              })),
+              ...(agentModels.defaultModelId ? { defaultAgentModelId: agentModels.defaultModelId } : {}),
+            }
+          : {}),
       },
       window.location.origin,
     );
   };
   pushSync();
+  const handleReady = (event: MessageEvent) => {
+    if (typeof window === 'undefined' || event.origin !== window.location.origin) return;
+    if (event.source !== getFrame()?.contentWindow) return;
+    const payload = event.data as { type?: unknown } | null;
+    if (payload?.type === 'opentv:host-ready') {
+      pushSync();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', handleReady);
+  }
   const frame = getFrame();
   if (frame && typeof frame.addEventListener === 'function') {
     frame.addEventListener('load', pushSync);
@@ -78,6 +111,9 @@ export function bindTvHostSync(
   const detachLoad = () => {
     if (frame && typeof frame.removeEventListener === 'function') {
       frame.removeEventListener('load', pushSync);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('message', handleReady);
     }
   };
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
@@ -367,6 +403,7 @@ export type TvSuperAgentLaunchPayload = {
   aspectRatio?: string;
   executionMode?: TvSuperAgentExecutionMode;
   permissionMode?: TvSuperAgentPermissionMode;
+  modelId?: string;
 };
 
 function isFileLike(value: unknown): value is File {
@@ -417,6 +454,9 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     payload.permissionMode === 'on-request' || payload.permissionMode === 'auto'
       ? payload.permissionMode
       : undefined;
+  const modelId = typeof payload.modelId === 'string' && payload.modelId.trim()
+    ? payload.modelId.trim().slice(0, 128)
+    : undefined;
   const files = Array.isArray(payload.files)
     ? payload.files.filter(isFileLike)
     : undefined;
@@ -436,6 +476,7 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     ...(aspectRatio ? { aspectRatio } : {}),
     ...(executionMode ? { executionMode } : {}),
     ...(permissionMode ? { permissionMode } : {}),
+    ...(modelId ? { modelId } : {}),
   };
 }
 

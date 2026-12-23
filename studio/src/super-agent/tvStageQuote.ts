@@ -36,6 +36,8 @@ export interface TvStageQuoteCardData {
   pricedNodeLabels?: Record<string, string>;
   /** Total billable media nodes on the full canvas, used to distinguish partial-stage vs full-canvas quotes. */
   totalCanvasNodeCount?: number;
+  /** Count of billable media nodes neither in this batch nor already completed/running (OPEND-8762). */
+  remainingUnfinishedNodeCount?: number;
   /** Quoted node IDs that already have active queued/running jobs on this canvas (OPEND-8697). */
   activeNodeIds?: string[];
   /** Quoted node IDs that are already completed (non-stale) on this canvas (OPEND-8697). */
@@ -64,6 +66,10 @@ export type TvQuoteConfirmErrorKind = 'balance' | 'expired_or_conflict' | 'auth'
 
 export type TvQuoteConfirmResult =
   | { ok: true; executedRunId: string }
+  | { ok: false; kind: TvQuoteConfirmErrorKind; status: number; code?: string; message: string };
+
+export type TvQuoteRefreshResult =
+  | { ok: true; card: TvStageQuoteCardData }
   | { ok: false; kind: TvQuoteConfirmErrorKind; status: number; code?: string; message: string };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -120,6 +126,15 @@ function readValidPositiveInt(value: unknown): number | undefined {
   if (typeof value === 'string' && TV_REVISION_RE.test(value.trim())) {
     const parsed = Number(value.trim());
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function readValidNonNegativeInt(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && TV_NON_NEGATIVE_INT_RE.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
   }
   return undefined;
 }
@@ -293,6 +308,7 @@ export function parseTvStageQuoteFromToolEvent(
         ?? (rawNodeIds ? [...rawNodeIds] : rawNodeId ? [rawNodeId] : []);
       const pricedNodeLabels = readValidNodeLabels(quote.pricedNodeLabels);
       const totalCanvasNodeCount = readValidPositiveInt(quote.totalCanvasNodeCount);
+      const remainingUnfinishedNodeCount = readValidNonNegativeInt(quote.remainingUnfinishedNodeCount);
       const activeNodeIds = readValidIdList(quote.activeNodeIds);
       const completedNodeIds = readValidIdList(quote.completedNodeIds);
       const overlapIds = new Set([...(activeNodeIds ?? []), ...(completedNodeIds ?? [])]);
@@ -328,6 +344,7 @@ export function parseTvStageQuoteFromToolEvent(
         pricedNodeIds,
         ...(pricedNodeLabels ? { pricedNodeLabels } : {}),
         ...(totalCanvasNodeCount !== undefined ? { totalCanvasNodeCount } : {}),
+        ...(remainingUnfinishedNodeCount !== undefined ? { remainingUnfinishedNodeCount } : {}),
         ...(activeNodeIds?.length ? { activeNodeIds } : {}),
         ...(completedNodeIds?.length ? { completedNodeIds } : {}),
         ...(allCovered ? { allCovered: true } : {}),
@@ -369,6 +386,9 @@ export function parseTvStageQuoteFromToolEvent(
   const nodeId = nodeIdRaw ? readValidString(nodeIdRaw, TV_SAFE_ID_RE) : undefined;
   const retakeCapPercent = extractClosedJsonNumber(rawOutput, 'retakeCapPercent') ?? 20;
   const totalCanvasNodeCount = readValidPositiveInt(extractClosedJsonNumber(rawOutput, 'totalCanvasNodeCount'));
+  const remainingUnfinishedNodeCount = readValidNonNegativeInt(
+    extractClosedJsonNumber(rawOutput, 'remainingUnfinishedNodeCount'),
+  );
 
   // Fail closed if `nodeIds` appeared but was truncated (cannot reconstruct HMAC scope safely),
   // or if any mandatory strict confirm field is missing.
@@ -402,6 +422,7 @@ export function parseTvStageQuoteFromToolEvent(
       ? pricedInfo.values
       : parsedNodeIds ?? (nodeId ? [nodeId] : []),
     ...(totalCanvasNodeCount !== undefined ? { totalCanvasNodeCount } : {}),
+    ...(remainingUnfinishedNodeCount !== undefined ? { remainingUnfinishedNodeCount } : {}),
     canConfirmInChat: hasCompleteConfirmFields,
     alreadyExecutedInChat: Boolean(quoteId && confirmedQuoteIds?.has(quoteId)),
     canvasArtifactId: artifactMatch.artifactId,
@@ -617,6 +638,153 @@ export async function confirmTvStageQuote(
       kind: 'generic',
       status: 0,
       message: err instanceof Error ? err.message : 'Network error while confirming quote.',
+    };
+  }
+}
+
+/**
+ * Refreshes a stale/conflicting TV stage quote card in-place against the live canvas revision
+ * via `GET /api/opentv/projects/:project/canvases/:canvasId` +
+ * `POST /api/opentv/projects/:project/quote-confirmations` (OPEND-8758).
+ */
+export async function refreshTvStageQuote(
+  card: TvStageQuoteCardData,
+  workspaceId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<TvQuoteRefreshResult> {
+  if (!card.projectId || !card.canvasId) {
+    return { ok: false, kind: 'generic', status: 400, message: 'Quote project/canvas context is incomplete.' };
+  }
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!validWorkspaceId) {
+    return { ok: false, kind: 'auth', status: 403, message: 'Workspace context is unavailable.' };
+  }
+  try {
+    const canvasUrl = `/api/opentv/projects/${encodeURIComponent(card.projectId)}/canvases/${encodeURIComponent(card.canvasId)}`;
+    const canvasRes = await fetchImpl(apiPath(canvasUrl), {
+      method: 'GET',
+      credentials: 'include',
+      headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
+    });
+    if (!canvasRes.ok) {
+      const kind: TvQuoteConfirmErrorKind =
+        canvasRes.status === 401 || canvasRes.status === 403 ? 'auth' : 'generic';
+      return {
+        ok: false,
+        kind,
+        status: canvasRes.status,
+        message: `Could not read latest canvas revision (HTTP ${canvasRes.status}).`,
+      };
+    }
+    const canvasData = asRecord(await canvasRes.json().catch(() => null));
+    const latestRevision = readValidRevision(canvasData?.revision);
+    if (!latestRevision) {
+      return { ok: false, kind: 'generic', status: 500, message: 'Canvas revision is missing from server response.' };
+    }
+
+    const baseBatch = (card.batchId || 'stage').replace(/-r[a-z0-9]+$/i, '').slice(0, 96) || 'stage';
+    const nextBatchId = `${baseBatch}-r${Date.now().toString(36)}`;
+    const quoteBody: TvQuoteConfirmRequestBody = {
+      canvasId: card.canvasId,
+      expectedRevision: latestRevision,
+      batchId: nextBatchId,
+      ...(card.nodeIds && card.nodeIds.length > 1
+        ? { nodeIds: card.nodeIds }
+        : card.nodeId
+          ? { nodeId: card.nodeId }
+          : {}),
+    };
+    const quoteUrl = `/api/opentv/projects/${encodeURIComponent(card.projectId)}/quote-confirmations`;
+    const quoteRes = await fetchImpl(apiPath(quoteUrl), {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        [TV_WORKSPACE_HEADER]: validWorkspaceId,
+      },
+      body: JSON.stringify(quoteBody),
+    });
+    const text = await quoteRes.text().catch(() => '');
+    let payload: Record<string, unknown> | null = null;
+    if (text) {
+      try {
+        payload = asRecord(JSON.parse(text));
+      } catch {
+        payload = null;
+      }
+    }
+    if (!quoteRes.ok || !payload) {
+      const rawCode =
+        (typeof payload?.code === 'string' && payload.code)
+        || (typeof payload?.error === 'string' && payload.error)
+        || '';
+      const detail =
+        (typeof payload?.message === 'string' && payload.message)
+        || (typeof payload?.detail === 'string' && payload.detail)
+        || rawCode
+        || `HTTP ${quoteRes.status}`;
+      const kind: TvQuoteConfirmErrorKind =
+        quoteRes.status === 401 || quoteRes.status === 403
+          ? 'auth'
+          : quoteRes.status === 402
+            ? 'balance'
+            : quoteRes.status === 409
+              ? 'expired_or_conflict'
+              : 'generic';
+      return { ok: false, kind, status: quoteRes.status, code: rawCode || undefined, message: detail };
+    }
+
+    const quoteId = readValidString(payload.quoteId, TV_QUOTE_ID_RE);
+    const baselineCost = readValidString(payload.baselineCost, TV_NON_NEGATIVE_INT_RE);
+    const retakeCap = readValidString(payload.retakeCap, TV_NON_NEGATIVE_INT_RE);
+    const expectedRevision = readValidRevision(payload.expectedRevision) ?? latestRevision;
+    const batchId = readValidString(payload.batchId, TV_SAFE_ID_RE) ?? nextBatchId;
+    if (!quoteId || !baselineCost || !retakeCap) {
+      return { ok: false, kind: 'generic', status: 500, message: 'Refreshed quote payload was incomplete.' };
+    }
+    const rawNodeId = payload.nodeId !== undefined ? readValidString(payload.nodeId, TV_SAFE_ID_RE) : undefined;
+    const rawNodeIds = payload.nodeIds !== undefined ? readValidIdList(payload.nodeIds) : undefined;
+    const pricedNodeIds = readValidIdList(payload.pricedNodeIds)
+      ?? (rawNodeIds ? [...rawNodeIds] : rawNodeId ? [rawNodeId] : card.pricedNodeIds);
+    const pricedNodeLabels = readValidNodeLabels(payload.pricedNodeLabels) ?? card.pricedNodeLabels;
+    const totalCanvasNodeCount = readValidPositiveInt(payload.totalCanvasNodeCount) ?? card.totalCanvasNodeCount;
+    const remainingUnfinishedNodeCount = readValidNonNegativeInt(payload.remainingUnfinishedNodeCount);
+    const activeNodeIds = readValidIdList(payload.activeNodeIds);
+    const completedNodeIds = readValidIdList(payload.completedNodeIds);
+
+    return {
+      ok: true,
+      card: {
+        ...card,
+        id: quoteId,
+        quoteId,
+        expectedRevision,
+        batchId,
+        baselineCost,
+        retakeCap,
+        ...(rawNodeId && !rawNodeIds ? { nodeId: rawNodeId, nodeIds: undefined } : {}),
+        ...(rawNodeIds && rawNodeIds.length > 1
+          ? { nodeIds: rawNodeIds, nodeId: undefined }
+          : rawNodeIds?.length === 1
+            ? { nodeId: rawNodeIds[0], nodeIds: undefined }
+            : {}),
+        pricedNodeIds,
+        ...(pricedNodeLabels ? { pricedNodeLabels } : {}),
+        ...(totalCanvasNodeCount !== undefined ? { totalCanvasNodeCount } : {}),
+        ...(remainingUnfinishedNodeCount !== undefined ? { remainingUnfinishedNodeCount } : {}),
+        activeNodeIds,
+        completedNodeIds,
+        allCovered: undefined,
+        canConfirmInChat: true,
+        alreadyExecutedInChat: false,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      kind: 'generic',
+      status: 0,
+      message: err instanceof Error ? err.message : 'Network error while refreshing quote.',
     };
   }
 }

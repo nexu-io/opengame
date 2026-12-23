@@ -457,10 +457,11 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     const jobId = randomUUID();
     const hasEditorTarget = Boolean(input.nodeId && nodes.some(n => n.id === input.nodeId));
     const targetNodeId = input.nodeId || '__stitch__';
-    await transaction(db, async tx => {
-      await tx.query(
+    const startedAt = await transaction(db, async tx => {
+      const runRes = await tx.query<{ createdAt?: Date | string }>(
         `INSERT INTO tv_dag_runs(workspace_id, project_id, canvas_id, run_id, revision)
-         VALUES ($1, $2, $3, $4, $5)`,
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING created_at AS "createdAt"`,
         [actor.workspaceId, projectId, canvasId, runId, canvas.revision],
       );
       await tx.query(
@@ -468,6 +469,12 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
          VALUES ($1, $2, $3, $4, $5, $6)`,
         [actor.workspaceId, jobId, runId, targetNodeId, actor.memberId, actor.role],
       );
+      const rawCreatedAt = runRes.rows[0]?.createdAt;
+      return rawCreatedAt instanceof Date
+        ? rawCreatedAt.toISOString()
+        : typeof rawCreatedAt === 'string' && rawCreatedAt.trim()
+          ? rawCreatedAt
+          : new Date().toISOString();
     });
 
     const payload: MediaJob = {
@@ -503,6 +510,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         jobId,
         status: 'queued',
         nodeId: input.nodeId,
+        startedAt,
         downloadName: input.downloadName || input.outputName,
       },
       202,
@@ -518,8 +526,13 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     const access = await checkProjectAccess(actor.workspaceId, projectId, actor.workspaceType, actor.memberId);
     if (access === 'hidden') return c.notFound();
 
-    const { rows } = await db.query<{ status: string; nodeId: string }>(
-      `SELECT j.status, j.node_id AS "nodeId"
+    const { rows } = await db.query<{
+      status: string;
+      nodeId: string;
+      createdAt?: Date | string | null;
+      errorMessage?: string | null;
+    }>(
+      `SELECT j.status, j.node_id AS "nodeId", r.created_at AS "createdAt", j.error_message AS "errorMessage"
        FROM tv_jobs j
        JOIN tv_dag_runs r USING (workspace_id, run_id)
        WHERE j.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3 AND j.job_id = $4`,
@@ -527,6 +540,13 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     );
     if (!rows.length) return c.notFound();
     const row = rows[0];
+    const nowIso = new Date().toISOString();
+    const startedAt = row.createdAt instanceof Date
+      ? row.createdAt.toISOString()
+      : typeof row.createdAt === 'string' && row.createdAt.trim()
+        ? row.createdAt
+        : nowIso;
+    const nodeId = row.nodeId === '__stitch__' ? undefined : row.nodeId;
 
     if (row.status === 'succeeded') {
       const assetRes = await db.query<{ asset_id: string; blob_sha256: string | null; remote_cdn_url: string | null; size_bytes: string | null }>(
@@ -556,11 +576,22 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         mimeType: 'video/mp4',
         sizeBytes: stored?.size_bytes ? Number(stored.size_bytes) : undefined,
         source: 'generated' as const,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
         ...(signedEntry?.url ? { url: signedEntry.url } : {}),
       };
       return c.json({
-        job: { id: jobId, projectId, canvasId, nodeId: row.nodeId === '__stitch__' ? undefined : row.nodeId, kind: 'stitch', status: 'completed', progress: 100 },
+        job: {
+          id: jobId,
+          projectId,
+          canvasId,
+          nodeId,
+          kind: 'stitch',
+          status: 'completed',
+          progress: 100,
+          cancellable: false,
+          startedAt,
+          finishedAt: nowIso,
+        },
         asset,
       });
     }
@@ -571,24 +602,30 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
           id: jobId,
           projectId,
           canvasId,
-          nodeId: row.nodeId === '__stitch__' ? undefined : row.nodeId,
+          nodeId,
           kind: 'stitch',
           status: row.status === 'cancelled' ? 'cancelled' : 'error',
           progress: 0,
-          error: row.status === 'cancelled' ? 'Export cancelled' : 'Cloud stitch job failed',
+          cancellable: false,
+          startedAt,
+          finishedAt: nowIso,
+          error: row.status === 'cancelled' ? 'Export cancelled' : (row.errorMessage || 'Cloud stitch job failed'),
         },
       });
     }
 
+    const isRunning = row.status === 'running' || row.status === 'cancelling';
     return c.json({
       job: {
         id: jobId,
         projectId,
         canvasId,
-        nodeId: row.nodeId === '__stitch__' ? undefined : row.nodeId,
+        nodeId,
         kind: 'stitch',
-        status: row.status === 'running' ? 'running' : 'queued',
-        progress: row.status === 'running' ? 50 : 10,
+        status: isRunning ? 'running' : 'queued',
+        progress: isRunning ? 50 : 10,
+        cancellable: row.status !== 'cancelling',
+        startedAt,
       },
     });
   });

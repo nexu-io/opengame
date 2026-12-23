@@ -7,6 +7,7 @@ import {
   extractTurnTvStageQuotes,
   fetchTvQuoteConfirmationStatus,
   parseTvStageQuoteFromToolEvent,
+  refreshTvStageQuote,
 } from './tvStageQuote';
 
 const QUOTE_ID_A = 'a'.repeat(128);
@@ -392,5 +393,62 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(parsed).not.toBeNull();
     expect(parsed?.activeNodeIds).toEqual(['n1']);
     expect(parsed?.canConfirmInChat).toBe(true);
+  });
+
+  it('parses remainingUnfinishedNodeCount=0 and refreshes expired quotes against latest revision (OPEND-8758, OPEND-8762)', async () => {
+    const finalStageEvent = makeQuoteEvent({
+      outputPreview: JSON.stringify({
+        studio: 'tv',
+        action: 'stage_produce',
+        dryRun: true,
+        confirmationRequired: true,
+        quote: {
+          quoteId: QUOTE_ID_A,
+          canvasId: 'canvas-1',
+          expectedRevision: '15',
+          batchId: 'stage-final',
+          baselineCost: '4500',
+          retakeCap: '900',
+          nodeIds: ['vid-1', 'vid-2'],
+          pricedNodeIds: ['vid-1', 'vid-2'],
+          totalCanvasNodeCount: 36,
+          remainingUnfinishedNodeCount: 0,
+        },
+      }),
+    });
+    const parsed = parseTvStageQuoteFromToolEvent(finalStageEvent, [TV_ARTIFACT]);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.remainingUnfinishedNodeCount).toBe(0);
+
+    const mockFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: 'canvas-1', revision: '19' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          quoteId: QUOTE_ID_B,
+          canvasId: 'canvas-1',
+          expectedRevision: '19',
+          batchId: 'stage-final-r1',
+          baselineCost: '4600',
+          retakeCap: '920',
+          nodeIds: ['vid-1', 'vid-2'],
+          pricedNodeIds: ['vid-1', 'vid-2'],
+          totalCanvasNodeCount: 36,
+          remainingUnfinishedNodeCount: 0,
+        }), { status: 200 }),
+      );
+    const refreshed = await refreshTvStageQuote(parsed!, 'ws-123', mockFetch);
+    expect(refreshed.ok).toBe(true);
+    if (refreshed.ok) {
+      expect(refreshed.card.quoteId).toBe(QUOTE_ID_B);
+      expect(refreshed.card.expectedRevision).toBe('19');
+      expect(refreshed.card.baselineCost).toBe('4600');
+      expect(refreshed.card.remainingUnfinishedNodeCount).toBe(0);
+      expect(refreshed.card.canConfirmInChat).toBe(true);
+    }
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][0]).toContain('/api/opentv/projects/proj-drama-1/canvases/canvas-1');
+    expect(mockFetch.mock.calls[1][0]).toContain('/api/opentv/projects/proj-drama-1/quote-confirmations');
   });
 });

@@ -315,6 +315,12 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
   const audioA = '33333333-3333-3333-3333-333333333333';
   const queuedJobs: Array<{ name: string; data: MediaJob }> = [];
   let createdJobId = '';
+  let pollRow: { status: string; nodeId: string; createdAt?: string; errorMessage?: string | null } = {
+    status: 'succeeded',
+    nodeId: 'editor-1',
+    createdAt: '2026-12-23T09:00:00.000Z',
+    errorMessage: null,
+  };
 
   const client = {
     async query(sql: string, params?: unknown[]) {
@@ -332,12 +338,15 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
       if (text.includes('SELECT asset_id FROM tv_project_assets')) {
         return { rows: [{ asset_id: clipA }, { asset_id: clipB }, { asset_id: audioA }], rowCount: 3 };
       }
+      if (text.startsWith('INSERT INTO tv_dag_runs')) {
+        return { rows: [{ createdAt: '2026-12-23T09:00:00.000Z' }], rowCount: 1 };
+      }
       if (text.startsWith('INSERT INTO tv_jobs')) {
         createdJobId = String(params?.[1] ?? '');
         return { rows: [], rowCount: 1 };
       }
-      if (text.includes('SELECT j.status, j.node_id AS "nodeId" FROM tv_jobs j')) {
-        return { rows: [{ status: 'succeeded', nodeId: 'editor-1' }], rowCount: 1 };
+      if (text.includes('SELECT j.status, j.node_id AS "nodeId"') && text.includes('FROM tv_jobs j')) {
+        return { rows: [pollRow], rowCount: 1 };
       }
       if (text.includes('SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text FROM tv_project_assets')) {
         return { rows: [{ blob_sha256: 'd'.repeat(64), remote_cdn_url: null, size_bytes: '42000' }], rowCount: 1 };
@@ -382,9 +391,10 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
     }),
   });
   assert.equal(submitRes.status, 202);
-  const submitBody = (await submitRes.json()) as { jobId: string; status: string };
+  const submitBody = (await submitRes.json()) as { jobId: string; status: string; startedAt?: string };
   assert.equal(submitBody.status, 'queued');
   assert.equal(submitBody.jobId, createdJobId);
+  assert.equal(submitBody.startedAt, '2026-12-23T09:00:00.000Z');
   assert.equal(queuedJobs.length, 1);
   assert.equal(queuedJobs[0].data.kind, 'stitch');
   if (queuedJobs[0].data.kind === 'stitch') {
@@ -394,13 +404,41 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
     assert.deepEqual(queuedJobs[0].data.subtitles?.[0], { start: 0, end: 2500, text: '第一句字幕' });
   }
 
+  // Completed stitch must include startedAt, finishedAt, and cancellable: false so UI exits finalizing and never crashes on localeCompare
   const pollRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(submitBody.jobId)}`);
   assert.equal(pollRes.status, 200);
-  const pollBody = (await pollRes.json()) as { job: { status: string }; asset: { id: string; url: string; kind: string } };
+  const pollBody = (await pollRes.json()) as {
+    job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean; error?: string };
+    asset: { id: string; url: string; kind: string };
+  };
   assert.equal(pollBody.job.status, 'completed');
+  assert.equal(pollBody.job.startedAt, '2026-12-23T09:00:00.000Z');
+  assert.ok(typeof pollBody.job.finishedAt === 'string' && pollBody.job.finishedAt.length > 0);
+  assert.equal(pollBody.job.cancellable, false);
   assert.equal(pollBody.asset.id, submitBody.jobId);
   assert.equal(pollBody.asset.kind, 'video');
   assert.match(pollBody.asset.url, /^https:\/\/cdn\.example\.test\//);
+
+  // Running stitch includes startedAt and cancellable: true, with no finishedAt
+  pollRow = { status: 'running', nodeId: 'editor-1', createdAt: '2026-12-23T09:00:00.000Z' };
+  const runningRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(submitBody.jobId)}`);
+  assert.equal(runningRes.status, 200);
+  const runningBody = (await runningRes.json()) as { job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean } };
+  assert.equal(runningBody.job.status, 'running');
+  assert.equal(runningBody.job.startedAt, '2026-12-23T09:00:00.000Z');
+  assert.equal(runningBody.job.finishedAt, undefined);
+  assert.equal(runningBody.job.cancellable, true);
+
+  // Failed stitch includes startedAt, finishedAt, cancellable: false, and persisted errorMessage
+  pollRow = { status: 'failed', nodeId: 'editor-1', createdAt: '2026-12-23T09:00:00.000Z', errorMessage: 'FFmpeg failed' };
+  const failedRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(submitBody.jobId)}`);
+  assert.equal(failedRes.status, 200);
+  const failedBody = (await failedRes.json()) as { job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean; error?: string } };
+  assert.equal(failedBody.job.status, 'error');
+  assert.equal(failedBody.job.startedAt, '2026-12-23T09:00:00.000Z');
+  assert.ok(typeof failedBody.job.finishedAt === 'string' && failedBody.job.finishedAt.length > 0);
+  assert.equal(failedBody.job.cancellable, false);
+  assert.equal(failedBody.job.error, 'FFmpeg failed');
 
   // Workbench EditorTimelineState audio tracks ('audio-vo', 'audio-bgm', 'audio-sfx') must not be dropped on /stitch
   const tlRes = await app.request('/projects/p1/canvases/c1/stitch', {

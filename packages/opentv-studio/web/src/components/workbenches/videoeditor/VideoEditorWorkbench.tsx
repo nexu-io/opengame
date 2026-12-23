@@ -219,7 +219,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const [submitting, setSubmitting] = useState(false);
   const [jobId, setJobId] = useState<string>();
   const renderJob = useAppStore(s => s.jobs.find(j => j.projectId === activeProjectId && j.canvasId === canvas?.id &&
-    j.kind === 'stitch' && j.nodeId === effectiveNodeId && !j.finishedAt && (!submitting || j.id === jobId)));
+    j.kind === 'stitch' && j.nodeId === effectiveNodeId && !j.finishedAt &&
+    (j.status === 'running' || j.status === 'queued') && (!submitting || j.id === jobId)));
   const rendering = submitting || Boolean(renderJob);
   const [latestRender, setLatestRender] = useState<AssetItem | null>(null);
 

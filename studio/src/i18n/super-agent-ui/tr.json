@@ -1612,6 +1612,13 @@
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Çakışma uyarısı: {active} düğüm bu tuvalde zaten çalışıyor. Onaylamak bunları yeniden çalıştırır ve tekrar ücretlendirir.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Çakışma uyarısı: {completed} düğüm zaten tamamlandı. Onaylamak bunları yeniden üretir ve tekrar ücretlendirir.",
   "Short Drama project": "Kısa dizi projesi",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "Tuval değişti veya bu fiyat teklifinin süresi doldu. Devam etmek için teklifi yenileyin.",
+  "Refresh quote": "Teklifi yenile",
+  "Refreshing quote…": "Teklif yenileniyor…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Teklif en güncel tuval durumuyla yenilendi. Kredileri kontrol edip onaylayın.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Teklif yenilenemedi. Super Agent'tan yeniden teklif isteyin.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "{count} düğüm onaylandı ({credits} kredi). Bu tuvaldeki tüm iş akışı düğümleri artık çalışıyor veya tamamlandı.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Kalan {count}/{total} düğüm için tahmini {credits} kredi (en fazla %{retakeCapPercent} yeniden çekim payı dahil). Onaylanan düğümler doğrudan sağ tuvalde çalışmaya başlar.",
   "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Model, yanıt üretmeden önce düşünme veya çıktı belirteç sınırına ulaştı. Devam etmek için «Yeniden dene»ye tıklayın veya isteği basitleştirin.",
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "Dosya yazma işlemi tamamlanmadan kesildi, bu nedenle proje dosyaları eksik olabilir. Devam etmek için «Yeniden dene»ye tıklayın.",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "Son dosya yazma işlemi tamamlanmadan kesildi, bu nedenle bazı proje dosyaları eksik olabilir. Kalan dosyaları tamamlamak için devam etmemi isteyin."

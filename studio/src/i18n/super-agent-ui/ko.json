@@ -1612,6 +1612,13 @@
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "중복 경고: {active}개 노드가 이미 실행 중입니다. 확인하면 중복 실행 및 과금됩니다.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "중복 경고: {completed}개 노드가 이미 완료되었습니다. 확인하면 다시 생성되고 과금됩니다.",
   "Short Drama project": "숏폼 드라마 프로젝트",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "캔버스가 변경되었거나 견적이 만료되었습니다. 견적을 새로고침하여 계속하세요.",
+  "Refresh quote": "견적 새로고침",
+  "Refreshing quote…": "견적 새로고침 중…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "최신 캔버스 상태로 견적을 새로고침했습니다. 크레딧을 확인한 뒤 실행하세요.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "견적을 새로고침할 수 없습니다. Super Agent에게 다시 견적을 요청하세요.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "{count}개 노드를 확정했습니다({credits} 크레딧). 이 캔버스의 모든 워크플로 노드가 실행 중이거나 완료되었습니다.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "남은 {count}/{total}개 노드 예상 소모량은 {credits} 크레딧입니다(최대 {retakeCapPercent}% 재촬영 버퍼 포함). 확정하면 오른쪽 캔버스에서 바로 생성이 시작됩니다.",
   "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "모델이 응답을 생성하기 전에 사고 또는 출력 토큰 한도에 도달했습니다. [다시 시도]를 누르거나 요청을 간략히 줄여 계속하세요.",
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "파일 쓰기가 완료되기 전에 중단되어 프로젝트 파일이 불완전할 수 있습니다. [다시 시도]를 눌러 계속하세요.",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "마지막 파일 쓰기가 완료되기 전에 중단되어 일부 프로젝트 파일이 불완전할 수 있습니다. 남은 파일을 마저 작성하도록 요청해 주세요."

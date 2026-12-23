@@ -23,6 +23,44 @@ import { build, render, sculta } from './sculta.ts';
 
 type AdaptStage = 'download' | 'probe' | 'frames' | 'encode' | 'read' | 'write' | 'publish';
 
+export async function mapWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  signal: AbortSignal,
+  worker: (item: T, index: number, workerSignal: AbortSignal) => Promise<void>,
+  onFail?: (error: unknown) => void,
+): Promise<void> {
+  if (!items.length) return;
+  const width = Math.max(1, Math.min(limit, items.length));
+  const localAbort = new AbortController();
+  const workerSignal = AbortSignal.any([signal, localAbort.signal]);
+  let cursor = 0;
+  let hasError = false;
+  let firstError: unknown;
+  const runWorker = async () => {
+    while (!hasError && cursor < items.length) {
+      workerSignal.throwIfAborted();
+      const index = cursor++;
+      try {
+        await worker(items[index], index, workerSignal);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+          localAbort.abort(error);
+          onFail?.(error);
+        }
+        return;
+      }
+    }
+  };
+  const settled = await Promise.allSettled(Array.from({ length: width }, () => runWorker()));
+  if (hasError) throw firstError;
+  for (const outcome of settled) {
+    if (outcome.status === 'rejected') throw outcome.reason;
+  }
+}
+
 async function prepare<T>(sourceId: string, stage: AdaptStage, signal: AbortSignal, work: () => Promise<T>) {
   try {
     return await work();
@@ -206,12 +244,44 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
             ? job.clipConfigs
             : job.clips.map(assetId => ({ assetId }));
           if (rawClipConfigs.length > config.maxClips) throw new Error('Too many clips');
-          const clips: StitchClipInput[] = [];
-          for (const cfg of rawClipConfigs) {
-            const file = await asset(cfg.assetId);
-            clips.push({
+          const rawAudioTracks: Array<z.infer<typeof audioTrackSchema>> = job.audioTracks?.length
+            ? job.audioTracks
+            : job.audio.map(assetId => ({ assetId, startSec: 0, role: 'audio' as const }));
+
+          const prepConcurrency = config.stitchPrepConcurrency;
+          const uniqueAssetIds = [
+            ...new Set([
+              ...rawClipConfigs.map(cfg => cfg.assetId),
+              ...rawAudioTracks.map(track => track.assetId),
+            ]),
+          ];
+          const resolvedFiles = new Map<string, string>();
+          // Download inputs in a bounded concurrent pass before probing so scratch accounting stays consistent.
+          await mapWithConcurrency(
+            uniqueAssetIds,
+            prepConcurrency,
+            s.signal,
+            async assetId => {
+              resolvedFiles.set(assetId, await asset(assetId));
+            },
+            err => s.cancel?.(err),
+          );
+          const uniqueClipFiles = [...new Set(rawClipConfigs.map(cfg => resolvedFiles.get(cfg.assetId)!))];
+          const probedFiles = new Map<string, Awaited<ReturnType<typeof probe>>>();
+          await mapWithConcurrency(
+            uniqueClipFiles,
+            prepConcurrency,
+            s.signal,
+            async file => {
+              probedFiles.set(file, await probe(s, file));
+            },
+            err => s.cancel?.(err),
+          );
+          const clips: StitchClipInput[] = rawClipConfigs.map(cfg => {
+            const file = resolvedFiles.get(cfg.assetId)!;
+            return {
               file,
-              info: await probe(s, file),
+              info: probedFiles.get(file)!,
               trimStartSec: cfg.trimStartSec,
               trimEndSec: cfg.trimEndSec,
               durationSec: cfg.durationSec,
@@ -220,27 +290,20 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
               transitionDurationSec: cfg.transitionDurationSec,
               keepAudio: cfg.keepAudio,
               filterPreset: cfg.filterPreset,
-            });
-          }
-          const rawAudioTracks: Array<z.infer<typeof audioTrackSchema>> = job.audioTracks?.length
-            ? job.audioTracks
-            : job.audio.map(assetId => ({ assetId, startSec: 0, role: 'audio' as const }));
-          const audioTracks: StitchAudioTrackInput[] = [];
-          for (const track of rawAudioTracks) {
-            const file = await asset(track.assetId);
-            audioTracks.push({
-              file,
-              startSec: track.startSec,
-              trimStartSec: track.trimStartSec,
-              trimEndSec: track.trimEndSec,
-              durationSec: track.durationSec,
-              volume: track.volume,
-              role: track.role,
-              fadeInSec: track.fadeInSec,
-              fadeOutSec: track.fadeOutSec,
-              reverb: track.reverb,
-            });
-          }
+            };
+          });
+          const audioTracks: StitchAudioTrackInput[] = rawAudioTracks.map(track => ({
+            file: resolvedFiles.get(track.assetId)!,
+            startSec: track.startSec,
+            trimStartSec: track.trimStartSec,
+            trimEndSec: track.trimEndSec,
+            durationSec: track.durationSec,
+            volume: track.volume,
+            role: track.role,
+            fadeInSec: track.fadeInSec,
+            fadeOutSec: track.fadeOutSec,
+            reverb: track.reverb,
+          }));
           const result = await stitch(s, clips, audioTracks, job.subtitles, job.packaging ?? {});
           metadata = result.info;
           await output('video', result.file, 'video/mp4');

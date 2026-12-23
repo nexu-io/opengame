@@ -1618,6 +1618,13 @@
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Avertissement de chevauchement : {active} nœud(s) sont déjà en cours sur ce canevas. Confirmer les relancera et les facturera à nouveau.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avertissement de chevauchement : {completed} nœud(s) sont déjà terminés. Confirmer les régénérera et les facturera à nouveau.",
   "Short Drama project": "Projet de série courte",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "Le canevas a été modifié ou ce devis a expiré. Actualisez le devis pour continuer.",
+  "Refresh quote": "Actualiser le devis",
+  "Refreshing quote…": "Actualisation du devis…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Devis actualisé selon le dernier état du canevas. Vérifiez les crédits et confirmez.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Impossible d’actualiser ce devis. Demandez à Super Agent de recalculer le devis.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "{count} nœuds confirmés ({credits} crédits). Tous les nœuds du workflow sur ce canevas sont maintenant en cours ou terminés.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Estimation de {credits} crédits pour les {count}/{total} nœuds restants (marge de reprise jusqu’à {retakeCapPercent}% incluse). Les nœuds confirmés démarrent directement sur le canevas de droite.",
   "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Le modèle a atteint sa limite de jetons de réflexion ou de sortie avant de répondre. Cliquez sur « Réessayer » ou simplifiez la demande pour continuer.",
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "L’écriture des fichiers a été interrompue avant d’être terminée ; les fichiers du projet peuvent donc être incomplets. Cliquez sur « Réessayer » pour continuer.",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "La dernière écriture de fichier a été interrompue avant d’être terminée ; certains fichiers du projet peuvent donc être incomplets. Demandez-moi de continuer pour terminer les fichiers restants."

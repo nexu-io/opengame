@@ -1612,6 +1612,13 @@
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "重複警告：{active} 件のノードがこのキャンバスで実行中です。確認すると重複実行・再課金されます。",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "重複警告：{completed} 件のノードは完了済みです。確認すると再生成・再課金されます。",
   "Short Drama project": "ショートドラマプロジェクト",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "キャンバスが変更されたか見積もりの有効期限が切れました。見積もりを更新して続行してください。",
+  "Refresh quote": "見積もりを更新",
+  "Refreshing quote…": "見積もりを更新中…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "最新のキャンバス状態で見積もりを更新しました。クレジットを確認して実行してください。",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "見積もりを更新できませんでした。Super Agent に再見積もりを依頼してください。",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "{count} 個のノードを確定しました（{credits} クレジット）。このキャンバスの全ワークフローノードが実行中または完了しています。",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "残りの {count}/{total} ノードの推定消費は {credits} クレジットです（最大 {retakeCapPercent}% のリテイク予備を含む）。確定すると右側のキャンバスで直接生成を開始します。",
   "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "モデルが応答を生成する前に思考または出力トークン上限に達しました。「再試行」をクリックするか、依頼を簡潔にして続行してください。",
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "ファイルの書き込みが完了前に中断されたため、プロジェクトファイルが不完全な可能性があります。「再試行」をクリックして続行してください。",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "前回のファイル書き込みが完了前に中断されたため、一部のプロジェクトファイルが不完全な可能性があります。残りのファイルを書き終えるよう指示してください。"

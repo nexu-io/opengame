@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { Pool } from 'pg';
+import { projectAssets } from './assets.ts';
+import { stitch } from './ffmpeg.ts';
+import { mapWithConcurrency } from './jobs.ts';
+import type { MediaObjects } from './objects.ts';
+import { mediaConfig, withSandbox, type Sandbox } from './runtime.ts';
+
+describe('cloud media stitch preparation and encoding defaults', () => {
+  it('defaults stitchPreset to fast, validates OPENTV_FFMPEG_PRESET, and defaults prep concurrency to 4', () => {
+    const defaults = mediaConfig({});
+    assert.equal(defaults.stitchPreset, 'fast');
+    assert.equal(defaults.stitchPrepConcurrency, 4);
+
+    const custom = mediaConfig({ OPENTV_FFMPEG_PRESET: 'veryfast', OPENTV_STITCH_PREP_CONCURRENCY: '6' });
+    assert.equal(custom.stitchPreset, 'veryfast');
+    assert.equal(custom.stitchPrepConcurrency, 6);
+
+    assert.throws(() => mediaConfig({ OPENTV_FFMPEG_PRESET: 'invalid-preset' }), /Invalid FFMPEG_PRESET/);
+  });
+
+  it('allocates distinct scratch filenames and deduplicates concurrent projectAssets fetches', async () => {
+    const requestedNames: string[] = [];
+    const fetchedBlobs: string[] = [];
+    let failOnce = true;
+
+    const db = {
+      async query(_sql: string, params?: unknown[]) {
+        const candidates = params?.[2] as string[];
+        const id = candidates[0];
+        if (id === 'flaky' && failOnce) {
+          failOnce = false;
+          throw new Error('transient db error');
+        }
+        return {
+          rows: [{ asset_id: id, blob_sha256: `sha-${id}`, remote_cdn_url: null }],
+          rowCount: 1,
+        };
+      },
+    } as unknown as Pool;
+
+    const store = {
+      async get(_s: Sandbox, _ws: string, sha: string, name: string) {
+        requestedNames.push(name);
+        fetchedBlobs.push(sha);
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return `/tmp/sandbox/${name}`;
+      },
+    } as unknown as MediaObjects;
+
+    const sandbox = { dir: '/tmp/sandbox', config: mediaConfig({}), signal: new AbortController().signal } as unknown as Sandbox;
+    const resolveAsset = projectAssets(sandbox, db, store, {
+      workspaceId: 'ws_1',
+      projectId: 'proj_1',
+      jobId: 'job_1',
+    });
+
+    const [a1, a2, b1, c1] = await Promise.all([
+      resolveAsset('clip-a'),
+      resolveAsset('clip-a'),
+      resolveAsset('clip-b'),
+      resolveAsset('clip-c'),
+    ]);
+
+    assert.equal(a1, a2);
+    assert.equal(new Set([a1, b1, c1]).size, 3);
+    assert.equal(new Set(requestedNames).size, 3);
+    assert.deepEqual(fetchedBlobs.sort(), ['sha-clip-a', 'sha-clip-b', 'sha-clip-c']);
+
+    // Failed fetches must not poison the inflight cache for subsequent retries
+    await assert.rejects(() => resolveAsset('flaky'), /transient db error/);
+    const recovered = await resolveAsset('flaky');
+    assert.match(recovered, /^\/tmp\/sandbox\/input-\d+$/);
+  });
+
+  it('runs mapWithConcurrency up to the bounded limit and stops on error or abort', async () => {
+    let active = 0;
+    let peak = 0;
+    const order: number[] = [];
+
+    await mapWithConcurrency([0, 1, 2, 3, 4, 5], 3, new AbortController().signal, async item => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise(resolve => setTimeout(resolve, 15));
+      order.push(item);
+      active -= 1;
+    });
+
+    assert.equal(peak, 3);
+    assert.equal(order.length, 6);
+
+    const aborted = new AbortController();
+    aborted.abort(new Error('cancelled'));
+    await assert.rejects(
+      () => mapWithConcurrency([1, 2], 2, aborted.signal, async () => {}),
+      /cancelled/,
+    );
+  });
+
+  it('aborts sibling workers and restores sandbox disk budget cleanly when one concurrent download fails', async () => {
+    const config = mediaConfig({ OPENTV_WORKER_TMP_MAX_BYTES: '1048576' });
+    const initialBudget = config.disk.available;
+    let siblingSettled = false;
+
+    await assert.rejects(
+      () =>
+        withSandbox(config, async s => {
+          await mapWithConcurrency(
+            ['slow', 'boom'],
+            2,
+            s.signal,
+            async item => {
+              if (item === 'boom') {
+                await new Promise(resolve => setTimeout(resolve, 10));
+                throw new Error('download boom');
+              }
+              try {
+                await s.save('input-0', (async function* () {
+                  yield new Uint8Array(4096);
+                  await new Promise(resolve => setTimeout(resolve, 500));
+                  yield new Uint8Array(4096);
+                })());
+              } finally {
+                siblingSettled = true;
+              }
+            },
+            err => s.cancel?.(err),
+          );
+        }),
+      /download boom/,
+    );
+
+    assert.equal(siblingSettled, true, 'sibling worker must settle before withSandbox tears down');
+    assert.equal(config.disk.available, initialBudget, 'disk budget must be restored without leaks');
+  });
+
+  it('does not shrink accounted bytes when trackFiles measure overlaps active save streams', async () => {
+    const config = mediaConfig({ OPENTV_WORKER_TMP_MAX_BYTES: '65536' });
+    const initialBudget = config.disk.available;
+    let releaseStream!: () => void;
+    const streamGate = new Promise<void>(resolve => {
+      releaseStream = resolve;
+    });
+
+    await withSandbox(config, async s => {
+      const saving = s.save('streamed.bin', (async function* () {
+        yield new Uint8Array(16384);
+        await streamGate;
+        yield new Uint8Array(16384);
+      })());
+
+      // Wait briefly so the first chunk is accounted while stream is still open
+      await new Promise(resolve => setTimeout(resolve, 15));
+      const budgetBeforeTrack = config.disk.available;
+      assert.ok(budgetBeforeTrack <= initialBudget - 16384);
+
+      await s.trackFiles(async () => {
+        releaseStream();
+        await saving;
+        return 'ok';
+      });
+      assert.equal(config.disk.available, initialBudget - 32768);
+    });
+
+    assert.equal(config.disk.available, initialBudget);
+  });
+
+  it('passes -c:v libx264 -preset <stitchPreset> when running cloud ffmpeg stitch', async () => {
+    const calls: Array<{ binary: string; args: string[] }> = [];
+    const config = mediaConfig({ OPENTV_FFMPEG_PRESET: 'fast', OPENTV_FFMPEG_THREADS: '2' });
+    const sandbox = {
+      dir: '/tmp/sandbox',
+      config,
+      signal: new AbortController().signal,
+      async run(binary: string, args: string[]) {
+        calls.push({ binary, args });
+        if (binary === config.ffprobe) {
+          return JSON.stringify({
+            format: { duration: '6.0', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
+            streams: [
+              { codec_type: 'video', width: 720, height: 1280, duration: '6.0' },
+              { codec_type: 'audio', duration: '6.0' },
+            ],
+          });
+        }
+        return '';
+      },
+    } as unknown as Sandbox;
+
+    await stitch(
+      sandbox,
+      [
+        { file: '/tmp/sandbox/input-0', info: { width: 720, height: 1280, duration: 3, hasAudio: true, format: 'mov,mp4', isImage: false } },
+        { file: '/tmp/sandbox/input-1', info: { width: 720, height: 1280, duration: 3, hasAudio: true, format: 'mov,mp4', isImage: false } },
+      ],
+      [],
+      [],
+    );
+
+    const encodeCall = calls.find(c => c.binary === config.ffmpeg && c.args.includes('libx264'));
+    assert.ok(encodeCall, 'expected ffmpeg encode call with libx264');
+    const codecIdx = encodeCall.args.indexOf('libx264');
+    assert.equal(encodeCall.args[codecIdx + 1], '-preset');
+    assert.equal(encodeCall.args[codecIdx + 2], 'fast');
+  });
+});

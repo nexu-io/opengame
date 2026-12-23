@@ -1618,6 +1618,13 @@
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Avviso di sovrapposizione: {active} nodo/i sono già in esecuzione su questo canvas. Confermando verranno eseguiti e addebitati di nuovo.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avviso di sovrapposizione: {completed} nodo/i sono già completati. Confermando verranno rigenerati e addebitati di nuovo.",
   "Short Drama project": "Progetto di miniserie",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "La tela è stata modificata o questo preventivo è scaduto. Aggiorna il preventivo per continuare.",
+  "Refresh quote": "Aggiorna preventivo",
+  "Refreshing quote…": "Aggiornamento preventivo…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Preventivo aggiornato allo stato più recente della tela. Verifica i crediti e conferma.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Impossibile aggiornare il preventivo. Chiedi a Super Agent di ricalcolarlo.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "Confermati {count} nodi ({credits} crediti). Tutti i nodi del flusso su questa tela sono ora in esecuzione o completati.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Stima di {credits} crediti per i {count}/{total} nodi rimanenti (include fino al {retakeCapPercent}% di margine). I nodi confermati si avviano direttamente nella tela a destra.",
   "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Il modello ha raggiunto il limite di token di ragionamento o di output prima di rispondere. Fai clic su «Riprova» o semplifica la richiesta per continuare.",
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "La scrittura dei file è stata interrotta prima del completamento, quindi i file del progetto potrebbero essere incompleti. Fai clic su «Riprova» per continuare.",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "L’ultima scrittura di file è stata interrotta prima del completamento, quindi alcuni file del progetto potrebbero essere incompleti. Chiedimi di continuare per completare i file rimanenti."
