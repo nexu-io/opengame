@@ -319,4 +319,79 @@ describe('cloud media stitch preparation and encoding defaults', () => {
       assert.ok(calls.some(c => c.binary === config.ffmpeg && c.args.includes('libx264')));
     });
   });
+
+  it('skips stream-copy fast-path when transitions, filters, trims, or explicit targetLufs are requested', async () => {
+    const config = mediaConfig({ OPENTV_FFMPEG_PRESET: 'fast', OPENTV_FFMPEG_THREADS: '2' });
+    await withSandbox(config, async s => {
+      const homogeneousInfo = {
+        width: 720,
+        height: 1280,
+        duration: 3,
+        hasAudio: true,
+        format: 'mov,mp4,m4a,3gp,3g2,mj2',
+        isImage: false,
+        fps: 24,
+        videoCodec: 'h264',
+        pixFmt: 'yuv420p',
+        frameRate: '24/1',
+        videoTimeBase: '1/12288',
+      };
+      const runCase = async (
+        clips: Array<{ file: string; info: typeof homogeneousInfo; transitionIn?: 'dissolve'; filterPreset?: 'cinema'; trimStartSec?: number }>,
+        packaging?: { targetLufs?: number },
+        expectedDuration = 6,
+      ) => {
+        const calls: Array<{ binary: string; args: string[] }> = [];
+        const mocked: Sandbox = {
+          ...s,
+          async run(binary: string, args: string[]) {
+            calls.push({ binary, args });
+            if (binary === config.ffprobe) {
+              return JSON.stringify({
+                format: { duration: String(expectedDuration), format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
+                streams: [
+                  { codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p', width: 720, height: 1280, duration: String(expectedDuration) },
+                  { codec_type: 'audio', duration: String(expectedDuration) },
+                ],
+              });
+            }
+            return '';
+          },
+        };
+        await stitch(mocked, clips, [], [], packaging);
+        assert.equal(calls.some(c => c.binary === config.ffmpeg && c.args.includes('concat')), false);
+        assert.ok(calls.some(c => c.binary === config.ffmpeg && c.args.includes('libx264')));
+      };
+
+      await runCase(
+        [
+          { file: join(s.dir, 'input-0'), info: homogeneousInfo },
+          { file: join(s.dir, 'input-1'), info: homogeneousInfo, transitionIn: 'dissolve' },
+        ],
+        undefined,
+        5.5,
+      );
+      await runCase(
+        [
+          { file: join(s.dir, 'input-0'), info: homogeneousInfo, filterPreset: 'cinema' },
+          { file: join(s.dir, 'input-1'), info: homogeneousInfo },
+        ],
+      );
+      await runCase(
+        [
+          { file: join(s.dir, 'input-0'), info: homogeneousInfo, trimStartSec: 0.5 },
+          { file: join(s.dir, 'input-1'), info: homogeneousInfo },
+        ],
+        undefined,
+        5.5,
+      );
+      await runCase(
+        [
+          { file: join(s.dir, 'input-0'), info: homogeneousInfo },
+          { file: join(s.dir, 'input-1'), info: homogeneousInfo },
+        ],
+        { targetLufs: -14 },
+      );
+    });
+  });
 });

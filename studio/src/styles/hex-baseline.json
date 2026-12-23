@@ -1,12 +1,11 @@
 {
-  "total": 157,
+  "total": 155,
   "files": {
     "studio/src/captions/components/CaptionOverlay.tsx": 5,
     "studio/src/captions/components/CaptionTimeline.tsx": 11,
     "studio/src/captions/generator.ts": 1,
     "studio/src/captions/parser.ts": 1,
     "studio/src/captions/types.ts": 4,
-    "studio/src/components/TimelineToolbar.tsx": 1,
     "studio/src/components/editor/BorderRadiusEditor.tsx": 2,
     "studio/src/components/editor/DomEditCropHandles.tsx": 1,
     "studio/src/components/editor/GestureTrailOverlay.tsx": 1,
@@ -27,7 +26,6 @@
     "studio/src/components/editor/propertyPanelFxFamily.ts": 1,
     "studio/src/components/editor/propertyPanelFxPresetStyle.ts": 24,
     "studio/src/components/editor/propertyPanelHelpers.ts": 4,
-    "studio/src/components/editor/propertyPanelPrimitives.tsx": 1,
     "studio/src/components/editor/propertyPanelSections.tsx": 1,
     "studio/src/components/editor/propertyPanelStyleSections.tsx": 3,
     "studio/src/components/editor/transform3dProjection.ts": 3,

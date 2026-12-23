@@ -4873,7 +4873,7 @@ it.each([
 ])('opens an Agent catalog named $title, fills the draft and returns from the acquired $filePath', async ({ title, catalogDimension, suffix, filePath, locale }) => {
   await ensureLocaleLoaded(locale);
   const zh = locale === 'zh-CN';
-  const expandViewer = zh ? '最大化查看器' : 'Expand viewer';
+  const expandViewer = zh ? '全屏' : 'Expand viewer';
   const chatId = 'efefefef-aaaa-bbbb-cccc-222222222222';
   const catalog: SuperAgentArtifact = { id: 'model-catalog', kind: 'model-catalog', title, catalogDimension, catalogQuery: 'fern', presentedAt: 4000, createdAt: 4000, updatedAt: 4000 };
   const sourceItem = { id: 'kenney:nature-kit', title: 'Nature Kit', provider: 'kenney', sourceUrl: 'https://kenney.nl/assets/nature-kit', license: 'CC0', downloadable: Boolean(catalogDimension) };
@@ -4912,6 +4912,9 @@ it.each([
   }
   await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
   expect(container.querySelector('[data-viewer-expanded]')).toBeTruthy();
+  const exitLabel = zh ? '退出全屏' : 'Exit fullscreen';
+  expect(container.querySelector(`button[aria-label="${exitLabel}"]`)).toBeTruthy();
+  expect(container.querySelector('.om-sa-close-viewer')).toBeNull();
   const ask = [...item.querySelectorAll('button')].find(button => button.textContent === (zh ? '带入对话使用' : 'Use in chat'))!;
   actionPosts.length = 0;
   await act(async () => ask.click());

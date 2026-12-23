@@ -38,74 +38,24 @@
   appearance: textfield;
 }
 
-.hf-color-grading-range {
-  height: 1.5rem;
-  cursor: default;
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-}
-
-.hf-color-grading-range:disabled {
+.hf-color-grading-range[data-disabled] {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
-.hf-color-grading-range::-webkit-slider-runnable-track {
-  height: 1.25rem;
-  border: 0;
+.hf-color-grading-range [data-slider-control] > div,
+.hf-color-grading-range [data-slider-control] > div > div:first-child,
+.hf-fx-eq-fader [data-slider-control] > div,
+.hf-fx-eq-fader [data-slider-control] > div > div:first-child {
   background: transparent;
 }
 
-.hf-color-grading-range::-webkit-slider-thumb {
-  width: 0.625rem;
-  height: 1rem;
-  margin-top: 0.125rem;
-  border: 0;
-  border-radius: var(--motion-radius-full);
-  -webkit-appearance: none;
-  appearance: none;
-  background: var(--motion-strong);
-  box-shadow:
-    0 0 0 2px var(--motion-panel),
-    0 1px 4px color-mix(in srgb, var(--motion-panel) 55%, transparent);
-  cursor: default;
-}
-
-.hf-color-grading-range::-moz-range-track {
-  height: 1.25rem;
-  border: 0;
-  background: transparent;
-}
-
-.hf-color-grading-range::-moz-range-thumb {
-  width: 0.625rem;
-  height: 1rem;
-  border: 0;
+.hf-color-grading-range [data-slider-control] > div > div:last-child {
+  width: var(--motion-space-10);
+  height: var(--motion-space-16);
   border-radius: var(--motion-radius-full);
   background: var(--motion-strong);
-  box-shadow:
-    0 0 0 2px var(--motion-panel),
-    0 1px 4px color-mix(in srgb, var(--motion-panel) 55%, transparent);
-  cursor: default;
-}
-
-.hf-color-grading-range:focus-visible {
-  outline: none;
-}
-
-.hf-color-grading-range:focus-visible::-webkit-slider-thumb {
-  box-shadow:
-    0 0 0 2px var(--motion-panel),
-    0 0 0 4px color-mix(in srgb, var(--motion-accent) 22%, transparent),
-    0 1px 4px color-mix(in srgb, var(--motion-panel) 55%, transparent);
-}
-
-.hf-color-grading-range:focus-visible::-moz-range-thumb {
-  box-shadow:
-    0 0 0 2px var(--motion-panel),
-    0 0 0 4px color-mix(in srgb, var(--motion-accent) 22%, transparent),
-    0 1px 4px color-mix(in srgb, var(--motion-panel) 55%, transparent);
+  box-shadow: var(--motion-shadow-sm);
 }
 
 .hf-preview-volume-range {

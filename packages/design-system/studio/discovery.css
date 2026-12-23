@@ -253,7 +253,9 @@
 .motion-waveform-seek { position: relative; width: 100%; height: clamp(48px, 9cqi, 88px); }
 .motion-waveform-seek svg { width: 100%; height: 100%; fill: var(--motion-dim); }
 .motion-waveform-seek rect[data-played="true"] { fill: var(--motion-accent); }
-:root[data-motion-ui] .motion-waveform-seek input[type="range"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+:root[data-motion-ui] .motion-waveform-seek [data-studio-control="seek-preview"],
+:root[data-motion-ui] .motion-waveform-seek [data-studio-control="seek-preview"] [data-odui-component="slider"],
+:root[data-motion-ui] .motion-waveform-seek [data-studio-control="seek-preview"] [data-slider-control] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .motion-waveform-seek:focus-within { outline: 2px solid var(--motion-accent); outline-offset: 2px; border-radius: var(--motion-radius-sm); }
 
 .om-studio-template-grid .om-gallery-card-caption,

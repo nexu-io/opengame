@@ -9,11 +9,12 @@ import type { Media } from '../../pilot/media.ts';
 import { redis } from '../../runtime.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { transport, type Transport } from '../../workers/gen/queue.ts';
-import { normalizeGeneratedAssetId, signed, stores } from '../assets/media.ts';
+import { signed, stores } from '../assets/media.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
 import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from './common.ts';
 import { handleCloudRunReview } from './run-review.ts';
+import { buildResolvedStitchPlan } from './stitch-plan.ts';
 
 const positions = z.record(z.string().min(1), z.strictObject({ x: z.number(), y: z.number() }));
 const revision = z.string().regex(/^[1-9]\d{0,18}$/).refine(s => s.length < 19 || s <= '9223372036854775807');
@@ -52,90 +53,58 @@ const selectTakeBody = z.object({
 });
 
 const subtitleCueSchema = z.object({
-  startSec: z.number().finite().min(0),
-  endSec: z.number().finite().positive(),
+  startSec: z.number().finite().min(0).optional(),
+  endSec: z.number().finite().positive().optional(),
+  start: z.number().finite().min(0).optional(),
+  end: z.number().finite().positive().optional(),
   text: z.string().trim().min(1).max(2000),
+  speaker: z.string().max(64).optional(),
+  color: z.string().max(16).optional(),
+  tag: z.string().max(64).optional(),
+  style: z.enum(['default', 'guofeng', 'cinematic', 'bold']).optional(),
 });
 
 const stitchBodySchema = z.object({
   nodeId: z.string().min(1).max(128).optional(),
   clipPaths: z.array(z.string().min(1).max(512)).max(64).optional(),
-  audioPaths: z.array(z.string().min(1).max(512)).max(16).optional(),
+  audioPaths: z.array(z.string().min(1).max(512)).max(32).optional(),
   subtitles: z.array(subtitleCueSchema).max(5000).optional(),
   subtitlesSrt: z.string().max(256_000).optional(),
   burnSubtitles: z.boolean().optional(),
+  keepClipAudio: z.boolean().optional(),
+  fps: z.number().finite().min(1).max(120).optional(),
+  packaging: z.record(z.string(), z.unknown()).optional(),
   outputName: z.string().max(128).optional(),
   downloadName: z.string().max(128).optional(),
   timeline: z.object({
-    clips: z.array(z.object({
-      track: z.string(),
-      assetPath: z.string().min(1).max(512),
+    clips: z.array(z.looseObject({
+      track: z.string().optional(),
+      assetPath: z.string().min(1).max(512).optional(),
+      assetId: z.string().min(1).max(512).optional(),
+      sourceNodeId: z.string().min(1).max(128).optional(),
       startSec: z.number().finite().optional(),
+      durationSec: z.number().finite().optional(),
+      trimStartSec: z.number().finite().optional(),
+      trimEndSec: z.number().finite().optional(),
+      speed: z.number().finite().optional(),
+      volume: z.number().finite().optional(),
+      transitionIn: z.string().optional(),
+      transitionDurationSec: z.number().finite().optional(),
+      keepAudio: z.boolean().optional(),
+      filterPreset: z.string().optional(),
+      fadeInSec: z.number().finite().optional(),
+      fadeOutSec: z.number().finite().optional(),
+      reverb: z.string().optional(),
       muted: z.boolean().optional(),
     })).max(128).optional(),
     subtitles: z.array(subtitleCueSchema).max(5000).optional(),
     burnSubtitles: z.boolean().optional(),
+    keepClipAudio: z.boolean().optional(),
+    fps: z.number().finite().min(1).max(120).optional(),
+    defaultSubtitleStyle: z.string().optional(),
+    packaging: z.record(z.string(), z.unknown()).optional(),
   }).optional(),
 });
-
-function parseSrtTimestamp(raw: string): number | null {
-  const m = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/.exec(raw.trim());
-  if (!m) return null;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  const sec = Number(m[3]);
-  const ms = Number(m[4].padEnd(3, '0'));
-  return h * 3600 + min * 60 + sec + ms / 1000;
-}
-
-function parseSrtToCues(srt: string): Array<{ startSec: number; endSec: number; text: string }> {
-  const cues: Array<{ startSec: number; endSec: number; text: string }> = [];
-  const blocks = srt.replace(/\r\n/g, '\n').split(/\n{2,}/);
-  for (const block of blocks) {
-    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
-    if (lines.length < 2) continue;
-    const tsIdx = lines.findIndex(l => l.includes('-->'));
-    if (tsIdx < 0) continue;
-    const [rawStart, rawEnd] = lines[tsIdx].split('-->').map(s => s.trim().split(/\s+/)[0] ?? '');
-    const startSec = parseSrtTimestamp(rawStart);
-    const endSec = parseSrtTimestamp(rawEnd);
-    const text = lines.slice(tsIdx + 1).join('\n').trim();
-    if (startSec !== null && endSec !== null && endSec > startSec && text) {
-      cues.push({ startSec, endSec, text });
-    }
-  }
-  return cues;
-}
-
-function extractAssetIdFromRef(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const withoutQuery = trimmed.split(/[?#]/)[0] ?? trimmed;
-  const leaf = withoutQuery.split('/').pop() ?? withoutQuery;
-  const normalized = normalizeGeneratedAssetId(leaf);
-  return normalized || null;
-}
-
-function resolveNodeAssetIds(node: CanvasNodeLike): string[] {
-  const data = node.data && typeof node.data === 'object' ? node.data : {};
-  const list = Array.isArray(data.outputAssets) && data.outputAssets.length > 0
-    ? data.outputAssets
-    : Array.isArray(data.inputAssets)
-      ? data.inputAssets
-      : [];
-  const ids: string[] = [];
-  for (const entry of list) {
-    if (!entry || typeof entry !== 'object') continue;
-    const rec = entry as Record<string, unknown>;
-    const candidate =
-      (typeof rec.relativePath === 'string' && rec.relativePath)
-      || (typeof rec.id === 'string' && rec.id)
-      || '';
-    const extracted = extractAssetIdFromRef(candidate);
-    if (extracted) ids.push(extracted);
-  }
-  return ids;
-}
 
 export async function selectCanvasNodeTake(
   c: Context<CloudEnv>,
@@ -445,128 +414,39 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       ? canvas.nodePositions
       : {}) as Record<string, { x?: number; y?: number }>;
 
-    const clips: string[] = [];
-    const audio: string[] = [];
+    const plan = buildResolvedStitchPlan({
+      nodes,
+      edges,
+      nodePositions,
+      nodeId: input.nodeId,
+      timeline: input.timeline as Record<string, unknown> | undefined,
+      clipPaths: input.clipPaths,
+      audioPaths: input.audioPaths,
+      subtitles: input.subtitles,
+      subtitlesSrt: input.subtitlesSrt,
+      burnSubtitles: input.burnSubtitles,
+      keepClipAudio: input.keepClipAudio,
+      fps: input.fps,
+      packaging: input.packaging,
+    });
 
-    if (input.timeline?.clips?.length) {
-      const sorted = [...input.timeline.clips].sort((a, b) => (a.startSec ?? 0) - (b.startSec ?? 0));
-      for (const cl of sorted) {
-        if (cl.muted) continue;
-        const assetId = extractAssetIdFromRef(cl.assetPath);
-        if (!assetId) continue;
-        if (cl.track === 'video') clips.push(assetId);
-        else if (
-          cl.track === 'audio'
-          || cl.track.startsWith('audio-')
-          || cl.track === 'voiceover'
-          || cl.track === 'bgm'
-          || cl.track === 'music'
-          || cl.track === 'sfx'
-        ) {
-          audio.push(assetId);
-        }
-      }
-    } else if (input.clipPaths?.length) {
-      for (const p of input.clipPaths) {
-        const assetId = extractAssetIdFromRef(p);
-        if (assetId) clips.push(assetId);
-      }
-      for (const p of input.audioPaths ?? []) {
-        const assetId = extractAssetIdFromRef(p);
-        if (assetId) audio.push(assetId);
-      }
-    } else {
-      const byId = new Map(nodes.map(n => [n.id, n]));
-      const posSort = (a: CanvasNodeLike, b: CanvasNodeLike) => {
-        const pa = nodePositions[a.id] ?? a.position ?? {};
-        const pb = nodePositions[b.id] ?? b.position ?? {};
-        return (pa.x ?? 0) - (pb.x ?? 0) || (pa.y ?? 0) - (pb.y ?? 0) || a.id.localeCompare(b.id);
-      };
-      const upstreamNodes = input.nodeId
-        ? edges
-            .filter(e => e.target === input.nodeId && typeof e.source === 'string')
-            .map(e => byId.get(e.source!))
-            .filter((n): n is CanvasNodeLike => Boolean(n))
-        : nodes;
-      const ordered = [...upstreamNodes].sort(posSort);
-      for (const node of ordered) {
-        const ids = resolveNodeAssetIds(node);
-        if (!ids.length) continue;
-        if (node.type === 'video' || node.type === 'editor' || node.type === 'image') clips.push(ids[0]);
-        else if (node.type === 'audio') audio.push(ids[0]);
-      }
-    }
-
-    const dedupedClips = clips.slice(0, 64);
-    const dedupedAudio = [...new Set(audio)].slice(0, 16);
-    if (!dedupedClips.length) {
+    if (!plan.clips.length) {
       return c.json({ error: 'No generated video clips available to stitch.' }, 400);
     }
 
-    const lookupIds = [...new Set([...dedupedClips, ...dedupedAudio])];
+    const lookupIds = [...new Set([...plan.clips, ...plan.audio])];
     const assetRows = await db.query<{ asset_id: string }>(
       `SELECT asset_id FROM tv_project_assets
        WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
       [actor.workspaceId, projectId, lookupIds],
     );
     const existingSet = new Set(assetRows.rows.map(r => r.asset_id));
-    const missingClips = dedupedClips.filter(id => !existingSet.has(id));
+    const missingClips = plan.clips.filter(id => !existingSet.has(id));
     if (missingClips.length) {
       return c.json({ error: 'Some referenced video assets are not stored in this cloud project.', missingAssets: missingClips }, 404);
     }
-    const validAudio = dedupedAudio.filter(id => existingSet.has(id));
-
-    const editorNode = input.nodeId ? nodes.find(n => n.id === input.nodeId) : undefined;
-    const editorData = (editorNode?.data ?? {}) as Record<string, unknown>;
-    const editorTimelineData =
-      editorData.editorTimeline && typeof editorData.editorTimeline === 'object'
-        ? (editorData.editorTimeline as Record<string, unknown>)
-        : undefined;
-    const burn =
-      input.burnSubtitles !== false
-      && input.timeline?.burnSubtitles !== false
-      && editorTimelineData?.burnSubtitles !== false
-      && editorData.burnSubtitles !== false;
-    const normalizeRawCues = (raw: unknown): Array<{ startSec: number; endSec: number; text: string }> => {
-      if (!Array.isArray(raw)) return [];
-      const out: Array<{ startSec: number; endSec: number; text: string }> = [];
-      for (const item of raw) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as Record<string, unknown>;
-        const text = typeof rec.text === 'string' ? rec.text.trim() : '';
-        if (!text) continue;
-        const hasSec = typeof rec.startSec === 'number' || typeof rec.endSec === 'number';
-        const startSec = hasSec ? Number(rec.startSec) : Number(rec.start ?? rec.startMs) / 1000;
-        const endSec = hasSec ? Number(rec.endSec) : Number(rec.end ?? rec.endMs) / 1000;
-        if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) {
-          out.push({ startSec: Math.max(0, startSec), endSec, text });
-        }
-      }
-      return out;
-    };
-    const fallbackNodeSubtitles =
-      normalizeRawCues(editorTimelineData?.subtitles).length > 0
-        ? normalizeRawCues(editorTimelineData?.subtitles)
-        : normalizeRawCues(editorData.subtitles).length > 0
-          ? normalizeRawCues(editorData.subtitles)
-          : normalizeRawCues(editorData.cues).length > 0
-            ? normalizeRawCues(editorData.cues)
-            : typeof editorData.subtitlesSrt === 'string' && editorData.subtitlesSrt.trim()
-              ? parseSrtToCues(editorData.subtitlesSrt)
-              : [];
-    const explicitSubtitles =
-      input.subtitles
-      ?? input.timeline?.subtitles
-      ?? (input.subtitlesSrt ? parseSrtToCues(input.subtitlesSrt) : undefined);
-    const rawSubtitles = burn ? (explicitSubtitles ?? fallbackNodeSubtitles) : [];
-    // MediaJob subtitle cues use integer milliseconds ({ start, end, text }).
-    const subtitles = rawSubtitles
-      .map(cue => ({
-        start: Math.max(0, Math.round(cue.startSec * 1000)),
-        end: Math.round(cue.endSec * 1000),
-        text: cue.text.trim(),
-      }))
-      .filter(cue => cue.end > cue.start && cue.text.length > 0);
+    const validAudioTracks = plan.audioTracks.filter(track => existingSet.has(track.assetId));
+    const validAudio = [...new Set(validAudioTracks.map(track => track.assetId))];
 
     const queue = getStitchQueue();
     if (!queue) {
@@ -575,6 +455,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
 
     const runId = randomUUID();
     const jobId = randomUUID();
+    const hasEditorTarget = Boolean(input.nodeId && nodes.some(n => n.id === input.nodeId));
     const targetNodeId = input.nodeId || '__stitch__';
     const startedAt = await transaction(db, async tx => {
       const runRes = await tx.query<{ createdAt?: Date | string }>(
@@ -601,10 +482,14 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       workspaceId: actor.workspaceId,
       projectId,
       jobId,
-      clips: dedupedClips,
+      canvasId,
+      ...(hasEditorTarget ? { nodeId: input.nodeId, runId, orderSeq: '1', writeToCanvas: true } : { standaloneExport: true }),
+      clips: plan.clips,
+      clipConfigs: plan.clipConfigs,
       audio: validAudio,
-      subtitles,
-      adaptFilm: true,
+      audioTracks: validAudioTracks,
+      subtitles: plan.subtitles,
+      ...(Object.keys(plan.packaging).length > 0 ? { packaging: plan.packaging } : {}),
     };
     try {
       await queue.add('stitch', payload, {
@@ -664,12 +549,13 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     const nodeId = row.nodeId === '__stitch__' ? undefined : row.nodeId;
 
     if (row.status === 'succeeded') {
-      const assetRes = await db.query<{ blob_sha256: string | null; remote_cdn_url: string | null; size_bytes: string | null }>(
-        `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text
+      const assetRes = await db.query<{ asset_id: string; blob_sha256: string | null; remote_cdn_url: string | null; size_bytes: string | null }>(
+        `SELECT a.asset_id, a.blob_sha256, a.remote_cdn_url, b.size_bytes::text
          FROM tv_project_assets a
          LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-         WHERE a.workspace_id = $1 AND a.project_id = $2 AND a.asset_id = $3`,
-        [actor.workspaceId, projectId, jobId],
+         WHERE a.workspace_id = $1 AND a.project_id = $2 AND a.asset_id IN ($3, $4)
+         LIMIT 1`,
+        [actor.workspaceId, projectId, jobId, `${jobId}.mp4`],
       );
       const stored = assetRes.rows[0];
       const store = stores.get(db);

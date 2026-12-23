@@ -1,6 +1,7 @@
 import { IconButton } from 'open-design-ui/icon-button';
+import { Slider } from 'open-design-ui/slider';
 import { Popover } from '@base-ui/react/popover';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { useTimelineEditContextOptional } from '../../contexts/TimelineEditContext';
 import { useStudioShellContextOptional } from '../../contexts/StudioContext';
@@ -56,7 +57,14 @@ export function TimelineTrackAudioControls({ elements, trackLabel, isAudioOnly, 
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
-  useEffect(() => { setDraft(sliderVolume); setDirty(false); }, [signature, open]);
+  const draftRef = useRef(sliderVolume);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    draftRef.current = sliderVolume;
+    dirtyRef.current = false;
+    setDraft(sliderVolume);
+    setDirty(false);
+  }, [signature, open]);
   const disabled = busy || !!readOnly || !onSetElementsAttributeQuiet || !!shell?.writeBlockedReason || !!shell?.renderQueue?.isRendering;
   if (!clips.length) return null;
 
@@ -73,10 +81,9 @@ export function TimelineTrackAudioControls({ elements, trackLabel, isAudioOnly, 
     } finally { if (exclusive) { running.current = false; setBusy(false); } }
   };
   const shownVolume = silent && !dirty ? 0 : draft;
-  const commitVolume = async () => {
-    if (!dirty) return;
-    const saved = await save('data-volume', String(draft / 100), 'Change volume');
-    if (saved && draft > 0 && silent) {
+  const commitVolume = async (next: number) => {
+    const saved = await save('data-volume', String(next / 100), 'Change volume');
+    if (saved && next > 0 && silent) {
       const unmuted = !muted || await save('muted', null, 'Unmute audio');
       if (unmuted && isAudioOnly && hidden) onUnhide();
     }
@@ -101,12 +108,60 @@ export function TimelineTrackAudioControls({ elements, trackLabel, isAudioOnly, 
           icon={(silent ? <RiVolumeMuteLine size={16} /> : <RiVolumeUpLine size={16} />)} />}
       />
       <Popover.Portal><Popover.Positioner side="top" align="center" sideOffset={6} collisionPadding={12} className="z-150">
-        <Popover.Popup initialFocus={false} finalFocus={false} aria-label={t('Volume')} className="hf-floating-motion flex flex-col items-center gap-2 rounded-lg bg-surface p-3 text-text-1 shadow-menu outline-none">
-          <span className="font-mono text-[11px] tabular-nums">{mixed && !dirty && !silent ? t('Mixed') : `${shownVolume}%`}</span>
-          <input type="range" min={0} max={100} step={1} value={shownVolume} disabled={disabled}
-            aria-label={t('Volume')} aria-orientation="vertical" aria-valuetext={`${shownVolume}%`} className="hf-volume-vertical-range" style={{ "--volume-progress": `${shownVolume}%` } as CSSProperties}
-            onChange={e => { setDraft(Number(e.currentTarget.value)); setDirty(true); }}
-            onPointerUp={() => void commitVolume()} onKeyUp={() => void commitVolume()} onBlur={() => void commitVolume()} />
+        <Popover.Popup
+          initialFocus={false}
+          finalFocus={false}
+          aria-label={t('Volume')}
+          className="hf-floating-motion flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-text-1 shadow-menu outline-none"
+          onKeyDown={event => {
+            if (event.key === 'Escape' && dirtyRef.current) {
+              draftRef.current = sliderVolume;
+              dirtyRef.current = false;
+              setDraft(sliderVolume);
+              setDirty(false);
+            }
+          }}
+          onContextMenu={() => {
+            if (dirtyRef.current) {
+              draftRef.current = sliderVolume;
+              dirtyRef.current = false;
+              setDraft(sliderVolume);
+              setDirty(false);
+            }
+          }}
+        >
+          <Slider
+            label={t('Volume')}
+            min={0}
+            max={100}
+            step={1}
+            value={shownVolume}
+            disabled={disabled}
+            onPreview={next => {
+              draftRef.current = next;
+              dirtyRef.current = true;
+              setDraft(next);
+              setDirty(true);
+            }}
+            onCommit={next => {
+              draftRef.current = next;
+              dirtyRef.current = false;
+              setDraft(next);
+              setDirty(true);
+              void commitVolume(next);
+            }}
+            onTrack={() => {
+              if (!dirtyRef.current) return;
+              dirtyRef.current = false;
+              if (mixed) {
+                void commitVolume(draftRef.current);
+              } else {
+                setDirty(false);
+              }
+            }}
+            className="w-24 data-disabled:cursor-not-allowed data-disabled:opacity-30"
+          />
+          <span className="min-w-8 text-right font-mono text-step-11 tabular-nums">{mixed && !dirty && !silent ? t('Mixed') : `${shownVolume}%`}</span>
         </Popover.Popup>
       </Popover.Positioner></Popover.Portal>
     </Popover.Root>

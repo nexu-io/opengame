@@ -3964,8 +3964,7 @@ export function ArtifactBrowserPane({
   );
   const isGameStudio = (!embeddedEditors || studioMode === 'game')
     && !(embeddedEditors && chatId && hasTrialActionRail && hasNonGameSessionTab);
-  const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
-  const expandLabel = designFullscreen ? t('Exit fullscreen') : t(expanded ? 'Restore viewer' : 'Expand viewer');
+  const expandLabel = t(expanded ? 'Exit fullscreen' : 'Expand viewer');
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const onToggleExpandRef = useRef(onToggleExpand);
@@ -5244,7 +5243,7 @@ export function ArtifactBrowserPane({
                   icon={(expanded ? <RiFullscreenExitLine size={15} /> : <RiFullscreenLine size={15} />)}
                 />
               </Tooltip>
-              {!designFullscreen && (
+              {!expanded && (
                 <Tooltip label={t('Close viewer')}>
                   <IconButton size="xs"
                     variant="ghost"

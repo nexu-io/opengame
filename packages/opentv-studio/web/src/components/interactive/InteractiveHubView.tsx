@@ -166,8 +166,8 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
     </div>;
   }
   return <section className="otv-ig-stack">
-    <div style={{ ...row, justifyContent: 'space-between' }}>
-      <h2>{hub.templates}</h2>
+    <div className="otv-projects-heading" style={row}>
+      <strong role="heading" aria-level={2}>{hub.templates}</strong>
       <Button size="sm" variant="ghost" icon={<RiRefreshLine />} data-testid="interactive-refresh-templates"
         disabled={refreshing || busy} onClick={onRefresh}>
         {hub.refreshTemplates}
