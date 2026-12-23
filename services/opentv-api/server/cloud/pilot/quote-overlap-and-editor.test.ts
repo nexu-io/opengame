@@ -119,7 +119,8 @@ test('priceSelectedCanvasNodes resolves upstream audio text & legacy model parit
   const seenPrompts: string[] = [];
   const fakeMedia: QuoteMediaEstimator = {
     estimate: async (_actor, data) => {
-      const p = typeof data.prompt === 'string' ? data.prompt : '';
+      const rec = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+      const p = typeof rec.prompt === 'string' ? rec.prompt : '';
       seenPrompts.push(p);
       return BigInt(Math.max(10, p.length * 5));
     },
