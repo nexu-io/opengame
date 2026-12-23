@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { stitchSources } from '@shared/stitch-sources';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { AssetItem, ProjectExportOptions, WorkflowJob } from '@shared/types';
 import { api, JobCancelledError } from '../../api/client';
-import { useAppStore } from '../../store/useAppStore';
+import { canvasKey, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import type { StitchOptions } from '../../api/stitch-options';
 import type { TranslationDict } from '../../i18n';
@@ -106,17 +107,35 @@ type VideoResult = { asset?: AssetItem; downloadName?: string; exportOptions?: S
 type BundleResult = { downloadUrl?: string; filename?: string; exportOptions?: ProjectExportOptions };
 
 export function ExportJobActions({ job }: { job: WorkflowJob }) {
-  const { exportTask: copy } = useI18n();
+  const { exportTask: copy, editorSave } = useI18n();
   const activeCanvas = useAppStore(s => s.activeCanvasId);
   const focus = useAppStore(s => s.requestFocusNode);
   const toast = useAppStore(s => s.pushToast);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const retry = job.status === 'error';
+  const retryStitch = retry && job.kind === 'stitch';
+  const canvas = useAppStore(s => retryStitch ? s.canvases[canvasKey(job.projectId, job.canvasId)] : undefined);
+  const [original, setOriginal] = useState<{ id: string; options?: StitchOptions }>();
+  const { id, projectId } = job;
+  useEffect(() => {
+    if (!retryStitch) return;
+    let current = true;
+    void api.exportJobResult<VideoResult>({ id, projectId }).then(({ result }) => {
+      if (current) setOriginal({ id, options: result?.exportOptions });
+    }, () => {
+      // fail-open: allow a manual retry of a failed lookup
+      if (current) setOriginal({ id });
+    });
+    return () => { current = false; };
+  }, [id, projectId, retryStitch]);
   if (!retry && job.status !== 'completed') return null;
+  const saved = original?.id === job.id ? original.options : undefined;
+  const plan = canvas && saved ? stitchSources(canvas, saved) : undefined;
+  const blocked = retryStitch && (original?.id !== job.id || plan?.blocked);
 
   async function run() {
-    if (locked.current) return;
+    if (locked.current || blocked) return;
     locked.current = true;
     setBusy(true);
     try {
@@ -127,10 +146,19 @@ export function ExportJobActions({ job }: { job: WorkflowJob }) {
         if (!file.downloadUrl || !file.filename) throw new Error(copy.unavailable);
         downloadExport(file.downloadUrl, file.filename);
       } else {
-        const { result } = await api.exportJobResult<VideoResult>(job);
+        const result: VideoResult | undefined = saved && retryStitch
+          ? { exportOptions: saved } : (await api.exportJobResult<VideoResult>(job)).result;
         if (!result || (retry && !result.exportOptions)) throw new Error(copy.unavailable);
         const options = result.exportOptions;
-        const video = retry ? await api.stitchCanvas(job.projectId, job.canvasId, options) : result;
+        if (retry && options) {
+          const saves = useAppStore.getState().canvasSaves;
+          const key = canvasKey(job.projectId, job.canvasId);
+          await saves.flush(key);
+          if (saves.hasUnsavedChanges(key)) throw new Error(editorSave.failed);
+          const latest = await api.getCanvas(job.projectId, job.canvasId);
+          if (stitchSources(latest, options).blocked) throw new Error(copy.noVisuals);
+        }
+        const video = retry ? await api.stitchCanvas(job.projectId, job.canvasId, options, undefined, useAppStore.getState().locale) : result;
         if (!video.asset) throw new Error(copy.unavailable);
         if (!retry || options?.downloadName || !job.nodeId) {
           const filename = options?.downloadName || result.downloadName || video.asset.name;
@@ -145,7 +173,7 @@ export function ExportJobActions({ job }: { job: WorkflowJob }) {
     }
   }
   return <div className="otv-queue-actions">
-    <Button size="xs" variant="secondary" disabled={busy} onClick={() => void run()} data-testid={`export-job-action-${job.id}`}>
+    <Button size="xs" variant="secondary" disabled={busy || blocked} title={plan?.blocked ? copy.noVisuals : undefined} onClick={() => void run()} data-testid={`export-job-action-${job.id}`}>
       {retry ? copy.retry : job.kind === 'export' ? copy.bundle : copy.video}
     </Button>
     {!retry && job.nodeId && job.canvasId === activeCanvas && (

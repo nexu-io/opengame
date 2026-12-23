@@ -408,6 +408,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   outputAssets?: AssetRef[];
   outputText?: string;
   lastJobId?: string;
+  batchWarning?: number;
   lastCostUsd?: number;
   lastDurationMs?: number;
   errorMessage?: string;
@@ -1034,6 +1035,8 @@ export interface AgentSession {
 }
 
 export interface WorkflowJob {
+  nodeFailures?: import('./workflow-scope.ts').NodeFailure[];
+  batchWarning?: number;
   workflowJobId?: string;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
   videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;

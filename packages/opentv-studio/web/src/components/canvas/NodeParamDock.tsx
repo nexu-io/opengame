@@ -1,5 +1,8 @@
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
 import { FrameInput, FrameConflict, useRunInput } from './RunInput';
+import { connectedSources, timelineSources } from '@shared/stitch-sources';
+import { timelineStitchOptions } from '../workbenches/videoeditor/timelinePreflight';
+import { connectedStitchHint, StitchNotice } from '../common/StitchNotice';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { use } from 'react';
 import { PortalContainer } from '../../productRoot';
@@ -1585,12 +1588,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
   };
 
+  const editorTimeline = node.type === 'editor' ? node.data.editorTimeline : undefined;
+  const editorPlan = node.type !== 'editor' ? undefined
+    : editorTimeline ? timelineSources(editorTimeline) : connectedSources(canvas, node.id);
   const handleRun = () => {
     setOpenPop(null);
-    if (isRunning || runInFlightRef.current) return;
-    if (mediaIssue) return pushToast(mediaIssue.message, 'warning');
+    if (isRunning || runInFlightRef.current || editorPlan?.blocked) return;
+    if (mediaIssue && !editorTimeline) return pushToast(mediaIssue.message, 'warning');
     if (!nodeModelCheck.ready) return pushToast(nodeModelCheck.reason, 'warning');
-    if (isRunBlocked) return;
+    if (isRunBlocked && !editorTimeline) return;
     const pid = useAppStore.getState().activeProjectId;
     trackUiClick('canvas_run', 'run_node', {
       option_value: node.type,
@@ -1611,7 +1617,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
     runInFlightRef.current = true;
     if (node.type === 'editor') setStitching(true);
-    const task = node.type === 'editor' ? stitchCanvas({ nodeId: node.id }) : runNode(node.id);
+    const task = node.type === 'editor' ? stitchCanvas(timelineStitchOptions(node.id, editorTimeline)) : runNode(node.id);
     void Promise.resolve(task).finally(() => {
       runInFlightRef.current = false;
       if (node.type === 'editor') setStitching(false);
@@ -2416,26 +2422,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     );
   }
 
-  if (node.type === 'editor') {
-    const tl = node.data.editorTimeline;
-    const ar = tl?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
-    const res = (tl?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
-    const subCount = tl?.subtitles?.length ?? 0;
-    let clipCount = tl?.clips?.length ?? 0;
-    if (!tl && canvas) {
-      const upstreamIds = new Set(canvas.edges.filter((e) => e.target === node.id).map((e) => e.source));
-      for (const up of canvas.nodes) {
-        if (!upstreamIds.has(up.id)) continue;
-        if (up.type === 'video' || up.type === 'editor') {
-          const vids = (up.data.outputAssets ?? []).filter((a) => a.kind === 'video');
-          clipCount += vids.length || (up.data.outputAssets ?? []).filter((a) => a.kind === 'image').length;
-        } else if (up.type === 'image' || up.type === 'stage3d') {
-          clipCount += (up.data.outputAssets ?? []).filter((a) => a.kind === 'image').length;
-        } else if (up.type === 'audio') {
-          clipCount += (up.data.outputAssets ?? []).filter((a) => a.kind === 'audio').length;
-        }
-      }
-    }
+  if (editorPlan) {
+    const ar = editorTimeline?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
+    const res = (editorTimeline?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
+    const subCount = editorTimeline?.subtitles?.length ?? 0;
+    const clipCount = 'clips' in editorPlan ? editorPlan.clips.length : editorPlan.sources.length;
+    const missing = 'missingNodes' in editorPlan ? editorPlan.missingNodes
+      : editorPlan.blocked ? connectedSources(canvas, node.id).missingNodes : [];
+    const copy = translations.exportTask;
+    const hint = editorTimeline ? copy.timeline : connectedStitchHint(copy, clipCount, missing.length);
 
     return (
       <div
@@ -2469,7 +2464,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="secondary"
                 size="xs"
                 data-testid="dock-run-btn"
-                title={mediaIssue?.message ?? (!nodeModelCheck.ready ? nodeModelCheck.reason : undefined)}
+                disabled={editorPlan.blocked || (!editorTimeline && isRunBlocked)}
+                title={editorPlan.blocked ? hint : editorTimeline ? undefined : mediaIssue?.message ?? (!nodeModelCheck.ready ? nodeModelCheck.reason : undefined)}
                 loading={isRunning || stitching}
                 icon={isRunning || stitching ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
                 onClick={handleRun}
@@ -2488,6 +2484,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               </Button>
             </div>
           </div>
+          {editorPlan.blocked && <StitchNotice nodes={missing} hint={hint} />}
         </div>
       </div>
     );

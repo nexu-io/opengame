@@ -160,7 +160,7 @@ export type ModalState =
   | { kind: 'missing-assets'; items: MissingArchiveAsset[] }
   | { kind: 'sculta-3d'; initialAssetPath?: string }
   | { kind: 'director-3d'; nodeId: string }
-  | { kind: 'video-editor'; nodeId: string }
+  | { kind: 'video-editor'; nodeId: string; initialTimeline?: CanvasNodeData['editorTimeline'] }
   | { kind: 'provider-setup'; pendingAction?: ProviderSetupPendingAction };
 
 export interface RefreshTemplatesResult {
@@ -1107,7 +1107,7 @@ export interface AppState extends ConfirmationState {
     hookId?: OpenTvHookId,
   ) => void;
   openDirector3D: (nodeId: string) => void;
-  openVideoEditor: (nodeId: string) => void;
+  openVideoEditor: (nodeId: string, initialTimeline?: CanvasNodeData['editorTimeline']) => void;
   closeModal: () => void;
 
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
@@ -3433,7 +3433,7 @@ function createAppStore(
     if (!await flushBeforeMutation(activeProjectId, activeCanvasId)) return undefined;
     const { silentToast, ...stitchOpts } = opts ?? {};
     try {
-      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined, onSubmitted);
+      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined, onSubmitted, get().locale);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -5033,9 +5033,9 @@ function createAppStore(
     trackUiClick('overlay', 'open_modal', { modal_kind: 'director-3d' });
     set({ modal: { kind: 'director-3d', nodeId } });
   },
-  openVideoEditor: (nodeId) => {
+  openVideoEditor: (nodeId, initialTimeline) => {
     trackUiClick('overlay', 'open_modal', { modal_kind: 'video-editor' });
-    set({ modal: { kind: 'video-editor', nodeId } });
+    set({ modal: { kind: 'video-editor', nodeId, initialTimeline } });
   },
   closeModal: () => set({ modal: null }),
 

@@ -1,6 +1,13 @@
 import type { EditorTimelineClip, EditorTimelineState } from '@shared/types';
 import { api } from '@/api/client';
-import { formatTimecode } from './timelineUtils';
+import { buildExportTimeline, formatTimecode } from './timelineUtils';
+
+export function timelineStitchOptions(nodeId: string, state?: EditorTimelineState) {
+  if (!state) return { nodeId };
+  const timeline = buildExportTimeline(state);
+  const { aspectRatio, resolution, fps, keepClipAudio, burnSubtitles } = timeline;
+  return { nodeId, timeline, aspectRatio, resolution, fps, keepClipAudio, burnSubtitles };
+}
 
 export function timelineSourceKey(projectId: string | null, clip: EditorTimelineClip) {
   return JSON.stringify([clip.sourceProjectId || projectId, clip.assetPath]);

@@ -1,4 +1,5 @@
-import type { AspectRatio, CanvasNode } from '../../../../../../packages/opentv-shared/types.ts';
+import { canvasSources, compareCanvasPosition, connectedSources } from '../../../../../../packages/opentv-shared/stitch-sources.ts';
+import type { AspectRatio, AssetRef, CanvasDocument, CanvasNode } from '../../../../../../packages/opentv-shared/types.ts';
 
 export type ExportAspectRatio = Exclude<AspectRatio, 'auto' | '2.39:1'>;
 
@@ -52,27 +53,22 @@ export function inferAspectRatioFromDimensions(
 export function resolveDefaultExportAspectRatio(
   nodes: CanvasNode[],
   projectAspectRatio?: AspectRatio,
+  sources = canvasSources(nodes).sources,
 ): ExportAspectRatio {
-  const ordered = [...nodes].sort((a, b) =>
-    Math.abs(a.position.y - b.position.y) > 20 ? a.position.y - b.position.y : a.position.x - b.position.x,
-  );
-  const videoNodes = ordered.filter(n => n.type === 'video' && (n.data.outputAssets?.length ?? 0) > 0);
-  const sourceNodes = videoNodes.length > 0
-    ? videoNodes
-    : ordered.filter(n => n.type === 'image' && (n.data.outputAssets?.length ?? 0) > 0);
-  const sources = videoNodes.length > 0
-    ? videoNodes.flatMap(n => n.data.outputAssets ?? [])
-    : sourceNodes.flatMap(n => n.data.outputAssets?.slice(0, 1) ?? []);
-
   for (const asset of sources) {
     const inferred = inferAspectRatioFromDimensions(asset.width, asset.height);
     if (inferred) return inferred;
   }
 
-  for (const node of sourceNodes) {
-    if (isExportAspectRatio(node.data.aspectRatio)) {
-      return node.data.aspectRatio;
-    }
+  const ratios = new Map<AssetRef, ExportAspectRatio>();
+  for (const { data } of nodes) {
+    if (!isExportAspectRatio(data.aspectRatio)) continue;
+    for (const asset of data.outputAssets ?? []) ratios.set(asset, data.aspectRatio);
+    for (const asset of data.inputAssets ?? []) ratios.set(asset, data.aspectRatio);
+  }
+  for (const asset of sources) {
+    const ratio = ratios.get(asset);
+    if (ratio) return ratio;
   }
 
   if (isExportAspectRatio(projectAspectRatio)) {
@@ -84,24 +80,17 @@ export function resolveDefaultExportAspectRatio(
   return '16:9';
 }
 
-export function exportPlan(nodes: CanvasNode[]) {
-  // Use the same spatial order and image fallback as the canvas stitch action.
-  const ordered = [...nodes].sort((a, b) =>
-    Math.abs(a.position.y - b.position.y) > 20 ? a.position.y - b.position.y : a.position.x - b.position.x,
-  );
-  const videos = ordered.filter(n => n.type === 'video');
-  const clips = videos.flatMap(n => n.data.outputAssets ?? []);
-  const stills = !clips.length;
-  const sources = stills
-    ? ordered.filter(n => n.type === 'image').flatMap(n => n.data.outputAssets?.slice(0, 1) ?? [])
-    : clips;
-  const duration = stills ? sources.length * 3 : sources.reduce((sum, a) => sum + (a.durationSec ?? 0), 0);
+export function exportPlan(nodes: CanvasNode[], canvas?: CanvasDocument, editorId?: string) {
+  const plan = editorId ? connectedSources(canvas, editorId) : canvasSources(nodes);
+  const { sources, audioAssets, missingNodes } = plan;
+  const stills = sources.every(a => a.kind === 'image');
+  const duration = sources.reduce((sum, a) => sum + (a.kind === 'image' ? 3 : a.durationSec ?? 0), 0);
   return {
-    sources, stills,
-    duration: !stills && sources.some(a => !a.durationSec) ? undefined : duration,
-    missing: videos.filter(n => !n.data.outputAssets?.length).length,
-    editors: ordered.filter(n => n.type === 'editor'),
-    audioCount: ordered.filter(n => n.type === 'audio').reduce((sum, n) => sum + (n.data.outputAssets?.length ?? 0), 0),
+    ...plan, stills,
+    duration: sources.some(a => a.kind === 'video' && !a.durationSec) ? undefined : duration,
+    missing: missingNodes.length,
+    editors: nodes.filter(n => n.type === 'editor').sort(compareCanvasPosition),
+    audioCount: audioAssets.length,
   };
 }
 

@@ -1,3 +1,4 @@
+import { WorkflowFailures } from './WorkflowFailures';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -624,9 +625,9 @@ const CanvasInner: React.FC = () => {
   const issue = workflowErrors?.issues[workflowErrors.index];
   const invalidNode = issue && nodesById.get(issue.nodeId);
 
-  React.useLayoutEffect(() => {
-    const notice = noticeRef.current;
-    const stage = stageRef.current;
+  const measureNotice = useCallback((notice: HTMLDivElement | null) => {
+    noticeRef.current = notice;
+    const stage = stageRef.current ?? notice?.parentElement;
     const app = notice?.closest<HTMLElement>('.otv-app');
     if (!notice || !stage || !app) return;
     const update = () => {
@@ -638,10 +639,11 @@ const CanvasInner: React.FC = () => {
     observer?.observe(notice);
     observer?.observe(stage);
     return () => {
+      noticeRef.current = null;
       observer?.disconnect();
       app.style.removeProperty('--otv-workflow-bottom');
     };
-  }, [invalidNode?.id]);
+  }, []);
 
   const staleIds = useMemo(() => getStaleNodeIds(canvasNodes), [canvasNodes]);
 
@@ -2388,8 +2390,9 @@ const CanvasInner: React.FC = () => {
           openSpawnPickerAt(e.clientX, e.clientY);
         }}
       >
+        {!workflowErrors && <WorkflowFailures noticeRef={measureNotice} />}
         {workflowErrors && issue && invalidNode && (
-          <div ref={noticeRef} className="otv-toast-stack otv-workflow-errors" onDoubleClick={event => event.stopPropagation()}>
+          <div ref={measureNotice} className="otv-toast-stack otv-workflow-errors" onDoubleClick={event => event.stopPropagation()}>
             <Alert
               className="otv-toast"
               variant="error"

@@ -1,3 +1,6 @@
+import { useNavigate } from 'react-router';
+import { buildWorkspacePath } from '@/router/paths';
+import { connectedStitchHint, StitchNotice } from '../common/StitchNotice';
 import { ExportCancel, downloadProjectAsset, exportStage } from '../common/ExportJobActions';
 import { use, useEffect, useId, useRef, useState } from 'react';
 import { BRAND } from '@shared/brand';
@@ -52,6 +55,7 @@ function Preview({ asset, url, zh }: { asset: AssetRef; url: string; zh: boolean
 
 export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModalTab }) {
   const t = useI18n();
+  const navigate = useNavigate();
   const portalContainer = use(PortalContainer);
   const exportEnabled = useAppStore(canOpenExport);
   const filenameRef = useRef<HTMLInputElement>(null);
@@ -142,20 +146,21 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   }, [exportEnabled, busy, result, close]);
 
   if (!project || (!exportEnabled && !busy && !result)) return null;
-  const { sources, stills, duration, missing, editors, audioCount } = exportPlan(canvas?.nodes ?? []);
+  const local = destination === 'local';
+  const { sources, stills, duration, missingNodes, editors, audioCount, blocked: noSources } =
+    exportPlan(canvas?.nodes ?? [], canvas, local ? undefined : destination);
   const current = Math.min(index, Math.max(0, sources.length - 1));
   const preview = result ?? sources[current];
   const audioLabel = audioCount
     ? (zh ? `混入 ${audioCount} 条音轨` : `${audioCount} audio track${audioCount === 1 ? '' : 's'}`)
     : stills ? (zh ? '无声' : 'Silent') : (zh ? '保留原声' : 'Source audio');
-  const defaultRatio = resolveDefaultExportAspectRatio(canvas?.nodes ?? [], project.aspectRatio);
+  const defaultRatio = resolveDefaultExportAspectRatio(canvas?.nodes ?? [], project.aspectRatio, sources);
   const ratio = manualRatio ?? defaultRatio;
-  const local = destination === 'local';
   const editor = editors.find(n => n.id === destination);
   const editorLabel = editor ? displayNodeLabel(editor.data) : '';
   const stem = fileStem(name);
   const file = stem ? stem + '.mp4' : '';
-  const blocked = !canvas || !sources.length || sync !== 'synced' || (local ? !file : !editor);
+  const blocked = !canvas || noSources || sync !== 'synced' || (local ? !file : !editor);
   const url = (asset: AssetRef) => api.getAssetFileUrl(project.id, asset);
   const allAssets = projectAssets[project.id] ?? [];
   const videos = allAssets.filter(a => a.kind === 'video')
@@ -207,6 +212,17 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const action = local ? (zh ? '导出到本地' : 'Export locally') : (zh ? '更新画布节点' : 'Update canvas node');
   const modalTitle =
     tab === 'video' && result ? (zh ? '成片已导出' : 'Export complete') : t.modals.exportTitle;
+
+  const destinationPicker = (editors.length > 0 || !local) && (
+    <div className="otv-export-row">
+      <span>{zh ? '导出位置' : 'Destination'}</span>
+      <SelectDropdown value={destination} disabled={busy} onValueChange={setDestination}
+        ariaLabel={zh ? '导出位置' : 'Destination'} testId="export-destination" options={[
+          { value: 'local', label: zh ? '本地下载' : 'Local download' },
+          ...editors.map(n => ({ value: n.id, label: (zh ? '画布 · ' : 'Canvas · ') + displayNodeLabel(n.data) })),
+        ]} />
+    </div>
+  );
 
   const popup = (
     <Dialog.Popup
@@ -341,16 +357,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                       </>
                     ) : (
                       <>
-                        {(editors.length > 0 || !local) && (
-                          <div className="otv-export-row">
-                            <span>{zh ? '导出位置' : 'Destination'}</span>
-                            <SelectDropdown value={destination} disabled={busy} onValueChange={setDestination}
-                              ariaLabel={zh ? '导出位置' : 'Destination'} testId="export-destination" options={[
-                                { value: 'local', label: zh ? '本地下载' : 'Local download' },
-                                ...editors.map(n => ({ value: n.id, label: (zh ? '画布 · ' : 'Canvas · ') + displayNodeLabel(n.data) })),
-                              ]} />
-                          </div>
-                        )}
+                        {destinationPicker}
                         {local ? (
                           <label className="otv-export-row">
                             <span>{zh ? '文件名' : 'File name'}</span>
@@ -388,8 +395,19 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
               ) : (
                 <div className="otv-export-no-media" role="status">
                   <RiFilmLine size={24} aria-hidden="true" />
-                  {zh ? '画布中还没有可导出的图片或视频' : 'No images or videos to export on this canvas yet'}
+                  {local ? t.exportTask.emptyCanvas : connectedStitchHint(t.exportTask, sources.length, missingNodes.length)}
+                  {destinationPicker}
                 </div>
+              )}
+              {!result && !busy && missingNodes.length > 0 && (
+                <StitchNotice nodes={missingNodes} hint={preview && noSources ? t.exportTask.incomplete : undefined}
+                  label={local && !noSources ? t.exportTask.skipUnfinished : undefined}
+                  onLocate={id => {
+                    closeWithTracking();
+                    const state = useAppStore.getState();
+                    state.requestFocusNode(id);
+                    if (state.viewMode !== 'canvas') void navigate(buildWorkspacePath(project.id, 'canvas', canvas?.id));
+                  }} />
               )}
               {!result && <div className="otv-export-notice" role="status">
                 {sync === 'error'
@@ -404,7 +422,6 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                       : (zh ? '导出失败，请检查素材和本地服务后重试。' : 'Export failed. Check your files and local service, then retry.')
                   : local && !file ? (zh ? '请输入文件名。' : 'Enter a file name.')
                   : stills ? (zh ? '将图片合成为视频，每张显示 3 秒。' : 'Each image appears for 3 seconds in the video.')
-                  : missing ? (zh ? `将跳过 ${missing} 个缺少素材的视频节点。` : `Skipping ${missing} video node${missing === 1 ? '' : 's'} without media.`)
                   : null}
               </div>}
             </>

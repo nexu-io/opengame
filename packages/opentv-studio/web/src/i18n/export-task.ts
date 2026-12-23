@@ -12,6 +12,14 @@ export const enExportTask = {
   bundle: 'Download bundle',
   video: 'Download video',
   locate: 'Locate node',
+  unfinished: 'Unfinished nodes',
+  finishOrConnect: 'Finish the listed nodes or connect a usable video or image.',
+  skipUnfinished: 'Local export will skip the following unfinished nodes.',
+  connect: 'Connect a video or image to this editor.',
+  timeline: 'Add a video or image to the timeline.',
+  incomplete: 'Finish or disconnect the listed shots before stitching.',
+  noVisuals: 'No video or image clips are available for this export.',
+  emptyCanvas: 'No images or videos to export on this canvas yet',
   unavailable: 'Export result expired. Start a new export.',
 };
 
@@ -29,5 +37,13 @@ export const zhExportTask = {
   bundle: '下载项目包',
   video: '下载成片',
   locate: '定位节点',
+  unfinished: '未完成的节点',
+  finishOrConnect: '请先完成下列节点，或连接可用的视频或图片。',
+  skipUnfinished: '本地导出将跳过以下未完成节点。',
+  connect: '请将视频或图片连接到此剪辑器。',
+  timeline: '请在时间线上添加视频或图片。',
+  incomplete: '请先完成下列镜头，或断开与它们的连接。',
+  noVisuals: '此次导出没有可用的视频或图片。',
+  emptyCanvas: '画布中还没有可导出的图片或视频',
   unavailable: '导出结果已失效，请重新导出。',
 };

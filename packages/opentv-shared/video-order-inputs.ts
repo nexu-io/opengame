@@ -4,6 +4,10 @@ import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from './
 type ProjectInputs = Pick<ProjectMetadata, 'aspectRatio' | 'entities'>;
 
 declare module './types.ts' {
+  interface CanvasNodeData {
+    videoOrderCheck?: { orderId: string; jobId: string };
+  }
+
   interface VideoOrder {
     /** Request settings at submission. See `videoOrderInputKey`. */
     inputKey?: string;
@@ -19,6 +23,12 @@ declare module './types.ts' {
 export function outstandingVideoOrder(project: Pick<ProjectMetadata, 'videoOrders'>, canvasId: string, nodeId: string) {
   return project.videoOrders?.findLast(order => order.canvasId === canvasId && order.nodeId === nodeId &&
     !order.supersededBy && (order.status === 'pending' || order.status === 'succeeded'));
+}
+
+// A workflow can wait on an earlier receipt after the checking job has expired.
+export function videoOrderOwner(order: VideoOrder, data: CanvasNode['data']) {
+  const check = data.videoOrderCheck;
+  return check?.orderId === order.id ? check.jobId : order.jobId ?? order.id;
 }
 
 function modelKey(model?: string) {

@@ -1,3 +1,4 @@
+import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
@@ -125,6 +126,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const isBusy = isActive || isQueued;
   const isUploading = data.uploadState === 'uploading';
   const isError = data.status === 'error';
+  const batchWarning = isError && data.batchWarning && warningCount(data.batchCount);
   const pricingEnabled = useAppStore(s => s.runtimeConfig.featureFlags.pricingPageEnabled);
   const errorHookId =
     data.errorCode === 'insufficient_balance'
@@ -496,17 +498,18 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
             : isOtherWorkspaceTierFailure
               ? errorMessage
               : mediaLimitErr ??
-                formatUserError(errorMessage || errorSummary, isZh ? 'zh-CN' : 'en-US', {
-                  errorCode: data.errorCode,
+                formatUserError(errorMessage || errorSummary, locale, {
+                  errorCode: data.errorCode, batchWarning: !!batchWarning,
                   context: 'node',
                 });
         return (
-        <div role="alert" className="otv-node-error-strip nodrag" title={errorMessage || errorSummary}>
+        <div role="alert" className="otv-node-error-strip nodrag" title={localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
               <span className="otv-node-error-summary">{displayError}</span>
             </div>
+            {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (
               <Button
                 type="button"

@@ -1,3 +1,5 @@
+import { TimelineStitchNotice } from '../../common/StitchNotice';
+import { timelineSources } from '@shared/stitch-sources';
 import { ExportCancel, downloadExport, downloadProjectAsset, exportStage } from '../../common/ExportJobActions';
 import { useI18n } from '../../../store/useI18n';
 import { PortalContainer } from '@/productRoot';
@@ -28,12 +30,11 @@ import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { displayNodeLabel, openMediaLightbox } from '@/utils/nodeVisuals';
-import { checkTimelineSources, missingClipMessage, timelineSourceKey } from './timelinePreflight';
+import { checkTimelineSources, missingClipMessage, timelineSourceKey, timelineStitchOptions } from './timelinePreflight';
 import { EditorInspector } from './EditorInspector';
 import { EditorPreviewMonitor } from './EditorPreviewMonitor';
 import { EditorTimeline, type EditorSelection } from './EditorTimeline';
 import {
-  buildExportTimeline,
   buildInitialTimelineFromCanvas,
   clampNum,
   computeActualContentEndSec,
@@ -185,6 +186,9 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     if (editorNode?.data.editorTimeline) {
       return editorNode.data.editorTimeline;
     }
+    if (modal?.kind === 'video-editor' && modal.nodeId === effectiveNodeId && modal.initialTimeline) {
+      return modal.initialTimeline;
+    }
     return buildInitialTimelineFromCanvas(effectiveNodeId, canvas, activeProjectId);
   });
   const [durations] = useState(() => createDurationReconciler(timeline.clips));
@@ -228,10 +232,12 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     }
   }, [activeProjectId, refreshProjectAssets]);
 
-  // Persist timeline edits to EditorNode in canvas store
+  // Metadata probes must not turn an unedited, audio-only preview into a saved timeline.
+  const hasSavedTimeline = useRef(Boolean(editorNode?.data.editorTimeline));
   const persistTimelineToNode = useCallback(
     (next: EditorTimelineState) => {
       if (!effectiveNodeId) return;
+      hasSavedTimeline.current = true;
       updateNode(effectiveNodeId, {
         editorTimeline: next, aspectRatio: next.aspectRatio, resolution: next.resolution, fps: next.fps,
       });
@@ -299,22 +305,16 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       const next = { ...latest, clips };
       timelineRef.current = next;
       setTimeline(next);
-      persistTimelineToNode(next);
+      if (hasSavedTimeline.current) persistTimelineToNode(next);
     })();
     return () => {
       cancelled = true;
     };
   }, [activeProjectId, durations, persistTimelineToNode, sourceKey]);
 
-  // Persist initial auto-assembled timeline once if node had no editorTimeline yet
-  const didInitialSaveRef = useRef(false);
   useEffect(() => {
-    if (didInitialSaveRef.current || !effectiveNodeId) return;
-    didInitialSaveRef.current = true;
-    if (!editorNode?.data.editorTimeline) {
-      persistTimelineToNode(timeline);
-    }
-  }, [effectiveNodeId, editorNode?.data.editorTimeline, persistTimelineToNode, timeline]);
+    if (!hasSavedTimeline.current && !timelineSources(timeline).blocked) persistTimelineToNode(timeline);
+  }, [persistTimelineToNode, timeline]);
 
   const handleChangeTimeline = useCallback(
     (next: EditorTimelineState, recordHistory = true) => {
@@ -382,7 +382,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       const nextTimeline = { ...latest, clips: nextClips };
       timelineRef.current = nextTimeline;
       setTimeline(nextTimeline);
-      persistTimelineToNode(nextTimeline);
+      if (hasSavedTimeline.current) persistTimelineToNode(nextTimeline);
     },
     [durations, persistTimelineToNode, sourceKey],
   );
@@ -758,15 +758,9 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
   const nodeTitle = (editorNode && displayNodeLabel(editorNode.data)) || (isZh ? '多轨剪辑器' : 'Video Editor');
 
+  const { clips: videoClips, blocked: noVisuals } = timelineSources(timeline);
   const handleRenderExport = async () => {
-    const videoClips = timeline.clips.filter((c) => c.track === 'video');
-    if (videoClips.length === 0) {
-      pushToast(
-        isZh ? '请先添加至少一个视频或图片片段到时间线' : 'Add at least one video or image clip first',
-        'error',
-      );
-      return;
-    }
+    if (noVisuals) return;
 
     const currentSignature = computeExportSignature(timeline);
     trackUiClick('video_editor', 'render_export', {
@@ -808,15 +802,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     setJobId(undefined);
     setSubmitting(true);
     try {
-      const exportTimeline = buildExportTimeline(timeline);
       const asset = await stitchCanvas({
-        nodeId: effectiveNodeId,
-        timeline: exportTimeline,
-        aspectRatio: timeline.aspectRatio,
-        resolution: timeline.resolution,
-        fps: timeline.fps,
-        keepClipAudio: timeline.keepClipAudio,
-        burnSubtitles: exportTimeline.burnSubtitles,
+        ...timelineStitchOptions(effectiveNodeId, timeline),
         silentToast: true, downloadName: sanitizeDownloadFilename(nodeTitle),
       }, j => setJobId(j.id));
 
@@ -950,7 +937,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
             variant="primary"
             size="sm"
             loading={checkingSources || rendering}
-            disabled={checkingSources || rendering}
+            disabled={checkingSources || rendering || noVisuals}
+            title={noVisuals ? exportTask.timeline : undefined}
             icon={rendering ? undefined : <RiDownload2Line size={14} aria-hidden="true" />}
             onClick={() => void handleRenderExport()}
             data-testid="render-export-btn"
@@ -1015,6 +1003,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
             <TabsPanel value="canvas" className="otv-ve-bin-panel">
               <div className="otv-ve-bin-scroll">
+                {noVisuals && <TimelineStitchNotice editorId={effectiveNodeId} onClose={requestClose} />}
                 {canvasMediaEntries.length === 0 ? (
                   <div className="otv-ve-bin-empty">
                     <RiStackLine size={22} aria-hidden="true" />

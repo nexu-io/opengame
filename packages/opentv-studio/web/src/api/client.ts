@@ -1,4 +1,5 @@
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-session-utils';
+import type { Locale } from '../i18n/locale';
 import type { McpConfigResponse, McpCheckResponse, McpSetupResponse, McpUninstallResponse, McpSyncResponse } from './mcpTypes';
 export type * from './mcpTypes';
 import type { StitchOptions } from './stitch-options';
@@ -704,12 +705,14 @@ export const api = {
     canvasId: string,
     opts?: StitchOptions,
     onSubmitted?: (job: WorkflowJob) => void,
+    locale?: Locale,
   ): Promise<{ job?: WorkflowJob; asset?: AssetItem; canvas?: CanvasDocument }> {
+    const headers = locale ? { 'Accept-Language': locale } : undefined;
     if (isCloud()) {
       const scope = cloudSignal();
       const submitted = await request<{ jobId: string; status: string; nodeId?: string }>(
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
-        { method: 'POST', body: JSON.stringify(opts ?? {}) },
+        { method: 'POST', headers, body: JSON.stringify(opts ?? {}) },
       );
       const makeJob = (status: WorkflowJob['status'], progress: number, error?: string): WorkflowJob => ({
         id: submitted.jobId,
@@ -756,11 +759,12 @@ export const api = {
     }
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`, {
       method: 'POST',
+      headers,
       body: JSON.stringify(opts ?? {}),
     }, onSubmitted);
   },
 
-  exportJobResult<T>(job: WorkflowJob) {
+  exportJobResult<T>(job: Pick<WorkflowJob, 'id' | 'projectId'>) {
     return request<{ result?: T }>(`/jobs/${encodeURIComponent(job.id)}?projectId=${encodeURIComponent(job.projectId)}`, { cache: 'no-store' });
   },
 

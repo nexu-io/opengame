@@ -1,3 +1,5 @@
+import { canvasSources } from '@shared/stitch-sources';
+import { StitchNotice } from '../common/StitchNotice';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { InlineVideo } from '@/components/common/InlineVideo';
@@ -363,22 +365,12 @@ export const StoryboardView: React.FC = () => {
     }
   };
 
+  const stitchPlan = canvasSources(nodes, true);
   const handleStitchAll = async () => {
+    if (stitchPlan.blocked) return;
     setAddMenuOpen(false);
-    const clipPaths = nodes
-      .filter((n) => n.type === 'video')
-      .map((n) => n.data.outputAssets?.[0]?.relativePath)
-      .filter((p): p is string => Boolean(p));
-    const audioPaths = nodes
-      .filter((n) => n.type === 'audio')
-      .flatMap((n) => n.data.outputAssets ?? [])
-      .map((a) => a.relativePath)
-      .filter(Boolean);
-
-    if (clipPaths.length === 0) {
-      pushToast(copy.noClips, 'warning');
-      return;
-    }
+    const clipPaths = stitchPlan.sources.map(a => a.relativePath);
+    const audioPaths = stitchPlan.audioAssets.map(a => a.relativePath);
 
     setStitching(true);
     try {
@@ -949,7 +941,7 @@ export const StoryboardView: React.FC = () => {
                 type="button"
                 variant="plain"
                 className="otv-sb-menu-item"
-                disabled={stitching}
+                disabled={stitching || stitchPlan.blocked}
                 onClick={() => {
                   const pid = useAppStore.getState().activeProjectId;
                   trackUiClick('storyboard', 'stitch_all', { ...(pid ? { work_id: pid } : {}) });
@@ -961,6 +953,9 @@ export const StoryboardView: React.FC = () => {
                   <span>{copy.stitch}</span>
                 </span>
               </Button>
+              {stitchPlan.blocked && (
+                <StitchNotice nodes={stitchPlan.missingNodes} hint={copy.noClips} onLocate={locateNodeOnCanvas} />
+              )}
             </PopoverContent>
           </Popover>
 

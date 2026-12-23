@@ -340,6 +340,7 @@ export async function runNode(
           (j.status === 'running' || j.status === 'queued') &&
           Boolean(j.queueReason === 'video_slot' || j.videoDispatch || j.videoTask),
       ));
+  const recovering = !supersede && (lastOrder?.status === 'pending' || lastOrder?.status === 'succeeded');
   const optimisticStatus =
     requestedNode?.type === 'video' && (isOpenDesignVideo || hasOtherActiveVideo)
       ? 'queued'
@@ -348,6 +349,7 @@ export async function runNode(
     nodeId,
     {
       status: optimisticStatus,
+      ...(!recovering && { batchWarning: undefined }),
       errorMessage: undefined,
       errorCode: undefined,
       stale: false,
@@ -417,6 +419,7 @@ export async function runNode(
         {
           status: prevStatus === 'running' || prevStatus === 'queued' ? fallbackIdle : prevStatus,
           errorMessage: prevErrorMessage,
+          batchWarning: targetNode?.data.batchWarning,
           errorCode: prevErrorCode,
           stale: prevStale,
           staleReason: prevStaleReason,
@@ -553,6 +556,7 @@ export async function runWorkflow(
     string,
     {
       status: CanvasNodeData['status'];
+      batchWarning?: number;
       errorMessage?: string;
       errorCode?: CanvasNodeData['errorCode'];
     }
@@ -571,6 +575,7 @@ export async function runWorkflow(
         clearedErrorSnapshots.set(n.id, {
           status: n.data.status,
           errorMessage: n.data.errorMessage,
+          ...('batchWarning' in n.data && { batchWarning: n.data.batchWarning }),
           errorCode: n.data.errorCode,
         });
         const restoredStatus =
@@ -584,6 +589,7 @@ export async function runWorkflow(
           data: {
             ...n.data,
             status: restoredStatus,
+            ...('batchWarning' in n.data && { batchWarning: undefined }),
             errorMessage: undefined,
             errorCode: undefined,
           },
@@ -615,12 +621,7 @@ export async function runWorkflow(
         restored = true;
         return {
           ...n,
-          data: {
-            ...n.data,
-            status: snap.status,
-            errorMessage: snap.errorMessage,
-            errorCode: snap.errorCode,
-          },
+          data: { ...n.data, ...snap },
         };
       });
       if (!restored) return state;

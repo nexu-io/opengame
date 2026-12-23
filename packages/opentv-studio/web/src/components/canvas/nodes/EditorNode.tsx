@@ -1,3 +1,5 @@
+import { connectedSources, timelineSources } from '@shared/stitch-sources';
+import { useI18n } from '@/store/useI18n';
 import { useInlineVideo } from '@/components/common/InlineVideo';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { animateSpinner } from '@/utils/animateSpinner';
@@ -15,11 +17,9 @@ import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { Button } from 'open-design-ui/button';
 import type { CanvasNodeData, EditorTimelineState } from '@shared/types';
 import { api } from '@/api/client';
-import { checkTimelineSources, missingClipMessage } from '@/components/workbenches/videoeditor/timelinePreflight';
-import {
-  buildInitialTimelineFromCanvas,
-  buildExportTimeline,
-} from '@/components/workbenches/videoeditor/timelineUtils';
+import { checkTimelineSources, missingClipMessage, timelineStitchOptions } from '@/components/workbenches/videoeditor/timelinePreflight';
+import { connectedStitchHint } from '@/components/common/StitchNotice';
+import { buildInitialTimelineFromCanvas } from '@/components/workbenches/videoeditor/timelineUtils';
 import { useAppStore } from '@/store/useAppStore';
 import { displayNodeLabel, openMediaLightbox, resolveMediaStageLayout } from '@/utils/nodeVisuals';
 import { ReviewCaptions } from '../ReviewCaptions';
@@ -47,65 +47,18 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   const isRunning = nodeData.status === 'running' || nodeData.status === 'queued';
 
-  const upstreamIds = new Set(
-    (canvas?.edges ?? []).filter((e) => e.target === id).map((e) => e.source),
-  );
-  const upstreamNodes = (canvas?.nodes ?? [])
-    .filter((n) => upstreamIds.has(n.id))
-    .sort((a, b) => {
-      const dy = (a.position?.y ?? 0) - (b.position?.y ?? 0);
-      if (Math.abs(dy) > 20) return dy;
-      const dx = (a.position?.x ?? 0) - (b.position?.x ?? 0);
-      if (dx !== 0) return dx;
-      return a.id.localeCompare(b.id);
-    });
-
-  const connectedVideoNodes = upstreamNodes.filter((n) => n.type === 'video' || n.type === 'editor');
-  const getNodeVideoAssets = (n: (typeof upstreamNodes)[number]) => {
-    const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
-    return refs.filter((a) => a.kind === 'video');
-  };
-  const unreadyVideoNodes = connectedVideoNodes.filter(
-    (n) => n.data?.status === 'error' || getNodeVideoAssets(n).length === 0,
-  );
-  const videoAssets = connectedVideoNodes.flatMap((n) => getNodeVideoAssets(n));
-  const imageAssets = upstreamNodes
-    .filter((n) => n.type === 'image' || n.type === 'stage3d')
-    .flatMap((n) => {
-      const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
-      return refs.filter((a) => a.kind === 'image');
-    });
-  const visualAssets = upstreamNodes.flatMap((n) => {
-    if (n.type === 'video' || n.type === 'editor') {
-      return getNodeVideoAssets(n);
-    }
-    if (n.type === 'image' || n.type === 'stage3d') {
-      const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
-      return refs.filter((a) => a.kind === 'image');
-    }
-    return [];
-  });
-  const audioAssets = upstreamNodes
-    .filter((n) => n.type === 'audio')
-    .flatMap((n) => {
-      const refs = n.data?.outputAssets?.length ? n.data.outputAssets : n.data?.inputAssets ?? [];
-      return refs.filter((a) => a.kind === 'audio');
-    });
-
+  const { exportTask } = useI18n();
+  const plan = connectedSources(canvas, id);
+  const { sources: visualAssets, audioAssets } = plan;
+  const videoAssets = visualAssets.filter(a => a.kind === 'video');
+  const imageAssets = visualAssets.filter(a => a.kind === 'image');
   const savedTimeline = nodeData.editorTimeline;
-  const timelineVideoCount = savedTimeline
-    ? savedTimeline.clips.filter((c) => c.track === 'video').length
-    : visualAssets.length;
-  const timelineAudioCount = savedTimeline
-    ? savedTimeline.clips.filter((c) => c.track !== 'video').length
-    : audioAssets.length;
-  const timelineSubtitleCount = savedTimeline ? savedTimeline.subtitles.length : 0;
-
-  const hasSavedTimelineClips = Boolean(savedTimeline && savedTimeline.clips.some((c) => c.track === 'video'));
-  const hasIncompleteUpstreamVideos = !hasSavedTimelineClips && unreadyVideoNodes.length > 0;
-  const incompleteLabels = unreadyVideoNodes.map((n) => n.data.label || n.id).join('、');
-  const hasRenderableClips =
-    hasSavedTimelineClips || (visualAssets.length > 0 && !hasIncompleteUpstreamVideos);
+  const saved = savedTimeline && timelineSources(savedTimeline);
+  const timelineVideoCount = saved?.clips.length ?? 0;
+  const timelineAudioCount = savedTimeline?.clips.filter(c => c.track !== 'video').length ?? 0;
+  const timelineSubtitleCount = savedTimeline?.subtitles.length ?? 0;
+  const hasRenderableClips = !(saved ?? plan).blocked;
+  const blockedReason = saved ? exportTask.timeline : connectedStitchHint(exportTask, visualAssets.length, plan.missingNodes.length);
 
   const finalAsset = nodeData.outputAssets?.[0];
   const finalUrl = finalAsset
@@ -164,7 +117,8 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const handleStitch = async (e: React.MouseEvent) => {
     e.stopPropagation();
     ensureSelected();
-    if (savedTimeline && savedTimeline.clips.some((c) => c.track === 'video')) {
+    if (!hasRenderableClips) return;
+    if (savedTimeline) {
       const controller = new AbortController();
       sourceCheck.current = controller;
       setCheckingSources(true);
@@ -182,33 +136,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       } finally {
         setCheckingSources(false);
       }
-      const compacted = buildExportTimeline(savedTimeline);
-      void stitchCanvas({
-        nodeId: id,
-        timeline: compacted,
-        aspectRatio: compacted.aspectRatio,
-        resolution: compacted.resolution,
-        fps: compacted.fps,
-        keepClipAudio: compacted.keepClipAudio,
-        burnSubtitles: compacted.burnSubtitles,
-      });
-      return;
-    }
-
-    if (hasIncompleteUpstreamVideos) {
-      pushToast(
-        isZh
-          ? `上游镜头尚未就绪或生成失败（${incompleteLabels}），请先完成缺失镜头或断开连接后再合成。`
-          : `Upstream video shots are not ready (${incompleteLabels}). Finish or disconnect them before stitching.`,
-        'warning',
-      );
-      return;
-    }
-    if (visualAssets.length === 0) {
-      pushToast(
-        isZh ? '没有已连接的视频或画面片段，请先连接素材节点到剪辑器。' : 'Connect at least one video or image clip first.',
-        'warning',
-      );
+      void stitchCanvas(timelineStitchOptions(id, savedTimeline));
       return;
     }
 
@@ -280,6 +208,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       };
     }
 
+    if (!savedTimeline && timelineSources(next).blocked) return openVideoEditor(id, next);
     updateNode(id, {
       editorTimeline: next,
       aspectRatio: next.aspectRatio,
@@ -363,13 +292,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                     ? isZh
                       ? '快速重新渲染'
                       : 'Quick re-render'
-                    : hasIncompleteUpstreamVideos
-                      ? isZh
-                        ? `上游镜头未就绪：${incompleteLabels}`
-                        : `Incomplete upstream clips: ${incompleteLabels}`
-                      : isZh
-                        ? '请先连接视频或图片节点'
-                        : 'Connect clips first'
+                    : blockedReason
                 }
                 aria-label={isZh ? '重新渲染' : 'Re-render'}
                 onClick={handleStitch}
@@ -454,19 +377,18 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               <span>{isZh ? '打开剪辑工作台' : 'Open Video Editor'}</span>
             </Button>
 
-            {hasRenderableClips && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                loading={isRunning || checkingSources}
-                disabled={isRunning || checkingSources}
-                icon={isRunning ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
-                onClick={handleStitch}
-              >
-                <span>{isZh ? '快速合成' : 'Quick Stitch'}</span>
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              loading={isRunning || checkingSources}
+              disabled={isRunning || checkingSources || !hasRenderableClips}
+              title={hasRenderableClips ? undefined : blockedReason}
+              icon={isRunning ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
+              onClick={handleStitch}
+            >
+              <span>{isZh ? '快速合成' : 'Quick Stitch'}</span>
+            </Button>
           </div>
         </div>
       )}

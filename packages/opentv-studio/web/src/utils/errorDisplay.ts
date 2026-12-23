@@ -1,6 +1,7 @@
 import { DISPLAY_NAMES } from '../../../../../packages/opentv-shared/brand.ts';
 import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
+import { failureGuide, localizeWorkflowSummary } from '../i18n/workflow-failure.ts';
 import type { Locale } from '../i18n/locale.ts';
 
 // Defer the brand pattern so mounted builds can drop this module from the store entry.
@@ -26,6 +27,7 @@ export type UserErrorCode =
   | 'video_concurrency_limit_exceeded';
 
 export interface FormatUserErrorOptions {
+  batchWarning?: boolean;
   errorCode?: UserErrorCode;
   context?: 'node' | 'agent' | 'toast' | 'general';
 }
@@ -300,6 +302,7 @@ export function formatUserError(
 
   // 8. Timeout
   if (/timed\s*out|timeout\b|AbortError/i.test(raw)) {
+    if (opts?.batchWarning) return failureGuide[locale].timeout;
     return isZh
       ? '生成超时，请点击重试（未生成结果不会扣费）'
       : 'Generation timed out. Please try again (incomplete runs are not charged).';
@@ -499,6 +502,8 @@ export function formatUserError(
   }
 
   // Preserve already-clean human-readable messages (e.g., localized validation errors)
+  const localized = localizeWorkflowSummary(raw, locale);
+  if (localized !== raw) return localized;
   if (isZh && hasCjk(raw)) return raw;
   return raw;
 }
