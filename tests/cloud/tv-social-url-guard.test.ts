@@ -72,6 +72,24 @@ test('evaluateBlockedSocialVideoTurn avoids false positives on direct MP4s, uplo
   );
   assert.equal(
     evaluateBlockedSocialVideoTurn({
+      text: 'Design an adaptive landing page inspired by https://www.youtube.com/watch?v=abc',
+      mode: 'design',
+      intent: 'design',
+      isTvConversation: false,
+    }),
+    null,
+  );
+  assert.equal(
+    evaluateBlockedSocialVideoTurn({
+      text: 'Create a storyboard UI page referencing https://www.youtube.com/watch?v=abc',
+      mode: 'design',
+      intent: 'design',
+      isTvConversation: false,
+    }),
+    null,
+  );
+  assert.equal(
+    evaluateBlockedSocialVideoTurn({
       text: 'Add a community link to https://www.youtube.com/watch?v=dQw4w9WgXcQ in the game credits screen',
       mode: 'game',
       intent: 'game',
@@ -79,4 +97,15 @@ test('evaluateBlockedSocialVideoTurn avoids false positives on direct MP4s, uplo
     }),
     null,
   );
+});
+
+test('evaluateBlockedSocialVideoTurn inserts user URLs literally without interpreting $& / $$ / $` replacement patterns', () => {
+  const trickyUrl = 'https://www.youtube.com/watch?v=abc&$filter=1&$&x&$$y&$`z';
+  const hit = evaluateBlockedSocialVideoTurn({
+    text: `Please remake and break down: ${trickyUrl}`,
+  });
+  assert.ok(hit);
+  assert.equal(hit.url, trickyUrl);
+  assert.ok(hit.message.includes(trickyUrl), 'guidance must preserve literal $&, $$, $` characters in URL');
+  assert.doesNotMatch(hit.message, /\{url\}/);
 });

@@ -1,5 +1,5 @@
 {
-  "videoIntentKeywords": [
+  "cjkVideoScrapeKeywords": [
     "扒",
     "拆解",
     "拉片",
@@ -8,30 +8,30 @@
     "重拍",
     "复刻",
     "二创",
-    "同款",
-    "短剧",
-    "漫剧",
-    "分镜",
     "视频链接",
     "原片",
     "爆款视频",
     "下载视频",
     "解析视频",
     "分析这个视频",
-    "分析这条视频",
-    "adapt",
+    "分析这条视频"
+  ],
+  "enVideoScrapeKeywords": [
     "remake",
-    "breakdown",
-    "recreate",
     "re-shoot",
     "reshoot",
     "scrape",
     "download video",
+    "break down",
+    "breakdown",
+    "dissect",
     "analyze this video",
     "analyse this video",
-    "short drama",
-    "motion comic",
-    "storyboard"
+    "recreate this video",
+    "adapt this video",
+    "adapt this clip",
+    "adapt this short",
+    "adapt the video"
   ],
   "platformLabels": {
     "zh-CN": {

@@ -46,6 +46,14 @@ const URL_TOKEN_RE = /https?:\/\/[^\s<>"'\]}\u3000-\u303f\uff00-\uffef]+/gi;
 const TRAILING_PUNCT_RE = /[.,;:!?)'"\]}]+$/;
 const NON_TV_MODES = new Set(['design', 'game', 'coding']);
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const EN_VIDEO_SCRAPE_RES = socialUrlGuardCopy.enVideoScrapeKeywords.map(
+  keyword => new RegExp(`(?<![a-z0-9])${escapeRegExp(keyword)}(?![a-z0-9])`, 'i'),
+);
+
 function extractBlockedUrlFromText(text: string): string {
   URL_TOKEN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -77,8 +85,11 @@ function hasAttachedVideoFile(attachments?: ReadonlyArray<BlockedSocialVideoTurn
 }
 
 function hasVideoAdaptationIntent(text: string): boolean {
-  const lower = text.toLowerCase();
-  return socialUrlGuardCopy.videoIntentKeywords.some(keyword => lower.includes(keyword));
+  const withoutUrls = text.replace(URL_TOKEN_RE, ' ');
+  if (socialUrlGuardCopy.cjkVideoScrapeKeywords.some(keyword => withoutUrls.includes(keyword))) {
+    return true;
+  }
+  return EN_VIDEO_SCRAPE_RES.some(re => re.test(withoutUrls));
 }
 
 function formatPlatformLabel(platform: string | undefined, lang: GuardLang): string {
@@ -89,10 +100,10 @@ function formatPlatformLabel(platform: string | undefined, lang: GuardLang): str
 
 function renderBlockedSocialGuidance(platform: string | undefined, url: string, lang: GuardLang): string {
   const label = formatPlatformLabel(platform, lang);
-  const urlClause = url ? socialUrlGuardCopy.urlWrapper[lang].replaceAll('{url}', url) : '';
+  const urlClause = url ? socialUrlGuardCopy.urlWrapper[lang].replaceAll('{url}', () => url) : '';
   return socialUrlGuardCopy.templates[lang]
-    .replaceAll('{platform}', label)
-    .replaceAll('{urlClause}', urlClause);
+    .replaceAll('{platform}', () => label)
+    .replaceAll('{urlClause}', () => urlClause);
 }
 
 /**
