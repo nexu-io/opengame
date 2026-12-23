@@ -241,6 +241,11 @@ export const designClient = {
       method: 'PATCH',
       body: JSON.stringify({ title, expectedTitle, requestId: makeRequestId('rename') }),
     }),
+  updateProjectVisibility: (id: string, visibility: 'private' | 'team') =>
+    requestJson<{ project: DesignProjectDetail }>(designRoutes.visibility(id), {
+      method: 'PATCH',
+      body: JSON.stringify({ visibility }),
+    }),
   duplicateProject: (id: string, title?: string) =>
     requestJson<{ project: DesignProjectDetail }>(designRoutes.projectAction(id, 'duplicate'), {
       method: 'POST',

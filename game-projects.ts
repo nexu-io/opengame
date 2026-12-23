@@ -7895,7 +7895,15 @@ export async function gameHttp(req: IncomingMessage, res: ServerResponse, url: U
     if (action === 'load-reset' && !rest.length && req.method === 'POST') {
       return json(200, { reset: await service.resetLoad(id) });
     }
-    if (parts.length === 1) { if (req.method === 'GET') return json(200,await service.get(id)); if (req.method === 'DELETE') return json(200,await service.delete(id)); }
+    if (parts.length === 1) {
+      if (req.method === 'GET') return json(200, await service.get(id));
+      if (req.method === 'PATCH') {
+        const body = await input(req, 8 * 1024);
+        if (typeof body?.title !== 'string' || !body.title.trim()) throw new GameError('Title is required', 400);
+        return json(200, await service.rename(id, body.title.trim()));
+      }
+      if (req.method === 'DELETE') return json(200, await service.delete(id));
+    }
     if (action === 'compliance-audit' && !rest.length && req.method === 'GET') {
       const chinaStore = ['1', 'true'].includes(url.searchParams.get('chinaStore') ?? '');
       const refresh = ['1', 'true'].includes(url.searchParams.get('refresh') ?? '');

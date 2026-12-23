@@ -31,6 +31,8 @@ export interface TvSessionResolveIdentity {
   authenticated: boolean;
   authUserId: string;
   appUserId: string;
+  displayName?: string;
+  avatarUrl?: string | null;
   activeWorkspaceId?: string;
   workspaces: TvSessionResolveWorkspace[];
   frozen?: boolean;

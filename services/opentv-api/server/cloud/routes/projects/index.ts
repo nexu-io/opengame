@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { projectAssets } from '../assets/project-assets.ts';
+import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { Amr } from '../../auth/amr.ts';
 import type { Media } from '../../pilot/media.ts';
 import type { Storage } from '../../storage/index.ts';
@@ -54,6 +55,19 @@ export interface ProjectRouteOptions {
   amr?: Amr;
 }
 
+function enrichTvProjectForActor<T extends { ownerMemberId?: string; ownerName?: string | null; ownerAvatarUrl?: string | null }>(
+  row: T,
+  actor: WorkspaceActor,
+): T & { isOwner: boolean; ownerName: string | null; ownerAvatarUrl: string | null } {
+  const isOwner = row.ownerMemberId === actor.memberId;
+  return {
+    ...row,
+    isOwner,
+    ownerName: row.ownerName ?? (isOwner ? actor.displayName ?? null : null),
+    ownerAvatarUrl: row.ownerAvatarUrl ?? (isOwner ? actor.avatarUrl ?? null : null),
+  };
+}
+
 export function projects(
   db: Pool,
   fetchTemplates = fetch,
@@ -75,11 +89,12 @@ export function projects(
       ORDER BY created_at DESC, project_id`,
       [actor.workspaceId, internalProjectId, actor.workspaceType ?? 'personal', actor.memberId],
     );
-    return c.json({ projects: rows });
+    return c.json({ projects: rows.map(row => enrichTvProjectForActor(row, actor)) });
   });
 
   app.post('/', async c => {
-    const { workspaceId, memberId, workspaceType, writable } = c.get('actor');
+    const actor = c.get('actor');
+    const { workspaceId, memberId, workspaceType, writable } = actor;
     if (!writable) return c.json({ error: 'read_only' }, 403);
     const value = await body(c, projectCreate);
     return transaction(db, async client => {
@@ -87,6 +102,8 @@ export function projects(
         aspectRatio: value.aspectRatio,
         kind: value.kind,
         workspaceType,
+        ownerDisplayName: actor.displayName ?? null,
+        ownerAvatarUrl: actor.avatarUrl ?? null,
       });
       const { canvas } = await createCanvas(client, workspaceId, project.id, undefined, undefined, {
         aspectRatio: value.aspectRatio,
@@ -95,12 +112,12 @@ export function projects(
         initialBriefLabel: value.initialBriefLabel,
       });
       return c.json({
-        project: {
+        project: enrichTvProjectForActor({
           ...project,
           ...(canvas?.id ? { activeCanvasId: canvas.id } : {}),
           ...(value.aspectRatio ? { aspectRatio: value.aspectRatio } : {}),
           ...(value.kind ? { kind: value.kind } : {}),
-        },
+        }, actor),
         canvas,
       }, 201);
     });
@@ -116,7 +133,7 @@ export function projects(
         AND ${tvProjectReadableSql('', '$3', '$4')}`,
       [actor.workspaceId, projectId, actor.workspaceType ?? 'personal', actor.memberId],
     );
-    return rows.length ? c.json({ project: rows[0] }) : c.notFound();
+    return rows.length ? c.json({ project: enrichTvProjectForActor(rows[0], actor) }) : c.notFound();
   });
 
   app.patch('/:project/visibility', async c => {
@@ -148,7 +165,7 @@ export function projects(
       RETURNING ${projectFields}`,
       [actor.workspaceId, projectId, visibility, actor.memberId, expectedVisibility ?? null],
     );
-    if (rows.length) return c.json({ project: rows[0] });
+    if (rows.length) return c.json({ project: enrichTvProjectForActor(rows[0], actor) });
     return c.json(
       { error: 'visibility_conflict', currentVisibility: existing.rows[0].visibility },
       409,
@@ -207,12 +224,12 @@ export function projects(
         );
       }
       return c.json({
-        project: {
+        project: enrichTvProjectForActor({
           ...rows[0],
           ...(patch.aspectRatio ? { aspectRatio: patch.aspectRatio } : {}),
           ...(patch.kind ? { kind: patch.kind } : {}),
           ...(patch.activeCanvasId ? { activeCanvasId: patch.activeCanvasId } : {}),
-        },
+        }, actor),
       });
     });
   });

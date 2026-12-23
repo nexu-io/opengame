@@ -549,12 +549,49 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
       const fetched = await callInternal('projects/get', { actor, projectId });
       assert.equal(fetched.status, 200);
       assert.equal((fetched.json.versions as unknown[]).length, 2);
-      assert.equal((fetched.json.project as { visibility?: string } | null)?.visibility, 'private');
+      const fetchedProj = fetched.json.project as { visibility?: string; ownerAppUserId?: string; isOwner?: boolean } | null;
+      assert.equal(fetchedProj?.visibility, 'private');
+      assert.equal(fetchedProj?.ownerAppUserId, actor.appUserId);
+      assert.equal(fetchedProj?.isOwner, true);
 
       const listed = await callInternal('projects/list', { actor });
       assert.equal(listed.status, 200);
-      const listedProject = (listed.json.projects as Array<{ id: string; visibility?: string }>).find(p => p.id === projectId);
+      const listedProject = (listed.json.projects as Array<{ id: string; visibility?: string; ownerAppUserId?: string; isOwner?: boolean }>).find(p => p.id === projectId);
       assert.equal(listedProject?.visibility, 'private');
+      assert.equal(listedProject?.ownerAppUserId, actor.appUserId);
+      assert.equal(listedProject?.isOwner, true);
+
+      // Personal workspace rejects team visibility; team workspace allows owner toggle & rejects non-owner
+      const invalidPersonalVis = await callInternal('projects/visibility', {
+        actor,
+        projectId,
+        visibility: 'team',
+      });
+      assert.equal(invalidPersonalVis.status, 400);
+
+      const teamActor = { ...actor, workspaceType: 'team' as const };
+      const toTeam = await callInternal('projects/visibility', {
+        actor: teamActor,
+        projectId,
+        visibility: 'team',
+      });
+      assert.equal(toTeam.status, 200);
+      assert.equal((toTeam.json.project as { visibility?: string } | null)?.visibility, 'team');
+
+      const teammateForbidden = await callInternal('projects/visibility', {
+        actor: { ...teamActor, appUserId: 'app_other', workspaceMemberId: 'mem_other' },
+        projectId,
+        visibility: 'private',
+      });
+      assert.equal(teammateForbidden.status, 403);
+
+      const backToPrivate = await callInternal('projects/visibility', {
+        actor: teamActor,
+        projectId,
+        visibility: 'private',
+      });
+      assert.equal(backToPrivate.status, 200);
+      assert.equal((backToPrivate.json.project as { visibility?: string } | null)?.visibility, 'private');
 
       // Both a replayed save and a mounted Pilot turn must use the server's actual version.
       assert.equal(addVer.json.versionId, commit1.json.versionId);

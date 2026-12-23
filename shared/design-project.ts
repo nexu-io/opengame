@@ -121,6 +121,13 @@ export type DesignProject = {
   createdAt: number; updatedAt: number; trashedAt: number | null;
   /** Workspace resource visibility in cloud mode ('team' shared in team workspaces, 'private' owner-only). */
   visibility?: 'private' | 'team';
+  /** Creator display name and avatar URL when listed in cloud mode. */
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  /** Whether the requesting user owns this project (controls visibility/delete actions). */
+  isOwner?: boolean;
+  /** Whether the requesting user may edit this project in-place. */
+  writable?: boolean;
   /** Current content identity. */
   revision: string; versionId: string | null; versionLabel: string | null;
   /**
@@ -180,6 +187,7 @@ export const designRoutes = {
   catalogSkillCover: (id: string) => `${DESIGN_API}/catalog/skills/${encodeURIComponent(id)}/cover.svg`, // GET generated SVG visual cover
   projects: `${DESIGN_API}/projects`,                             // GET ?scenario=&trashed=1 · POST create
   project: (id: string) => `${DESIGN_API}/projects/${id}`,        // GET detail · PATCH {title, expectedTitle} · DELETE (trashed only)
+  visibility: (id: string) => `${DESIGN_API}/projects/${encodeURIComponent(id)}/visibility`, // PATCH {visibility}
   projectAction: (id: string, action: 'duplicate' | 'trash' | 'restore' | 'open-in' | 'reveal') => `${DESIGN_API}/projects/${id}/${action}`, // POST
   file: (id: string, path: string) => `${DESIGN_API}/projects/${id}/files/${path}`,   // GET text content {path, content, revision}
   write: (id: string) => `${DESIGN_API}/projects/${id}/write`,    // POST {requestId, expectedRevision, files:[{path,content}], deletes?:[], summary?, source:'manual'}

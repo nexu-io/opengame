@@ -891,6 +891,21 @@ export const gameApi = {
     });
   },
   create: (brief: GameBrief) => motionApi<GameCreated>('/games', json({ ...brief, ...readV2ShareReferral() })),
+  rename: (id: string, title: string) =>
+    motionApi<GameCard>(`/games/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    }),
+  updateVisibility: (id: string, visibility: 'private' | 'team') =>
+    motionApi<{ ok: true; game: { gameId: string; visibility: 'private' | 'team' } }>(
+      `/games/${encodeURIComponent(id)}/visibility`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visibility }),
+      },
+    ),
   delete: (id: string) => motionApi<{ deleted: boolean; id: string; cancelledTrailer?: CancelledGameTrailer }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   remix: (id: string, overrides?: GameRemixOptions) =>
     motionApi<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, json({ ...overrides, ...readV2ShareReferral() })),

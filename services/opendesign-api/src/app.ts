@@ -346,7 +346,12 @@ export function createApp(
       : undefined;
   const superAgentToken = appOptions?.superAgentServiceToken ?? design?.superAgentServiceToken;
   const handleSuperAgentInternal = !mounted && design && superAgentToken
-    ? createSuperAgentInternalHandler({ db: design.db, shelf: design.shelf, serviceToken: superAgentToken })
+    ? createSuperAgentInternalHandler({
+        db: design.db,
+        shelf: design.shelf,
+        serviceToken: superAgentToken,
+        ...(design.presence && { presence: design.presence }),
+      })
     : undefined;
   const mcpPath = design?.identityResolver ? '/api/design/mcp' : '/mcp';
   const mcp = design?.mcp && createMcpHttp(design.mcp, design.appPublicOrigin, mcpPath);

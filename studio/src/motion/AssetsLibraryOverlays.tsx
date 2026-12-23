@@ -103,6 +103,7 @@ export function AssetsLibraryHeader({
   designView,
   motionView,
   gamesView,
+  tvView = false,
   browser,
   taskControls,
   onOpenTrash,
@@ -121,6 +122,7 @@ export function AssetsLibraryHeader({
   designView: boolean;
   motionView: boolean;
   gamesView: boolean;
+  tvView?: boolean;
   browser: ReturnType<typeof useAssetBrowser>;
   taskControls?: ReactNode;
   onOpenTrash: () => void;
@@ -128,14 +130,17 @@ export function AssetsLibraryHeader({
   onUploadLocal: () => void;
   onOpenImportUrl: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const searchLabel = designView
     ? t('Search design projects')
     : motionView
       ? t('Search Motion projects')
       : gamesView
         ? t('Search games')
-        : t('Search library assets');
+        : tvView
+          ? (isZh ? '搜索 TV 项目' : 'Search TV projects')
+          : t('Search library assets');
 
   return (
     <header className="om-assets-heading">
@@ -164,7 +169,7 @@ export function AssetsLibraryHeader({
               onBlur={event => browser.setQuery(event.currentTarget.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  if (designView || motionView || gamesView) browser.setQuery(event.currentTarget.value);
+                  if (designView || motionView || gamesView || tvView) browser.setQuery(event.currentTarget.value);
                   else browser.submitQuery(event.currentTarget.value);
                 }
               }}

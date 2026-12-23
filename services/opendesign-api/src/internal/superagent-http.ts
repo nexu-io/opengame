@@ -34,9 +34,12 @@ import type {
   InternalDesignSnapshotResponse,
   InternalDesignReviewCommentsRequest,
   InternalDesignSyncCommentsRequest,
+  InternalDesignUpdateVisibilityRequest,
+  InternalDesignUpdateVisibilityResponse,
   InternalDesignVersionDto,
   SuperAgentDesignActor,
 } from '@open-design/contracts';
+import type { PresenceStore } from '../collab/presence.js';
 import { CloudError } from '../contracts/errors.js';
 import type {
   DesignCommentRecord,
@@ -52,6 +55,7 @@ export interface SuperAgentHttpDeps {
   db: TransactionalDb;
   shelf: ShelfClient;
   serviceToken: string;
+  presence?: PresenceStore;
 }
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -195,7 +199,9 @@ function rowToProjectDto(
     headRevision: row.head_revision,
     currentVersionId: row.current_version_id,
     visibility: row.visibility,
-    ...(actor ? { writable: canEditProject(row, actor) } : {}),
+    ownerAppUserId: row.owner_app_user_id,
+    ownerMemberId: row.owner_member_id,
+    ...(actor ? { writable: canEditProject(row, actor), isOwner: isOwnedByActor(row, actor) } : {}),
   };
 }
 
@@ -616,6 +622,46 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           });
 
           const response: InternalDesignSaveResponse = { project: rowToProjectDto(saved, actor) };
+          sendJson(res, 200, response);
+          return true;
+        }
+
+        case 'projects/visibility': {
+          const payload = body as unknown as InternalDesignUpdateVisibilityRequest;
+          const actor = requireActor(payload.actor);
+          assertWritable(actor);
+          const projectId = typeof payload.projectId === 'string' ? payload.projectId.trim() : '';
+          if (!projectId) throw new CloudError('INVALID_ARGUMENT', 'projectId is required');
+          const visibility = payload.visibility;
+          if (visibility !== 'private' && visibility !== 'team') {
+            throw new CloudError('INVALID_ARGUMENT', 'visibility must be private or team');
+          }
+          if (visibility === 'team' && actor.workspaceType !== 'team') {
+            throw new CloudError('INVALID_ARGUMENT', 'Team visibility requires a team workspace');
+          }
+          const updated = await deps.db.withTransaction(async tx => {
+            const { rows: [locked] } = await tx.query<DesignProjectRecord>(
+              'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2 AND deleted_at IS NULL FOR UPDATE',
+              [projectId, actor.workspaceId],
+            );
+            if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
+            if (!isOwnedByActor(locked, actor)) {
+              throw new CloudError('FORBIDDEN', 'Only the project owner can change visibility');
+            }
+            const { rows: [saved] } = await tx.query<DesignProjectRecord>(
+              `UPDATE design_projects
+                  SET visibility = $2,
+                      updated_at = NOW()
+                WHERE project_id = $1
+                RETURNING *`,
+              [projectId, visibility],
+            );
+            return saved!;
+          });
+          if (updated.visibility === 'private' && actor.workspaceType === 'team') {
+            await deps.presence?.clear({ workspaceId: actor.workspaceId, projectId });
+          }
+          const response: InternalDesignUpdateVisibilityResponse = { project: rowToProjectDto(updated, actor) };
           sendJson(res, 200, response);
           return true;
         }

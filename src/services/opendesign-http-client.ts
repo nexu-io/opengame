@@ -30,6 +30,8 @@ import type {
   InternalDesignSnapshotResponse,
   InternalDesignReviewCommentsRequest,
   InternalDesignSyncCommentsRequest,
+  InternalDesignUpdateVisibilityRequest,
+  InternalDesignUpdateVisibilityResponse,
   InternalDesignVersionDto,
   SuperAgentDesignActor,
 } from '../../packages/opendesign-contracts/src/index.ts';
@@ -63,7 +65,7 @@ export interface OpenDesignHttpClientOptions {
   authMode?: 'dev' | 'oidc';
   baseUrl: string;
   serviceToken: string;
-  authStore?: Pick<AuthStore, 'findMembership'>;
+  authStore?: Pick<AuthStore, 'findMembership'> & Partial<Pick<AuthStore, 'findUsersByAppUserIds'>>;
   amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
   getAmrIdentity?: () => Pick<AmrIdentityClient, 'lookupIdentity'> | undefined;
   fetcher?: typeof fetch;
@@ -108,7 +110,12 @@ function dtoToDesignFile(item: InternalDesignFileDto): DesignFile {
   };
 }
 
-function dtoToStoredProject(dto: InternalDesignProjectDto): StoredDesignProject {
+type OwnerProfile = { displayName: string; avatarUrl: string | null };
+
+function dtoToStoredProject(
+  dto: InternalDesignProjectDto,
+  ownerProfile?: OwnerProfile,
+): StoredDesignProject {
   return {
     id: dto.id,
     title: dto.title,
@@ -124,6 +131,8 @@ function dtoToStoredProject(dto: InternalDesignProjectDto): StoredDesignProject 
     ...(dto.exportsShelfProjectId ? { exportsShelfProjectId: dto.exportsShelfProjectId } : {}),
     ...(dto.visibility === 'private' || dto.visibility === 'team' ? { visibility: dto.visibility } : {}),
     ...(typeof dto.writable === 'boolean' ? { writable: dto.writable } : {}),
+    ...(typeof dto.isOwner === 'boolean' ? { isOwner: dto.isOwner } : {}),
+    ...(ownerProfile ? { ownerName: ownerProfile.displayName, ownerAvatarUrl: ownerProfile.avatarUrl } : {}),
   };
 }
 
@@ -279,7 +288,7 @@ export class OpenDesignHttpClient {
   private readonly authMode?: 'dev' | 'oidc';
   private readonly baseUrl: string;
   private readonly serviceToken: string;
-  private readonly authStore?: Pick<AuthStore, 'findMembership'>;
+  private readonly authStore?: Pick<AuthStore, 'findMembership'> & Partial<Pick<AuthStore, 'findUsersByAppUserIds'>>;
   private readonly amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
   private readonly getAmrIdentity?: () => Pick<AmrIdentityClient, 'lookupIdentity'> | undefined;
   private readonly fetcher: typeof fetch;
@@ -378,6 +387,28 @@ export class OpenDesignHttpClient {
     };
   }
 
+  private async resolveOwnerProfiles(
+    dtos: readonly InternalDesignProjectDto[],
+    actor: SuperAgentDesignActor,
+  ): Promise<Map<string, OwnerProfile>> {
+    const profiles = new Map<string, OwnerProfile>();
+    const ids = [...new Set(dtos.map(dto => dto.ownerAppUserId?.trim()).filter((id): id is string => Boolean(id)))];
+    if (ids.length && this.authStore?.findUsersByAppUserIds) {
+      const matched = await this.authStore.findUsersByAppUserIds(ids).catch(() => []);
+      for (const user of matched) {
+        const profile: OwnerProfile = { displayName: user.displayName, avatarUrl: user.avatarUrl ?? null };
+        if (user.appUserId) profiles.set(user.appUserId, profile);
+        profiles.set(user.id, profile);
+      }
+    }
+    if (actor.displayName) {
+      const selfProfile: OwnerProfile = { displayName: actor.displayName, avatarUrl: null };
+      if (actor.appUserId && !profiles.has(actor.appUserId)) profiles.set(actor.appUserId, selfProfile);
+      if (actor.userId && !profiles.has(actor.userId)) profiles.set(actor.userId, selfProfile);
+    }
+    return profiles;
+  }
+
   createStoresForOwner(owner: DesignOwner): RemoteDesignStores {
     const actorOf = () => this.resolveActor(owner);
     // In-process promise queue per owner ensures serial multi-step updates from one replica;
@@ -386,18 +417,27 @@ export class OpenDesignHttpClient {
 
     const records: DesignRecordStore = {
       list: async () => {
+        const actor = await actorOf();
         const res = await this.post<InternalDesignListRequest, InternalDesignListResponse>('projects/list', {
-          actor: await actorOf(),
+          actor,
         });
-        return (res.projects ?? []).map(dtoToStoredProject);
+        const list = res.projects ?? [];
+        const profiles = await this.resolveOwnerProfiles(list, actor);
+        return list.map(dto => dtoToStoredProject(dto, dto.ownerAppUserId ? profiles.get(dto.ownerAppUserId) : undefined));
       },
 
       read: async (id) => {
+        const actor = await actorOf();
         const res = await this.post<InternalDesignGetRequest, InternalDesignGetResponse>('projects/get', {
-          actor: await actorOf(),
+          actor,
           projectId: id,
         });
-        return res.project ? dtoToStoredProject(res.project) : null;
+        if (!res.project) return null;
+        const profiles = await this.resolveOwnerProfiles([res.project], actor);
+        return dtoToStoredProject(
+          res.project,
+          res.project.ownerAppUserId ? profiles.get(res.project.ownerAppUserId) : undefined,
+        );
       },
 
       save: async (project) => {
@@ -405,6 +445,24 @@ export class OpenDesignHttpClient {
           actor: await actorOf(),
           project: storedProjectToDto(project),
         });
+      },
+
+      updateVisibility: async (id, visibility) => {
+        const actor = await actorOf();
+        const res = await this.post<InternalDesignUpdateVisibilityRequest, InternalDesignUpdateVisibilityResponse>(
+          'projects/visibility',
+          {
+            actor,
+            projectId: id,
+            visibility,
+          },
+        );
+        if (!res.project) return null;
+        const profiles = await this.resolveOwnerProfiles([res.project], actor);
+        return dtoToStoredProject(
+          res.project,
+          res.project.ownerAppUserId ? profiles.get(res.project.ownerAppUserId) : undefined,
+        );
       },
 
       remove: async (id) => {

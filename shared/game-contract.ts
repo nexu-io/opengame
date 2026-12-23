@@ -174,6 +174,13 @@ export type GameCard = {
   favorite: boolean;
   /** `template` games ship with OpenMotion; `mine` games were made in this workspace; `community` games are external links. */
   source: 'template' | 'mine' | 'community';
+  /** Workspace resource visibility in cloud mode ('team' shared in team workspaces, 'private' owner-only). */
+  visibility?: 'private' | 'team';
+  /** Creator display name and avatar URL when listed in cloud mode. */
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  /** Whether the current viewer owns this game project. */
+  isOwner?: boolean;
   /** The Prism publication that supplied this template card and its files. */
   templatePublicationId?: string;
   editableKind?: GameEditableKind;

@@ -27,6 +27,8 @@ export interface DesignRecordStore {
   read(id: string): Promise<StoredDesignProject | null>;
   /** Adds the record, or replaces the one with its ID. */
   save(project: StoredDesignProject): Promise<void>;
+  /** Updates project visibility ('private' | 'team') directly when backed by a remote service. */
+  updateVisibility?(id: string, visibility: 'private' | 'team'): Promise<StoredDesignProject | null>;
   /** Removes the record and its version history. */
   remove(id: string): Promise<void>;
   versions(id: string): Promise<DesignVersionLog>;

@@ -16,7 +16,7 @@ import {
 } from '../contracts/game-store.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
-import { workspaces } from '../db/schema/auth.ts';
+import { users, workspaces } from '../db/schema/auth.ts';
 import { workspaceGames } from '../db/schema/games.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
 import { jsonbText } from './agent-conversations.ts';
@@ -101,15 +101,25 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
 
       const resolveReadableRow = async (
         gameId: string,
-      ): Promise<{ userId: string; data: Record<string, unknown>; version: number; visibility: ResourceVisibility } | null> => {
+      ): Promise<{
+        userId: string;
+        data: Record<string, unknown>;
+        version: number;
+        visibility: ResourceVisibility;
+        ownerName: string | null;
+        ownerAvatarUrl: string | null;
+      } | null> => {
         const [mine] = await executor()
           .select({
             userId: workspaceGames.userId,
             data: workspaceGames.data,
             version: workspaceGames.version,
             visibility: workspaceGames.visibility,
+            ownerName: users.displayName,
+            ownerAvatarUrl: users.avatarUrl,
           })
           .from(workspaceGames)
+          .leftJoin(users, eq(workspaceGames.userId, users.id))
           .where(ownGameRow(gameId))
           .limit(1);
         if (mine) return mine;
@@ -122,8 +132,11 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
             data: workspaceGames.data,
             version: workspaceGames.version,
             visibility: workspaceGames.visibility,
+            ownerName: users.displayName,
+            ownerAvatarUrl: users.avatarUrl,
           })
           .from(workspaceGames)
+          .leftJoin(users, eq(workspaceGames.userId, users.id))
           .where(
             and(
               eq(workspaceGames.workspaceId, owner.workspaceId),
@@ -206,10 +219,28 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
         return undefined;
       };
 
+      const stripTransientFields = (game: StoredGameRecord): StoredGameRecord => {
+        const {
+          ownerName: _ownerName,
+          ownerAvatarUrl: _ownerAvatarUrl,
+          isOwner: _isOwner,
+          visibility: _visibility,
+          ...persisted
+        } = game;
+        return persisted as StoredGameRecord;
+      };
+
       const read = async (gameId: string) => {
         const row = await resolveReadableRow(gameId);
         if (!row) return null;
-        const game = { ...row.data, id: gameId } as StoredGameRecord;
+        const game = {
+          ...row.data,
+          id: gameId,
+          visibility: row.visibility,
+          ownerName: row.ownerName ?? null,
+          ownerAvatarUrl: row.ownerAvatarUrl ?? null,
+          isOwner: row.userId === owner.userId,
+        } as StoredGameRecord;
         versions.set(game, { version: row.version, ownerUserId: row.userId });
         if (typeof row.data.shelfRemixReceiptKey === 'string' && row.userId !== owner.userId) {
           receiptOwnerByKey.set(row.data.shelfRemixReceiptKey, row.userId);
@@ -231,7 +262,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
           ownerMemberId: owner.memberId ?? null,
           gameId: game.id,
           visibility,
-          data: jsonb(game),
+          data: jsonb(stripTransientFields(game)),
         });
       };
 
@@ -285,7 +316,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
             .update(workspaceGames)
             .set(
               asUpdate(workspaceGames, {
-                data: jsonb(game),
+                data: jsonb(stripTransientFields(game)),
                 version: sql`${workspaceGames.version} + 1`,
                 updatedAt: sql`now()`,
               }),

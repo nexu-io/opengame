@@ -23,6 +23,8 @@ export interface WorkspaceActor {
   memberId: string;
   role: string;
   writable: boolean;
+  displayName?: string;
+  avatarUrl?: string | null;
 }
 
 export interface CloudCanvas {

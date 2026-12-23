@@ -15,7 +15,7 @@ import type { BlobMetadata, BlobScope, StoragePort } from '../contracts/storage.
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
-import { workspaces } from '../db/schema/auth.ts';
+import { users, workspaces } from '../db/schema/auth.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
 import {
   projectFiles,
@@ -145,6 +145,9 @@ export interface ProjectSummaryDetail {
   readonly trashedAt: number | null;
   readonly visibility: ResourceVisibility;
   readonly ownerUserId: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerAvatarUrl?: string | null;
+  readonly isOwner?: boolean;
   readonly createdAt: number;
   readonly openedAt: number;
   readonly updatedAt: number;
@@ -208,7 +211,24 @@ export function buildBlankProjectFiles(title: string, namingLanguage?: string | 
   ];
 }
 
-function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
+type OwnerProfile = { displayName: string; avatarUrl: string | null };
+
+async function loadOwnerProfiles(db: Database, userIds: readonly (string | null | undefined)[]): Promise<Map<string, OwnerProfile>> {
+  const uniqueIds = [...new Set(userIds.filter((id): id is string => Boolean(id && isUuid(id))))];
+  if (!uniqueIds.length) return new Map();
+  const rows = await db
+    .select({ id: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl })
+    .from(users)
+    .where(inArray(users.id, uniqueIds));
+  return new Map(rows.map((row) => [row.id, { displayName: row.displayName, avatarUrl: row.avatarUrl ?? null }]));
+}
+
+function toSavedProject(
+  row: typeof projects.$inferSelect,
+  actorUserId?: string,
+  ownerProfiles?: ReadonlyMap<string, OwnerProfile>,
+): SavedProject {
+  const profile = row.ownerUserId ? ownerProfiles?.get(row.ownerUserId) : undefined;
   return {
     id: row.id,
     title: row.title,
@@ -216,6 +236,9 @@ function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
     ...(row.templateId ? { templateId: row.templateId } : {}),
     visibility: row.visibility ?? 'team',
     ownerUserId: row.ownerUserId ?? null,
+    ownerName: profile?.displayName ?? null,
+    ownerAvatarUrl: profile?.avatarUrl ?? null,
+    ...(actorUserId !== undefined ? { isOwner: row.ownerUserId ? row.ownerUserId === actorUserId : true } : {}),
     ...(row.revision?.trim() ? { revision: row.revision.trim() } : {}),
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
@@ -223,7 +246,12 @@ function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
   };
 }
 
-function toProjectSummaryDetail(row: typeof projects.$inferSelect): ProjectSummaryDetail {
+function toProjectSummaryDetail(
+  row: typeof projects.$inferSelect,
+  actorUserId?: string,
+  ownerProfiles?: ReadonlyMap<string, OwnerProfile>,
+): ProjectSummaryDetail {
+  const profile = row.ownerUserId ? ownerProfiles?.get(row.ownerUserId) : undefined;
   return {
     id: row.id,
     sessionId: row.sessionId,
@@ -245,6 +273,9 @@ function toProjectSummaryDetail(row: typeof projects.$inferSelect): ProjectSumma
     trashedAt: row.trashedAt ? row.trashedAt.getTime() : null,
     visibility: row.visibility ?? 'team',
     ownerUserId: row.ownerUserId ?? null,
+    ownerName: profile?.displayName ?? null,
+    ownerAvatarUrl: profile?.avatarUrl ?? null,
+    ...(actorUserId !== undefined ? { isOwner: row.ownerUserId ? row.ownerUserId === actorUserId : true } : {}),
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
@@ -364,10 +395,12 @@ export class WorkspaceService {
         ? wsRow.activeSessionId
         : creativeSessions[0]?.id) ?? undefined;
 
+    const ownerProfiles = await loadOwnerProfiles(this.db, projectRows.map((p) => p.ownerUserId));
+
     return {
       activeId,
-      projects: activeProjects.map(toSavedProject),
-      trashedProjects: trashedProjects.map(toSavedProject),
+      projects: activeProjects.map((row) => toSavedProject(row, ctx.userId, ownerProfiles)),
+      trashedProjects: trashedProjects.map((row) => toSavedProject(row, ctx.userId, ownerProfiles)),
       sessions: creativeSessions,
       ...(activeSessionId ? { activeSessionId } : {}),
     };
@@ -379,7 +412,8 @@ export class WorkspaceService {
       allowTrashed: options.allowTrashed ?? true,
       auth: ctx,
     });
-    return toProjectSummaryDetail(row);
+    const ownerProfiles = await loadOwnerProfiles(this.db, [row.ownerUserId]);
+    return toProjectSummaryDetail(row, ctx.userId, ownerProfiles);
   }
 
   /**
@@ -886,7 +920,8 @@ export class WorkspaceService {
       return row;
     });
     this.onCatalogChange?.(ctx.workspaceId);
-    return toProjectSummaryDetail(updated);
+    const ownerProfiles = await loadOwnerProfiles(this.db, [updated.ownerUserId]);
+    return toProjectSummaryDetail(updated, ctx.userId, ownerProfiles);
   }
 
   /** Rename a project with optional `expectedTitle` concurrency check & `requestId` idempotency. */

@@ -35,7 +35,7 @@ import { canvasFields } from './canvases.ts';
 import { createTemplatePreviewService } from './template-preview.ts';
 
 export const projectFields =
-  'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
+  'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", owner_display_name AS "ownerName", owner_avatar_url AS "ownerAvatarUrl", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -341,6 +341,8 @@ export interface CloudProjectMetadataInit {
   kind?: string;
   activeCanvasId?: string;
   workspaceType?: 'personal' | 'team';
+  ownerDisplayName?: string | null;
+  ownerAvatarUrl?: string | null;
 }
 
 export async function createProject(
@@ -354,8 +356,8 @@ export async function createProject(
     typeof options === 'string' ? { workspaceType: options } : (options ?? {});
   const visibility = metadata.workspaceType === 'personal' ? 'private' : 'team';
   const { rows } = await client.query(
-    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id, visibility)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${projectFields}`,
+    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id, visibility, owner_display_name, owner_avatar_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${projectFields}`,
     [
       workspace,
       randomUUID(),
@@ -365,6 +367,8 @@ export async function createProject(
       metadata.kind ?? null,
       metadata.activeCanvasId ?? null,
       visibility,
+      metadata.ownerDisplayName ?? null,
+      metadata.ownerAvatarUrl ?? null,
     ],
   );
   return rows[0];
@@ -690,7 +694,11 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       }
       const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
       return await transaction(db, async client => {
-        const project = await createProject(client, workspaceId, memberId, title, workspaceType);
+        const project = await createProject(client, workspaceId, memberId, title, {
+          workspaceType,
+          ownerDisplayName: actor.displayName ?? null,
+          ownerAvatarUrl: actor.avatarUrl ?? null,
+        });
         return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
       });
     } finally {
@@ -806,6 +814,8 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
         : await createProject(client, workspaceId, memberId, input.name ?? template.name, {
             aspectRatio: templateRatio,
             workspaceType,
+            ownerDisplayName: actor.displayName ?? null,
+            ownerAvatarUrl: actor.avatarUrl ?? null,
           });
       if (!project) return c.notFound();
       if (id && wsType === 'team' && project.ownerMemberId !== memberId) {

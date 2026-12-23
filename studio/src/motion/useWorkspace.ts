@@ -26,7 +26,22 @@ import { studioPathname, publicUrl } from '../utils/publicBase';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
-export type SavedProject = { id: string; title: string; persistedTitle?: string; titleKey?: 'OpenMotion Sample Video' | null; templateId?: string; revision?: string; createdAt?: number; openedAt?: number; trashedAt?: number };
+export type SavedProject = {
+  id: string;
+  title: string;
+  persistedTitle?: string;
+  titleKey?: 'OpenMotion Sample Video' | null;
+  templateId?: string;
+  revision?: string;
+  visibility?: 'private' | 'team';
+  ownerUserId?: string | null;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  isOwner?: boolean;
+  createdAt?: number;
+  openedAt?: number;
+  trashedAt?: number;
+};
 export type ActiveAgentTurn = { chatId: string; state: 'running' | 'waiting' };
 type Job = { id: string; state: 'pending' | 'running' | 'completed' | 'failed'; error?: string };
 export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; activeAgentTurn?: ActiveAgentTurn | null; sessionId?: string;

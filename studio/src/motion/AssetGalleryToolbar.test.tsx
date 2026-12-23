@@ -65,9 +65,9 @@ it('lists cloud exports saved to the library from the source filter and distingu
   expect(sourceButton().textContent).toBe('Rendered export');
 });
 
-it('exposes the Visibility filter only on the Design tab where visibility filtering is applied', async () => {
+it('exposes the Visibility filter across Design, Motion, Games, and TV tabs but not on All or media tabs', async () => {
   const onVisibilityChange = vi.fn();
-  function VisibilityHarness({ design, motion, games, kind = 'all' }: { design?: boolean; motion?: boolean; games?: boolean; kind?: 'all' | 'image' }) {
+  function VisibilityHarness({ design, motion, games, tv, kind = 'all' }: { design?: boolean; motion?: boolean; games?: boolean; tv?: boolean; kind?: 'all' | 'image' }) {
     const browser = useAssetBrowser({ kind });
     return (
       <AssetGalleryToolbar
@@ -76,6 +76,7 @@ it('exposes the Visibility filter only on the Design tab where visibility filter
         design={design}
         motion={motion}
         games={games}
+        tv={tv}
         visibilityFilter="all"
         onVisibilityFilterChange={onVisibilityChange}
       />
@@ -90,10 +91,13 @@ it('exposes the Visibility filter only on the Design tab where visibility filter
   expect(visibilityButton()).toBeUndefined();
 
   await act(async () => { await root.render(<VisibilityHarness motion />); });
-  expect(visibilityButton()).toBeUndefined();
+  expect(visibilityButton()).toBeDefined();
 
   await act(async () => { await root.render(<VisibilityHarness games />); });
-  expect(visibilityButton()).toBeUndefined();
+  expect(visibilityButton()).toBeDefined();
+
+  await act(async () => { await root.render(<VisibilityHarness tv />); });
+  expect(visibilityButton()).toBeDefined();
 
   await act(async () => { await root.render(<VisibilityHarness design />); });
   expect(visibilityButton()).toBeDefined();

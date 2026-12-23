@@ -46,6 +46,11 @@ export interface InternalDesignProjectDto {
   visibility?: 'private' | 'team';
   /** Whether the requesting actor may edit this project (owner-only in Design Studio SSOT). */
   writable?: boolean;
+  /** Creator's canonical appUserId & workspace memberId for owner lookup and UI attribution. */
+  ownerAppUserId?: string;
+  ownerMemberId?: string;
+  /** Whether the requesting actor owns this project. */
+  isOwner?: boolean;
 }
 
 export interface InternalDesignVersionFileDto {
@@ -137,6 +142,16 @@ export interface InternalDesignSaveRequest {
 }
 
 export interface InternalDesignSaveResponse {
+  project: InternalDesignProjectDto;
+}
+
+export interface InternalDesignUpdateVisibilityRequest {
+  actor: SuperAgentDesignActor;
+  projectId: string;
+  visibility: 'private' | 'team';
+}
+
+export interface InternalDesignUpdateVisibilityResponse {
   project: InternalDesignProjectDto;
 }
 

@@ -659,6 +659,7 @@ export { designPreviewHeaders } from './shared/design-catalog-http.ts';
 export type DesignErrorCode =
   | 'INVALID_ARGUMENT'
   | 'NOT_FOUND'
+  | 'FORBIDDEN'
   | 'VERSION_CONFLICT'
   | 'COMMENT_CONFLICT'
   | 'UNSUPPORTED'
@@ -677,11 +678,12 @@ export class DesignError extends Error {
     this.code = code;
     this.status = status ?? (
       code === 'NOT_FOUND' ? 404
-        : code === 'VERSION_CONFLICT' || code === 'COMMENT_CONFLICT' || code === 'DEPLOY_CONFLICT' ? 409
-          : code === 'AUTH_REQUIRED' ? 401
-            : code === 'UNSUPPORTED' ? 501
-              : code === 'DEPLOY_FAILED' ? 502
-                : 400
+        : code === 'FORBIDDEN' ? 403
+          : code === 'VERSION_CONFLICT' || code === 'COMMENT_CONFLICT' || code === 'DEPLOY_CONFLICT' ? 409
+            : code === 'AUTH_REQUIRED' ? 401
+              : code === 'UNSUPPORTED' ? 501
+                : code === 'DEPLOY_FAILED' ? 502
+                  : 400
     );
   }
 }
@@ -2065,6 +2067,35 @@ export class DesignProjects {
       await this.records.save(stored);
       return this.hydrate(stored, origin);
     }));
+  }
+
+  async updateVisibility(id: string, visibility: unknown, origin = ''): Promise<DesignProjectDetail> {
+    const pid = validateId(id);
+    if (visibility !== 'private' && visibility !== 'team') {
+      throw new DesignError('INVALID_ARGUMENT', 'visibility must be "private" or "team"');
+    }
+    return this.lock(async () => {
+      if (this.records.updateVisibility) {
+        try {
+          const updated = await this.records.updateVisibility(pid, visibility);
+          if (!updated) throw new DesignError('NOT_FOUND', `Design project ${pid} not found`);
+          return this.hydrate(updated, origin);
+        } catch (error) {
+          if (error instanceof DesignError) throw error;
+          const status = Number((error as { status?: unknown })?.status);
+          const message = error instanceof Error ? error.message : 'Failed to update visibility';
+          if (status === 403) throw new DesignError('FORBIDDEN', message, 403);
+          if (status === 404) throw new DesignError('NOT_FOUND', message, 404);
+          if (status === 400) throw new DesignError('INVALID_ARGUMENT', message, 400);
+          throw error;
+        }
+      }
+      const stored = await this.stored(pid, { trashed: false });
+      stored.visibility = visibility;
+      stored.updatedAt = Date.now();
+      await this.records.save(stored);
+      return this.hydrate(stored, origin);
+    });
   }
 
   async duplicate(id: string, input: { title?: string; requestId: string }, origin = ''): Promise<DesignProjectDetail> {
@@ -4472,6 +4503,13 @@ export async function designHttp(
   };
   const sendError = (error: unknown) => {
     if (error instanceof DesignError) return sendJson(error.status, { error: { code: error.code, message: error.message.replace(/^[A-Z_]+:\s*/, '') } });
+    const status = Number((error as { status?: unknown })?.status);
+    if (status === 403 || status === 404 || status === 400 || status === 409) {
+      const code = typeof (error as { code?: unknown })?.code === 'string'
+        ? (error as { code: string }).code
+        : status === 403 ? 'FORBIDDEN' : status === 404 ? 'NOT_FOUND' : status === 409 ? 'VERSION_CONFLICT' : 'INVALID_ARGUMENT';
+      return sendJson(status, { error: { code, message: (error as Error)?.message ?? 'Request failed' } });
+    }
     return sendJson(500, { error: { code: 'INVALID_ARGUMENT', message: (error as Error)?.message ?? 'Internal error' } });
   };
   const sendPreviewPreflight = () => {
@@ -4557,6 +4595,12 @@ export async function designHttp(
 
     const projState = /^projects\/([^/]+)\/state$/.exec(sub);
     if (projState && req.method === 'GET') return sendJson(200, await service.state(projState[1]));
+
+    const projVisibility = /^projects\/([^/]+)\/visibility$/.exec(sub);
+    if (projVisibility && req.method === 'PATCH') {
+      const body = await input(req, 8 * 1024);
+      return sendJson(200, { project: await service.updateVisibility(projVisibility[1], body?.visibility, origin) });
+    }
 
     const projAction = /^projects\/([^/]+)\/(duplicate|trash|restore|open-in|reveal)$/.exec(sub);
     if (projAction && req.method === 'POST') {
