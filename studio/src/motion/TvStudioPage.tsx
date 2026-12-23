@@ -198,7 +198,7 @@ export function TvStudioPage({
     <iframe
       ref={frameRef}
       src={initialSrc}
-      title={t('TV Studio')}
+      title={t('Short Drama Studio')}
       className="om-tv-studio-frame"
       allow="clipboard-read; clipboard-write"
     />

@@ -1610,5 +1610,6 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "注意：包含 {active} 个运行中节点、{completed} 个已完成节点，确认将重复生成并再次扣费。",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "注意：包含 {active} 个正在运行/排队的节点，确认将重复生成并再次扣费。",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。"
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。",
+  "Short Drama project": "短剧项目"
 }

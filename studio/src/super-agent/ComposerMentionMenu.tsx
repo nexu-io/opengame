@@ -174,7 +174,7 @@ function artifactToMentionItem(artifact: SuperAgentArtifact): SuperAgentResource
         id: parsed.projectId,
         kind: 'tv-project',
         title: artifact.title,
-        subtitle: artifact.subtitle || 'TV Studio',
+        subtitle: artifact.subtitle || 'Short Drama Studio',
       };
     }
   }

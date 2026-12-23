@@ -1610,5 +1610,6 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "브라우저가 팝업을 차단했습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "중복 경고: {active}개 노드가 실행 중이고 {completed}개 노드가 이미 완료되었습니다. 확인하면 다시 생성되고 과금됩니다.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "중복 경고: {active}개 노드가 이미 실행 중입니다. 확인하면 중복 실행 및 과금됩니다.",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "중복 경고: {completed}개 노드가 이미 완료되었습니다. 확인하면 다시 생성되고 과금됩니다."
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "중복 경고: {completed}개 노드가 이미 완료되었습니다. 확인하면 다시 생성되고 과금됩니다.",
+  "Short Drama project": "숏폼 드라마 프로젝트"
 }

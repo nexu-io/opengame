@@ -67,7 +67,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
         const now = Date.now();
         createdConversation = {
           id: 'sa-tv-chat-1',
-          title: body.title ?? 'TV Studio',
+          title: body.title ?? 'Short Drama Studio',
           intent: body.intent ?? 'tv',
           state: 'idle',
           messages: [],

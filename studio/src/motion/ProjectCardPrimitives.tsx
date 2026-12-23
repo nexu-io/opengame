@@ -112,6 +112,43 @@ export function ProjectCreatorMeta({
   );
 }
 
+export function ProjectCardCaption({
+  title,
+  ownerName,
+  ownerAvatarUrl,
+  isOwner,
+  currentUser,
+  fallbackLabel,
+  timeLabel,
+  typePill,
+}: {
+  title: string;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  isOwner?: boolean;
+  currentUser?: ProjectOwnerFallback | null;
+  fallbackLabel: string;
+  timeLabel: string;
+  typePill: string;
+}) {
+  return (
+    <span className="om-asset-tile-caption">
+      <strong title={title}>{title}</strong>
+      <ProjectCreatorMeta
+        ownerName={ownerName}
+        ownerAvatarUrl={ownerAvatarUrl}
+        isOwner={isOwner}
+        currentUser={currentUser}
+        fallbackLabel={fallbackLabel}
+        timeLabel={timeLabel}
+      />
+      <span className="om-asset-tile-meta">
+        <span className="om-asset-type-pill">{typePill}</span>
+      </span>
+    </span>
+  );
+}
+
 export function ProjectCoverVisibilityBadge({
   visibility,
   isTeamWorkspace,

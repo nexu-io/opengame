@@ -17,6 +17,7 @@ import {
   type StudioProjectCardActions,
 } from '../StudioProjectsSection';
 import {
+  ProjectCardCaption,
   ProjectCardMoreMenu,
   ProjectCoverVisibilityBadge,
   ProjectCreatorMeta,
@@ -92,9 +93,9 @@ function tvKindLabel(kind: string | null | undefined, t: Translate): string {
     case 'music-video':
       return t('Music Video');
     case 'video':
-      return t('TV Video');
+      return t('Short Drama Video');
     default:
-      return t('TV', undefined, 'asset library');
+      return t('Short Drama');
   }
 }
 
@@ -107,7 +108,7 @@ function tvMediaKindLabel(kind: TvMediaAssetCard['kind'], t: Translate): string 
     case 'audio':
       return t('Audio');
     case 'script':
-      return t('TV script');
+      return t('Short Drama script');
     default:
       return t('Asset');
   }
@@ -344,20 +345,16 @@ function TvProjectTile({
           )}
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
-        <span className="om-asset-tile-caption">
-          <strong title={project.title}>{project.title}</strong>
-          <ProjectCreatorMeta
-            ownerName={project.ownerName}
-            ownerAvatarUrl={project.ownerAvatarUrl}
-            isOwner={project.isOwner}
-            currentUser={currentUser}
-            fallbackLabel="TV Studio"
-            timeLabel={timeLabel}
-          />
-          <span className="om-asset-tile-meta">
-            <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
-          </span>
-        </span>
+        <ProjectCardCaption
+          title={project.title}
+          ownerName={project.ownerName}
+          ownerAvatarUrl={project.ownerAvatarUrl}
+          isOwner={project.isOwner}
+          currentUser={currentUser}
+          fallbackLabel={t('Short Drama Studio')}
+          timeLabel={timeLabel}
+          typePill={`# ${typeLabel}`}
+        />
       </Button>
       {canManage && actions && (
         <ProjectCardMoreMenu
@@ -418,10 +415,10 @@ function TvMediaAssetTile({
         <span className="om-asset-tile-caption">
           <strong title={asset.name}>{asset.name}</strong>
           <span className="om-muted">
-            {`${asset.projectName || 'TV Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}
+            {`${asset.projectName || t('Short Drama Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}
           </span>
           <span className="om-asset-tile-meta">
-            <span className="om-asset-type-pill">{`# TV · ${kindLabel}`}</span>
+            <span className="om-asset-type-pill">{`# ${t('Short Drama')} · ${kindLabel}`}</span>
           </span>
         </span>
       </Button>
@@ -454,7 +451,7 @@ export function TvProjectsRow({
     [data.projects],
   );
   if (!items.length) return null;
-  const heading = t('TV projects');
+  const heading = t('Short Drama projects');
   return (
     <section className="om-asset-games" aria-label={heading}>
       <header className="om-asset-games-heading">
@@ -551,7 +548,7 @@ export function TvAssetsGrid({
       ? rankSearchResults(base, query, asset => ({
           id: `${asset.projectId}:${asset.assetId}`,
           title: asset.name,
-          subtitle: asset.projectName ?? 'TV Studio',
+          subtitle: asset.projectName ?? t('Short Drama Studio'),
           description: asset.prompt ?? '',
           tags: [asset.kind],
         })).map(entry => entry.item)
@@ -561,12 +558,12 @@ export function TvAssetsGrid({
       if (sort === 'oldest') return parseTimestamp(a.createdAt) - parseTimestamp(b.createdAt);
       return parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt);
     });
-  }, [mediaAssets, visibilityFilter, visibleProjectIds, subFilter, query, sort]);
+  }, [mediaAssets, visibilityFilter, visibleProjectIds, subFilter, query, sort, t]);
 
   if (data.error && !data.projects) {
     return (
       <div className="om-asset-empty">
-        <p>{t('Could not load TV projects and assets')}</p>
+        <p>{t('Could not load Short Drama projects and assets')}</p>
         <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
@@ -587,19 +584,19 @@ export function TvAssetsGrid({
 
   const subTabs: Array<{ id: TvSubFilter; label: string; count?: number }> = [
     { id: 'all', label: t('All') },
-    { id: 'projects', label: t('TV projects'), count: counts.projects },
+    { id: 'projects', label: t('Short Drama projects'), count: counts.projects },
     { id: 'image', label: t('Images'), count: counts.image },
     { id: 'video', label: t('Videos'), count: counts.video },
     { id: 'audio', label: t('Audio'), count: counts.audio },
-    { id: 'script', label: t('TV script'), count: counts.script },
+    { id: 'script', label: t('Short Drama script'), count: counts.script },
   ];
 
-  const projectsHeading = t('TV projects');
-  const assetsHeading = t('TV media assets');
+  const projectsHeading = t('Short Drama projects');
+  const assetsHeading = t('Short Drama media assets');
 
   return (
     <div className="om-tv-assets-section">
-      <div className="om-choice-tabs om-tv-asset-subtabs" role="group" aria-label={t('TV asset filter')}>
+      <div className="om-choice-tabs om-tv-asset-subtabs" role="group" aria-label={t('Short Drama asset filter')}>
         {subTabs.map(tab => (
           <Button
             key={tab.id}
@@ -618,12 +615,12 @@ export function TvAssetsGrid({
           <RiMovieLine size={36} />
           <h2 className="om-subtitle">
             {query.trim()
-              ? t('No matching TV projects or assets')
-              : t('No TV projects or assets yet')}
+              ? t('No matching Short Drama projects or assets')
+              : t('No Short Drama projects or assets yet')}
           </h2>
           {!query.trim() && (
             <Button size="sm" variant="primary" onClick={openTvStudioHome}>
-              {t('Create in TV Studio')}
+              {t('Create in Short Drama Studio')}
             </Button>
           )}
         </div>
@@ -656,7 +653,7 @@ export function TvAssetsGrid({
                               ownerAvatarUrl={project.ownerAvatarUrl}
                               isOwner={project.isOwner}
                               currentUser={currentUser}
-                              fallbackLabel="TV Studio"
+                              fallbackLabel={t('Short Drama Studio')}
                               timeLabel={timeLabel}
                             />
                           </span>
@@ -733,9 +730,9 @@ export function TvAssetsGrid({
                           </span>
                           <span className="om-asset-list-main">
                             <strong title={asset.name}>{asset.name}</strong>
-                            <span className="om-muted">{`${asset.projectName || 'TV Studio'}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+                            <span className="om-muted">{`${asset.projectName || t('Short Drama Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
                           </span>
-                          <span className="om-asset-type-pill">{`# TV · ${tvMediaKindLabel(asset.kind, t)}`}</span>
+                          <span className="om-asset-type-pill">{`# ${t('Short Drama')} · ${tvMediaKindLabel(asset.kind, t)}`}</span>
                         </Button>
                       </div>
                     );

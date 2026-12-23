@@ -1615,5 +1615,6 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "Всплывающее окно заблокировано браузером. Разрешите всплывающие окна для этого сайта и повторите попытку.",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются, а {completed} уже завершены. Подтверждение запустит их повторно и снова спишет кредиты.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются на этом холсте. Подтверждение запустит их повторно и снова спишет кредиты.",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {completed} узлов уже завершены. Подтверждение создаст их повторно и снова спишет кредиты."
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {completed} узлов уже завершены. Подтверждение создаст их повторно и снова спишет кредиты.",
+  "Short Drama project": "Проект мини-драмы"
 }

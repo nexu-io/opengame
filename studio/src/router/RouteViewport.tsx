@@ -863,7 +863,7 @@ export function RouteViewport({
                     if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                       const msg = timedOut
                         ? t('Upload timed out. Please retry with fewer or smaller files.')
-                        : t('Upload cancelled after leaving TV Studio');
+                        : t('Upload cancelled after leaving Short Drama Studio');
                       if (timedOut) showToast(msg, 'error');
                       return { ok: false, error: msg };
                     }
@@ -875,7 +875,7 @@ export function RouteViewport({
                       if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                         const msg = timedOut
                           ? t('Upload timed out. Please retry with fewer or smaller files.')
-                          : t('Upload cancelled after leaving TV Studio');
+                          : t('Upload cancelled after leaving Short Drama Studio');
                         if (timedOut) showToast(msg, 'error');
                         return { ok: false, error: msg };
                       }
@@ -890,19 +890,19 @@ export function RouteViewport({
                 if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                   const msg = timedOut
                     ? t('Upload timed out. Please retry with fewer or smaller files.')
-                    : t('Upload cancelled after leaving TV Studio');
+                    : t('Upload cancelled after leaving Short Drama Studio');
                   if (timedOut) showToast(msg, 'error');
                   return { ok: false, error: msg };
                 }
 
-                const title = launch.title || prompt.slice(0, 48) || t('TV Studio');
+                const title = launch.title || prompt.slice(0, 48) || t('Short Drama Studio');
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
                 if (tvProjectId) {
                   attachments.push({
                     id: tvProjectId,
                     kind: 'tv-project',
                     title,
-                    subtitle: 'TV Studio',
+                    subtitle: 'Short Drama Studio',
                   });
                 }
 

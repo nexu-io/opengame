@@ -964,7 +964,7 @@ export function AppSidebar({
   const isStudioActive = (studio: CreativeStudio) => {
     if (studio.surface === 'editor') return motionActive;
     if (studio.id === 'design' && designActive) return true;
-    if (studio.id === 'cinema' && cinemaActive) return true;
+    if ((studio.id === 'cinema' && cinemaActive) || (studio.id === 'tv' && shortDramaActive)) return true;
     if (studio.id === 'ads' && Boolean(scenarioActive) && !designActive && !motionActive) return true;
     if (studio.id === 'game' && activeExternalMirrorId) return false;
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
@@ -994,7 +994,7 @@ export function AppSidebar({
     if (isNewTaskActive || activeChatId || assetsOpen || settings || currentPage === 'mcp' || currentPage === 'plugins') return false;
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
     if (studio.id === 'ads' || studio.id === 'motion' || studio.id === 'design') return activeStudioContext === studio.id;
-    if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv';
+    if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv' || Boolean(shortDramaActive);
     return isStudioActive(studio);
   };
 
@@ -1526,7 +1526,7 @@ export function AppSidebar({
                   </Button>
                 );
               })}
-              {shortDramaEntry}
+              {!workspacePrimaryStudios.some(studio => studio.id === 'tv') && shortDramaEntry}
             </div>
           )}
 
@@ -1723,7 +1723,7 @@ export function AppSidebar({
               </div>
             )}
 
-            {shortDramaEntry}
+            {!orderedStudios.some(studio => studio.id === 'tv') && shortDramaEntry}
 
             <div
               className="om-app-sidebar-split"
@@ -1952,7 +1952,7 @@ export function AppCollapsedTopBar({
     activeChatIntent,
   });
   const studioTitles: Record<string, string> = {
-    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'TV Studio', ads: 'Marketing Studio',
+    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'Short Drama Studio', ads: 'Marketing Studio',
   };
   const effectiveTitle = pageTitle ?? (underTopNav
     ? t((activeStudioContext && studioTitles[activeStudioContext]) || 'Workspace')

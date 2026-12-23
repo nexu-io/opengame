@@ -643,7 +643,7 @@ function artifactToResourceAttachment(artifact: SuperAgentArtifact): SuperAgentR
         id: parsed.projectId,
         kind: 'tv-project',
         title: artifact.title,
-        subtitle: artifact.subtitle ?? 'TV Studio',
+        subtitle: artifact.subtitle ?? 'Short Drama Studio',
       };
     }
   }
@@ -2173,7 +2173,7 @@ export function SuperAgentWorkspace({
         const previewArtifact: SuperAgentArtifact = {
           id: artifact.id,
           kind: 'web',
-          title: artifact.title ?? payload.title ?? t('TV Studio'),
+          title: artifact.title ?? payload.title ?? t('Short Drama Studio'),
           url: artifact.url,
           createdAt: now,
           updatedAt: now,
@@ -2996,7 +2996,7 @@ export function SuperAgentWorkspace({
       openLocalPreviewArtifact({
         id: `tv:${projectId}:${requestedCanvasId}`,
         kind: 'web',
-        title: t('TV Studio'),
+        title: t('Short Drama Studio'),
         url: buildTvCanvasArtifactUrl(projectId, requestedCanvasId, target.workspaceId),
         createdAt: now,
         updatedAt: now,
@@ -3051,7 +3051,7 @@ export function SuperAgentWorkspace({
         onCloseTvCanvas?.();
         return;
       }
-      const resolvedTitle = overview?.title || t('TV Studio');
+      const resolvedTitle = overview?.title || t('Short Drama Studio');
       const now = Date.now();
       const artifactId = `tv:${projectId}:${resolvedCanvasId}`;
       const artifactUrl = buildTvCanvasArtifactUrl(projectId, resolvedCanvasId, target.workspaceId);
@@ -3085,7 +3085,7 @@ export function SuperAgentWorkspace({
         id: projectId,
         kind: 'tv-project',
         title: resolvedTitle,
-        subtitle: 'TV Studio',
+        subtitle: 'Short Drama Studio',
       }]);
       markMaterializedInPlace(conversation.id);
       handedOffTvCanvasRef.current = targetKey;
@@ -3098,7 +3098,7 @@ export function SuperAgentWorkspace({
         openLocalPreviewArtifact({
           id: `tv:${projectId}:${requestedCanvasId}`,
           kind: 'web',
-          title: t('TV Studio'),
+          title: t('Short Drama Studio'),
           url: buildTvCanvasArtifactUrl(projectId, requestedCanvasId, target.workspaceId),
           createdAt: now,
           updatedAt: now,

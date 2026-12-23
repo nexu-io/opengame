@@ -229,7 +229,7 @@ export function TvCanvasArtifactView({
           key={`${url}:${reloadKey}`}
           ref={frameRef}
           src={iframeSrc}
-          title={title || t('TV Studio')}
+          title={title || t('Short Drama Studio')}
           allow="clipboard-read; clipboard-write"
           onLoad={() => {
             loadedRef.current = true;

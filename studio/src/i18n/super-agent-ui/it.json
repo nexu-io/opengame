@@ -1616,5 +1616,6 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "Popup bloccato dal browser. Consenti i popup per questo sito e riprova.",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Avviso di sovrapposizione: {active} nodo/i sono già in esecuzione e {completed} sono già completati. Confermando verranno rigenerati e addebitati di nuovo.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Avviso di sovrapposizione: {active} nodo/i sono già in esecuzione su questo canvas. Confermando verranno eseguiti e addebitati di nuovo.",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avviso di sovrapposizione: {completed} nodo/i sono già completati. Confermando verranno rigenerati e addebitati di nuovo."
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avviso di sovrapposizione: {completed} nodo/i sono già completati. Confermando verranno rigenerati e addebitati di nuovo.",
+  "Short Drama project": "Progetto di miniserie"
 }

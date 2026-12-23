@@ -3598,7 +3598,7 @@ export function ConversationStream({
                       onClick={() => onOpenArtifactId(activeTvArtifact.id)}
                     >
                       <RiClapperboardLine size={14} />
-                      <span>{t('TV Studio')}</span>
+                      <span>{t('Short Drama Studio')}</span>
                     </Button>
                   )}
                 </div>
