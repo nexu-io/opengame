@@ -8,8 +8,10 @@ import { amrHeaders, setActiveTraceContextProvider, withTraceSampling } from '..
 import { amr } from './auth/amr.ts';
 import {
   getActiveTraceCarrier,
+  isContentPolicyCode,
   mapStatusToFailureCode,
   metrics,
+  normalizeFailureCode,
   normalizeLensPathname,
 } from './metrics.ts';
 import { router } from './pilot/access.ts';
@@ -848,4 +850,330 @@ test('Lens OTLP spans normalize dynamic routes and strip query strings', async t
   );
   const serialized = JSON.stringify(otlpPayloads);
   assert.doesNotMatch(serialized, /proj_secret_98765|job_abc123|private-slug-42|alice|foo=bar/);
+});
+
+test('content_policy_violation maps to dedicated content_policy failure_code across metrics, amr.submit, pilot media, HTTP logs, and async poll', async t => {
+  // 1. Direct status/code classification: moderation codes -> content_policy; regular 400 / unrelated policy codes stay separate.
+  for (const code of [
+    'content_policy_violation',
+    'CONTENT_POLICY_VIOLATION',
+    'content-policy-violation',
+    'content_policy',
+    'content_filter',
+    'content-filter',
+    'moderation_blocked',
+    'safety_filter',
+    'cyber_policy',
+    'DataInspectionFailed',
+    'InputImageSensitiveContentDetected',
+    'OutputImageSensitiveContentDetected.PrivacyInformation',
+  ]) {
+    assert.equal(isContentPolicyCode(code), true, `expected content policy match for ${code}`);
+    assert.equal(normalizeFailureCode(code), 'content_policy', `normalizeFailureCode(${code})`);
+    assert.equal(mapStatusToFailureCode(400, code), 'content_policy', `mapStatusToFailureCode(400, ${code})`);
+    assert.equal(mapStatusToFailureCode(422, code), 'content_policy', `mapStatusToFailureCode(422, ${code})`);
+    assert.equal(mapStatusToFailureCode(403, code), 'content_policy', `mapStatusToFailureCode(403, ${code})`);
+  }
+  assert.equal(mapStatusToFailureCode(400, 'invalid_request'), 'invalid_input');
+  assert.equal(mapStatusToFailureCode(400, 'MEDIA_REQUEST_INVALID'), 'invalid_input');
+  assert.equal(mapStatusToFailureCode(400, 'policy_unavailable'), 'invalid_input');
+  assert.equal(mapStatusToFailureCode(403, 'risk_policy_rejected'), 'forbidden');
+  assert.equal(mapStatusToFailureCode(403, 'INVALID_GRANT'), 'forbidden');
+  // Dependency faults sharing prefix tokens with safety/content filter must never be misclassified as content_policy.
+  assert.equal(isContentPolicyCode('safety_filter_unavailable'), false);
+  assert.equal(isContentPolicyCode('content_filter_timeout'), false);
+  assert.equal(isContentPolicyCode('content_policy_service_unavailable'), false);
+  assert.equal(normalizeFailureCode('safety_filter_unavailable'), 'service_unavailable');
+  assert.equal(normalizeFailureCode('content_filter_timeout'), 'timeout');
+  assert.equal(normalizeFailureCode('content_policy_service_unavailable'), 'service_unavailable');
+  assert.equal(mapStatusToFailureCode(503, 'safety_filter_unavailable'), 'service_unavailable');
+  assert.equal(mapStatusToFailureCode(504, 'content_filter_timeout'), 'timeout');
+
+  const logs: StructuredLogEntry[] = [];
+  const monitor = metrics(baseEnv, {
+    role: 'api',
+    listen: false,
+    collectDefaultMetrics: false,
+    logSink: entry => logs.push(entry),
+  });
+  t.after(() => monitor.close());
+  const actor = { appUserId: 'u1', workspaceId: 'ws1', memberId: 'm1', role: 'owner', writable: true };
+
+  // 2. amr.submit(): HTTP 400 content_policy_violation must record content_policy (not invalid_input) and keep body readable for caller.
+  const amrPolicyNested = amr(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({ error: { code: 'content_policy_violation', message: 'Image rejected by safety filter' } }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+  );
+  const nestedRes = await amrPolicyNested.submit(
+    actor,
+    'idem-policy-nested',
+    JSON.stringify({ model: 'nano-banana-2', prompt: 'harmless mountain landscape' }),
+    'image',
+  );
+  assert.equal(nestedRes.status, 400);
+  const callerBody = (await nestedRes.json()) as { error?: { code?: string } };
+  assert.equal(callerBody.error?.code, 'content_policy_violation');
+
+  const amrPolicyFlat = amr(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({ error: 'content_policy_violation' }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+  );
+  await amrPolicyFlat.submit(
+    actor,
+    'idem-policy-flat',
+    JSON.stringify({ model: 'nano-banana-2', prompt: 'harmless sunset' }),
+    'image',
+  );
+
+  // Regular HTTP 400 invalid_request still counts as invalid_input.
+  const amrInvalid = amr(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({ error: { code: 'invalid_request', message: 'missing prompt' } }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+  );
+  await amrInvalid.submit(actor, 'idem-invalid', JSON.stringify({ model: 'nano-banana-2' }), 'image');
+
+  // 3. pilot/media.ts: HTTP 400 content_policy_violation maps to content_policy without polluting invalid_input.
+  const policyMedia = media(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({ error: { code: 'content_policy_violation', message: 'Blocked by safety filter' } }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+    'external_mcp',
+  );
+  await assert.rejects(() => policyMedia.models(actor), { message: 'CONTENT_POLICY_VIOLATION' });
+
+  // 4. Hono middleware logs direct 400 content_policy_violation JSON with failure_code=content_policy.
+  const app = router();
+  app.use('*', monitor.honoMiddleware());
+  app.post('/policy-check', c => c.json({ error: { code: 'content_policy_violation', message: 'blocked' } }, 400));
+  const httpRes = await app.request('/policy-check', { method: 'POST' });
+  assert.equal(httpRes.status, 400);
+  const policyLog = logs.find(e => e.message === 'http_request' && e.status === 400);
+  assert.equal(policyLog?.failure_code, 'content_policy');
+
+  // 5. Async worker poll (inspectDue): image task completing with content_policy_violation records content_policy once,
+  //    and honors is_synthetic suppression.
+  const pollAmr = amr(
+    baseEnv,
+    async () => new Response(
+      JSON.stringify({
+        task_id: 'img-task-1',
+        status: 'failed',
+        error: { code: 'content_policy_violation', message: 'Output rejected by safety filter' },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+    monitor,
+  );
+  const makeInspectDb = (jobId: string, taskId: string) => {
+    const query = async (sql: string) => {
+      if (sql.includes('WITH due AS')) {
+        return {
+          rows: [{
+            workspaceId: 'ws1', job_id: jobId, run_id: 'run-1', node_id: 'node-1',
+            order_seq: '1', idempotency_key: `idem-${jobId}`, request_body_sha256: 'sha-1',
+            task_id: taskId, status: 'running', modality: 'image', memberId: 'm1', role: 'owner',
+          }],
+        };
+      }
+      if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'running' }], rowCount: 1 };
+      if (sql.includes('UPDATE tv_video_orders SET status=$2')) return { rows: [{ status: 'failed' }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    };
+    return {
+      query,
+      async connect() {
+        return {
+          query,
+          release() {},
+        };
+      },
+    } as unknown as Pool;
+  };
+  const makeBus = (isSynthetic: boolean) => ({
+    client: { async publish() {} },
+    async load() {
+      return {
+        sessionHash: 's',
+        steps: [{ nodeId: 'node-1', parents: [], body: '{}', modality: 'image' as const }],
+        _trace: { traceparent: INBOUND_TRACEPARENT, caller_source: 'web' as const, ...(isSynthetic ? { is_synthetic: true } : {}) },
+      };
+    },
+    async reserve() { return true; },
+    async release() {},
+  } as unknown as Transport);
+
+  await inspectDue(makeInspectDb('job-policy-1', 'img-task-1'), pollAmr, {
+    bus: makeBus(false),
+    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => {} },
+    withTrace: (carrier, fn, spanName) => monitor.withCarrier(carrier, fn, { spanName, disableSpan: true }),
+    recordMultimodalAsyncContentPolicy: monitor.recordMultimodalAsyncContentPolicy,
+  }, true);
+  // Synthetic async poll must NOT increment counters.
+  await inspectDue(makeInspectDb('job-policy-syn', 'img-task-2'), pollAmr, {
+    bus: makeBus(true),
+    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => {} },
+    withTrace: (carrier, fn, spanName) => monitor.withCarrier(carrier, fn, { spanName, disableSpan: true }),
+    recordMultimodalAsyncContentPolicy: monitor.recordMultimodalAsyncContentPolicy,
+  }, true);
+
+  const prom = await monitor.renderMetrics();
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="image",outcome="error",failure_code="content_policy"\} 2\b/,
+  );
+  assert.match(
+    prom,
+    /opentv_multimodal_async_content_policy_total\{product="opentv",surface="cloud",caller_source="web",modality="image"\} 1\b/,
+  );
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="image",outcome="error",failure_code="invalid_input"\} 1\b/,
+  );
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="external_mcp",modality="catalog",outcome="error",failure_code="content_policy"\} 1\b/,
+  );
+  assert.doesNotMatch(
+    prom,
+    /opentv_multimodal_requests_total\{[^}]*caller_source="external_mcp"[^}]*failure_code="invalid_input"/,
+  );
+});
+
+test('isContentPolicyCode covers underscore-prefixed and declared content-policy codes while rejecting availability/billing codes', () => {
+  for (const code of [
+    'content_policy_violation',
+    'content_policy_rejected',
+    'content_policy_blocked',
+    'content_policy',
+    'input_content_policy_violation',
+    'output_content_policy_violation',
+    'policy_violation',
+    'input_policy_violation',
+    'output_policy_violation',
+    'policy_rejected',
+    'policy_blocked',
+    'safety_filter',
+    'safety_policy_violation',
+    'safety_blocked',
+    'content_filter',
+    'content_safety',
+    'content_safety_filter',
+    'input_content_filter',
+    'output_safety_filter',
+    'input_moderation_blocked',
+    'output_moderation_blocked',
+    'moderation_blocked',
+    'moderation_rejected',
+    'unsafe_content',
+    'unsafe_content_detected',
+    'sensitive_content',
+    'input_content_rejected',
+    'output_content_rejected',
+    'nsfw',
+    'nsfw_detected',
+    'output_nsfw',
+    'DataInspectionFailed',
+    'DataInspectionFailed.InputText',
+    'InputImageSensitiveContentDetected',
+    'OutputImageSensitiveContentDetected.PrivacyInformation',
+    'cyber_policy',
+    'CONTENT_POLICY_REJECTED',
+    'content-policy-rejected',
+  ]) {
+    assert.equal(isContentPolicyCode(code), true, `expected content policy match for ${code}`);
+    assert.equal(normalizeFailureCode(code), 'content_policy', `normalizeFailureCode(${code})`);
+  }
+
+  for (const code of [
+    'safety_filter_unavailable',
+    'content_filter_timeout',
+    'policy_unavailable',
+    'moderation_service_error',
+    'moderation_timeout',
+    'risk_policy_rejected',
+    'billing_policy_violation',
+    'quota_policy_violation',
+    'rate_limit_policy_exceeded',
+    'content_policy_service_unavailable',
+    'invalid_input',
+    'unknown',
+    'invalid_request',
+  ]) {
+    assert.equal(isContentPolicyCode(code), false, `expected no content policy match for ${code}`);
+  }
+
+  assert.equal(mapStatusToFailureCode(400, 'input_moderation_blocked'), 'content_policy');
+  assert.equal(mapStatusToFailureCode(403, 'policy_violation'), 'content_policy');
+  assert.equal(mapStatusToFailureCode(400, 'risk_policy_rejected'), 'invalid_input');
+  assert.equal(normalizeFailureCode('moderation_timeout'), 'timeout');
+  assert.equal(normalizeFailureCode('policy_unavailable'), 'service_unavailable');
+});
+
+test('amr.submit handles oversized (>4096-byte) content_policy_violation errors without deadlocking and keeps the full body readable', async t => {
+  const monitor = metrics(baseEnv, {
+    role: 'api',
+    listen: false,
+    collectDefaultMetrics: false,
+  });
+  t.after(() => monitor.close());
+  const actor = { appUserId: 'u1', workspaceId: 'ws1', memberId: 'm1', role: 'owner', writable: true };
+
+  const payload = JSON.stringify({
+    error: { code: 'content_policy_violation', message: `rejected: ${'policy evidence '.repeat(600)}` },
+  });
+  assert.ok(Buffer.byteLength(payload, 'utf8') > 8192, 'error body must exceed the 4096-byte sniff cap');
+
+  const withDeadline = <T,>(promise: Promise<T>, label: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const guard = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} deadlocked`)), 5_000);
+      timer.unref?.();
+    });
+    return Promise.race([promise, guard]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
+
+  const oversizedAmr = amr(
+    baseEnv,
+    async () => new Response(payload, { status: 400, headers: { 'content-type': 'application/json' } }),
+    monitor,
+  );
+  const response = await withDeadline(
+    oversizedAmr.submit(
+      actor,
+      'idem-oversized-policy',
+      JSON.stringify({ model: 'nano-banana-2', prompt: 'harmless mountain landscape' }),
+      'image',
+    ),
+    'amr.submit on oversized error body',
+  );
+  assert.equal(response.status, 400);
+  const bodyText = await withDeadline(response.text(), 'original response.text()');
+  assert.equal(bodyText, payload);
+
+  const prom = await monitor.renderMetrics();
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="image",outcome="error",failure_code="content_policy"\} 1\b/,
+  );
+  assert.doesNotMatch(
+    prom,
+    /opentv_multimodal_requests_total\{[^}]*modality="image"[^}]*failure_code="invalid_input"/,
+  );
 });

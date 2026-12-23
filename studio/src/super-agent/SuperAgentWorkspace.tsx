@@ -74,8 +74,10 @@ import {
   buildTvCanvasArtifactUrl,
   isTvCanvasArtifact,
   parseTvCanvasArtifactUrl,
+  readValidTvWorkspaceId,
   tightenHandoffPermissionMode,
 } from '../../../shared/tv-studio-host';
+import { useAccountSummary } from '../motion/AccountSettings';
 import type { PendingTvCanvasFocus } from './TvCanvasArtifactView';
 import type { TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import { fetchTvProjectOverview } from './useComposerResources';
@@ -1102,13 +1104,15 @@ export function SuperAgentWorkspace({
       bindGamePublishChatIfUnbound(artifact.id, id);
     }
   }, [activeChat?.id, chatArtifacts.artifacts]);
+  const { account: activeTvAccount } = useAccountSummary({ eager: false });
+  const activeTvWorkspaceId = readValidTvWorkspaceId(
+    activeTvAccount?.activeWorkspace?.externalWorkspaceId ?? activeTvAccount?.activeWorkspace?.id ?? null,
+  ) ?? undefined;
   const resolvedChatArtifacts = useMemo(
     () => applyResolvedTvCanvasUrls(chatArtifacts.artifacts, resolvedTvCanvasByProject),
     [chatArtifacts.artifacts, resolvedTvCanvasByProject],
   );
-  useEffect(() => {
-    const id = activeChat?.id;
-    if (!active || !id) return;
+  const singleTvCanvasTargetsKey = useMemo(() => {
     const tvTargets = new Map<string, { canvasId: string; workspaceId?: string; count: number }>();
     for (const item of chatArtifacts.artifacts) {
       if (!isTvCanvasArtifact(item)) continue;
@@ -1117,27 +1121,44 @@ export function SuperAgentWorkspace({
       const existing = tvTargets.get(parsed.projectId);
       tvTargets.set(parsed.projectId, {
         canvasId: parsed.canvasId,
-        workspaceId: readTvArtifactWorkspaceId(item.url),
+        workspaceId: readTvArtifactWorkspaceId(item.url) ?? activeTvWorkspaceId,
         count: (existing?.count ?? 0) + 1,
       });
     }
-    const candidates = [...tvTargets.entries()].filter(([projectId, info]) => (
-      info.count === 1
-      && !explicitTvCanvasProjectRef.current.has(projectId)
-      && !syncedTvActiveCanvasRef.current.has(`${id}:${projectId}`)
-    ));
+    return [...tvTargets.entries()]
+      .filter(([, info]) => info.count === 1)
+      .map(([projectId, info]) => `${projectId}\0${info.canvasId}\0${info.workspaceId ?? ''}`)
+      .sort()
+      .join('\n');
+  }, [chatArtifacts.artifacts, activeTvWorkspaceId]);
+  useEffect(() => {
+    const id = effectiveActiveChat?.id;
+    if (!active || !id || !singleTvCanvasTargetsKey) return;
+    const candidates = singleTvCanvasTargetsKey
+      .split('\n')
+      .map(entry => {
+        const [projectId, canvasId, workspaceId] = entry.split('\0');
+        return { projectId, canvasId, workspaceId: workspaceId || undefined };
+      })
+      .filter(target => (
+        Boolean(target.projectId)
+        && !explicitTvCanvasProjectRef.current.has(target.projectId)
+        && !syncedTvActiveCanvasRef.current.has(`${id}:${target.projectId}:${target.workspaceId ?? ''}`)
+      ));
     if (candidates.length === 0) return;
     let cancelled = false;
     const startedSyncKeys: string[] = [];
-    for (const [projectId, info] of candidates) {
-      const syncKey = `${id}:${projectId}`;
+    for (const target of candidates) {
+      const syncKey = `${id}:${target.projectId}:${target.workspaceId ?? ''}`;
       syncedTvActiveCanvasRef.current.add(syncKey);
       startedSyncKeys.push(syncKey);
-      void fetchTvProjectOverview(projectId, info.workspaceId, { needCanvasId: true })
+      void fetchTvProjectOverview(target.projectId, target.workspaceId, { needCanvasId: true })
         .then(overview => {
           if (cancelled || !overview?.canvasId) return;
           const nextCanvasId = overview.canvasId;
-          setResolvedTvCanvasByProject(prev => (prev[projectId] === nextCanvasId ? prev : { ...prev, [projectId]: nextCanvasId }));
+          setResolvedTvCanvasByProject(prev => (
+            prev[target.projectId] === nextCanvasId ? prev : { ...prev, [target.projectId]: nextCanvasId }
+          ));
         })
         .catch(() => {
           // fail-open: keep persisted artifact URL if overview lookup fails
@@ -1149,7 +1170,7 @@ export function SuperAgentWorkspace({
         syncedTvActiveCanvasRef.current.delete(syncKey);
       }
     };
-  }, [active, activeChat?.id, chatArtifacts.artifacts]);
+  }, [active, effectiveActiveChat?.id, singleTvCanvasTargetsKey]);
   const viewerArtifacts = useMemo(() => {
     if (!previewArtifacts.length) return resolvedChatArtifacts;
     const existingIds = new Set(resolvedChatArtifacts.map(item => item.id));

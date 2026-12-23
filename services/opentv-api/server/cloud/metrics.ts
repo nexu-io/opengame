@@ -26,7 +26,7 @@ export type OpenTvCallerSource = 'external_mcp' | 'internal_pilot' | 'web' | 'ot
 export type OpenTvMcpCallerSource = 'external_mcp' | 'internal_pilot';
 export type OpenTvModality = 'video' | 'image' | 'audio' | 'text' | 'catalog' | 'estimate' | 'other';
 export type OpenTvFailureCode =
-  | 'none' | 'invalid_input' | 'unauthorized' | 'forbidden' | 'insufficient_balance'
+  | 'none' | 'invalid_input' | 'content_policy' | 'unauthorized' | 'forbidden' | 'insufficient_balance'
   | 'quote_required' | 'not_found' | 'conflict' | 'rate_limited' | 'timeout'
   | 'upstream_error' | 'service_unavailable' | 'other';
 
@@ -39,10 +39,19 @@ const STANDARD_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'D
 const ALLOWED_CALLER_SOURCES = new Set<string>(['external_mcp', 'internal_pilot', 'web', 'other']);
 const ALLOWED_MODALITIES = new Set<string>(['video', 'image', 'audio', 'text', 'catalog', 'estimate', 'other']);
 const ALLOWED_FAILURE_CODES = new Set<string>([
-  'none', 'invalid_input', 'unauthorized', 'forbidden', 'insufficient_balance',
+  'none', 'invalid_input', 'content_policy', 'unauthorized', 'forbidden', 'insufficient_balance',
   'quote_required', 'not_found', 'conflict', 'rate_limited', 'timeout',
   'upstream_error', 'service_unavailable', 'other',
 ]);
+// Availability, timeout, billing/quota/rate-limit and risk-policy faults share tokens with content
+// moderation codes but are never content-policy rejections. Applied before the positive match.
+const NON_CONTENT_POLICY_CODE_RE =
+  /(?:unavailable|timeout|timed_out|service_error|internal_error|bad_gateway|unreachable|overload|rate_limit|quota|billing|risk_policy|insufficient)/;
+// Underscore is a valid token boundary so prefixed codes like `input_moderation_blocked`,
+// `output_policy_violation` and `output_nsfw` match. Concatenated provider codes
+// (`InputImageSensitiveContentDetected`, `DataInspectionFailed`) are matched unanchored.
+const CONTENT_POLICY_CODE_RE =
+  /(?:^|[^a-z0-9])(?:content_policy[a-z0-9_]*|policy_(?:violation|rejected|blocked)|(?:content_)?safety(?:_[a-z0-9_]+)*|content_filter[a-z0-9_]*|moderation[a-z0-9_]*|(?:unsafe|sensitive|prohibited)_?content[a-z0-9_]*|(?:input|output)_content_(?:rejected|blocked)|nsfw[a-z0-9_]*|cyber_policy)(?:$|[^a-z0-9])|sensitivecontentdetected|datainspectionfailed/;
 const CLOUD_SEGMENTS = new Set([
   'projects', 'assets', 'generation', 'materials', 'adapt', 'remake',
   '3d', 'quotes', 'interactive', 'pilot', 'models', 'features', 'account',
@@ -145,10 +154,45 @@ export function sanitizeTraceCarrier(
   };
 }
 
+export function isContentPolicyCode(raw?: string | null): boolean {
+  if (!raw) return false;
+  const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
+  if (!normalized || NON_CONTENT_POLICY_CODE_RE.test(normalized)) return false;
+  return CONTENT_POLICY_CODE_RE.test(normalized);
+}
+
+export function extractErrorCodeFromJson(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  const nested =
+    record.error && typeof record.error === 'object' && !Array.isArray(record.error)
+      ? (record.error as Record<string, unknown>)
+      : undefined;
+  for (const candidate of [nested?.code, record.code, record.error_code, record.error]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return undefined;
+}
+
+const PARTIAL_ERROR_CODE_RE =
+  /"(?:code|error_code)"\s*:\s*"([^"\\]{1,128})"|"error"\s*:\s*"([^"\\]{1,128})"/;
+
+/**
+ * Best-effort error-code extraction from a bounded, possibly truncated JSON prefix.
+ * Large non-2xx bodies are sniffed up to a byte cap, so `JSON.parse` may fail on the truncation;
+ * this still recovers the leading structured code without reading or forwarding the whole body.
+ */
+export function extractErrorCodeFromPartialJson(text: string): string | undefined {
+  const match = PARTIAL_ERROR_CODE_RE.exec(text);
+  const candidate = (match?.[1] ?? match?.[2])?.trim();
+  return candidate ? candidate : undefined;
+}
+
 export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
   if (!raw) return 'other';
   const normalized = raw.trim().toLowerCase();
   if (ALLOWED_FAILURE_CODES.has(normalized)) return normalized as OpenTvFailureCode;
+  if (isContentPolicyCode(normalized)) return 'content_policy';
   if (normalized.includes('timeout')) return 'timeout';
   if (normalized.includes('upstream')) return 'upstream_error';
   if (normalized.includes('invalid') || normalized.includes('bad_request')) return 'invalid_input';
@@ -165,14 +209,20 @@ export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
 
 export function mapStatusToFailureCode(status: number, rawCode?: string): OpenTvFailureCode {
   if (status < 400) return 'none';
-  if (status === 400 || status === 415 || status === 422) return 'invalid_input';
+  if (status === 400 || status === 422) {
+    return isContentPolicyCode(rawCode) ? 'content_policy' : 'invalid_input';
+  }
+  if (status === 415) return 'invalid_input';
   if (status === 401) return 'unauthorized';
   if (status === 402) {
     const lowered = rawCode?.trim().toLowerCase() ?? '';
     if (lowered === 'quote_required' || lowered.includes('quote')) return 'quote_required';
     return 'insufficient_balance';
   }
-  if (status === 403 || status === 423) return 'forbidden';
+  if (status === 403) {
+    return isContentPolicyCode(rawCode) ? 'content_policy' : 'forbidden';
+  }
+  if (status === 423) return 'forbidden';
   if (status === 404) return 'not_found';
   if (status === 408 || status === 504) return 'timeout';
   if (status === 409) return 'conflict';
@@ -614,21 +664,16 @@ function createSanitizedLensContext(c: Context): HonoContextLike {
   };
 }
 
-async function resolve402FailureCode(c: Context): Promise<OpenTvFailureCode> {
+async function resolveResponseFailureCode(c: Context, status: number): Promise<OpenTvFailureCode> {
   const res = c.res;
   if (!res || !(res.headers.get('content-type') ?? '').toLowerCase().includes('application/json')) {
-    return 'insufficient_balance';
+    return mapStatusToFailureCode(status);
   }
   try {
-    const body = (await res.clone().json()) as { error?: unknown; code?: unknown } | null;
-    const raw = typeof body?.code === 'string'
-      ? body.code
-      : typeof body?.error === 'string'
-        ? body.error
-        : undefined;
-    return mapStatusToFailureCode(402, raw);
+    const body = await res.clone().json();
+    return mapStatusToFailureCode(status, extractErrorCodeFromJson(body));
   } catch {
-    return 'insufficient_balance';
+    return mapStatusToFailureCode(status);
   }
 }
 
@@ -699,6 +744,12 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
     name: 'opentv_multimodal_requests_total',
     help: 'Total OpenTV upstream multimodal AMR requests by caller source, modality, outcome, and failure code.',
     labelNames: ['product', 'surface', 'caller_source', 'modality', 'outcome', 'failure_code'] as const,
+    registers: [register],
+  });
+  const multimodalAsyncContentPolicyTotal = new prometheus.Counter({
+    name: 'opentv_multimodal_async_content_policy_total',
+    help: 'Total OpenTV async multimodal tasks that terminated with upstream content safety policy rejection.',
+    labelNames: ['product', 'surface', 'caller_source', 'modality'] as const,
     registers: [register],
   });
   const serviceErrorsTotal = new prometheus.Counter({
@@ -853,7 +904,10 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
                 const callerSource = c.get('callerSource') as OpenTvCallerSource | undefined;
                 let failureCode = c.get('failureCode') as OpenTvFailureCode | undefined;
                 if (!failureCode && status >= 400) {
-                  failureCode = status === 402 ? await resolve402FailureCode(c) : mapStatusToFailureCode(status);
+                  failureCode =
+                    status === 400 || status === 402 || status === 403 || status === 422
+                      ? await resolveResponseFailureCode(c, status)
+                      : mapStatusToFailureCode(status);
                 }
                 const rejectedField = c.get('rejectedField') as string | undefined;
                 const actor = c.get('actor') as { workspaceId?: string } | undefined;
@@ -898,6 +952,14 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
         product, surface, caller_source: callerSource,
         modality: ALLOWED_MODALITIES.has(params.modality) ? params.modality : 'other',
         outcome: params.outcome, failure_code: params.outcome === 'ok' ? 'none' : (params.failureCode ?? 'other'),
+      });
+    },
+    recordMultimodalAsyncContentPolicy(params: { readonly callerSource?: OpenTvCallerSource; readonly modality: OpenTvModality | string }) {
+      if (isSyntheticContext()) return;
+      const callerSource = params.callerSource ?? activeExecutionStorage.getStore()?.getCallerSource() ?? 'web';
+      multimodalAsyncContentPolicyTotal.inc({
+        product, surface, caller_source: callerSource,
+        modality: ALLOWED_MODALITIES.has(params.modality) ? params.modality : 'other',
       });
     },
     honoMiddleware,

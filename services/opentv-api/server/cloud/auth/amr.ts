@@ -1,7 +1,55 @@
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import { createHash } from 'node:crypto';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { mapStatusToFailureCode, type CloudMonitor } from '../metrics.ts';
+import {
+  extractErrorCodeFromJson,
+  extractErrorCodeFromPartialJson,
+  isContentPolicyCode,
+  mapStatusToFailureCode,
+  type CloudMonitor,
+} from '../metrics.ts';
+
+const MAX_AMR_ERROR_SNIFF_BYTES = 4096;
+
+async function readUpstreamErrorCode(response: Response): Promise<string | undefined> {
+  let cloned: Response;
+  try {
+    cloned = response.clone();
+  } catch {
+    return undefined;
+  }
+  if (!cloned.body) return undefined;
+  const reader = cloned.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_AMR_ERROR_SNIFF_BYTES) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const remaining = MAX_AMR_ERROR_SNIFF_BYTES - total;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (value.byteLength >= remaining) break;
+    }
+  } catch {
+    return undefined;
+  } finally {
+    // Never `await reader.cancel()` on a cloned tee branch: the WHATWG tee cancel promise only
+    // settles once the sibling branch is also canceled/drained, which deadlocks when the caller
+    // still needs the untouched original `response`. Cancel fire-and-forget so the tee stops
+    // buffering chunks for the discarded branch, and swallow any rejection.
+    void reader.cancel().catch(() => {});
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text.startsWith('{')) return undefined;
+  try {
+    return extractErrorCodeFromJson(JSON.parse(text));
+  } catch {
+    // Bodies larger than the sniff cap are truncated, so fall back to recovering the leading code.
+    return extractErrorCodeFromPartialJson(text);
+  }
+}
 
 export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -248,10 +296,11 @@ export function amr(
       try {
         const response = await video(actor, targetPath, key, body, targetOrigin, timeoutMs, includeRole);
         if (!response.ok) {
+          const rawCode = await readUpstreamErrorCode(response);
           monitor?.recordMultimodal({
             modality,
             outcome: 'error',
-            failureCode: mapStatusToFailureCode(response.status),
+            failureCode: mapStatusToFailureCode(response.status, rawCode),
           });
           return response;
         }
@@ -263,10 +312,14 @@ export function amr(
           return response;
         }
         let validPayload = false;
+        let inlineContentPolicy = false;
         try {
           const parsed = (await response.clone().json()) as Record<string, unknown> | null;
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            if (modality === 'text') {
+            const parsedStatus = typeof parsed.status === 'string' ? parsed.status.trim().toLowerCase() : '';
+            if (parsedStatus === 'failed' && isContentPolicyCode(extractErrorCodeFromJson(parsed))) {
+              inlineContentPolicy = true;
+            } else if (modality === 'text') {
               const firstChoice = Array.isArray(parsed.choices)
                 ? (parsed.choices[0] as { message?: { content?: unknown } } | undefined)
                 : undefined;
@@ -296,7 +349,7 @@ export function amr(
         monitor?.recordMultimodal({
           modality,
           outcome: validPayload ? 'ok' : 'error',
-          failureCode: validPayload ? 'none' : 'upstream_error',
+          failureCode: validPayload ? 'none' : inlineContentPolicy ? 'content_policy' : 'upstream_error',
         });
         return response;
       } catch (error) {

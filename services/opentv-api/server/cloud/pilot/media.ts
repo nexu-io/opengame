@@ -3,7 +3,13 @@ import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quo
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { mapStatusToFailureCode, type CloudMonitor, type OpenTvCallerSource, type OpenTvModality } from '../metrics.ts';
+import {
+  isContentPolicyCode,
+  mapStatusToFailureCode,
+  type CloudMonitor,
+  type OpenTvCallerSource,
+  type OpenTvModality,
+} from '../metrics.ts';
 import { Denied, id, type DeniedStatus } from './access.ts';
 import {
   extractCloudModelCapabilities,
@@ -129,6 +135,7 @@ export async function parseUpstreamErrorBody(response: Response): Promise<{ rawC
   const rawCode =
     nestedError?.code
     ?? parsed?.code
+    ?? parsed?.error_code
     ?? (typeof parsed?.error === 'string' ? parsed.error : undefined);
   const trimmedRaw = rawText.trimStart();
   const isRawStructuredOrHtml =
@@ -151,7 +158,10 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     return new Denied(defaults.status, defaults.code, { detail: defaults.fallbackMessage });
   }
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-  const normalizedCode = normalizeUpstreamCode(rawCode, defaults.code);
+  const normalizedCode =
+    typeof rawCode === 'string' && isContentPolicyCode(rawCode)
+      ? normalizeUpstreamCode(rawCode, 'CONTENT_POLICY_VIOLATION')
+      : normalizeUpstreamCode(rawCode, defaults.code);
   const code =
     response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
       ? defaults.code
