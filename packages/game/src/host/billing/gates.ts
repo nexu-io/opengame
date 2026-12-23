@@ -54,3 +54,14 @@ export function handleMonetizationGateError(error: unknown, context?: Monetizati
 type GateOptions = Omit<MonetizationGateRequest, 'kind'>;
 export const openBalanceGate = (options: GateOptions = {}) => openGate({ kind: 'balance', ...options });
 export const openConcurrencyGate = (options: GateOptions = {}) => openGate({ kind: 'concurrency', ...options });
+
+export function resolveWorkspaceBillingNotice(
+  account?: { activeWorkspace?: { workspaceType?: 'personal' | 'team'; role?: 'owner' | 'admin' | 'editor' | 'viewer'; name?: string } | null } | null,
+) {
+  const ws = account?.activeWorkspace ?? null;
+  if (!ws || ws.workspaceType !== 'team') {
+    return { isTeamNonOwner: false, workspaceName: ws?.name?.trim() || null, role: ws?.role ?? null };
+  }
+  const role = ws.role ?? null;
+  return { isTeamNonOwner: role !== null && role !== 'owner', workspaceName: ws.name?.trim() || null, role };
+}

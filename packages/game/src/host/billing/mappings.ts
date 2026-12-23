@@ -12,7 +12,7 @@ export default [
   { from: "studio/src/motion/upgradeIntent.ts", to: "./upgrade.ts", exports: ["clearUpgradeIntent"] },
   { from: "studio/src/motion/BalanceEntry.tsx", to: "./balance.ts", exports: ["formatBalance", "quotaShare"] },
   { from: "studio/src/motion/monetization/monetizationGateBus.ts", to: "./gates.ts",
-    exports: ["openBalanceGate", "openConcurrencyGate", "handleMonetizationGateError", "detectMonetizationGateFromError"] },
+    exports: ["openBalanceGate", "openConcurrencyGate", "handleMonetizationGateError", "detectMonetizationGateFromError", "resolveWorkspaceBillingNotice"] },
   { from: "studio/src/motion/monetization/FirstExportUpsellBar.tsx", to: "./FirstExportUpsellBar.tsx",
     exports: ["FirstExportUpsellBar"] },
 ] as const satisfies readonly HostMapping[];

@@ -32,11 +32,11 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  resolveWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
-import { resolveWorkspaceBillingNotice } from './workspaceBillingRole';
 import './monetizationGate.css';
 
 const FAST_POLL_INTERVAL_MS = 5000;
