@@ -1,4 +1,5 @@
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
+import { FrameInput, FrameConflict, useRunInput } from './RunInput';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { use } from 'react';
 import { PortalContainer } from '../../productRoot';
@@ -90,7 +91,6 @@ import {
   resolveCanvasVideoMode,
   validateCanvasNodeInputs,
   validateCanvasNodeMediaHealth,
-  type NodeValidationReasonCode,
 } from '@shared/node-validation';
 import {
   canonicalizeVideoMode,
@@ -522,7 +522,6 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
   const [dispatching, setDispatching] = useState(false);
   const [uploadingGlb, setUploadingGlb] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
-  const portalContainer = use(PortalContainer);
   const consumeStagePrompt = useAppStore((s) => s.consumeStagePrompt);
   const draftKey = `${activeProjectId ?? ''}:${activeCanvasId ?? ''}:${node.id}`;
   // A queued acceptance can precede the canvas write. Hide only its original
@@ -834,21 +833,8 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
   );
 
   if (promptExpanded) {
-    return createPortal(
-      <div
-        className="otv-dock-expanded-backdrop nowheel"
-        data-testid="dock-expanded-backdrop"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) setPromptExpanded(false);
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {stage3dDockNode}
-      </div>,
-      portalContainer ?? document.body,
-    );
+    return <ExpandedPrompt onDismiss={() => setPromptExpanded(false)}>{stage3dDockNode}</ExpandedPrompt>;
   }
-
   return stage3dDockNode;
 };
 
@@ -871,6 +857,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const models = useAppStore((s) => s.models);
+  const defaultModels = useAppStore((s) => s.userSettings.defaultModels);
   const modelsStatus = useAppStore((s) => s.modelsStatus);
   const refreshModels = useAppStore((s) => s.refreshModels);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
@@ -1140,7 +1127,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [effectiveModel],
   );
 
-  const [openedForPreflight] = useState(() => useAppStore.getState().workflowErrors?.numbers.has(node.id));
+  const [openedForPreflight] = useState(() => {
+    const state = useAppStore.getState();
+    return state.workflowErrors?.numbers.has(node.id) || state.runInputFocus?.nodeId === node.id;
+  });
 
   function reconcileDockParams(data: CanvasNode['data'], model?: ModelDescriptor) {
     const patch = reconcileNodeParamsForModel(node.type, data, model);
@@ -1186,9 +1176,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const validationIssue = useMemo(() => node.type === 'editor' ? null : validateCanvasNodeInputs(canvas, node, {
     locale, entities: activeProjectEntities, models, mediaHealth: canvasMediaHealth,
   }), [canvas, node, locale, activeProjectEntities, models, canvasMediaHealth]);
-  const frameConflict = validationIssue?.code === 'video_frame_reference_conflict';
-  const conflict = frameConflict || validationIssue?.code === 'video_lipsync_model_conflict' ||
-    validationIssue?.code === 'video_lipsync_input_conflict' ? validationIssue : null;
+  const input = useRunInput(node.id, validationIssue?.code, promptEditorRef);
+  const conflict = input.workflowConflict ?? (
+    validationIssue?.code === 'video_frame_reference_conflict' || validationIssue?.code === 'video_lipsync_model_conflict' ||
+    validationIssue?.code === 'video_lipsync_input_conflict' ? validationIssue : null
+  );
   const conflictAction = conflict?.code === 'video_lipsync_model_conflict'
     ? (isZh ? '请选择模型' : 'Choose model')
     : (isZh ? '请选择输入' : 'Choose inputs');
@@ -1367,6 +1359,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     setOpenPop(null);
   };
 
+  const modePatch = (modeId: string) => resolveNodeModeSwitchPatch({
+    nodeType: node.type, nodeData: node.data, modeId, models, providers, accountStatus, defaultModels,
+  });
+  const referencePatch = conflict?.code === 'video_frame_reference_conflict' ? modePatch('reference-to-video') : undefined;
+  const nextId = referencePatch?.model;
+  const nextModel = nextId ? findCurrentModelForNode('video', { model: nextId, providerId: referencePatch?.providerId }, models) : undefined;
+  const nextLabel = nextId && nextId !== (currentModel?.id ?? modelId)
+    ? formatShortModelName(nextId, nextModel ? [nextModel] : models)
+    : undefined;
   const handleSelectMode = (modeId: string) => {
     if (upscaler && modeId === 'upscale') {
       updateNode(node.id, { mode: modeId });
@@ -1384,23 +1385,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       node.type === 'image' || node.type === 'video' || node.type === 'audio'
         ? findCurrentModelForNode(node.type, node.data, models)
         : undefined;
-    const patch = resolveNodeModeSwitchPatch({
-      nodeType: node.type,
-      nodeData: node.data,
-      modeId,
-      models,
-      providers,
-      accountStatus,
-      defaultModels: useAppStore.getState().userSettings.defaultModels,
-    });
+    const patch = modeId === 'reference-to-video' && referencePatch ? referencePatch : modePatch(modeId);
     updateNode(node.id, patch);
     const autoSwitchToast = buildModeSwitchAutoModelToast({
       nodeType: node.type,
       modeId: patch.mode ?? modeId,
-      previousModelId: node.data.model,
-      previousModel,
-      nextModelId: patch.model,
-      nextProviderId: patch.providerId,
+      previousModelId: node.data.model, previousModel,
+      nextModelId: patch.model, nextProviderId: patch.providerId,
       models,
       isZh,
     });
@@ -1608,25 +1599,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     });
     if (node.type !== 'editor') {
       if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
-        const promptFocusCodes = new Set<NodeValidationReasonCode>([
-          'text_missing_input',
-          'script_missing_input',
-          'director_missing_input',
-          'image_t2i_missing_prompt',
-          'video_t2v_missing_prompt',
-          'audio_tts_missing_text',
-          'audio_sfx_missing_prompt',
-          'audio_bgm_missing_prompt',
-        ]);
         trackUiClick('canvas_run', 'run_blocked', {
           option_value: validationIssue.code || 'validation',
           trigger: 'run_node',
           ...(pid ? { work_id: pid } : {}),
         });
         pushToast(validationIssue.message, 'warning');
-        if (promptFocusCodes.has(validationIssue.code)) {
-          promptEditorRef.current?.focus();
-        }
+        input.request(validationIssue.code);
         return;
       }
     }
@@ -2616,6 +2595,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         <div className="otv-dock-composer-box">
           <div className="otv-dock-top-strip">
           <div className="otv-dock-ref-slots">
+            {(input.active === 'first_frame' || input.active === 'end_frame') && (
+              <FrameInput nodeId={node.id} role={input.active} action={input.action} request={input.request} />
+            )}
             {upstreamThumbs.slice(0, 12).map((refItem) => (
               <div
                 key={refItem.id}
@@ -3307,6 +3289,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
 
         {/* Inline Mention Prompt Area inside the composer box */}
         <div
+          data-run-input={input.active === 'prompt' ? 'prompt' : undefined}
           className={cn('otv-dock-prompt-area otv-dock-prompt-stage', promptExpanded && 'is-expanded')}
           style={{ position: 'relative' }}
         >
@@ -3385,8 +3368,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         )}
         </div>
 
-        {conflict && (
-          <div role="alert" className="otv-dock-status-banner" data-testid={frameConflict ? 'dock-frame-conflict' : 'dock-lipsync-conflict'}>
+        {referencePatch ? (
+          <FrameConflict action={input.action} active={input.active === 'reference'} nextLabel={nextLabel}
+            onSwitch={() => handleSelectMode('reference-to-video')} />
+        ) : conflict && (
+          <div role="alert" className="otv-dock-status-banner" data-testid="dock-lipsync-conflict">
             {conflict.message}
           </div>
         )}
@@ -4246,23 +4232,35 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   );
 
   if (promptExpanded && !embedded) {
-    return createPortal(
-      <div
-        className="otv-dock-expanded-backdrop nowheel"
-        data-testid="dock-expanded-backdrop"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) {
-            setOpenPop(null);
-            setPromptExpanded(false);
-          }
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    return (
+      <ExpandedPrompt onDismiss={() => {
+        setOpenPop(null);
+        setPromptExpanded(false);
+      }}>
         {dockNode}
-      </div>,
-      portalContainer ?? document.body,
+      </ExpandedPrompt>
     );
   }
-
   return dockNode;
 };
+
+function ExpandedPrompt({ children, onDismiss }: { children: React.ReactNode; onDismiss: () => void }) {
+  const backdrop = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    backdrop.current?.querySelector<HTMLElement>('.otv-dock-prompt-input, .otv-dock-textarea')?.focus();
+  }, []);
+  return createPortal(
+    <div
+      ref={backdrop}
+      role="dialog"
+      aria-modal="true"
+      className="otv-dock-expanded-backdrop nowheel"
+      data-testid="dock-expanded-backdrop"
+      onMouseDown={e => { if (e.target === e.currentTarget) onDismiss(); }}
+      onClick={e => e.stopPropagation()}
+    >
+      {children}
+    </div>,
+    use(PortalContainer) ?? document.body,
+  );
+}

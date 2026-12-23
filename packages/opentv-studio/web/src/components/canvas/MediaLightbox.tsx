@@ -30,6 +30,7 @@ export const MediaLightbox: React.FC = () => {
   useEffect(() => {
     if (!payload) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Delete' || e.key === 'Backspace') e.stopPropagation();
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();

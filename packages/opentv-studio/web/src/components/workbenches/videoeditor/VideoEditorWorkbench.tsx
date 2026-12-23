@@ -467,15 +467,15 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selection?.kind === 'clip') {
-          e.preventDefault();
+        e.stopPropagation();
+        if (!selection || document.querySelector('.otv-lightbox-backdrop')) return;
+        e.preventDefault();
+        if (selection.kind === 'clip') {
           handleChangeTimeline(
             { ...timeline, clips: timeline.clips.filter((c) => c.id !== selection.id) },
             true,
           );
-          setSelection(null);
-        } else if (selection?.kind === 'subtitle') {
-          e.preventDefault();
+        } else {
           handleChangeTimeline(
             {
               ...timeline,
@@ -483,8 +483,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
             },
             true,
           );
-          setSelection(null);
         }
+        setSelection(null);
         return;
       }
 

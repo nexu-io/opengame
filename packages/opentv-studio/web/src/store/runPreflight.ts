@@ -1,4 +1,5 @@
 import type { StoreApi } from 'zustand';
+import type { NodeValidationReasonCode } from '@shared/node-validation';
 import type { RunConfirmation } from '@shared/run-review';
 import type { CanvasDocument, CanvasNode } from '@shared/types';
 import { isLocalCodingAgentModel } from '@shared/local-agent-models';
@@ -125,9 +126,15 @@ export function videoOrderChecks(
   return { handlePendingVideo, regenerationWarning, confirmVideoRegeneration, confirmNewOrder };
 }
 
+export interface RunInputFocus {
+  canvas: CanvasDocument;
+  nodeId: string;
+  code: NodeValidationReasonCode;
+}
+
 export interface WorkflowErrors {
   canvas: CanvasDocument;
-  issues: { nodeId: string; message: string }[];
+  issues: { nodeId: string; message: string; code?: NodeValidationReasonCode }[];
   numbers: Map<string, number>;
   index: number;
 }
@@ -138,7 +145,7 @@ export function showWorkflowErrors(store: StoreApi<AppState>, canvas: CanvasDocu
   canvas.nodes.forEach((node, index) => {
     if (invalid.has(node.id)) numbers.set(node.id, index + 1);
   });
-  store.setState({ workflowErrors: { canvas, issues, numbers, index: 0 }, focusNodeId: issues[0].nodeId });
+  store.setState({ runInputFocus: undefined, workflowErrors: { canvas, issues, numbers, index: 0 }, focusNodeId: issues[0].nodeId });
 }
 
 interface ReviewContext {

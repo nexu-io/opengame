@@ -1,5 +1,6 @@
 import { useProfilePillPosition } from './openSkydivePosition';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useLocation } from 'react-router';
 import { getHost } from '../../host';
 import { useI18n } from '../../store/useI18n';
@@ -148,7 +149,7 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
     }
     let timer = 0;
     let settleTimer = 0;
-    const place = () => {
+    const place = (beforePaint = false) => {
       const root = hudRootRef.current;
       const orb = root?.querySelector('.otv-sk-mini-orb');
       if (!root || !orb) return;
@@ -162,7 +163,8 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
       const next = computeOrbOffset({ base, obstacles: collectOrbObstacles(root) });
       if (next.dx === prev.dx && next.dy === prev.dy) return;
       orbOffsetRef.current = next;
-      setOrbOffset(next);
+      if (beforePaint) flushSync(() => setOrbOffset(next));
+      else setOrbOffset(next);
     };
     const schedule = () => {
       if (!timer) {
@@ -176,9 +178,26 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
       settleTimer = window.setTimeout(place, 450);
     };
     place();
+    // Move the orb off newly laid out controls before paint, ahead of the throttled scan.
+    const dockSelector = '.otv-param-dock-wrap';
+    const dockResize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => place(true)) : null;
+    const trackDocks = (nodes: Iterable<Node>, action: 'observe' | 'unobserve') => {
+      if (!dockResize) return;
+      for (const node of nodes) {
+        if (!(node instanceof Element)) continue;
+        if (node.matches(dockSelector)) dockResize[action](node);
+        for (const dock of node.querySelectorAll(dockSelector)) dockResize[action](dock);
+      }
+    };
+    trackDocks([document.body], 'observe');
     const observer = new MutationObserver((records) => {
       const root = hudRootRef.current;
       if (records.every((rec) => root?.contains(rec.target))) return;
+      for (const record of records) {
+        if (record.type !== 'childList') continue;
+        trackDocks(record.addedNodes, 'observe');
+        trackDocks(record.removedNodes, 'unobserve');
+      }
       schedule();
     });
     observer.observe(document.body, {
@@ -190,6 +209,7 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
     window.addEventListener('resize', schedule);
     return () => {
       observer.disconnect();
+      dockResize?.disconnect();
       window.removeEventListener('resize', schedule);
       window.clearTimeout(timer);
       window.clearTimeout(settleTimer);
