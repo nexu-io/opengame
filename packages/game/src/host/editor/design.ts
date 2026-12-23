@@ -15,3 +15,11 @@ export const designClient: Pick<typeof standalone, DesignActions> = {
   listSkills: unavailable,
   downloadExport: unavailable,
 };
+
+export async function detectCloudDesignDeckHtml(): Promise<boolean> {
+  return false;
+}
+
+export const exportCloudDesignAsBrowserPdf = unavailable;
+export const exportCloudDesignAsBrowserPptx = unavailable;
+export const exportCloudDesignAsPrintPdf = unavailable;

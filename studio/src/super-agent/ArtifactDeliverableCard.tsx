@@ -50,6 +50,12 @@ import {
   type CloudExportItem,
 } from '../../../packages/opendesign-studio/src/runtime/cloud-export-menu';
 import {
+  detectCloudDesignDeckHtml,
+  exportCloudDesignAsBrowserPdf,
+  exportCloudDesignAsBrowserPptx,
+  exportCloudDesignAsPrintPdf,
+} from '../opendesign/cloudExportBridge';
+import {
   formatAudioClock,
   isInlineAudioArtifact,
   isLightboxMediaArtifact,
@@ -772,12 +778,10 @@ export function ArtifactDeliverableCard({
         const runtime = await resolveDesignCloudRuntime();
         if (abort.signal.aborted || !runtime?.workspaceId) return;
         const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
-        const [html, { sourceLooksLikeExportableDeck }] = await Promise.all([
-          client.readProjectFileText(projectId, designEntryPath, { signal: abort.signal }),
-          import('../../../packages/opendesign-studio/src/runtime/speaker-notes'),
-        ]);
+        const html = await client.readProjectFileText(projectId, designEntryPath, { signal: abort.signal });
+        const detected = await detectCloudDesignDeckHtml(html);
         if (!abort.signal.aborted) {
-          setCloudDeckDetected(sourceLooksLikeExportableDeck(html));
+          setCloudDeckDetected(detected);
         }
       } catch {
         if (!abort.signal.aborted) {
@@ -860,10 +864,9 @@ export function ArtifactDeliverableCard({
         return;
       }
       const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
-      const cloudExport = await import('../../../packages/opendesign-studio/src/runtime/cloud-export');
       if (format === 'print-pdf') {
         printWindowHandedOff = true;
-        const result = await cloudExport.exportProjectAsPrintPdf({
+        const result = await exportCloudDesignAsPrintPdf({
           client,
           projectId: artifact.projectId,
           filePath: designEntryPath,
@@ -891,8 +894,8 @@ export function ArtifactDeliverableCard({
           },
         };
         const filename = format === 'pdf'
-          ? await cloudExport.exportProjectAsBrowserPdf(exportOpts)
-          : await cloudExport.exportProjectAsBrowserPptx(exportOpts);
+          ? await exportCloudDesignAsBrowserPdf(exportOpts)
+          : await exportCloudDesignAsBrowserPptx(exportOpts);
         onNotify?.(t('Exported {name}', { name: filename }), 'info');
       } finally {
         if (exportAbortRef.current === abortController) {

@@ -6,6 +6,16 @@ export default [
   { from: "studio/src/motion/MotionEditorLink.tsx", to: "./views.tsx", exports: ["MotionEditorLink"] },
   { from: "studio/src/motion/AgentSettings.tsx", to: "./agent.tsx", exports: ["AgentLaunchDialog"] },
   { from: "studio/src/design/designClient.ts", to: "./design.ts", exports: ["designClient"] },
+  {
+    from: "studio/src/opendesign/cloudExportBridge.ts",
+    to: "./design.ts",
+    exports: [
+      "detectCloudDesignDeckHtml",
+      "exportCloudDesignAsBrowserPdf",
+      "exportCloudDesignAsBrowserPptx",
+      "exportCloudDesignAsPrintPdf",
+    ],
+  },
   { from: "studio/src/design/CodeViewer.tsx", to: "./views.tsx", exports: ["CodeViewer"] },
   { from: "studio/src/design/DesignProjectEditor.tsx", to: "./views.tsx", exports: ["DesignProjectEditor"] },
   { from: "studio/src/opendesign/OpenDesignStudioSurface.tsx", to: "./views.tsx", exports: ["default"] },
