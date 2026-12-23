@@ -452,6 +452,51 @@ describe('OPEND-8760 Unified MCP Kernel + Contract 2 /canvas/stitch + Policy', (
     assert.equal(h.getStitchRouteHits(), 0, 'Internal /canvas/stitch route must be called 0 times for all MCP-rejected calls');
   });
 
+  it('PR #1811 [P2]: dryRun=true with explicit stitch intent strictly rejects billable/mixed/disguised targets (0 previewQuote calls) while preserving non-stitch mixed quotes', async () => {
+    const h = buildContract2Harness();
+    const auth = makeAuth();
+
+    const blockedDryRunStitchCases: Array<{ label: string; params: Record<string, unknown>; expectedCode: string }> = [
+      { label: 'dryRun + subAction=stitch + mixed editor/video', params: { dryRun: true, subAction: 'stitch', nodeIds: ['ed_ep1', 'vid_ep1_1'] }, expectedCode: 'QUOTE_CONFIRMATION_REQUIRED' },
+      { label: 'dryRun + stage=stitch + single video', params: { dryRun: true, stage: 'stitch', nodeId: 'vid_ep1_1' }, expectedCode: 'QUOTE_CONFIRMATION_REQUIRED' },
+      { label: 'dryRun + stitchOnly=true + disguised model editor', params: { dryRun: true, stitchOnly: true, nodeId: 'disguised_ed' }, expectedCode: 'QUOTE_CONFIRMATION_REQUIRED' },
+      { label: 'dryRun + stage=final + type/nodeType mismatch', params: { dryRun: true, stage: 'final', nodeId: 'mismatch_ed' }, expectedCode: 'QUOTE_CONFIRMATION_REQUIRED' },
+      { label: 'dryRun + subAction=stitch + structural director node', params: { dryRun: true, subAction: 'stitch', nodeId: 'dir_plan' }, expectedCode: 'INVALID_STITCH_TARGET' },
+      { label: 'dryRun + subAction=stitch + missing node', params: { dryRun: true, subAction: 'stitch', nodeId: 'ed_missing' }, expectedCode: 'EDITOR_NODE_NOT_FOUND' },
+    ];
+
+    for (const tc of blockedDryRunStitchCases) {
+      const res = await h.dispatcher.dispatch(
+        'opendesign_studio_action',
+        {
+          studio: 'tv',
+          projectId: h.projectId,
+          action: 'stage_produce',
+          params: tc.params,
+        },
+        { auth, supportsMcpAppsUi: false },
+      );
+      assert.equal(res.isError, true, `${tc.label} must fail`);
+      const errCode = (res.structuredContent?.error as { code?: string })?.code;
+      assert.equal(errCode, tc.expectedCode, `${tc.label} expected ${tc.expectedCode}, got ${errCode}`);
+    }
+    assert.equal(h.quoteRequests.length, 0, 'Explicit stitch-intent dryRun rejections must make 0 calls to /quotes/preview');
+
+    // Normal non-stitch dryRun with mixed editor + paid video STILL calls /quotes/preview normally!
+    const normalMixed = await h.dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: h.projectId,
+        action: 'stage_produce',
+        params: { dryRun: true, nodeIds: ['ed_ep1', 'vid_ep1_1'] },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(normalMixed.isError, true);
+    assert.equal(h.quoteRequests.length, 1, 'Normal non-stitch mixed dryRun must still route to /quotes/preview');
+  });
+
   it('aligns tv-policy post-402 circuit breaker to permit 0-credit stitch without quoteId while still blocking paid stage_produce', () => {
     for (const params of [
       { subAction: 'stitch' },

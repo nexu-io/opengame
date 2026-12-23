@@ -1649,6 +1649,59 @@ export async function dispatchPilotTvTool(
           const dryRunTargetIds = nodeIds ?? (nodeId ? [nodeId] : undefined);
           const dryRunNodes = dryRunCanvas?.graph?.nodes ?? [];
           const dryRunNodesById = new Map(dryRunNodes.map(n => [n.id, n]));
+
+          // When stitch intent is explicit on dryRun (subAction="stitch" / stage="stitch" / stitchOnly=true),
+          // strictly reject any billable, mixed, disguised, missing, or structural non-editor target instead of
+          // falling through to port.previewQuote (0 estimateCredits calls).
+          if (explicitStitchIntent && dryRunTargetIds?.length) {
+            const missingIds: string[] = [];
+            const billableIds: string[] = [];
+            const nonEditorIds: string[] = [];
+            for (const id of dryRunTargetIds) {
+              const target = dryRunNodesById.get(id);
+              if (!target) {
+                missingIds.push(id);
+              } else if (isBillableOrMediaTvNode(target)) {
+                billableIds.push(id);
+              } else if (!isStrictPureEditorTvNode(target)) {
+                nonEditorIds.push(id);
+              }
+            }
+            if (billableIds.length > 0) {
+              throw new CloudError(
+                'FORBIDDEN',
+                `QUOTE_CONFIRMATION_REQUIRED: Explicit 0-credit stitch preview strictly forbids billable or media node(s) (${billableIds.join(', ')}). Quote paid nodes without stitch intent first.`,
+                {
+                  status: 409,
+                  applied: false,
+                  details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', billableNodeIds: billableIds, queuedJobs: 0 },
+                },
+              );
+            }
+            if (missingIds.length > 0) {
+              throw new CloudError(
+                'NOT_FOUND',
+                `EDITOR_NODE_NOT_FOUND: Requested stitch target node(s) not found on canvas "${canvasId}": ${missingIds.join(', ')}.`,
+                {
+                  status: 404,
+                  applied: false,
+                  details: { legacyCode: 'EDITOR_NODE_NOT_FOUND', missingNodeIds: missingIds, queuedJobs: 0 },
+                },
+              );
+            }
+            if (nonEditorIds.length > 0) {
+              throw new CloudError(
+                'INVALID_ARGUMENT',
+                `INVALID_STITCH_TARGET: Node(s) ${nonEditorIds.join(', ')} are not pure editor nodes and cannot be stitched directly.`,
+                {
+                  status: 400,
+                  applied: false,
+                  details: { legacyCode: 'INVALID_STITCH_TARGET', invalidNodeIds: nonEditorIds, queuedJobs: 0 },
+                },
+              );
+            }
+          }
+
           const explicitPureEditorsOnly =
             Boolean(dryRunTargetIds?.length)
             && dryRunTargetIds!.every(id => {

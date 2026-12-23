@@ -316,6 +316,7 @@ export interface TvInternalProduceResponse {
 
 export interface TvInternalEditorStitchJobItem {
   jobId: string;
+  runId?: string;
   nodeId: string;
   status: string;
   reused?: boolean;

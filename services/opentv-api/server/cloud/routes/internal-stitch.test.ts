@@ -21,6 +21,7 @@ interface StoredJob {
   canvasId: string;
   nodeId: string;
   status: string;
+  revision?: string;
   errorCode?: string | null;
   errorMessage?: string | null;
 }
@@ -52,7 +53,7 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
         projectId: job.projectId,
         canvasId: job.canvasId,
         runId: job.runId,
-        revision,
+        revision: job.revision ?? revision,
         status: job.status === 'failed' ? 'failed' : 'running',
       });
     }
@@ -61,120 +62,163 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
   let estimateCalls = 0;
   const enqueuedMedia: MediaJob[] = [];
   const publishedEvents: Array<{ channel: string; payload: Record<string, unknown> }> = [];
+  const canvasLockSqls: string[] = [];
 
-  const handleQuery = async (sql: string, params?: unknown[]): Promise<QueryResult> => {
-    const normalized = sql.replace(/\s+/g, ' ').trim();
-    if (/^(BEGIN|COMMIT|ROLLBACK)$/i.test(normalized)) {
-      return { rows: [], rowCount: 0 } as unknown as QueryResult;
-    }
-    if (/FROM tv_projects/i.test(normalized)) {
-      return {
-        rows: [{ visibility: 'workspace', owner_member_id: 'm-1', title: 'Short Drama 8760' }],
-        rowCount: 1,
-      } as unknown as QueryResult;
-    }
-    if (/UPDATE tv_canvases SET graph/i.test(normalized)) {
-      const nextGraphJson = params?.[3] as string;
-      const expectedRev = String(params?.[4] ?? '');
-      if (expectedRev !== revision) {
-        return { rows: [], rowCount: 0 } as unknown as QueryResult;
-      }
-      graph = JSON.parse(nextGraphJson) as TvCanvasGraphDocument;
-      revision = String(BigInt(revision) + 1n);
-      return { rows: [{ revision }], rowCount: 1 } as unknown as QueryResult;
-    }
-    if (/FROM tv_canvases/i.test(normalized)) {
-      return {
-        rows: [{ canvas_id: canvasId, graph, graph_text: JSON.stringify(graph), node_positions: null, revision }],
-        rowCount: 1,
-      } as unknown as QueryResult;
-    }
-    if (/SELECT DISTINCT j\.node_id FROM tv_jobs/i.test(normalized)) {
-      const activeNodes = [...new Set(jobs.filter(j => ['queued', 'running'].includes(j.status)).map(j => j.nodeId))];
-      return { rows: activeNodes.map(node_id => ({ node_id })), rowCount: activeNodes.length } as unknown as QueryResult;
-    }
-    if (/SELECT j\.job_id, j\.node_id, j\.status FROM tv_jobs j/i.test(normalized)) {
-      const [, runId, proj, canv] = params as [string, string, string, string];
-      const matched = jobs.filter(j => j.runId === runId && j.projectId === proj && j.canvasId === canv);
-      return {
-        rows: matched.map(j => ({ job_id: j.jobId, node_id: j.nodeId, status: j.status })),
-        rowCount: matched.length,
-      } as unknown as QueryResult;
-    }
-    if (/SELECT asset_id FROM tv_project_assets/i.test(normalized)) {
-      const reqIds = (params?.[2] as string[] | undefined) ?? [];
-      const matched = reqIds.filter(id => storedAssetSet.has(id));
-      return { rows: matched.map(asset_id => ({ asset_id })), rowCount: matched.length } as unknown as QueryResult;
-    }
-    if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status FROM tv_jobs j/i.test(normalized)) {
-      const [, proj, canv, targetIds] = params as [string, string, string, string[]];
-      const targetSet = new Set(targetIds);
-      const matched = jobs.filter(
-        j =>
-          j.projectId === proj
-          && j.canvasId === canv
-          && targetSet.has(j.nodeId)
-          && ['queued', 'submitting', 'running', 'cancelling'].includes(j.status),
-      );
-      return {
-        rows: matched.map(j => ({ job_id: j.jobId, run_id: j.runId, node_id: j.nodeId, status: j.status })),
-        rowCount: matched.length,
-      } as unknown as QueryResult;
-    }
-    if (/COALESCE\(max\(o\.order_seq\), 0\)/i.test(normalized)) {
-      return { rows: [{ seq: options.existingMaxOrderSeq ?? '0' }], rowCount: 1 } as unknown as QueryResult;
-    }
-    if (/INSERT INTO tv_dag_runs/i.test(normalized)) {
-      const [workspaceId, proj, canv, runId, rev] = params as [string, string, string, string, string];
-      if (!runs.has(runId)) {
-        runs.set(runId, { workspaceId, projectId: proj, canvasId: canv, runId, revision: rev, status: 'running' });
-        return { rows: [], rowCount: 1 } as unknown as QueryResult;
-      }
-      return { rows: [], rowCount: 0 } as unknown as QueryResult;
-    }
-    if (/INSERT INTO tv_jobs/i.test(normalized)) {
-      const [workspaceId, jobId, runId, nodeId] = params as [string, string, string, string];
-      jobs.push({ workspaceId, jobId, runId, projectId, canvasId, nodeId, status: 'queued' });
-      return { rows: [], rowCount: 1 } as unknown as QueryResult;
-    }
-    if (/UPDATE tv_jobs SET status = 'failed'/i.test(normalized)) {
-      const [, failedIds, errMsg] = params as [string, string[], string];
-      const failedSet = new Set(failedIds);
-      let count = 0;
-      for (const job of jobs) {
-        if (failedSet.has(job.jobId) && job.status === 'queued') {
-          job.status = 'failed';
-          job.errorCode = 'MEDIA_STITCH_ENQUEUE_FAILED';
-          job.errorMessage = errMsg;
-          count += 1;
-        }
-      }
-      return { rows: [], rowCount: count } as unknown as QueryResult;
-    }
-    if (/UPDATE tv_dag_runs r SET status = CASE/i.test(normalized)) {
-      const [, runId] = params as [string, string];
-      const run = runs.get(runId);
-      if (run) {
-        const runJobs = jobs.filter(j => j.runId === runId);
-        if (runJobs.some(j => ['queued', 'submitting', 'running', 'cancelling'].includes(j.status))) {
-          run.status = 'running';
-        } else if (runJobs.some(j => j.status === 'failed')) {
-          run.status = 'failed';
-        }
-      }
-      return { rows: [], rowCount: run ? 1 : 0 } as unknown as QueryResult;
-    }
-    return { rows: [], rowCount: 0 } as unknown as QueryResult;
+  // Simulate PostgreSQL row-level FOR UPDATE lock serialization on tv_canvases across concurrent transactions.
+  let lockChain: Promise<void> = Promise.resolve();
+  const acquireRowLock = (): Promise<() => void> => {
+    let release!: () => void;
+    const prev = lockChain;
+    lockChain = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    return prev.then(() => release);
   };
 
-  const client = {
-    query: handleQuery,
-    release() {},
-  } as unknown as PoolClient;
+  const makeClientQuery = () => {
+    let releaseLock: (() => void) | undefined;
+    return async (sql: string, params?: unknown[]): Promise<QueryResult> => {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      if (/^BEGIN$/i.test(normalized)) {
+        return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      }
+      if (/^(COMMIT|ROLLBACK)$/i.test(normalized)) {
+        if (releaseLock) {
+          const fn = releaseLock;
+          releaseLock = undefined;
+          fn();
+        }
+        return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      }
+      if (/FROM tv_projects/i.test(normalized)) {
+        return {
+          rows: [{ visibility: 'workspace', owner_member_id: 'm-1', title: 'Short Drama 8760' }],
+          rowCount: 1,
+        } as unknown as QueryResult;
+      }
+      if (/UPDATE tv_canvases SET graph/i.test(normalized)) {
+        const nextGraphJson = params?.[3] as string;
+        const expectedRev = String(params?.[4] ?? '');
+        if (expectedRev !== revision) {
+          return { rows: [], rowCount: 0 } as unknown as QueryResult;
+        }
+        graph = JSON.parse(nextGraphJson) as TvCanvasGraphDocument;
+        revision = String(BigInt(revision) + 1n);
+        return { rows: [{ revision }], rowCount: 1 } as unknown as QueryResult;
+      }
+      if (/FROM tv_canvases/i.test(normalized)) {
+        if (/FOR (UPDATE|SHARE)/i.test(normalized)) {
+          canvasLockSqls.push(normalized);
+          if (/FOR UPDATE/i.test(normalized) && !releaseLock) {
+            releaseLock = await acquireRowLock();
+          }
+        }
+        // Yield a microtask so concurrent requests genuinely interleave if unserialized.
+        await Promise.resolve();
+        return {
+          rows: [{ canvas_id: canvasId, graph, graph_text: JSON.stringify(graph), node_positions: null, revision }],
+          rowCount: 1,
+        } as unknown as QueryResult;
+      }
+      if (/SELECT DISTINCT j\.node_id FROM tv_jobs/i.test(normalized)) {
+        const activeNodes = [...new Set(jobs.filter(j => ['queued', 'running'].includes(j.status)).map(j => j.nodeId))];
+        return { rows: activeNodes.map(node_id => ({ node_id })), rowCount: activeNodes.length } as unknown as QueryResult;
+      }
+      if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status, r\.revision::text AS revision FROM tv_jobs j/i.test(normalized)) {
+        const [, runId, proj, canv] = params as [string, string, string, string];
+        const matched = jobs.filter(j => j.runId === runId && j.projectId === proj && j.canvasId === canv);
+        return {
+          rows: matched.map(j => ({
+            job_id: j.jobId,
+            run_id: j.runId,
+            node_id: j.nodeId,
+            status: j.status,
+            revision: runs.get(j.runId)?.revision ?? j.revision ?? revision,
+          })),
+          rowCount: matched.length,
+        } as unknown as QueryResult;
+      }
+      if (/SELECT asset_id FROM tv_project_assets/i.test(normalized)) {
+        const reqIds = (params?.[2] as string[] | undefined) ?? [];
+        const matched = reqIds.filter(id => storedAssetSet.has(id));
+        return { rows: matched.map(asset_id => ({ asset_id })), rowCount: matched.length } as unknown as QueryResult;
+      }
+      if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status FROM tv_jobs j/i.test(normalized)) {
+        const [, proj, canv, targetIds, reqRevision] = params as [string, string, string, string[], string | undefined];
+        const targetSet = new Set(targetIds);
+        const activeOnly = /AND j\.status IN \('queued', 'submitting', 'running', 'cancelling'\)/i.test(normalized);
+        const statusRank = (s: string) =>
+          ['queued', 'submitting', 'running', 'cancelling'].includes(s) ? 0 : s === 'succeeded' ? 1 : 2;
+        const matched = jobs
+          .filter(j => {
+            if (j.projectId !== proj || j.canvasId !== canv || !targetSet.has(j.nodeId)) return false;
+            const jobRev = runs.get(j.runId)?.revision ?? j.revision ?? revision;
+            if (reqRevision !== undefined && String(jobRev) !== String(reqRevision)) return false;
+            if (activeOnly && !['queued', 'submitting', 'running', 'cancelling'].includes(j.status)) return false;
+            return true;
+          })
+          .sort((a, b) => statusRank(a.status) - statusRank(b.status) || a.jobId.localeCompare(b.jobId));
+        return {
+          rows: matched.map(j => ({ job_id: j.jobId, run_id: j.runId, node_id: j.nodeId, status: j.status })),
+          rowCount: matched.length,
+        } as unknown as QueryResult;
+      }
+      if (/COALESCE\(max\(o\.order_seq\), 0\)/i.test(normalized)) {
+        return { rows: [{ seq: options.existingMaxOrderSeq ?? '0' }], rowCount: 1 } as unknown as QueryResult;
+      }
+      if (/INSERT INTO tv_dag_runs/i.test(normalized)) {
+        const [workspaceId, proj, canv, runId, rev] = params as [string, string, string, string, string];
+        if (!runs.has(runId)) {
+          runs.set(runId, { workspaceId, projectId: proj, canvasId: canv, runId, revision: String(rev), status: 'running' });
+          return { rows: [], rowCount: 1 } as unknown as QueryResult;
+        }
+        return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      }
+      if (/INSERT INTO tv_jobs/i.test(normalized)) {
+        const [workspaceId, jobId, runId, nodeId] = params as [string, string, string, string];
+        const runRev = runs.get(runId)?.revision ?? revision;
+        jobs.push({ workspaceId, jobId, runId, projectId, canvasId, nodeId, status: 'queued', revision: runRev });
+        return { rows: [], rowCount: 1 } as unknown as QueryResult;
+      }
+      if (/UPDATE tv_jobs SET status = 'failed'/i.test(normalized)) {
+        const [, failedIds, errMsg] = params as [string, string[], string];
+        const failedSet = new Set(failedIds);
+        let count = 0;
+        for (const job of jobs) {
+          if (failedSet.has(job.jobId) && job.status === 'queued') {
+            job.status = 'failed';
+            job.errorCode = 'MEDIA_STITCH_ENQUEUE_FAILED';
+            job.errorMessage = errMsg;
+            count += 1;
+          }
+        }
+        return { rows: [], rowCount: count } as unknown as QueryResult;
+      }
+      if (/UPDATE tv_dag_runs r SET status = CASE/i.test(normalized)) {
+        const [, runId] = params as [string, string];
+        const run = runs.get(runId);
+        if (run) {
+          const runJobs = jobs.filter(j => j.runId === runId);
+          if (runJobs.some(j => ['queued', 'submitting', 'running', 'cancelling'].includes(j.status))) {
+            run.status = 'running';
+          } else if (runJobs.some(j => j.status === 'failed')) {
+            run.status = 'failed';
+          }
+        }
+        return { rows: [], rowCount: run ? 1 : 0 } as unknown as QueryResult;
+      }
+      return { rows: [], rowCount: 0 } as unknown as QueryResult;
+    };
+  };
 
+  const poolQuery = makeClientQuery();
   const db = {
-    query: handleQuery,
-    connect: async () => client,
+    query: poolQuery,
+    connect: async () =>
+      ({
+        query: makeClientQuery(),
+        release() {},
+      }) as unknown as PoolClient,
   } as unknown as Pool;
 
   const bus = options.omitBus
@@ -218,12 +262,16 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
     projectId,
     canvasId,
     getRevision: () => revision,
+    setRevision: (nextRev: string) => {
+      revision = nextRev;
+    },
     getGraph: () => graph,
     headers,
     jobs,
     runs,
     enqueuedMedia,
     publishedEvents,
+    canvasLockSqls,
     getEstimateCalls: () => estimateCalls,
   };
 }
@@ -909,5 +957,198 @@ describe('OPEND-8760 + OPEND-8745 Unified 0-Credit Editor Stitch & Quote Preview
     assert.equal(h.jobs.length, 0, 'Zero jobs must be inserted into tv_jobs');
     assert.equal(h.enqueuedMedia.length, 0, 'Zero media jobs must be enqueued');
     assert.equal(h.getEstimateCalls(), 0, 'Zero paid credit estimations must run');
+  });
+
+  it('PR #1811 Review Fixes: serializes concurrent stitch requests via FOR UPDATE, preserves mixed-batch replay & per-job runId/status consistency, scopes active reuse to current revision, and rejects billable targets on stage="stitch" quote preview', async () => {
+    const { graph, storedAssetIds } = build36NodeCompletedCanvas();
+
+    // 1. [P1] FOR UPDATE serialization across concurrent POST /canvas/stitch calls (no duplicate jobs!)
+    const hConcurrent = createStitchTestHarness({ graph, storedAssetIds });
+    const [rA, rB] = await Promise.all([
+      hConcurrent.app.request(`/projects/${hConcurrent.projectId}/canvas/stitch`, {
+        method: 'POST',
+        headers: hConcurrent.headers(),
+        body: JSON.stringify({
+          requestId: 'req-concurrent-same',
+          workspaceId: hConcurrent.wsId,
+          memberId: 'm-1',
+          projectId: hConcurrent.projectId,
+          canvasId: hConcurrent.canvasId,
+        }),
+      }),
+      hConcurrent.app.request(`/projects/${hConcurrent.projectId}/canvas/stitch`, {
+        method: 'POST',
+        headers: hConcurrent.headers(),
+        body: JSON.stringify({
+          requestId: 'req-concurrent-same',
+          workspaceId: hConcurrent.wsId,
+          memberId: 'm-1',
+          projectId: hConcurrent.projectId,
+          canvasId: hConcurrent.canvasId,
+        }),
+      }),
+    ]);
+    assert.equal(rA.status, 202);
+    assert.equal(rB.status, 202);
+    assert.ok(
+      hConcurrent.canvasLockSqls.length >= 2 && hConcurrent.canvasLockSqls.every(s => /FOR UPDATE/i.test(s)),
+      'All /canvas/stitch reads must acquire FOR UPDATE (never FOR SHARE)',
+    );
+    assert.equal(hConcurrent.jobs.length, 2, 'Concurrent identical stitch requests must insert only 1 job per editor');
+    assert.equal(hConcurrent.enqueuedMedia.length, 2, 'Concurrent identical stitch requests must enqueue only 1 MediaJob per editor');
+
+    // 2. [P1] Mixed reused ('running') + newly created ('queued') batch: consistent top-level fields, per-job runId,
+    //    AND full requestId replay even after the reused job transitions to 'succeeded'!
+    const hMixed = createStitchTestHarness({
+      graph,
+      storedAssetIds,
+      revision: '12',
+      existingJobs: [
+        {
+          workspaceId: 'ws-8760',
+          jobId: 'job-prior-running-ep1',
+          runId: 'run-prior-ep1',
+          projectId: 'proj-8760',
+          canvasId: 'canvas-8760',
+          nodeId: 'ed_ep1',
+          status: 'running',
+          revision: '12',
+        },
+      ],
+    });
+    const mixedRes = await hMixed.app.request(`/projects/${hMixed.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hMixed.headers(),
+      body: JSON.stringify({
+        requestId: 'req-mixed-batch',
+        workspaceId: hMixed.wsId,
+        memberId: 'm-1',
+        projectId: hMixed.projectId,
+        canvasId: hMixed.canvasId,
+        nodeIds: ['ed_ep1', 'ed_ep2'],
+      }),
+    });
+    assert.equal(mixedRes.status, 202);
+    const mixedBody = (await mixedRes.json()) as TvInternalEditorStitchResponse;
+    assert.deepEqual(mixedBody.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.equal(mixedBody.jobs?.length, 2);
+    const jEp1 = mixedBody.jobs?.find(j => j.nodeId === 'ed_ep1');
+    const jEp2 = mixedBody.jobs?.find(j => j.nodeId === 'ed_ep2');
+    assert.equal(jEp1?.jobId, 'job-prior-running-ep1');
+    assert.equal(jEp1?.runId, 'run-prior-ep1');
+    assert.equal(jEp1?.status, 'running');
+    assert.equal(jEp1?.reused, true);
+    assert.equal(jEp2?.reused, false);
+    assert.equal(jEp2?.runId, mixedBody.executedRunId);
+    // Top-level jobId/nodeId/runId/status MUST consistently describe the newly created job in executedRunId (no cross-run mismatch!)
+    assert.equal(mixedBody.jobId, jEp2?.jobId);
+    assert.equal(mixedBody.nodeId, 'ed_ep2');
+    assert.equal(mixedBody.runId, mixedBody.executedRunId);
+    assert.equal(mixedBody.status, 'queued');
+    assert.equal(hMixed.enqueuedMedia.length, 1);
+
+    // All-reused response where active job is 'running' MUST preserve status='running' (not hardcoded 'queued')
+    const allReusedRes = await hMixed.app.request(`/projects/${hMixed.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hMixed.headers(),
+      body: JSON.stringify({
+        workspaceId: hMixed.wsId,
+        memberId: 'm-1',
+        projectId: hMixed.projectId,
+        canvasId: hMixed.canvasId,
+        nodeId: 'ed_ep1',
+      }),
+    });
+    assert.equal(allReusedRes.status, 202);
+    const allReusedBody = (await allReusedRes.json()) as TvInternalEditorStitchResponse;
+    assert.equal(allReusedBody.jobId, 'job-prior-running-ep1');
+    assert.equal(allReusedBody.runId, 'run-prior-ep1');
+    assert.equal(allReusedBody.executedRunId, 'run-prior-ep1');
+    assert.equal(allReusedBody.status, 'running');
+
+    // Mark reused ed_ep1 job 'succeeded' and replay the exact same requestId='req-mixed-batch':
+    // MUST still return BOTH ed_ep1 (succeeded, run-prior-ep1) and ed_ep2 without dropping ed_ep1 or enqueueing duplicates!
+    hMixed.jobs.find(j => j.jobId === 'job-prior-running-ep1')!.status = 'succeeded';
+    const mixedReplayRes = await hMixed.app.request(`/projects/${hMixed.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hMixed.headers(),
+      body: JSON.stringify({
+        requestId: 'req-mixed-batch',
+        workspaceId: hMixed.wsId,
+        memberId: 'm-1',
+        projectId: hMixed.projectId,
+        canvasId: hMixed.canvasId,
+        nodeIds: ['ed_ep1', 'ed_ep2'],
+      }),
+    });
+    assert.equal(mixedReplayRes.status, 202);
+    const mixedReplayBody = (await mixedReplayRes.json()) as TvInternalEditorStitchResponse;
+    assert.deepEqual(mixedReplayBody.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.equal(mixedReplayBody.jobs?.length, 2);
+    assert.equal(mixedReplayBody.jobs?.find(j => j.nodeId === 'ed_ep1')?.jobId, 'job-prior-running-ep1');
+    assert.equal(mixedReplayBody.jobs?.find(j => j.nodeId === 'ed_ep1')?.runId, 'run-prior-ep1');
+    assert.equal(mixedReplayBody.jobs?.find(j => j.nodeId === 'ed_ep1')?.status, 'succeeded');
+    assert.equal(mixedReplayBody.jobs?.find(j => j.nodeId === 'ed_ep2')?.jobId, jEp2?.jobId);
+    assert.equal(mixedReplayBody.jobId, jEp2?.jobId);
+    assert.equal(mixedReplayBody.runId, mixedBody.executedRunId);
+    assert.equal(hMixed.enqueuedMedia.length, 1, 'Replay must not re-enqueue after reused sibling succeeded');
+
+    // 3. [P2] Active stitch reuse MUST be restricted to currentRevision: advancing canvas 12 -> 13 enqueues a fresh job!
+    const hRevAdvance = createStitchTestHarness({
+      graph,
+      storedAssetIds,
+      revision: '12',
+      existingJobs: [
+        {
+          workspaceId: 'ws-8760',
+          jobId: 'job-stale-rev12',
+          runId: 'run-stale-rev12',
+          projectId: 'proj-8760',
+          canvasId: 'canvas-8760',
+          nodeId: 'ed_ep1',
+          status: 'running',
+          revision: '12',
+        },
+      ],
+    });
+    hRevAdvance.setRevision('13');
+    const rev13Res = await hRevAdvance.app.request(`/projects/${hRevAdvance.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hRevAdvance.headers(),
+      body: JSON.stringify({
+        workspaceId: hRevAdvance.wsId,
+        memberId: 'm-1',
+        projectId: hRevAdvance.projectId,
+        canvasId: hRevAdvance.canvasId,
+        expectedRevision: '13',
+        nodeId: 'ed_ep1',
+      }),
+    });
+    assert.equal(rev13Res.status, 202);
+    const rev13Body = (await rev13Res.json()) as TvInternalEditorStitchResponse;
+    assert.notEqual(rev13Body.jobId, 'job-stale-rev12', 'Must not reuse active job from older canvas revision 12 at revision 13');
+    assert.equal(rev13Body.jobs?.[0]?.reused, false);
+    assert.equal(hRevAdvance.enqueuedMedia.length, 1);
+
+    // 4. [P2] Direct HTTP POST /quotes/preview with stage="stitch" + billable node rejects 409 QUOTE_CONFIRMATION_REQUIRED (0 estimate calls)
+    const stitchMixedPreview = await hRevAdvance.app.request(`/projects/${hRevAdvance.projectId}/quotes/preview`, {
+      method: 'POST',
+      headers: hRevAdvance.headers(),
+      body: JSON.stringify({
+        workspaceId: hRevAdvance.wsId,
+        memberId: 'm-1',
+        projectId: hRevAdvance.projectId,
+        canvasId: hRevAdvance.canvasId,
+        expectedRevision: '13',
+        batchId: 'stage-stitch',
+        stage: 'stitch',
+        nodeIds: ['ed_ep1', 'vid_ep1_s1'],
+      }),
+    });
+    assert.equal(stitchMixedPreview.status, 409);
+    const stitchMixedBody = (await stitchMixedPreview.json()) as { error: string; billableNodeIds?: string[] };
+    assert.equal(stitchMixedBody.error, 'QUOTE_CONFIRMATION_REQUIRED');
+    assert.deepEqual(stitchMixedBody.billableNodeIds, ['vid_ep1_s1']);
+    assert.equal(hRevAdvance.getEstimateCalls(), 0);
   });
 });
