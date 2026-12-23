@@ -565,8 +565,8 @@ test('PostgreSQL holds the project, request and PAT through registration, then h
   });
 
 // The frozen base ships throwing stubs until both stores land.
-const hasRequests = existsSync(new URL('../migrations/0009_design_mcp_requests.sql', import.meta.url));
-const hasCredentials = existsSync(new URL('../migrations/0008_design_mcp_credentials.sql', import.meta.url));
+const hasRequests = existsSync(new URL('../migrations/20261201000009_design_mcp_requests.sql', import.meta.url));
+const hasCredentials = existsSync(new URL('../migrations/20261201000008_design_mcp_credentials.sql', import.meta.url));
 
 test('a delayed recovery that times out behind the next generation cannot release its real D1 fence',
   { skip: !process.env.TEST_DATABASE_URL || !hasRequests }, async t => {

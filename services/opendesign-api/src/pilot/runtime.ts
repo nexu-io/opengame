@@ -1,9 +1,8 @@
-import { Pool } from 'pg';
 import type { createDesignIntegration } from '../auth/integration.js';
 import type { createDesignPilot, DesignPilotBinding } from '../auth/pilot.js';
 import type { BuiltinToolBinding, BuiltinToolPolicy } from '../auth/tools.js';
 import { CloudError } from '../contracts/errors.js';
-import { createPgDatabase, type TransactionalDb } from '../db/types.js';
+import type { TransactionalDb } from '../db/types.js';
 import type { ShelfClient } from '../shelf/client.js';
 import { createPilotClient } from './client.js';
 import { createPilotContext, createPilotWritableContext } from './context.js';
@@ -40,6 +39,7 @@ export function pilotRuntime(
   access: ReturnType<typeof createDesignPilot> | undefined,
   fetcher?: typeof fetch,
   bindBuiltinTool?: ReturnType<typeof createDesignIntegration>['bindBuiltinTool'],
+  locks: TransactionalDb = db,
 ) {
   const { PILOT_URLS: origin, DESIGN_PILOT_SEAL_SECRET: sealSecret, OPENDESIGN_PILOT_SERVICE_TOKEN: token } = env;
   if (!access || !origin || !sealSecret || !token) return;
@@ -47,8 +47,6 @@ export function pilotRuntime(
       token === (env.OPENDESIGN_INTERNAL_API_TOKEN || env.OPENDESIGN_S2S_API_KEY)) {
     throw new Error('Dedicated Pilot service credentials required');
   }
-  const pool = new Pool({ connectionString: env.DATABASE_URL, max: 4, connectionTimeoutMillis: 5000 });
-  pool.on('error', () => console.error('Pilot coordination database unavailable'));
   const writable = Boolean(bindBuiltinTool) && env.DESIGN_PILOT_READ_ONLY !== 'true';
   const { service, reconcile } = createPilotRuns({
     access,
@@ -83,12 +81,12 @@ export function pilotRuntime(
       },
     }),
     store: createPilotRunStore(db),
-    locks: createPgDatabase(pool),
+    locks,
   });
   let active: Promise<void> | undefined;
   const timer = setInterval(() => {
     active ??= reconcile().catch(() => console.error('Pilot recovery unavailable')).finally(() => { active = undefined; });
   }, 15000);
   timer.unref();
-  return { service, reconcile, async close() { clearInterval(timer); await active; await pool.end(); } };
+  return { service, reconcile, async close() { clearInterval(timer); await active; } };
 }

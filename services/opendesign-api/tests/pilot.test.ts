@@ -230,7 +230,7 @@ test('Postgres restores the original Pilot and built-in tool session despite spa
     try {
       await admin.query('CREATE SCHEMA ' + schema);
       await admin.query('SET search_path TO ' + schema);
-      await admin.query(await readFile(new URL('../migrations/0002_auth_sessions.sql', import.meta.url), 'utf8'));
+      await admin.query(await readFile(new URL('../migrations/20261201000002_auth_sessions.sql', import.meta.url), 'utf8'));
       url.searchParams.set('options', '-c search_path=' + schema);
       const sessions = postgresSessions({ DATABASE_URL: url.href });
       const pool = new Pool({ connectionString: url.href });

@@ -4,47 +4,34 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { test } from 'node:test';
-import type { Client, Pool } from 'pg';
+import type { Pool } from 'pg';
 import { computeProjectCapabilities, normalizeVisibility, type DesignAuthContext } from '../src/contracts/auth.js';
 import { CloudError } from '../src/contracts/errors.js';
-import { listMigrationFiles, migrate } from '../src/db/migrate.js';
+import { listMigrationFiles, legacyBaseline } from '../src/db/migrate.js';
 import { createPgDatabase } from '../src/db/types.js';
 import { ShelfClient, ShelfError, mapShelfErrorToCloudError } from '../src/shelf/client.js';
 import { createMockAuthorizeDesign } from './helpers/fake-auth.js';
 import { createMemoryShelf } from './helpers/memory-shelf.js';
 
-test('default migrations apply design core once with external identities and scoped uniqueness', async () => {
-  const sql = await readFile(new URL('../migrations/0003_design_core.sql', import.meta.url), 'utf8');
+test('default migrations include design core with external identities and scoped uniqueness', async () => {
+  const sql = await readFile(new URL('../migrations/20261201000003_design_core.sql', import.meta.url), 'utf8');
   const commentsSql = await readFile(
-    new URL('../migrations/0007_design_comments_preview_and_review.sql', import.meta.url),
+    new URL('../migrations/20261201000007_design_comments_preview_and_review.sql', import.meta.url),
     'utf8',
   );
-  const versions = new Set<string>();
-  const statements: string[] = [];
-  const query = async (text: string, values: string[]) => {
-    if (text.startsWith('INSERT INTO')) {
-      if (values[1] && !versions.has(values[1])) return { rowCount: 0 };
-      const before = versions.size;
-      return { rowCount: versions.add(values[0]!).size - before };
-    }
-    statements.push(text);
-  };
-  const db = { query: query as Client['query'] };
-  await migrate(db);
-  await migrate(db);
   const files = await listMigrationFiles();
-  assert.deepEqual([...versions], files);
+  for (const [index, file] of files.slice(0, 15).entries()) {
+    assert.equal(legacyBaseline(files.slice(0, index + 1).map(name => name.slice(10))), file.slice(0, 14));
+  }
   assert.deepEqual(files.slice(0, 13), [
-    '0001_init.sql', '0002_auth_sessions.sql', '0003_design_core.sql',
-    '0004_archive_upload_tokens.sql', '0005_design_project_moves.sql', '0006_pilot_runs.sql',
-    '0007_design_comments_preview_and_review.sql',
-    '0008_design_mcp_credentials.sql',
-    '0009_design_mcp_requests.sql', '0010_design_mcp_usage.sql',
-    '0011_design_mcp_quarantine.sql', '0012_design_platform_sessions.sql',
-    '0013_design_platform_member_removals.sql',
+    '20261201000001_init.sql', '20261201000002_auth_sessions.sql', '20261201000003_design_core.sql',
+    '20261201000004_archive_upload_tokens.sql', '20261201000005_design_project_moves.sql', '20261201000006_pilot_runs.sql',
+    '20261201000007_design_comments_preview_and_review.sql',
+    '20261201000008_design_mcp_credentials.sql',
+    '20261201000009_design_mcp_requests.sql', '20261201000010_design_mcp_usage.sql',
+    '20261201000011_design_mcp_quarantine.sql', '20261201000012_design_platform_sessions.sql',
+    '20261201000013_design_platform_member_removals.sql',
   ]);
-  assert.equal(statements.filter(s => s === sql).length, 1);
-  assert.equal(statements.filter(s => s === commentsSql).length, 1);
   assert.match(commentsSql, /DROP CONSTRAINT IF EXISTS design_project_comments_status_check/);
   assert.match(commentsSql, /CHECK \(status IN \('open', 'pending_review', 'resolved'\)\)/);
   assert.match(commentsSql, /ADD COLUMN IF NOT EXISTS preview_png BYTEA/);

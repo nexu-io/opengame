@@ -25,6 +25,7 @@ import { handleProjectExport } from './export/http.js';
 import { AuthError } from './auth/common.js';
 import type { IdentityResolver } from './auth/identity-resolver.js';
 import type { platformBoundary, RequestAuth } from './auth/platform.js';
+import { postgresSessions } from './auth/session.js';
 import { authRoutes, type BrowserWorkspaceLookup } from './auth/routes.js';
 import { createSuperAgentInternalHandler } from './internal/superagent-http.js';
 import { readiness, version, type Probes } from './health.js';
@@ -38,6 +39,7 @@ import {
 } from './observability/lens.js';
 
 export interface DesignRuntime extends CatalogDeps {
+  sessionDb?: TransactionalDb;
   db: TransactionalDb;
   presence?: PresenceStore | undefined;
   devBootstrap?: boolean;
@@ -338,7 +340,7 @@ export function createApp(
   const standalone = mounted || design?.identityResolver ? undefined : authArg !== undefined
     ? authArg
     : process.env.AUTH_MODE === 'oidc'
-      ? authRoutes(process.env, undefined, {
+      ? authRoutes(process.env, postgresSessions(process.env, design?.sessionDb), {
         ...(design?.integration),
         ...(design && { pilotEnabled: !!design.pilotRuns }),
         fetcher: obs.createFetch({ spanNamePrefix: 'amr', ...(amrOrigin && { targets: [`${amrOrigin}/`] }) }),
