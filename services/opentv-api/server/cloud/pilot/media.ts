@@ -543,7 +543,7 @@ export function prepareMediaEstimateSpec(
         ? (spec.durationSec ?? 5)
         : spec.durationSec;
   const resolvedVideoAudio =
-    modality === 'video' ? resolveCloudVideoAudioParam(spec.generateAudio, caps) : undefined;
+    modality === 'video' ? resolveCloudVideoAudioParam(spec.generateAudio, caps, bareModel) : undefined;
   const effectiveVideoAudio =
     modality === 'video'
       ? (resolvedVideoAudio?.handled ? resolvedVideoAudio.value : spec.generateAudio)

@@ -467,21 +467,39 @@ export function resolveCloudVideoDuration(
   return [...published].sort((a, b) => Math.abs(a - requestedDuration) - Math.abs(b - requestedDuration))[0];
 }
 
+// Fallback video audio constraints when live AMR `/v1/media/models` rows omit `capabilities.audio`.
+// Shared SSOT across both quote estimation (`pilot/media.ts`) and execution (`workers/gen/plan.ts`).
+export const NO_AUDIO_PARAM_VIDEO_MODELS: ReadonlySet<string> = new Set(['wan-2.7', 'kling-4.5-preview']);
+export const ALWAYS_ON_AUDIO_VIDEO_MODELS: ReadonlySet<string> = new Set(['magi-2']);
+
 /**
- * Dynamically resolves `generate_audio` against live AMR catalog `capabilities.audio`.
- * Returns `undefined` when catalog indicates the parameter/value is unsupported.
+ * Dynamically resolves `generate_audio` against live AMR catalog `capabilities.audio`,
+ * falling back to known model wire constraints when `capabilities.audio` is omitted.
+ * Returns `undefined` when the parameter/value is unsupported.
  */
 export function resolveCloudVideoAudioParam(
   requestedGenerateAudio: boolean | undefined,
   capabilities: CloudModelCapabilities | undefined,
+  bareModel?: string,
 ): { handled: boolean; value: boolean | undefined } {
   const audioCap = capabilities?.audio;
-  if (!audioCap) return { handled: false, value: requestedGenerateAudio };
-  if (audioCap.values.length === 0) return { handled: true, value: undefined };
-  if (requestedGenerateAudio === undefined) return { handled: true, value: undefined };
-  const token = requestedGenerateAudio ? 'on' : 'off';
-  if (!audioCap.values.includes(token)) return { handled: true, value: undefined };
-  return { handled: true, value: requestedGenerateAudio };
+  if (audioCap) {
+    if (audioCap.values.length === 0) return { handled: true, value: undefined };
+    if (requestedGenerateAudio === undefined) return { handled: true, value: undefined };
+    const token = requestedGenerateAudio ? 'on' : 'off';
+    if (!audioCap.values.includes(token)) return { handled: true, value: undefined };
+    return { handled: true, value: requestedGenerateAudio };
+  }
+  const normalized = bareModel?.trim().replace(/^opendesign:/i, '').toLowerCase() ?? '';
+  if (normalized) {
+    if (NO_AUDIO_PARAM_VIDEO_MODELS.has(normalized)) {
+      return { handled: true, value: undefined };
+    }
+    if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(normalized) && requestedGenerateAudio === false) {
+      return { handled: true, value: undefined };
+    }
+  }
+  return { handled: false, value: requestedGenerateAudio };
 }
 
 export type CloudVideoImageRole = 'first_frame' | 'last_frame' | 'reference';

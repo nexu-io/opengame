@@ -562,7 +562,42 @@ describe('OPEND-8364: Catalog non-TV modality filtering & video estimate audio c
     );
     assert.equal(alwaysOnTrue.amrBody?.audio, 'on');
 
-    // Offline/no-capabilities fallback preserves existing generateAudio -> audio mapping
+    // Realistic AMR rows omit `capabilities.audio` altogether — SSOT bare-model fallback must still align with execution
+    const realisticNoAudioCap = { capabilities: { resolutions: ['720p', '1080p'], durations: [5, 10] } };
+    assert.equal(
+      prepareMediaEstimateSpec(
+        { model: 'opendesign:wan-2.7', nodeType: 'video', durationSec: 5, resolution: '720p', generateAudio: true },
+        {},
+        realisticNoAudioCap,
+      ).amrBody?.audio,
+      undefined,
+    );
+    assert.equal(
+      prepareMediaEstimateSpec(
+        { model: 'opendesign:kling-4.5-preview', nodeType: 'video', durationSec: 5, resolution: '1080p', generateAudio: false },
+        {},
+        realisticNoAudioCap,
+      ).amrBody?.audio,
+      undefined,
+    );
+    assert.equal(
+      prepareMediaEstimateSpec(
+        { model: 'opendesign:magi-2', nodeType: 'video', durationSec: 5, generateAudio: false },
+        {},
+        realisticNoAudioCap,
+      ).amrBody?.audio,
+      undefined,
+    );
+    assert.equal(
+      prepareMediaEstimateSpec(
+        { model: 'opendesign:magi-2', nodeType: 'video', durationSec: 5, generateAudio: true },
+        {},
+        realisticNoAudioCap,
+      ).amrBody?.audio,
+      'on',
+    );
+
+    // Offline/no-capabilities fallback preserves existing generateAudio -> audio mapping for standard models
     const fallbackEst = prepareMediaEstimateSpec(
       { model: 'opendesign:happywan', nodeType: 'video', durationSec: 5, generateAudio: false },
       {},

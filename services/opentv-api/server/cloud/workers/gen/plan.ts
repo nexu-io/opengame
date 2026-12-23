@@ -95,14 +95,6 @@ const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'medi
 const VIDEO_SOURCE_KINDS = new Set(['video']);
 const AUDIO_SOURCE_KINDS = new Set(['audio']);
 
-// Video models whose AMR schema does not accept `generate_audio` (fallback only when
-// live AMR catalog capabilities are unavailable).
-const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7', 'kling-4.5-preview']);
-
-// Video models that always produce native audio and reject `generate_audio: false`
-// (fallback only when live AMR catalog capabilities are unavailable).
-const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
-
 /**
  * In AMR `/v1/media/videos/tasks`, frame-anchored video generation (`first_frame` / `last_frame`)
  * follows the input frame's geometry; sending an explicit `ratio` causes HTTP 400 `invalid_request`
@@ -139,15 +131,8 @@ export function buildCloudVideoBody(
     ? resolveCloudVideoResolution(rawResolution, capabilities)
     : undefined;
   const requestedAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
-  const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities);
-  let generateAudio = dynamicAudio.value;
-  if (!dynamicAudio.handled) {
-    if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
-      generateAudio = undefined;
-    } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
-      generateAudio = undefined;
-    }
-  }
+  const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities, bareModel);
+  const generateAudio = dynamicAudio.value;
   return {
     model: bareModel,
     prompt,
