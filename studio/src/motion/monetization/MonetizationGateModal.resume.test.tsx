@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { I18nProvider } from '../../i18n/I18n';
 import { V2RouteContext } from '../../router/V2RouteContext';
+import { setHostedSubscriptionAccount } from '../accountOffer';
 import { gatewayRequest } from '../gatewayClient';
 import { closeMonetizationGate, openBalanceGate } from './monetizationGateBus';
 import { MonetizationGateModal, resetResumedCheckoutsForTests } from './MonetizationGateModal';
@@ -48,6 +49,7 @@ describe('OPEND-8240 MonetizationGateModal recharge recovery beyond 3 minutes', 
     container.remove();
     closeMonetizationGate();
     resetResumedCheckoutsForTests();
+    setHostedSubscriptionAccount(null);
     setVisibility('visible');
     vi.useRealTimers();
   });
@@ -275,5 +277,90 @@ describe('OPEND-8240 MonetizationGateModal recharge recovery beyond 3 minutes', 
       await Promise.resolve();
     });
     expect(dismissedResume).not.toHaveBeenCalled();
+  });
+
+  it('shows contact-owner notice without checkout CTA for team admin/editor and resumes after owner tops up (ODC-116)', async () => {
+    const onRecovered = vi.fn(async () => {});
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'pro',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_1',
+        slug: 'design-team',
+        name: 'Design Core',
+        role: 'editor',
+        workspaceType: 'team',
+      },
+    });
+    currentSummary = { state: 'signed-in', plan: 'pro', balance: '0.00' };
+
+    const route = {
+      arrival: { arrivalKey: 'studio:design', page: 'studio' as const, scene: 'design' as const, studio: 'design' as const, workType: 'design' as const },
+      suppressed: false,
+    };
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <V2RouteContext.Provider value={route}>
+            <MonetizationGateModal />
+          </V2RouteContext.Provider>
+        </I18nProvider>,
+      );
+    });
+
+    await act(async () => {
+      openBalanceGate({
+        reason: 'insufficient_balance',
+        pageName: 'creative_studio',
+        studioId: 'design',
+        entryId: '66666666-6666-4666-8666-666666666666',
+        onRecovered,
+      });
+    });
+
+    const dialog = document.querySelector<HTMLElement>('[data-testid="balance-gate-dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute('data-role-notice')).toBe('team-member');
+    expect(document.querySelector('[data-testid="monetization-gate-cta"]')).toBeNull();
+    const notice = document.querySelector('[data-testid="monetization-gate-contact-owner"]');
+    expect(notice?.textContent).toContain('Design Core');
+    expect(notice?.textContent).toContain('Owner');
+
+    // Once Owner tops up, member clicks Check balance and auto-resumes cleanly.
+    currentSummary = { state: 'signed-in', plan: 'pro', balance: '25.00' };
+    const checkBtn = document.querySelector<HTMLButtonElement>('[data-testid="monetization-gate-member-check"]')!;
+    expect(checkBtn).not.toBeNull();
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(onRecovered).toHaveBeenCalledTimes(1);
+
+    // Team owner still receives the full top-up checkout CTA.
+    closeMonetizationGate();
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'pro',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_1',
+        slug: 'design-team',
+        name: 'Design Core',
+        role: 'owner',
+        workspaceType: 'team',
+      },
+    });
+    currentSummary = { state: 'signed-in', plan: 'pro', balance: '0.00' };
+    await act(async () => {
+      openBalanceGate({
+        reason: 'insufficient_balance',
+        pageName: 'creative_studio',
+        studioId: 'design',
+        entryId: '77777777-7777-4777-8777-777777777777',
+      });
+    });
+    expect(document.querySelector('[data-testid="monetization-gate-contact-owner"]')).toBeNull();
+    expect(document.querySelector('[data-testid="monetization-gate-cta"]')).not.toBeNull();
   });
 });
