@@ -14275,7 +14275,7 @@ export function isSilentEmptyCappedPilotTurn(
 
 export interface SyntheticPilotIdleFailure {
   readonly reason: string;
-  readonly terminalCode: string;
+  readonly terminalCode: 'EMPTY_LENGTH_CAPPED_TURN' | 'WRITE_TRUNCATED_EMPTY_TURN';
   readonly error: string;
 }
 
