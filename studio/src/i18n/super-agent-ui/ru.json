@@ -1616,5 +1616,8 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются, а {completed} уже завершены. Подтверждение запустит их повторно и снова спишет кредиты.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются на этом холсте. Подтверждение запустит их повторно и снова спишет кредиты.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {completed} узлов уже завершены. Подтверждение создаст их повторно и снова спишет кредиты.",
-  "Short Drama project": "Проект мини-драмы"
+  "Short Drama project": "Проект мини-драмы",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Модель достигла лимита токенов размышления или вывода до формирования ответа. Нажмите «Повторить» или упростите запрос, чтобы продолжить.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "Запись файлов была прервана до завершения, поэтому файлы проекта могут быть неполными. Нажмите «Повторить», чтобы продолжить.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "Последняя запись файла была прервана до завершения, поэтому часть файлов проекта может быть неполной. Попросите меня продолжить и дописать оставшиеся файлы."
 }

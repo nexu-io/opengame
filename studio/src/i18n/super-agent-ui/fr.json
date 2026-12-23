@@ -1617,5 +1617,8 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Avertissement de chevauchement : {active} nœud(s) sont déjà en cours et {completed} sont déjà terminés. Confirmer les régénérera et les facturera à nouveau.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Avertissement de chevauchement : {active} nœud(s) sont déjà en cours sur ce canevas. Confirmer les relancera et les facturera à nouveau.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avertissement de chevauchement : {completed} nœud(s) sont déjà terminés. Confirmer les régénérera et les facturera à nouveau.",
-  "Short Drama project": "Projet de série courte"
+  "Short Drama project": "Projet de série courte",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Le modèle a atteint sa limite de jetons de réflexion ou de sortie avant de répondre. Cliquez sur « Réessayer » ou simplifiez la demande pour continuer.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "L’écriture des fichiers a été interrompue avant d’être terminée ; les fichiers du projet peuvent donc être incomplets. Cliquez sur « Réessayer » pour continuer.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "La dernière écriture de fichier a été interrompue avant d’être terminée ; certains fichiers du projet peuvent donc être incomplets. Demandez-moi de continuer pour terminer les fichiers restants."
 }

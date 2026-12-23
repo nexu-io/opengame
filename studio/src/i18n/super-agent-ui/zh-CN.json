@@ -1611,5 +1611,8 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "注意：包含 {active} 个运行中节点、{completed} 个已完成节点，确认将重复生成并再次扣费。",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "注意：包含 {active} 个正在运行/排队的节点，确认将重复生成并再次扣费。",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。",
-  "Short Drama project": "短剧项目"
+  "Short Drama project": "短剧项目",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "模型在生成回复前达到思考或输出长度上限，点击「重试」或精简需求后继续。",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "上次文件写入在完成前意外中断，部分项目文件可能不完整，请让我继续补全剩余文件。"
 }

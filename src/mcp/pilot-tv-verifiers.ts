@@ -1109,6 +1109,32 @@ export function runTvCanvasAudit(
     }
   }
 
+  // 6b. OPEND-8741: Flag direct narrative script/director edges into image nodes that already have
+  // their own prompt (e.g. character turnaround / scene anchor sheets) without an explicit `prompt` handle.
+  for (const [targetId, incoming] of incomingByTarget) {
+    const targetNode = nodeById.get(targetId);
+    if (!targetNode || nodeTypeOf(targetNode) !== 'image') continue;
+    const targetData = (targetNode.data && typeof targetNode.data === 'object' ? targetNode.data : {}) as Record<string, unknown>;
+    const hasOwnImagePrompt =
+      (typeof targetData.prompt === 'string' && targetData.prompt.trim().length > 0)
+      || (typeof targetData.text === 'string' && targetData.text.trim().length > 0);
+    if (!hasOwnImagePrompt) continue;
+    for (const { edge, sourceNode } of incoming) {
+      const srcType = nodeTypeOf(sourceNode);
+      const handle = str(edge.targetHandle).toLowerCase();
+      if ((srcType === 'script' || srcType === 'director') && handle !== 'prompt' && handle !== 'text') {
+        issues.push({
+          code: 'script_wired_to_anchor_image',
+          severity: 'warning',
+          nodeId: targetId,
+          edgeId: str(edge.id) || undefined,
+          message: `Script/director node "${sourceNode.id}" is wired directly into image node "${targetId}" which already defines its own visual prompt. Remove narrative script edges from character/scene anchor image nodes to avoid cross-shot prompt contamination.`,
+          fixHint: `Disconnect edge "${sourceNode.id}" -> "${targetId}" via canvas_author disconnect_nodes; keep visual anchors driven only by their own prompt and visual reference edges ("ref_image").`,
+        });
+      }
+    }
+  }
+
   const errorCount = issues.filter(i => i.severity === 'error').length;
   const warningCount = issues.filter(i => i.severity === 'warning').length;
   const passed = errorCount === 0;

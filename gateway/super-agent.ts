@@ -30,7 +30,14 @@ import {
 } from '../shared/visual-verification.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
-import { designPreviewHref, designRoutes, isDesignScenario } from '../shared/design-project.ts';
+import {
+  DESIGN_PREVIEW_RENEW_MARGIN_MS,
+  designPreviewHref,
+  designRoutes,
+  hasDesignPreviewToken,
+  isDesignScenario,
+  parseDesignPreviewTokenClaims,
+} from '../shared/design-project.ts';
 import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
 import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameTuningParam, type GameTuningPreset, type GameTuningScalar, type SuperAgentTuningCard } from '../shared/game-tuning.ts';
 import { gameTuningStoreFor } from './game-tuning.ts';
@@ -3818,6 +3825,10 @@ export class SuperAgentConversations {
     }
     chat.intent = inferSuperAgentIntent(chat);
     this.syncProjectDir(chat);
+    refreshDesignArtifactPreviewUrls(
+      chat,
+      projectId => designProjectsFor(this.store.directory).signPreviewBase(projectId),
+    );
     if (hydrateFiles && deploymentMode() !== 'cloud') {
       const hydrated = await hydrateLegacyTurnChangedFiles(this.store.directory, chat).catch(() => undefined);
       if (hydrated) chat.turnChangedFiles = hydrated;
@@ -3889,6 +3900,12 @@ export class SuperAgentConversations {
         if (previewUrl) artifact.previewUrl = previewUrl;
       }
     }
+    refreshDesignArtifactPreviewUrls(
+      chat,
+      projectId => designProjectsFor(this.store.directory).signPreviewBase(projectId),
+      Date.now(),
+      { forceRefresh: true },
+    );
     const isLive = this.active.has(id) || chat.state === 'running' || chat.state === 'waiting';
     const display = this.prepareLiveDisplaySnapshot(chat, isLive);
     if (display !== chat) {
@@ -4058,7 +4075,9 @@ export class SuperAgentConversations {
   ): Promise<SuperAgentChat> {
     // A malformed message fails before a conversation is written.
     validateTurnInput(turn);
-    const created = await this.create(input);
+    const turnRequestsDefaultModel = typeof turn.model === 'string' && turn.model.trim() === 'default';
+    const createInput = turnRequestsDefaultModel && input.model !== undefined ? { ...input, model: undefined } : input;
+    const created = await this.create(createInput);
     try {
       return await this.start(created.id, turn, runtime);
     } catch (error) {
@@ -4146,7 +4165,9 @@ export class SuperAgentConversations {
       ...(workingDir ? { workingDir } : {}),
       ...(runtimeId ? { runtimeId } : {}),
       engine,
-      ...(typeof input.model === 'string' && input.model.trim() ? { model: input.model.trim().slice(0, 300) } : {}),
+      ...(typeof input.model === 'string' && input.model.trim() && input.model.trim() !== 'default'
+        ? { model: input.model.trim().slice(0, 300) }
+        : {}),
       permissionMode,
       ...(initialInteractionTrack ? { interactionTrack: initialInteractionTrack } : {}),
       ...(initialSupportsChoiceCard !== undefined ? { supportsChoiceCard: initialSupportsChoiceCard } : {}),
@@ -7994,7 +8015,8 @@ export class SuperAgentConversations {
       taskDirectiveParts.push(`Entry mode (default hint): ${input.mode}`);
     }
     if (sanitizedTags?.length) {
-      taskDirectiveParts.push(renderComposerOptions(composerTurnOptions({ mode: input.mode, contextTags: sanitizedTags })));
+      const renderedOptions = renderComposerOptions(composerTurnOptions({ mode: input.mode, contextTags: sanitizedTags }));
+      if (renderedOptions) taskDirectiveParts.push(renderedOptions);
     }
     if (!isCoding && cwd && (!active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID)) {
       taskDirectiveParts.push(`Task project directory: ${cwd}`);
@@ -14269,11 +14291,74 @@ export interface SyntheticPilotIdleFailure {
 
 const PILOT_WRITE_TOOL_NAMES = new Set(['write', 'edit', 'opendesign_file_write']);
 
+function buildDesignArtifactPreviewUrl(base: string, entry: string, revision?: string): string {
+  const cleanEntry = entry.replace(/^\/+/, '') || 'index.html';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const href = `${normalizedBase}${cleanEntry}`;
+  return revision ? `${href}?rev=${encodeURIComponent(revision)}` : href;
+}
+
 /**
- * Detects a Pilot turn that ended in `idle` abruptly mid-file-write (leaving one or more
- * `write`/`edit`/`opendesign_file_write` tool cards unsettled in `running` state at the tail
- * of the turn with no subsequent assistant summary or artifact presentation), regardless of
- * model output-token ceiling (OPEND-8706).
+ * Keeps persisted `design-project` artifact preview URLs from serving expired 1-hour `om_dpt_`
+ * tokens on chat reads or stream snapshots (OPEND-8724):
+ * - When a cloud preview signer is configured, re-signs expired / near-expiry (or `forceRefresh`)
+ *   design artifacts synchronously without extra DB round-trips.
+ * - When no cloud signer is available, strips expired `om_dpt_` tokens back to the local raw path
+ *   so stale isolated-origin URLs are never returned to clients.
+ */
+export function refreshDesignArtifactPreviewUrls(
+  chat: Pick<SuperAgentChat, 'artifacts'>,
+  signPreviewBase: (projectId: string) => string | undefined,
+  nowMs = Date.now(),
+  options?: { forceRefresh?: boolean },
+): boolean {
+  let mutated = false;
+  for (const artifact of chat.artifacts) {
+    if (artifact.kind !== 'design-project' || !artifact.projectId) continue;
+    const entry = artifact.entry || 'index.html';
+    const claims = parseDesignPreviewTokenClaims(artifact.url);
+    const hasSignedToken = hasDesignPreviewToken(artifact.url);
+    const needsRefresh = Boolean(
+      options?.forceRefresh
+      || !claims
+      || claims.exp * 1000 <= nowMs + DESIGN_PREVIEW_RENEW_MARGIN_MS,
+    );
+    if (!needsRefresh) continue;
+    const freshBase = signPreviewBase(artifact.projectId);
+    if (freshBase) {
+      const nextUrl = buildDesignArtifactPreviewUrl(freshBase, entry, artifact.revision);
+      if (artifact.url !== nextUrl) {
+        artifact.url = nextUrl;
+        mutated = true;
+      }
+    } else if (hasSignedToken) {
+      const fallbackUrl = buildDesignArtifactPreviewUrl(
+        designRoutes.raw(artifact.projectId, ''),
+        entry,
+        artifact.revision,
+      );
+      if (artifact.url !== fallbackUrl) {
+        artifact.url = fallbackUrl;
+        mutated = true;
+      }
+    }
+  }
+  return mutated;
+}
+
+function isInterruptedPilotWriteToolEvent(event: SuperAgentToolEvent | undefined): boolean {
+  return Boolean(
+    event
+    && PILOT_WRITE_TOOL_NAMES.has(event.tool)
+    && (event.status === 'running' || event.status === 'failed'),
+  );
+}
+
+/**
+ * Detects a Pilot turn that ended in `idle` abruptly mid-file-write — leaving a tail
+ * `write`/`edit`/`opendesign_file_write` tool card unsettled (`running`) or abruptly `failed`
+ * (e.g. empty `{}` args from JSON stream truncation) with no subsequent assistant summary or
+ * completed artifact presentation — regardless of model output-token ceiling (OPEND-8706).
  */
 export function isInterruptedPilotWriteTurn(
   chat: Pick<SuperAgentChat, 'messages'>,
@@ -14282,7 +14367,7 @@ export function isInterruptedPilotWriteTurn(
   if (!turnUserMessageId) return false;
   const userIdx = chat.messages.findIndex(item => item.id === turnUserMessageId);
   if (userIdx === -1) return false;
-  let hasUnsettledWrite = false;
+  let hasInterruptedWrite = false;
   let hasPresentedArtifact = false;
   let lastSubstantiveMsg: SuperAgentMessage | undefined;
   for (let i = userIdx + 1; i < chat.messages.length; i += 1) {
@@ -14291,19 +14376,15 @@ export function isInterruptedPilotWriteTurn(
     if (msg.role === 'assistant' && !msg.text.trim() && !msg.choiceCard) continue;
     lastSubstantiveMsg = msg;
     if (msg.role === 'tool' && msg.toolEvent) {
-      if (msg.toolEvent.status === 'running' && PILOT_WRITE_TOOL_NAMES.has(msg.toolEvent.tool)) {
-        hasUnsettledWrite = true;
+      if (isInterruptedPilotWriteToolEvent(msg.toolEvent)) {
+        hasInterruptedWrite = true;
       } else if (msg.toolEvent.status === 'completed' && msg.toolEvent.tool === 'opendesign_present') {
         hasPresentedArtifact = true;
       }
     }
   }
-  if (!hasUnsettledWrite || hasPresentedArtifact) return false;
-  return (
-    lastSubstantiveMsg?.role === 'tool'
-    && lastSubstantiveMsg.toolEvent?.status === 'running'
-    && PILOT_WRITE_TOOL_NAMES.has(lastSubstantiveMsg.toolEvent.tool)
-  );
+  if (!hasInterruptedWrite || hasPresentedArtifact) return false;
+  return lastSubstantiveMsg?.role === 'tool' && isInterruptedPilotWriteToolEvent(lastSubstantiveMsg.toolEvent);
 }
 
 /**

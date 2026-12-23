@@ -11,7 +11,11 @@ import { I18nProvider } from '../i18n/I18n';
 import { designClient } from '../design/designClient';
 import { persistGameCopy, resetGameSkinsForTest } from '../motion/game/gameSkins';
 import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
-import { ArtifactDeliverableCard, artifactDeliverableMeta } from './ArtifactDeliverableCard';
+import {
+  ArtifactDeliverableCard,
+  artifactDeliverableMeta,
+  clearCachedCloudDesignPreviewUrlsForTest,
+} from './ArtifactDeliverableCard';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import { gamePublishActions, gamePublishSessionFor, resetGamePublishStore } from './gamePublish/gamePublishStore';
 
@@ -27,6 +31,7 @@ async function flush() {
 afterEach(() => {
   setCachedCloudDisklessMode(null);
   setCloudFeatureOverridesForTest(null);
+  clearCachedCloudDesignPreviewUrlsForTest();
   resetGamePublishStore();
   resetGameSkinsForTest();
   document.body.innerHTML = '';
@@ -1428,6 +1433,118 @@ describe('ArtifactDeliverableCard', () => {
       act(() => root.unmount());
       container.remove();
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('OPEND-8724: never mounts an expired om_dpt_ token in cloud mode, mints fresh previewBase, and renews before 1h expiry or tab wake', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 23, 12, 0, 0));
+    setCachedCloudDisklessMode(true);
+    const minute = 60_000;
+    const projectId = 'cb02aaf6-648a-5198-819c-a149f809bc04';
+    const makeToken = (iatOffsetMs: number, name: string) => {
+      const iat = Math.floor((Date.now() + iatOffsetMs) / 1000);
+      return `om_dpt_${btoa(JSON.stringify({ iat, exp: iat + 3600 })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${name}`;
+    };
+    const makeBase = (tok: string) => `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${tok}/`;
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    try {
+      const expiredToken = makeToken(-5 * 60 * minute, 'expired');
+      const staleArtifact: SuperAgentArtifact = {
+        id: `design:${projectId}`,
+        kind: 'design-project',
+        title: 'Kai Wen Portfolio',
+        scenario: 'prototype',
+        projectId,
+        entry: 'index.html',
+        revision: '1',
+        url: `${makeBase(expiredToken)}index.html?rev=1`,
+        createdAt: 1,
+        updatedAt: 2,
+      };
+
+      // Hold first getProject promise so we can assert ZERO iframe mounts with the expired URL while in flight.
+      let resolveFirst!: (val: { project: { id: string; entry: string; revision: string; previewBase: string } }) => void;
+      const firstPromise = new Promise<{ project: { id: string; entry: string; revision: string; previewBase: string } }>(resolve => {
+        resolveFirst = resolve;
+      });
+      // Simulate server clock running 20 minutes behind viewer clock on fresh tokens (like design.test.tsx).
+      const freshBase1 = makeBase(makeToken(-20 * minute, 'fresh1'));
+      const getProjectSpy = vi.spyOn(designClient, 'getProject').mockImplementationOnce(
+        () => firstPromise as unknown as ReturnType<typeof designClient.getProject>,
+      );
+
+      const { container, root } = renderCard(staleArtifact, { layout: 'hero' });
+      await advance(0);
+      // Expired persisted URL must NEVER mount an iframe.
+      expect(container.querySelector('.om-sa-deliverable-design-thumb iframe')).toBeNull();
+      expect(getProjectSpy).toHaveBeenCalledTimes(1);
+
+      // Once fresh previewBase resolves, the iframe mounts directly with the fresh token.
+      await act(async () => {
+        resolveFirst({ project: { id: projectId, entry: 'index.html', revision: '1', previewBase: freshBase1 } });
+        await Promise.resolve();
+      });
+      await advance(0);
+      const iframe1 = container.querySelector<HTMLIFrameElement>('.om-sa-deliverable-design-thumb iframe');
+      expect(iframe1).not.toBeNull();
+      expect(iframe1!.getAttribute('src')).toContain('fresh1');
+      expect(iframe1!.getAttribute('src')).not.toContain('expired');
+
+      // 55 minutes later (measured from receipt time, immune to the 20m server clock skew),
+      // proactive renewal rotates the iframe to fresh2 before the 1h token lapses.
+      let nextTokenName = 'fresh2';
+      getProjectSpy.mockImplementation(async () => ({
+        project: {
+          id: projectId,
+          entry: 'index.html',
+          revision: '1',
+          previewBase: makeBase(makeToken(-20 * minute, nextTokenName)),
+        },
+      }) as unknown as Awaited<ReturnType<typeof designClient.getProject>>);
+
+      await advance(54 * minute);
+      expect(getProjectSpy).toHaveBeenCalledTimes(1);
+      await advance(2 * minute);
+      expect(getProjectSpy).toHaveBeenCalledTimes(2);
+      const iframe2 = container.querySelector<HTMLIFrameElement>('.om-sa-deliverable-design-thumb iframe');
+      expect(iframe2?.getAttribute('src')).toContain('fresh2');
+
+      // If the browser sleeps / stays hidden past expiry and then wakes up, visibilitychange
+      // immediately clears the expired URL so ScaledPreviewThumb cannot remount it before refresh finishes.
+      let resolveWake!: (val: { project: { id: string; entry: string; revision: string; previewBase: string } }) => void;
+      getProjectSpy.mockImplementationOnce(
+        () => new Promise(resolve => { resolveWake = resolve; }) as unknown as ReturnType<typeof designClient.getProject>,
+      );
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      vi.setSystemTime(Date.now() + 90 * minute);
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(container.querySelector('.om-sa-deliverable-design-thumb iframe')).toBeNull();
+
+      nextTokenName = 'fresh3';
+      const wakeBase = makeBase(makeToken(0, 'fresh3'));
+      await act(async () => {
+        resolveWake({ project: { id: projectId, entry: 'index.html', revision: '1', previewBase: wakeBase } });
+        await Promise.resolve();
+      });
+      await advance(0);
+      const iframe3 = container.querySelector<HTMLIFrameElement>('.om-sa-deliverable-design-thumb iframe');
+      expect(iframe3?.getAttribute('src')).toContain('fresh3');
+
+      act(() => root.unmount());
+      container.remove();
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });

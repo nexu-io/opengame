@@ -216,24 +216,57 @@ export const DESIGN_PREVIEW_TOKEN_PREFIX = 'om_dpt_' as const;
 /** How long before its signed token ends Studio moves an open cloud preview, or a list of them, to newer addresses. */
 export const DESIGN_PREVIEW_RENEW_MARGIN_MS = 5 * 60_000;
 
+/** Matches the path token segment in a cloud design preview address (`.../~t/om_dpt_<claims>.<signature>/`). */
+const DESIGN_PREVIEW_TOKEN_SEGMENT_RE = /\/~t\/([^/?#]+)\//;
+
+/** Whether a URL carries a signed cloud design preview token segment (`/~t/om_dpt_.../`). */
+export function hasDesignPreviewToken(url: string | undefined): boolean {
+  const segment = url?.match(DESIGN_PREVIEW_TOKEN_SEGMENT_RE)?.[1];
+  if (!segment) return false;
+  try {
+    return decodeURIComponent(segment).startsWith(DESIGN_PREVIEW_TOKEN_PREFIX);
+  } catch {
+    // fail-open: malformed percent-encoding cannot be a valid signed preview token
+    return false;
+  }
+}
+
 /**
- * How long the token in a cloud preview address (`.../~t/om_dpt_<claims>.<signature>/`) lasts from when it was signed,
- * in milliseconds; null for a local address or a token whose claims cannot be read. Only the token's own `iat` and `exp`
- * are compared, so a viewer's clock that differs from the service's does not matter.
+ * Decodes the `iat` and `exp` UNIX-second claims from a signed cloud design preview URL
+ * (`.../~t/om_dpt_<claims>.<signature>/`), or returns null when absent or unreadable.
  */
-export function designPreviewLifetimeMs(previewBase: string | undefined): number | null {
-  const segment = previewBase?.match(/\/~t\/([^/?#]+)\//)?.[1];
+export function parseDesignPreviewTokenClaims(url: string | undefined): { iat: number; exp: number } | null {
+  const segment = url?.match(DESIGN_PREVIEW_TOKEN_SEGMENT_RE)?.[1];
   if (!segment) return null;
   try {
     const token = decodeURIComponent(segment);
     if (!token.startsWith(DESIGN_PREVIEW_TOKEN_PREFIX)) return null;
     const payload = token.slice(DESIGN_PREVIEW_TOKEN_PREFIX.length).split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/');
     const claims = JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4))) as { iat?: unknown; exp?: unknown };
-    if (typeof claims.iat !== 'number' || typeof claims.exp !== 'number' || !(claims.exp > claims.iat)) return null;
-    return (claims.exp - claims.iat) * 1000;
+    if (
+      typeof claims.iat !== 'number'
+      || typeof claims.exp !== 'number'
+      || !Number.isFinite(claims.iat)
+      || !Number.isFinite(claims.exp)
+      || !(claims.exp > claims.iat)
+    ) {
+      return null;
+    }
+    return { iat: claims.iat, exp: claims.exp };
   } catch {
+    // fail-open: unreadable or malformed preview token claims are treated as absent so callers re-sign
     return null;
   }
+}
+
+/**
+ * How long the token in a cloud preview address (`.../~t/om_dpt_<claims>.<signature>/`) lasts from when it was signed,
+ * in milliseconds; null for a local address or a token whose claims cannot be read. Only the token's own `iat` and `exp`
+ * are compared, so a viewer's clock that differs from the service's does not matter.
+ */
+export function designPreviewLifetimeMs(previewBase: string | undefined): number | null {
+  const claims = parseDesignPreviewTokenClaims(previewBase);
+  return claims ? (claims.exp - claims.iat) * 1000 : null;
 }
 
 /**

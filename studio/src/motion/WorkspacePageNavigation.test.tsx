@@ -1688,7 +1688,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   await mount();
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBe('HOT');
+  expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBeNull();
   expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
@@ -1699,9 +1699,8 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(button('Explore').querySelector('[data-brand="editor"]')?.getAttribute('aria-label')).toBe('OpenDesign');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Image', 'Video']);
-  expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
-    .toEqual([['game', 'HOT']]);
+  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Game Studio', 'Image', 'Video']);
+  expect(railNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBeNull();
   expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-odui-icon')).toBe('ads-studio-line');
   const createAction = container.querySelector('.om-app-sidebar .om-app-sidebar-new-task')!;
   expect(createAction.querySelector('.om-app-sidebar-item-label')?.textContent?.trim()).toBe('Create');
@@ -1831,7 +1830,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railNav.querySelector('[role="group"][aria-label="素材生成"] h2')?.textContent).toBe('素材生成');
-  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '短剧工作室', '图片', '视频']);
+  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '营销工作室', 'Motion 工作室', '设计工作室', '短剧工作室', '游戏工作室', '图片', '视频']);
   expect(container.querySelector('.om-app-sidebar-tasks .om-sa-chat-empty')?.textContent).toBe('创作任务会记录在这里');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('创作');
 });

@@ -1611,5 +1611,8 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "중복 경고: {active}개 노드가 실행 중이고 {completed}개 노드가 이미 완료되었습니다. 확인하면 다시 생성되고 과금됩니다.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "중복 경고: {active}개 노드가 이미 실행 중입니다. 확인하면 중복 실행 및 과금됩니다.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "중복 경고: {completed}개 노드가 이미 완료되었습니다. 확인하면 다시 생성되고 과금됩니다.",
-  "Short Drama project": "숏폼 드라마 프로젝트"
+  "Short Drama project": "숏폼 드라마 프로젝트",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "모델이 응답을 생성하기 전에 사고 또는 출력 토큰 한도에 도달했습니다. [다시 시도]를 누르거나 요청을 간략히 줄여 계속하세요.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "파일 쓰기가 완료되기 전에 중단되어 프로젝트 파일이 불완전할 수 있습니다. [다시 시도]를 눌러 계속하세요.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "마지막 파일 쓰기가 완료되기 전에 중단되어 일부 프로젝트 파일이 불완전할 수 있습니다. 남은 파일을 마저 작성하도록 요청해 주세요."
 }

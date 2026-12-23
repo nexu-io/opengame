@@ -1611,5 +1611,8 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "重複警告：{active} 件のノードが実行中、{completed} 件が完了済みです。確認すると再生成・再課金されます。",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "重複警告：{active} 件のノードがこのキャンバスで実行中です。確認すると重複実行・再課金されます。",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "重複警告：{completed} 件のノードは完了済みです。確認すると再生成・再課金されます。",
-  "Short Drama project": "ショートドラマプロジェクト"
+  "Short Drama project": "ショートドラマプロジェクト",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "モデルが応答を生成する前に思考または出力トークン上限に達しました。「再試行」をクリックするか、依頼を簡潔にして続行してください。",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "ファイルの書き込みが完了前に中断されたため、プロジェクトファイルが不完全な可能性があります。「再試行」をクリックして続行してください。",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "前回のファイル書き込みが完了前に中断されたため、一部のプロジェクトファイルが不完全な可能性があります。残りのファイルを書き終えるよう指示してください。"
 }

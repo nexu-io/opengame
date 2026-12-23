@@ -437,19 +437,17 @@ export function clampSuperAgentViewerWidth(
   desiredWidth: number,
   totalWidth: number,
   sidebarWidth: number,
+  minCenterWidth = MIN_CENTER_WIDTH,
 ): number {
   const desired = Math.round(desiredWidth);
   if (totalWidth <= 0) {
     return Math.max(MIN_VIEWER_WIDTH, Math.min(960, desired));
   }
   const available = Math.max(0, Math.floor(totalWidth - sidebarWidth - RESIZER_SIZE));
-  if (available <= MIN_CENTER_WIDTH + MIN_VIEWER_WIDTH) {
+  if (available <= minCenterWidth + MIN_VIEWER_WIDTH) {
     return Math.max(240, Math.floor(available * 0.55));
   }
-  const maxViewer = Math.max(
-    MIN_VIEWER_WIDTH,
-    Math.min(Math.floor(available * 0.72), available - MIN_CENTER_WIDTH),
-  );
+  const maxViewer = available - minCenterWidth;
   return Math.max(MIN_VIEWER_WIDTH, Math.min(maxViewer, desired));
 }
 
@@ -1302,7 +1300,9 @@ export function SuperAgentWorkspace({
   useEffect(() => {
     if (!effectiveViewerOpen) {
       setViewerLayout(null);
+      setViewerWidth(null);
     } else if (viewerLayout?.chatId !== viewerChatId) {
+      setViewerWidth(null);
       setViewerLayout({ chatId: viewerChatId, stage: prefersStage });
     }
   }, [effectiveViewerOpen, viewerChatId, viewerLayout, prefersStage]);
@@ -1479,7 +1479,12 @@ export function SuperAgentWorkspace({
     lastCloudModelRequestedRef.current = false;
     userPickedEngineRef.current = false;
     setLastCloudModel(undefined);
-  }, [cloudAccountEpoch]);
+    setSelection(previous => (
+      previous.runtimeId === PILOT_RUNTIME_ID && !activeChat?.threadId && previous.model !== 'default'
+        ? { ...previous, model: 'default' }
+        : previous
+    ));
+  }, [cloudAccountEpoch, activeChat?.threadId]);
 
   // Read the user's last cloud pick once the cloud runtime is available, whatever conversation is open (OPEND-6233).
   const pilotOnline = availableRuntimes.some(item => item.id === PILOT_RUNTIME_ID && item.status === 'online');
@@ -1520,7 +1525,7 @@ export function SuperAgentWorkspace({
     );
 
     const current = selection.runtimeId ? online.find(item => item.id === selection.runtimeId) : undefined;
-    if (current?.id === PILOT_RUNTIME_ID && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
+    if (current?.id === PILOT_RUNTIME_ID && !runtimesLoading && !activeChat?.threadId && !userPickedEngineRef.current && lastCloudModel !== undefined) {
       // A draft shows the user's last pick, else follows the latest Pilot default until the user picks a model (OPEND-6233).
       const draftModel = preferredCloudModel(current, selection.engine, lastCloudModel);
       if (draftModel && selection.model !== draftModel) {
@@ -1544,8 +1549,8 @@ export function SuperAgentWorkspace({
       ?? (!runtimesDir.localDirectAvailable ? online.find(item => item.runnableAgentIds.length > 0) ?? online[0] : undefined);
     if (!preferred) return;
 
-    // Wait for the user's last pick so the picker does not show Pilot's default first (OPEND-6233).
-    if (preferred.id === PILOT_RUNTIME_ID && lastCloudModel === undefined) return;
+    // Wait for the user's last pick (and any in-flight runtime refresh after sign-in) so the picker never stamps a stale guest default (OPEND-6233).
+    if (preferred.id === PILOT_RUNTIME_ID && (lastCloudModel === undefined || runtimesLoading)) return;
     const firstEngine = engineFor(preferred) ?? selection.engine;
     const cloudDefault = preferred.id === PILOT_RUNTIME_ID
       ? preferredCloudModel(preferred, firstEngine, lastCloudModel)
@@ -1556,7 +1561,7 @@ export function SuperAgentWorkspace({
       model: cloudDefault ?? 'default',
       reasoning: 'default',
     });
-  }, [runtimesDir, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
+  }, [runtimesDir, runtimesLoading, availableRuntimes, activeChat, selection.runtimeId, selection.engine, selection.model, launchHostAgent, agentDir, agents, lastCloudModel]);
 
   useEffect(() => {
     const now = Date.now();
@@ -2092,6 +2097,13 @@ export function SuperAgentWorkspace({
    * another conversation or reset the blank task while the request ran, the new one only joins the list and the
    * newer task keeps the composer (OPEND-6676).
    */
+  // Pilot resolves automatic selections when the request arrives and keeps established sessions pinned.
+  // The user's remembered pick is not automatic, so it is sent as chosen (OPEND-6233).
+  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel
+    ? 'default'
+    : selection.model;
+  const requestedCreateModel = turnModel !== 'default' ? turnModel : undefined;
+
   const createChat = useCallback(async (init?: {
     intent?: SuperAgentIntent;
     title?: string;
@@ -2107,10 +2119,13 @@ export function SuperAgentWorkspace({
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
     // finishes after a task switch or a blank-task reset (`homeVisit` / New task) is not applied here.
     const scopeKeyAtRequest = composerScopeRef.current.key;
+    const createModel = init?.turn?.model
+      ? (init.turn.model !== 'default' ? init.turn.model : undefined)
+      : requestedCreateModel;
     const { conversation } = await createSuperAgentChat({
       ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
       engine: selection.engine,
-      model: selection.model !== 'default' ? selection.model : undefined,
+      model: createModel,
       permissionMode: init?.permissionMode ?? permissionMode,
       ...(init?.intent ? { intent: init.intent } : {}),
       ...(init?.title ? { title: init.title } : {}),
@@ -2130,7 +2145,7 @@ export function SuperAgentWorkspace({
     markMaterializedInPlace(conversation.id);
     onChatIdChange(conversation.id, true);
     return conversation;
-  }, [selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
+  }, [selection.runtimeId, selection.engine, requestedCreateModel, permissionMode, applyChatSnapshot, onChatIdChange, upsertGlobalConversation, setConversations]);
 
   const applyPendingHandoff = useCallback(() => {
     if (!active) return;
@@ -2167,7 +2182,6 @@ export function SuperAgentWorkspace({
 
     const mountOptimisticTvArtifact = (artifact?: Partial<SuperAgentArtifact>) => {
       if (!isTvCanvasArtifact(artifact)) return false;
-      setViewerWidth(prev => prev ?? 720);
       if (artifact?.id && artifact.url) {
         const now = Date.now();
         const previewArtifact: SuperAgentArtifact = {
@@ -2452,11 +2466,6 @@ export function SuperAgentWorkspace({
     if (sendingCountRef.current === 0) setSending(false);
   }, []);
 
-  // Pilot resolves automatic selections when the request arrives and keeps established sessions pinned.
-  // The user's remembered pick is not automatic, so it is sent as chosen (OPEND-6233).
-  const turnModel = selection.runtimeId === PILOT_RUNTIME_ID && !userPickedEngineRef.current && selection.model !== lastCloudModel
-    ? 'default'
-    : selection.model;
   const resumeRequestIds = useRef(new Map<string, string>());
   const handleSend = async (
     text: string,
@@ -2477,6 +2486,8 @@ export function SuperAgentWorkspace({
       keepDraftAttachments?: boolean;
       /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
       engine?: SuperAgentEngine;
+      /** Explicit cloud model override (e.g. one-click switch & retry after a model failure). */
+      model?: string;
       interactionTrack?: SuperAgentInteractionTrack;
       supportsChoiceCard?: boolean;
       choiceCardResponse?: SuperAgentChoiceCardResponse;
@@ -2505,7 +2516,7 @@ export function SuperAgentWorkspace({
         ...(viewerOpen && activeTabId ? { activeArtifactId: activeTabId } : {}),
         ...(selection.runtimeId ? { runtimeId: selection.runtimeId } : {}),
         engine: meta?.engine ?? selection.engine,
-        model: meta?.engine && meta.engine !== selection.engine ? 'default' : turnModel,
+        model: meta?.model ?? (meta?.engine && meta.engine !== selection.engine ? 'default' : turnModel),
         reasoning: meta?.engine && meta.engine !== selection.engine ? 'default' : selection.reasoning,
         permissionMode,
         attachments: outgoingAttachments,
@@ -2515,7 +2526,14 @@ export function SuperAgentWorkspace({
       };
       if (meta?.engine && meta.engine !== selection.engine) {
         userPickedEngineRef.current = true;
-        setSelection(prev => ({ ...prev, engine: meta.engine!, model: 'default', reasoning: 'default' }));
+        setSelection(prev => ({ ...prev, engine: meta.engine!, model: meta?.model ?? 'default', reasoning: 'default' }));
+      } else if (meta?.model && meta.model !== 'default') {
+        userPickedEngineRef.current = true;
+        if (selection.runtimeId === PILOT_RUNTIME_ID && meta.model !== lastCloudModel) {
+          setLastCloudModel(meta.model);
+          saveLastCloudModel(meta.model);
+        }
+        setSelection(prev => (prev.model === meta.model ? prev : { ...prev, model: meta.model! }));
       }
       if (activeChat?.state === 'running' && !(activeChat.approvals?.length)) {
         meta?.onTargetChat?.(activeChat.id);
@@ -2852,7 +2870,6 @@ export function SuperAgentWorkspace({
           handedOffDesignProjectRef.current = projectId;
           setOpenTabIds(prev => (prev.includes(linkedArtifactId) ? prev : [...prev, linkedArtifactId]));
           setActiveTabId(linkedArtifactId);
-          setViewerWidth(prev => prev ?? 720);
           setViewerOpen(true);
           onChatIdChange(linked.id, replace);
           return;
@@ -2885,7 +2902,7 @@ export function SuperAgentWorkspace({
       const artifactId = `design:${projectId}`;
       const { conversation } = await createSuperAgentChat({
         engine: selection.engine,
-        model: selection.model !== 'default' ? selection.model : undefined,
+        model: requestedCreateModel,
         runtimeId: selection.runtimeId,
         permissionMode,
         title: resolvedTitle,
@@ -2908,7 +2925,6 @@ export function SuperAgentWorkspace({
       applyChatSnapshot(conversation, true);
       setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
       setActiveTabId(artifactId);
-      setViewerWidth(prev => prev ?? 720);
       setViewerOpen(true);
       setAttachments([{
         id: projectId,
@@ -2921,7 +2937,6 @@ export function SuperAgentWorkspace({
     } catch {
       // Fallback to local split preview when unauthenticated or chat creation is unavailable.
       const now = Date.now();
-      setViewerWidth(prev => prev ?? 720);
       openLocalPreviewArtifact({
         id: `design:${projectId}`,
         kind: 'design-project',
@@ -2992,7 +3007,6 @@ export function SuperAgentWorkspace({
     });
     if (requestedCanvasId) {
       const now = Date.now();
-      setViewerWidth(prev => prev ?? 720);
       openLocalPreviewArtifact({
         id: `tv:${projectId}:${requestedCanvasId}`,
         kind: 'web',
@@ -3040,7 +3054,6 @@ export function SuperAgentWorkspace({
           setOpenTabIds(prev => (prev.includes(expectedArtifactId) ? prev : [...prev, expectedArtifactId]));
           setActiveTabId(expectedArtifactId);
         }
-        setViewerWidth(prev => prev ?? 720);
         setViewerOpen(true);
         onChatIdChange(linked.id, replace);
         return;
@@ -3057,7 +3070,7 @@ export function SuperAgentWorkspace({
       const artifactUrl = buildTvCanvasArtifactUrl(projectId, resolvedCanvasId, target.workspaceId);
       const { conversation } = await createSuperAgentChat({
         engine: selection.engine,
-        model: selection.model !== 'default' ? selection.model : undefined,
+        model: requestedCreateModel,
         runtimeId: selection.runtimeId,
         permissionMode,
         title: resolvedTitle,
@@ -3079,7 +3092,6 @@ export function SuperAgentWorkspace({
       applyChatSnapshot(conversation, true);
       setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
       setActiveTabId(artifactId);
-      setViewerWidth(prev => prev ?? 720);
       setViewerOpen(true);
       setAttachments([{
         id: projectId,
@@ -3094,7 +3106,6 @@ export function SuperAgentWorkspace({
       setFailedTvCanvasKey(targetKey);
       if (requestedCanvasId) {
         const now = Date.now();
-        setViewerWidth(prev => prev ?? 720);
         openLocalPreviewArtifact({
           id: `tv:${projectId}:${requestedCanvasId}`,
           kind: 'web',
@@ -4126,7 +4137,7 @@ export function SuperAgentWorkspace({
         rememberInstruction(copy.id, created.agentInstruction);
         if (!stillViewing()) return;
         const { conversation } = await createSuperAgentChat({
-          engine: selection.engine, model: selection.model !== 'default' ? selection.model : undefined,
+          engine: selection.engine, model: requestedCreateModel,
           runtimeId: selection.runtimeId, permissionMode, title, intent: 'game', initialArtifact: toGameArtifact(copy, title),
           interactionTrack: 'direct', supportsChoiceCard: false,
           requestId: trialRemix.current.requestId,
@@ -4236,7 +4247,7 @@ export function SuperAgentWorkspace({
         },
         runtimeId: selection.runtimeId,
         engine: selection.engine,
-        model: selection.model === 'default' ? undefined : selection.model,
+        model: requestedCreateModel,
         permissionMode,
       });
       const created = res.conversation;
@@ -4725,12 +4736,13 @@ export function SuperAgentWorkspace({
     return measured > 0 ? measured : 240;
   }, []);
 
-  const effectiveViewerWidth =
-    viewerExpanded || narrow || viewerWidth === null
-      ? null
-      : clampSuperAgentViewerWidth(viewerWidth, containerWidth, getDockedSidebarWidth());
+  const minCenterWidth = isStageViewerActive ? 320 : MIN_CENTER_WIDTH;
+  const sidebarWidth = getDockedSidebarWidth();
+  const maxViewerWidth = clampSuperAgentViewerWidth(Infinity, containerWidth, sidebarWidth, minCenterWidth);
+  const effectiveViewerWidth = viewerExpanded || narrow || (!containerWidth && viewerWidth === null)
+    ? null
+    : clampSuperAgentViewerWidth(viewerWidth ?? maxViewerWidth, containerWidth, sidebarWidth, minCenterWidth);
 
-  const maxViewerWidth = clampSuperAgentViewerWidth(10_000, containerWidth, getDockedSidebarWidth());
   const [activeDesignProjectAccess, setActiveDesignProjectAccess] = useState<ActiveDesignProjectAccess | null>(null);
   const activeViewerArtifact = viewerArtifacts.find(item => item.id === activeTabId);
   const readOnlyDesignProject = useMemo(() => {
@@ -4758,8 +4770,8 @@ export function SuperAgentWorkspace({
     const totalWidth = rootRef.current?.clientWidth ?? 0;
     const dockedSidebar = getDockedSidebarWidth();
     const delta = drag.startX - clientX;
-    setViewerWidth(clampSuperAgentViewerWidth(drag.startWidth + delta, totalWidth, dockedSidebar));
-  }, [getDockedSidebarWidth]);
+    setViewerWidth(clampSuperAgentViewerWidth(drag.startWidth + delta, totalWidth, dockedSidebar, minCenterWidth));
+  }, [getDockedSidebarWidth, minCenterWidth]);
 
   const stopResize = useCallback((pointerId?: number) => {
     const drag = dragStartRef.current;
@@ -5037,7 +5049,7 @@ export function SuperAgentWorkspace({
           aria-label={t('Resize Artifact Viewer')}
           aria-valuemin={MIN_VIEWER_WIDTH}
           aria-valuemax={maxViewerWidth}
-          aria-valuenow={effectiveViewerWidth ?? clampSuperAgentViewerWidth(560, containerWidth, getDockedSidebarWidth())}
+          aria-valuenow={effectiveViewerWidth ?? maxViewerWidth}
           className="om-sa-resizer"
           onPointerDown={event => {
             if (event.button !== 0 || !event.isPrimary) return;
@@ -5073,13 +5085,13 @@ export function SuperAgentWorkspace({
             const totalWidth = rootRef.current?.clientWidth ?? containerWidth;
             const dockedSidebar = getDockedSidebarWidth();
             const current = effectiveViewerWidth
-              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, totalWidth, dockedSidebar));
+              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, totalWidth, dockedSidebar, minCenterWidth));
             if (event.key === 'ArrowLeft') {
               event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current + 24, totalWidth, dockedSidebar));
+              setViewerWidth(clampSuperAgentViewerWidth(current + 24, totalWidth, dockedSidebar, minCenterWidth));
             } else if (event.key === 'ArrowRight') {
               event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current - 24, totalWidth, dockedSidebar));
+              setViewerWidth(clampSuperAgentViewerWidth(current - 24, totalWidth, dockedSidebar, minCenterWidth));
             }
           }}
         />

@@ -131,6 +131,35 @@ export interface TvInternalCanvasRecord {
   embedPath: string;
 }
 
+export interface TvInternalNodeOutputAsset {
+  assetId: string;
+  kind: 'image' | 'video' | 'audio' | string;
+  name?: string;
+  relativePath?: string;
+  url?: string;
+  sizeBytes?: number;
+}
+
+export interface TvInternalNodeOutputSummary {
+  nodeId: string;
+  label?: string;
+  type: string;
+  status: string;
+  model?: string;
+  aspectRatio?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  outputText?: string;
+  assets: TvInternalNodeOutputAsset[];
+}
+
+export interface TvInternalCanvasOutputsResponse {
+  projectId: string;
+  canvasId: string;
+  revision: string;
+  outputs: TvInternalNodeOutputSummary[];
+}
+
 export interface TvInternalAuthorOperation {
   op: 'replace_graph' | 'add_node' | 'update_node' | 'delete_node' | 'connect_nodes' | 'disconnect_nodes';
   graph?: TvCanvasGraphDocument;

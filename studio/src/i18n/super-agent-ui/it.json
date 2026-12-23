@@ -1617,5 +1617,8 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Avviso di sovrapposizione: {active} nodo/i sono già in esecuzione e {completed} sono già completati. Confermando verranno rigenerati e addebitati di nuovo.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Avviso di sovrapposizione: {active} nodo/i sono già in esecuzione su questo canvas. Confermando verranno eseguiti e addebitati di nuovo.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avviso di sovrapposizione: {completed} nodo/i sono già completati. Confermando verranno rigenerati e addebitati di nuovo.",
-  "Short Drama project": "Progetto di miniserie"
+  "Short Drama project": "Progetto di miniserie",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Il modello ha raggiunto il limite di token di ragionamento o di output prima di rispondere. Fai clic su «Riprova» o semplifica la richiesta per continuare.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "La scrittura dei file è stata interrotta prima del completamento, quindi i file del progetto potrebbero essere incompleti. Fai clic su «Riprova» per continuare.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "L’ultima scrittura di file è stata interrotta prima del completamento, quindi alcuni file del progetto potrebbero essere incompleti. Chiedimi di continuare per completare i file rimanenti."
 }

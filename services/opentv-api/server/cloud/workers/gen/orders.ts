@@ -11,7 +11,7 @@ import {
 import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
-import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
+import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
@@ -90,7 +90,7 @@ const PERMANENT_429_CODES = new Set([
 ]);
 
 const MAX_PRE_BILLING_429_ATTEMPTS = 6;
-const MAX_PRE_BILLING_429_WINDOW_MS = 180_000;
+const MAX_PRE_BILLING_429_WINDOW_MS = 300_000;
 const PRE_BILLING_429_COUNTER_TTL_SEC = 900;
 const preBilling429Key = (ws: string, key: string) => `tv:gen:429:${ws}:${key}`;
 const fallback429Counts = new Map<string, { count: number; expiresAt: number }>();
@@ -743,6 +743,10 @@ async function finish(
         const takeKind = modality === 'image' ? 'image' : modality === 'audio' ? 'audio' : 'video';
         updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
       }
+    } else if (state === 'failed') {
+      // Always persist concrete errorCode/errorMessage onto the canvas node so failed/timed-out
+      // nodes never silently revert to blank idle state (OPEND-8748).
+      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg);
     }
     return true;
   });
