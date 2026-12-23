@@ -1128,12 +1128,14 @@ export function SuperAgentWorkspace({
     ));
     if (candidates.length === 0) return;
     let cancelled = false;
+    const startedSyncKeys: string[] = [];
     for (const [projectId, info] of candidates) {
       const syncKey = `${id}:${projectId}`;
       syncedTvActiveCanvasRef.current.add(syncKey);
+      startedSyncKeys.push(syncKey);
       void fetchTvProjectOverview(projectId, info.workspaceId, { needCanvasId: true })
         .then(overview => {
-          if (cancelled || !overview?.canvasId || overview.canvasId === info.canvasId) return;
+          if (cancelled || !overview?.canvasId) return;
           const nextCanvasId = overview.canvasId;
           setResolvedTvCanvasByProject(prev => (prev[projectId] === nextCanvasId ? prev : { ...prev, [projectId]: nextCanvasId }));
         })
@@ -1143,6 +1145,9 @@ export function SuperAgentWorkspace({
     }
     return () => {
       cancelled = true;
+      for (const syncKey of startedSyncKeys) {
+        syncedTvActiveCanvasRef.current.delete(syncKey);
+      }
     };
   }, [active, activeChat?.id, chatArtifacts.artifacts]);
   const viewerArtifacts = useMemo(() => {

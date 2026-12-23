@@ -8,7 +8,7 @@ import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
-import { channel, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
+import { channel, jobDiagnosticView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectReadableSql } from '../projects/common.ts';
 import { cancel, start } from './runs.ts';
 
@@ -160,7 +160,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     const actor = c.get('actor');
     const wsType = actor.workspaceType ?? 'personal';
     const { rows } = await db.query<JobView>(
-      jobView + ` AND ($2::text IS NULL OR r.project_id=$2)
+      jobDiagnosticView + ` AND ($2::text IS NULL OR r.project_id=$2)
       AND ($3::text IS NULL OR j.run_id=$3)
       AND (
         (r.project_id = 'adapt-studio' AND ($4::text <> 'team' OR j.amr_workspace_member_id = $5))
@@ -203,7 +203,7 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     const ws = actor.workspaceId;
     const wsType = actor.workspaceType ?? 'personal';
     const { rows: [job] } = await db.query<JobView & { memberId?: string }>(
-      jobView + ` AND j.job_id=$2
+      jobDiagnosticView + ` AND j.job_id=$2
       AND (
         (r.project_id = 'adapt-studio' AND ($3::text <> 'team' OR j.amr_workspace_member_id = $4))
         OR EXISTS (

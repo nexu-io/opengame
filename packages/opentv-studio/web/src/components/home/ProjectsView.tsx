@@ -1,5 +1,5 @@
 import { isCloud } from '@/api/cloud';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
@@ -49,6 +49,12 @@ export function ProjectsView() {
   const [renaming, setRenaming] = useState(false);
   const dragDepthRef = useRef(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isCloud()) {
+      void useAppStore.getState().refreshProjects();
+    }
+  }, []);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleting) return;
@@ -281,7 +287,9 @@ export function ProjectsView() {
               <article key={p.id} data-testid={`project-card-${p.id}`} className="otv-card otv-project-card">
                 <Link
                   className="otv-project-open"
-                  to={buildWorkspacePath(p.id, 'canvas', p.activeCanvasId ?? p.canvases?.[0]?.id)}
+                  to={isCloud()
+                    ? buildWorkspacePath(p.id, 'canvas')
+                    : buildWorkspacePath(p.id, 'canvas', p.activeCanvasId ?? p.canvases?.[0]?.id)}
                   title={`${p.name}\n${p.rootDir}`}
                   aria-label={`${t.app.open} ${label}`}
                 >

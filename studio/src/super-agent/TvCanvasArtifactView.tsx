@@ -42,12 +42,46 @@ export function TvCanvasArtifactView({
   );
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loadedRef = useRef(false);
+  const liveCanvasRef = useRef<{ projectId: string; canvasId: string } | null>(null);
+  const lastUrlRef = useRef(url);
   const parsedTarget = useMemo(() => parseTvCanvasArtifactUrl(url), [url]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== frameRef.current?.contentWindow) return;
+      const payload = event.data as { type?: unknown; projectId?: unknown; canvasId?: unknown } | null;
+      if (
+        !payload
+        || payload.type !== 'opentv:active-canvas'
+        || typeof payload.projectId !== 'string'
+        || typeof payload.canvasId !== 'string'
+      ) {
+        return;
+      }
+      const nextProjectId = payload.projectId.trim();
+      const nextCanvasId = payload.canvasId.trim();
+      if (!nextProjectId || !nextCanvasId) return;
+      if (parsedTarget && parsedTarget.projectId !== nextProjectId) return;
+      liveCanvasRef.current = { projectId: nextProjectId, canvasId: nextCanvasId };
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [parsedTarget]);
+
   const iframeSrc = useMemo(() => {
+    if (lastUrlRef.current !== url) {
+      lastUrlRef.current = url;
+      liveCanvasRef.current = null;
+    }
     const embedPath = tvCanvasEmbedPath(url);
     if (!embedPath) return null;
-    const [pathname, rawSearch = ''] = embedPath.split('?');
+    const [rawPathname, rawSearch = ''] = embedPath.split('?');
+    const liveCanvas = liveCanvasRef.current;
+    const pathname = parsedTarget && liveCanvas && liveCanvas.projectId === parsedTarget.projectId
+      ? `/opentv-app/projects/${encodeURIComponent(parsedTarget.projectId)}/canvas/${encodeURIComponent(liveCanvas.canvasId)}`
+      : rawPathname;
     const params = new URLSearchParams(rawSearch);
     params.set('cloud', '1');
     params.set('embed', 'studio');

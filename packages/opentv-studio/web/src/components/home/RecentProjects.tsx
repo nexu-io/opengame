@@ -1,3 +1,4 @@
+import { isCloud } from '@/api/cloud';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
@@ -21,7 +22,9 @@ export function RecentProjects({ projects }: { projects: ProjectMetadata[] }) {
       name: project.name,
       updatedAt: project.updatedAt,
       sources: covers.get(project.id)!,
-      to: buildWorkspacePath(project.id, 'canvas', project.activeCanvasId ?? project.canvases?.[0]?.id),
+      to: isCloud()
+        ? buildWorkspacePath(project.id, 'canvas')
+        : buildWorkspacePath(project.id, 'canvas', project.activeCanvasId ?? project.canvases?.[0]?.id),
     }))} />
   );
 }

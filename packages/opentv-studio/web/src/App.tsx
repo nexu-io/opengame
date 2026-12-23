@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
 import { IconTooltips } from './components/common/IconTooltips';
 import { createAppRouter } from './router';
+import { parseWorkspacePath } from './router/paths';
+import { useAppStore } from './store/useAppStore';
 import { registerTrackingLoader } from './tracking/tracert';
 import { isStudioEmbed, isStudioPaneEmbed } from './utils/studioEmbed';
 
@@ -24,34 +26,58 @@ export function App() {
   const router = getAppRouter();
 
   useEffect(() => {
-    if (!isStudioEmbed() || isStudioPaneEmbed() || typeof window === 'undefined' || window.self === window.top) return;
-    const notify = (pathname: string) => {
-      const relative = pathname.startsWith(EMBED_BASE)
+    if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) return;
+    const toRelativePath = (pathname: string) => (
+      pathname.startsWith(EMBED_BASE)
         ? pathname.slice(EMBED_BASE.length) || '/'
-        : (pathname || '/');
-      window.parent.postMessage({ type: 'opentv:route', path: relative }, window.location.origin);
+        : (pathname || '/')
+    );
+
+    if (isStudioPaneEmbed()) {
+      let lastReported = '';
+      const notifyActiveCanvas = (pathname: string) => {
+        const parsed = parseWorkspacePath(toRelativePath(pathname));
+        if (!parsed?.projectId || !parsed.canvasId) return;
+        const key = `${parsed.projectId}:${parsed.canvasId}`;
+        if (key === lastReported) return;
+        lastReported = key;
+        window.parent.postMessage(
+          { type: 'opentv:active-canvas', projectId: parsed.projectId, canvasId: parsed.canvasId },
+          window.location.origin,
+        );
+      };
+      notifyActiveCanvas(router.state.location.pathname);
+      return router.subscribe((state) => {
+        notifyActiveCanvas(state.location.pathname);
+      });
+    }
+
+    const notify = (pathname: string) => {
+      window.parent.postMessage({ type: 'opentv:route', path: toRelativePath(pathname) }, window.location.origin);
     };
     notify(router.state.location.pathname);
     const unsubscribe = router.subscribe((state) => {
       notify(state.location.pathname);
     });
-    const handleHostNavigate = (event: MessageEvent) => {
+    const handleHostMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
       const data = event.data as { type?: unknown; path?: unknown } | null;
-      if (!data || data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;
+      if (!data) return;
+      if (data.type === 'opentv:refresh-projects') {
+        void useAppStore.getState().refreshProjects();
+        return;
+      }
+      if (data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;
       const target = data.path.startsWith('/') && !data.path.startsWith('//') ? data.path : '/';
-      const currentRaw = router.state.location.pathname;
-      const currentRel = currentRaw.startsWith(EMBED_BASE)
-        ? currentRaw.slice(EMBED_BASE.length) || '/'
-        : (currentRaw || '/');
+      const currentRel = toRelativePath(router.state.location.pathname);
       if (target !== currentRel) {
         void router.navigate(target);
       }
     };
-    window.addEventListener('message', handleHostNavigate);
+    window.addEventListener('message', handleHostMessage);
     return () => {
       unsubscribe();
-      window.removeEventListener('message', handleHostNavigate);
+      window.removeEventListener('message', handleHostMessage);
     };
   }, [router]);
 

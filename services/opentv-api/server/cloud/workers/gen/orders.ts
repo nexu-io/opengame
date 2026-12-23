@@ -27,8 +27,17 @@ interface Order extends Attribution {
   modality?: StepModality | null;
   uncertain_since?: string | Date | null;
   uncertain_ms?: number | null;
+  run_age_ms?: number | null;
   prior_error_code?: string | null;
   pendingReconciliation?: boolean;
+}
+
+const DEFAULT_MAX_ASYNC_TASK_RUNTIME_MS = 20 * 60_000;
+
+function resolveMaxAsyncTaskRuntimeMs(): number {
+  const raw = Number(process.env.OPENTV_MAX_ASYNC_TASK_RUNTIME_MS);
+  if (Number.isFinite(raw) && raw >= 60_000) return Math.floor(raw);
+  return DEFAULT_MAX_ASYNC_TASK_RUNTIME_MS;
 }
 
 export interface Services {
@@ -684,10 +693,15 @@ async function finish(
   }
   let blob: BlobInfo | undefined;
   if (state === 'succeeded' && services && modality !== 'text' && modality !== 'editor') {
+    const defaultContentType = modality === 'video'
+      ? 'video/mp4'
+      : modality === 'audio'
+        ? 'audio/mpeg'
+        : 'image/png';
     if (artifact?.bytes && services.media.saveBytes) {
-      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
+      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? defaultContentType);
     } else if (artifact?.url && services.media.saveUrl) {
-      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
+      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? defaultContentType);
     } else if (task && modality === 'video') {
       blob = await services.media.save(order, task);
     }
@@ -958,6 +972,34 @@ async function persist(
     return;
   }
   const normalizedState = state === 'queued' || state === 'pending' || state === 'submitted' ? 'queued' : 'running';
+
+  // Watchdog: prevent an upstream async media task that never reaches a terminal state
+  // from pinning a workspace concurrency slot and showing 1% indefinitely (OPEND-8354).
+  if (
+    phase === 'poll'
+    && typeof order.run_age_ms === 'number'
+    && Number.isFinite(order.run_age_ms)
+    && order.run_age_ms >= resolveMaxAsyncTaskRuntimeMs()
+  ) {
+    if (services) {
+      await services.media.cancel(order, id).catch(() => {
+        // fail-open: best-effort upstream cancel when watchdog times out a stuck task
+      });
+    }
+    await finish(
+      db,
+      order,
+      order.status === 'cancelling' ? 'cancelled' : 'failed',
+      id,
+      services,
+      { modality },
+      {
+        code: 'UPSTREAM_TASK_TIMEOUT',
+        message: 'The upstream media provider did not finish the task within the allowed time.',
+      },
+    );
+    return;
+  }
 
   // Keep a late task ID even if cancel raced the POST. Never revive a cancelled job.
   await db.query(`WITH locked AS (
@@ -1469,10 +1511,12 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       ORDER BY inspect_at LIMIT 16 FOR UPDATE SKIP LOCKED
     )
     UPDATE tv_video_orders o SET inspect_at=now()+interval '30 seconds'
-    FROM due,tv_jobs j WHERE o.idempotency_key=due.idempotency_key
-      AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns},
+    FROM due, tv_jobs j, tv_dag_runs r WHERE o.idempotency_key=due.idempotency_key
+      AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id
+      AND r.workspace_id=j.workspace_id AND r.run_id=j.run_id RETURNING ${columns},
       j.error_code AS prior_error_code,
-      (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms`);
+      (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms,
+      (extract(epoch from (now()-r.created_at))*1000)::float8 AS run_age_ms`);
   const results = await Promise.allSettled(rows.map(async order => {
     const { modality, plan } = await resolveOrderContext(order, services);
     if (modality === 'editor') return;

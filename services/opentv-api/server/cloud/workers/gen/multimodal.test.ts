@@ -2192,4 +2192,95 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(permanent.job.status, 'failed');
     assert.equal(permanent.job.errorCode, 'quota_exceeded');
   });
+
+  it('times out stuck upstream async video tasks past the watchdog limit and uses video/mp4 fallback MIME on saveUrl (OPEND-8354)', async () => {
+    const fTimeout = fixture('video');
+    fTimeout.order.status = 'running';
+    fTimeout.order.task_id = 'vwt_stuck_1';
+    fTimeout.job.status = 'running';
+    let cancelledTaskId: string | null = null;
+    let releasedJob: string | null = null;
+    let recordedError: { code?: string; message?: string } = {};
+
+    const dbTimeout = {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes('WITH due AS')) {
+          return { rows: [{ ...fTimeout.order, run_age_ms: 21 * 60_000 }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: fTimeout.job.status }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_video_orders SET status=$2')) {
+          fTimeout.order.status = String(params?.[1] ?? 'failed');
+          return { rows: [{ status: fTimeout.order.status }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4')) {
+          fTimeout.job.status = String(params?.[2] ?? 'failed');
+          recordedError = { code: String(params?.[3] ?? ''), message: String(params?.[4] ?? '') };
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fTimeout.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string, params?: unknown[]) => dbTimeout.query(sql, params), release: () => {} }),
+    } as unknown as Pool;
+
+    const servicesTimeout: Services = {
+      bus: {
+        ...fTimeout.bus,
+        release: async (_ws: string, job: string) => { releasedJob = job; return 1; },
+      },
+      media: {
+        cancel: async (_actor, taskId) => { cancelledTaskId = taskId; },
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+      },
+    };
+    const apiStillRunning = createAmr(
+      { AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' },
+      async () => Response.json({ task_id: 'vwt_stuck_1', status: 'running' }),
+    );
+    await inspectDue(dbTimeout, apiStillRunning, servicesTimeout, true);
+    assert.equal(cancelledTaskId, 'vwt_stuck_1', 'watchdog should attempt best-effort upstream cancel');
+    assert.equal(fTimeout.job.status, 'failed');
+    assert.equal(recordedError.code, 'UPSTREAM_TASK_TIMEOUT');
+    assert.equal(releasedJob, 'job', 'watchdog failure must release workspace concurrency slot');
+
+    // Verify video saveUrl falls back to video/mp4 (not image/png) when upstream omits content_type
+    const fMime = fixture('video');
+    fMime.order.status = 'running';
+    fMime.order.task_id = 'vwt_url_1';
+    fMime.job.status = 'running';
+    let savedMime = '';
+    const dbMime = {
+      query: async (sql: string) => {
+        if (sql.includes('WITH due AS')) {
+          return { rows: [{ ...fMime.order, run_age_ms: 60_000 }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_video_orders SET task_id=$2,inspect_at=')) return { rows: [], rowCount: 1 };
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: fMime.job.status }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_video_orders SET status=$2')) return { rows: [{ status: 'succeeded' }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4')) { fMime.job.status = 'succeeded'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) return { rows: [{ project_id: 'p1', canvas_id: 'c1', node_id: 'vid-1' }], rowCount: 1 };
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fMime.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string) => dbMime.query(sql), release: () => {} }),
+    } as unknown as Pool;
+    const servicesMime: Services = {
+      bus: fMime.bus,
+      media: {
+        cancel: async () => {},
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+        saveUrl: async (_actor, _url, contentType) => {
+          savedMime = contentType;
+          return { sha: 'b'.repeat(64), size: 2048 };
+        },
+      },
+    };
+    const apiSucceededUrl = createAmr(
+      { AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' },
+      async () => Response.json({ task_id: 'vwt_url_1', status: 'succeeded', assets: [{ url: 'https://cdn.example/out.mp4' }] }),
+    );
+    await inspectDue(dbMime, apiSucceededUrl, servicesMime, true);
+    assert.equal(savedMime, 'video/mp4', 'video saveUrl fallback contentType must be video/mp4');
+    assert.equal(fMime.job.status, 'succeeded');
+  });
 });

@@ -99,12 +99,28 @@ export interface JobView {
   status: JobStatus;
   errorCode?: string | null;
   errorMessage?: string | null;
+  createdAt?: string | null;
+  upstreamTaskId?: string | null;
+  upstreamStatus?: string | null;
 }
 
 export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
   r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
   j.error_code AS "errorCode", j.error_message AS "errorMessage"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
+
+export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
+  r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
+  j.error_code AS "errorCode", j.error_message AS "errorMessage",
+  r.created_at AS "createdAt",
+  lo.task_id AS "upstreamTaskId", lo.status AS "upstreamStatus"
+  FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+  LEFT JOIN LATERAL (
+    SELECT o.task_id, o.status FROM tv_video_orders o
+    WHERE o.workspace_id = j.workspace_id AND o.job_id = j.job_id
+    ORDER BY o.order_seq DESC LIMIT 1
+  ) lo ON true
+  WHERE j.workspace_id = $1`;
 
 const blocked = new Set(['failed', 'cancelled', 'cancelling', 'skipped_upstream_failed']);
 
