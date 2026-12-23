@@ -251,3 +251,33 @@ test('writable <outputs> explicitly separates the outputs folder from game and d
   assert.match(xml, /cannot be passed as projectId/);
   assert.match(xml, /opendesign_project_write\(action="create"\)/);
 });
+
+test('composerTurnOptions strips unselected default media models and model-specific params while keeping explicit selections (OPEND-8683)', () => {
+  const autoTags = [
+    { kind: 'mode', optionKey: 'mode', label: 'Video', source: 'explicit' },
+    { kind: 'param', optionKey: 'videoModelId', label: 'Seedance 2.6', source: 'default' },
+    { kind: 'param', optionKey: 'videoParams.resolution', label: '1080p', source: 'default' },
+    { kind: 'param', optionKey: 'videoParams.aspect_ratio', label: '9:16', source: 'explicit' },
+    { kind: 'param', optionKey: 'imageModelId', label: 'Auto', source: 'explicit' },
+    { kind: 'param', optionKey: 'imageParams.quality', label: 'high', source: 'default' },
+    { kind: 'param', optionKey: 'motionDuration', label: '15s', source: 'default' },
+  ] as const;
+
+  const filtered = composerTurnOptions({ mode: 'motion', contextTags: autoTags });
+  assert.deepEqual(
+    filtered.map(tag => [tag.optionKey, tag.source, tag.label]),
+    [
+      ['mode', 'explicit', 'motion'],
+      ['videoParams.aspect_ratio', 'explicit', '9:16'],
+      ['imageModelId', 'explicit', 'Auto'],
+      ['motionDuration', 'default', '15s'],
+    ],
+  );
+
+  const xml = renderTurnContext({ entryMode: 'motion', options: filtered });
+  assert.doesNotMatch(xml, /Seedance 2\.6/);
+  assert.doesNotMatch(xml, /1080p/);
+  assert.doesNotMatch(xml, /imageParams\.quality/);
+  assert.match(xml, /<option key="videoParams\.aspect_ratio">9:16<\/option>/);
+  assert.match(xml, /<default_options><option key="motionDuration">15s<\/option><\/default_options>/);
+});

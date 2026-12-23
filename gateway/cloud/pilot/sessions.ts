@@ -226,10 +226,22 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined;
 }
 
+export function isPilotModelUnavailableCode(code: string | null | undefined): boolean {
+  return (
+    code === 'unknown_model'
+    || code === 'model_not_found'
+    || code === 'model_unavailable'
+    || code === 'no_model'
+  );
+}
+
 // Preserve explicit Pilot rejections on session creation, reuse and attachment mounts.
 // The turn handler already distinguishes them from a transport outage.
 function sessionRequestError(error: unknown): PilotSessionError {
   const code = errorCode(error);
+  if (isPilotModelUnavailableCode(code)) {
+    return new PilotSessionError('model_unavailable', 'The selected cloud model is unavailable.', { cause: error });
+  }
   // Only the SDK can tell an all-429 retry sequence from a lost write receipt.
   // Use its hint for guidance only. Keep the original error and recovery state.
   const sdk = error as { uncertain?: unknown; rejectionCode?: unknown } | null;
@@ -698,14 +710,14 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         // A refusal during verification or replay cannot rule out an earlier successful create.
         const newRequest = !resend || attempt > 0;
         const rejectedCreate = newRequest && !receivedSession && (error as { uncertain?: unknown } | null)?.uncertain !== true
-          && (code === 'unknown_model' || code === 'model_not_entitled' || code === 'quota_exceeded' || code === 'insufficient_balance');
+          && (isPilotModelUnavailableCode(code) || code === 'model_not_entitled' || code === 'quota_exceeded' || code === 'insufficient_balance');
         if (rejectedCreate || code === 'project_binding_unverified' || (mounts.length > 0 && code === 'not_found')) {
           // A deduplicated create would return the same unusable result after Pilot is upgraded or the plan changes.
           delete record.pendingRequestId;
           await deps.persist(turn);
         }
         if (error instanceof PilotSessionError) throw error;
-        if (code === 'unknown_model') {
+        if (isPilotModelUnavailableCode(code)) {
           throw new PilotSessionError('model_unavailable', 'The selected cloud model is unavailable.', { cause: error });
         }
         // Pilot could not fetch the pinned Skills package and has no cached copy; retrying later can succeed.

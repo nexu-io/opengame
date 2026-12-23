@@ -4058,7 +4058,9 @@ export class SuperAgentConversations {
   ): Promise<SuperAgentChat> {
     // A malformed message fails before a conversation is written.
     validateTurnInput(turn);
-    const created = await this.create(input);
+    const turnRequestsDefaultModel = typeof turn.model === 'string' && turn.model.trim() === 'default';
+    const createInput = turnRequestsDefaultModel && input.model !== undefined ? { ...input, model: undefined } : input;
+    const created = await this.create(createInput);
     try {
       return await this.start(created.id, turn, runtime);
     } catch (error) {
@@ -4146,7 +4148,9 @@ export class SuperAgentConversations {
       ...(workingDir ? { workingDir } : {}),
       ...(runtimeId ? { runtimeId } : {}),
       engine,
-      ...(typeof input.model === 'string' && input.model.trim() ? { model: input.model.trim().slice(0, 300) } : {}),
+      ...(typeof input.model === 'string' && input.model.trim() && input.model.trim() !== 'default'
+        ? { model: input.model.trim().slice(0, 300) }
+        : {}),
       permissionMode,
       ...(initialInteractionTrack ? { interactionTrack: initialInteractionTrack } : {}),
       ...(initialSupportsChoiceCard !== undefined ? { supportsChoiceCard: initialSupportsChoiceCard } : {}),
@@ -7994,7 +7998,8 @@ export class SuperAgentConversations {
       taskDirectiveParts.push(`Entry mode (default hint): ${input.mode}`);
     }
     if (sanitizedTags?.length) {
-      taskDirectiveParts.push(renderComposerOptions(composerTurnOptions({ mode: input.mode, contextTags: sanitizedTags })));
+      const renderedOptions = renderComposerOptions(composerTurnOptions({ mode: input.mode, contextTags: sanitizedTags }));
+      if (renderedOptions) taskDirectiveParts.push(renderedOptions);
     }
     if (!isCoding && cwd && (!active.runtimeId || active.runtimeId === LOCAL_DIRECT_RUNTIME_ID)) {
       taskDirectiveParts.push(`Task project directory: ${cwd}`);

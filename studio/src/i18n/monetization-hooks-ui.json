@@ -128,7 +128,9 @@
     "Only the workspace owner can top up credits or update billing.": "仅空间 Owner 可充值额度或管理账单，请联系空间 Owner 处理。",
     "Check balance": "检查余额",
     "Your OpenDesign balance is too low to continue.": "你的 OpenDesign 余额不足，暂时无法继续。",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "当前可用余额不足以继续调用多模态工具。充值后将自动恢复。"
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "当前可用余额不足以继续调用多模态工具。充值后将自动恢复。",
+    "Selected model unavailable": "当前所选模型暂不可用",
+    "Switch to {model} & retry": "切换至 {model} 并重试"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -259,7 +261,9 @@
     "Only the workspace owner can top up credits or update billing.": "ワークスペースオーナーのみがクレジットのチャージと請求管理を行えます。",
     "Check balance": "残高を確認",
     "Your OpenDesign balance is too low to continue.": "OpenDesign の残高が不足しているため続行できません。",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "残高不足のためマルチモーダルツールの呼び出しを続行できません。チャージ後に自動的に再開します。"
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "残高不足のためマルチモーダルツールの呼び出しを続行できません。チャージ後に自動的に再開します。",
+    "Selected model unavailable": "選択したモデルは利用できません",
+    "Switch to {model} & retry": "{model} に切り替えて再試行"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -390,7 +394,9 @@
     "Only the workspace owner can top up credits or update billing.": "워크스페이스 소유자만 크레딧을 충전하거나 결제를 관리할 수 있습니다.",
     "Check balance": "잔액 확인",
     "Your OpenDesign balance is too low to continue.": "OpenDesign 잔액이 부족해 계속할 수 없습니다.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "잔액이 부족하여 멀티모달 도구 호출을 계속할 수 없습니다. 충전 후 자동으로 재개됩니다."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "잔액이 부족하여 멀티모달 도구 호출을 계속할 수 없습니다. 충전 후 자동으로 재개됩니다.",
+    "Selected model unavailable": "선택한 모델을 사용할 수 없습니다",
+    "Switch to {model} & retry": "{model}(으)로 전환 후 재시도"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -521,7 +527,9 @@
     "Only the workspace owner can top up credits or update billing.": "Nur der Workspace-Inhaber kann Guthaben aufladen oder die Abrechnung verwalten.",
     "Check balance": "Guthaben prüfen",
     "Your OpenDesign balance is too low to continue.": "Dein OpenDesign-Guthaben reicht zum Fortfahren nicht aus.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Dein verfügbares Guthaben reicht nicht aus, um multimodale Tools weiter aufzurufen. Nach der Aufladung wird automatisch fortgesetzt."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Dein verfügbares Guthaben reicht nicht aus, um multimodale Tools weiter aufzurufen. Nach der Aufladung wird automatisch fortgesetzt.",
+    "Selected model unavailable": "Ausgewähltes Modell nicht verfügbar",
+    "Switch to {model} & retry": "Zu {model} wechseln & erneut versuchen"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -652,7 +660,9 @@
     "Only the workspace owner can top up credits or update billing.": "Seul le propriétaire de l’espace peut recharger des crédits ou gérer la facturation.",
     "Check balance": "Vérifier le solde",
     "Your OpenDesign balance is too low to continue.": "Votre solde OpenDesign est trop bas pour continuer.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Votre solde disponible est insuffisant pour continuer à appeler les outils multimodaux. La reprise sera automatique après recharge."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Votre solde disponible est insuffisant pour continuer à appeler les outils multimodaux. La reprise sera automatique après recharge.",
+    "Selected model unavailable": "Modèle sélectionné indisponible",
+    "Switch to {model} & retry": "Passer à {model} et réessayer"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -783,7 +793,9 @@
     "Only the workspace owner can top up credits or update billing.": "Только владелец пространства может пополнять кредиты и управлять оплатой.",
     "Check balance": "Проверить баланс",
     "Your OpenDesign balance is too low to continue.": "Недостаточно средств на балансе OpenDesign для продолжения.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Недостаточно средств для продолжения вызова мультимодальных инструментов. Работа продолжится автоматически после пополнения."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Недостаточно средств для продолжения вызова мультимодальных инструментов. Работа продолжится автоматически после пополнения.",
+    "Selected model unavailable": "Выбранная модель недоступна",
+    "Switch to {model} & retry": "Переключить на {model} и повторить"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -914,7 +926,9 @@
     "Only the workspace owner can top up credits or update billing.": "Solo el propietario del espacio puede recargar créditos o gestionar la facturación.",
     "Check balance": "Comprobar saldo",
     "Your OpenDesign balance is too low to continue.": "Tu saldo de OpenDesign es demasiado bajo para continuar.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Tu saldo disponible no es suficiente para seguir usando herramientas multimodales. Se reanudará automáticamente tras recargar."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Tu saldo disponible no es suficiente para seguir usando herramientas multimodales. Se reanudará automáticamente tras recargar.",
+    "Selected model unavailable": "El modelo seleccionado no está disponible",
+    "Switch to {model} & retry": "Cambiar a {model} y reintentar"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1045,7 +1059,9 @@
     "Only the workspace owner can top up credits or update billing.": "Somente o proprietário do espaço pode recarregar créditos ou gerenciar cobrança.",
     "Check balance": "Verificar saldo",
     "Your OpenDesign balance is too low to continue.": "Seu saldo do OpenDesign está muito baixo para continuar.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Seu saldo disponível é insuficiente para continuar chamando ferramentas multimodais. A execução será retomada automaticamente após a recarga."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Seu saldo disponível é insuficiente para continuar chamando ferramentas multimodais. A execução será retomada automaticamente após a recarga.",
+    "Selected model unavailable": "Modelo selecionado indisponível",
+    "Switch to {model} & retry": "Mudar para {model} e tentar novamente"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1176,7 +1192,9 @@
     "Only the workspace owner can top up credits or update billing.": "Solo il proprietario dello spazio può ricaricare crediti o gestire la fatturazione.",
     "Check balance": "Controlla saldo",
     "Your OpenDesign balance is too low to continue.": "Il tuo saldo OpenDesign è troppo basso per continuare.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Il saldo disponibile non è sufficiente per continuare a usare gli strumenti multimodali. Riprenderà automaticamente dopo la ricarica."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Il saldo disponibile non è sufficiente per continuare a usare gli strumenti multimodali. Riprenderà automaticamente dopo la ricarica.",
+    "Selected model unavailable": "Modello selezionato non disponibile",
+    "Switch to {model} & retry": "Passa a {model} e riprova"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1307,6 +1325,8 @@
     "Only the workspace owner can top up credits or update billing.": "Yalnızca çalışma alanı sahibi kredi yükleyebilir veya faturalandırmayı yönetebilir.",
     "Check balance": "Bakiyeyi kontrol et",
     "Your OpenDesign balance is too low to continue.": "Devam etmek için OpenDesign bakiyeniz yetersiz.",
-    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Çok modlu araçları çağırmaya devam etmek için mevcut bakiyeniz yetersiz. Bakiye yükledikten sonra otomatik olarak devam eder."
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Çok modlu araçları çağırmaya devam etmek için mevcut bakiyeniz yetersiz. Bakiye yükledikten sonra otomatik olarak devam eder.",
+    "Selected model unavailable": "Seçilen model kullanılamıyor",
+    "Switch to {model} & retry": "{model} modeline geç ve yeniden dene"
   }
 }

@@ -686,3 +686,96 @@ test('OPEND-7848: maps reference_image_read_failed to validation storage_failed 
     assert.equal(ev.failureCategory, 'infra');
   }
 });
+
+test('OPEND-8683: maps AMR #2574 signup-grant and unconfirmed media submission error codes while preserving upstream_error_code', async () => {
+  const { classifyMediaGenerationFailure } = await import('../../src/workers/media-generate-failure.ts');
+  const cases = [
+    {
+      code: 'signup_grant_unsupported_operation',
+      category: 'permission_denied',
+      error: 'Reference images require a paid plan.',
+      expectedStage: 'validation',
+      expectedCode: 'entitlement_required',
+      expectedCategory: 'user',
+    },
+    {
+      code: 'signup_grant_unavailable',
+      category: 'permission_denied',
+      error: 'Signup credit is no longer available for this image.',
+      expectedStage: 'upstream',
+      expectedCode: 'insufficient_balance',
+      expectedCategory: 'user',
+    },
+    {
+      code: 'signup_grant_required',
+      category: undefined,
+      error: 'This model requires a signup grant.',
+      expectedStage: 'upstream',
+      expectedCode: 'entitlement_required',
+      expectedCategory: 'user',
+    },
+    {
+      code: 'tier_request_kind_not_entitled',
+      category: undefined,
+      error: 'Your current plan does not include video generation.',
+      expectedStage: 'upstream',
+      expectedCode: 'entitlement_required',
+      expectedCategory: 'user',
+    },
+    {
+      code: 'workspace_task_lease_unavailable',
+      category: undefined,
+      error: 'Workspace task lease check temporarily unavailable.',
+      expectedStage: 'upstream',
+      expectedCode: 'upstream_error',
+      expectedCategory: 'infra',
+    },
+    {
+      code: 'paid_media_quote_unavailable',
+      category: undefined,
+      error: 'Could not retrieve paid media quote.',
+      expectedStage: 'upstream',
+      expectedCode: 'upstream_error',
+      expectedCategory: 'infra',
+    },
+    {
+      code: 'media_submit_unconfirmed',
+      category: undefined,
+      error: 'Media submission receipt could not be confirmed.',
+      expectedStage: 'upstream',
+      expectedCode: 'upstream_error',
+      expectedCategory: 'infra',
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const [ev] = extractPilotMediaGenerationEvents({
+      chatId: 'chat-grant-8683',
+      turnId: 'turn-grant-8683',
+      callId: `call-${item.code}`,
+      tool: 'opendesign_capability_run',
+      args: { requestId: `req-${item.code}`, capabilityId: 'text-to-image', model: 'opendesign:gpt-image-2.6-flare' },
+      output: {
+        ok: false,
+        code: item.code,
+        ...(item.category ? { category: item.category } : {}),
+        error: item.error,
+      },
+      ok: false,
+      durationMs: 42,
+      boundProjects: [],
+      activeArtifacts: [],
+    });
+    assert.ok(ev, item.code);
+    assert.equal(ev.outcome, 'failure', item.code);
+    assert.equal(ev.failureStage, item.expectedStage, item.code);
+    assert.equal(ev.failureCode, item.expectedCode, item.code);
+    assert.equal(ev.failureCategory, item.expectedCategory, item.code);
+    assert.equal(ev.upstreamErrorCode, item.code, `${item.code} must preserve upstream_error_code`);
+
+    const workerMapped = classifyMediaGenerationFailure(item.code, 'upstream', false, { upstreamCode: item.code });
+    assert.equal(workerMapped.failureStage, item.expectedStage, `worker stage for ${item.code}`);
+    assert.equal(workerMapped.failureCode, item.expectedCode, `worker code for ${item.code}`);
+    assert.equal(workerMapped.failureCategory, item.expectedCategory, `worker category for ${item.code}`);
+  }
+});

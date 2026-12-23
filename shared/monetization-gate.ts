@@ -51,6 +51,8 @@ export const PLAN_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'account_not_entitled',
   'plan_not_entitled',
   'tier_model_not_entitled', 'signup_grant_restricted',
+  'signup_grant_required',
+  'signup_grant_unsupported_operation',
   'tier_request_kind_not_entitled',
   'model_access_denied',
   'plan_required',
@@ -74,6 +76,7 @@ export const BALANCE_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'signup_grant_exhausted',
   'signup_grant_expired',
   'signup_grant_insufficient',
+  'signup_grant_unavailable',
   'quota_exceeded',
   ...BILLING_ATTENTION_ERROR_CODES,
 ]);
