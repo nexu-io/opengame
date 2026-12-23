@@ -1,7 +1,7 @@
 import { signupGrantImageModel, type SignupGrantOffer, NB3_FLAGSHIP_MODEL } from '../../../shared/signup-grant';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
 import { isUnifiedCloudGateway } from '../../../shared/monetization-gate';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -198,7 +198,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     if (!isModelRunnableOnProvider(model, providers)) return false;
     const provider = providers.find(item => item.id === model.provider);
     if (!provider) return false;
-    if (provider.mediaEntitlement === 'included') return true;
+    if (provider.mediaEntitlement === 'included' || hasFreeWalletMediaAccess(provider)) return true;
     return Boolean(provider.entitledModelIds?.includes(model.id));
   };
 
@@ -220,7 +220,8 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
       }
       if (isFreePlanUser) {
         const freeEntitled = isModelFreeEntitled(model);
-        if (imageTier === 'free' && freeTrialActive && freeEntitled) return { kind: 'free', label: 'Free', locked: false };
+        const walletUnlocked = providers.some(provider => provider.id === model.provider && hasFreeWalletMediaAccess(provider));
+        if (imageTier === 'free' && freeTrialActive && freeEntitled && !walletUnlocked) return { kind: 'free', label: 'Free', locked: false };
         if (freeEntitled) return { kind: 'none', locked: false };
         if (imageTier === 'pro') return { kind: 'pro', label: 'Pro / Max', locked: true };
         return { kind: 'plus', label: 'Plus', locked: true };
@@ -231,7 +232,8 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
       return { kind: 'plus', label: 'Plus', locked: true };
     }
     if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
-      && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.mediaEntitlement === 'not-included')) {
+      && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment'
+        && provider.mediaEntitlement === 'not-included' && !hasFreeWalletMediaAccess(provider))) {
       return { kind: 'legacy-locked', label: t('Requires upgrade to Plus'), locked: true };
     }
     if (accountPrompt && accountBilled && !isModelRunnableOnProvider(model, providers) && lockedLabel) {

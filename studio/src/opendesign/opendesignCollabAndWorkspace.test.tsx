@@ -2509,4 +2509,101 @@ describe('ODC-179 project Design Files card grid and multi-select batch operatio
       fetchSpy.mockRestore();
     }
   });
+
+  it('hides the desktop-only import migration button and collapses catalogToolsHost when hideWorkspaceControls is set (OPEND-8619)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://studio.test');
+      if (url.pathname === '/api/design/templates' || url.pathname === '/api/design/workspaces/ws_web_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname === '/api/design/trash') {
+        return new Response(JSON.stringify({ projects: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const toolsHost = document.createElement('div');
+    document.body.appendChild(toolsHost);
+
+    try {
+      const context: WorkspaceCollabContext = {
+        workspaceId: 'ws_web_1', workspaceName: 'Personal workspace', workspaceType: 'personal',
+        workspaceMemberId: 'mem_owner', role: 'owner', memberStatus: 'active',
+        lifecycleState: 'active', effectiveWriteAccess: 'writable',
+        permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+      };
+
+      // Hosted Cloud Web `/design` (`catalogOnly` + `hideWorkspaceControls`): no desktop migration button, portal host stays empty.
+      const hostedCatalog = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'home' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                authenticated
+                hideWorkspaceControls
+                catalogOnly
+                catalogToolsHost={toolsHost}
+                workspaceMemberId="mem_owner"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(hostedCatalog.container.querySelector('[data-testid="open-desktop-migration-button"]')).toBeNull();
+      expect(toolsHost.querySelector('[data-testid="open-desktop-migration-button"]')).toBeNull();
+      expect(toolsHost.innerHTML).toBe('');
+
+      // Hosted Cloud Web `/design/projects` (`!catalogOnly` + `hideWorkspaceControls`): no desktop migration button.
+      const hostedFull = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'home' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                authenticated
+                hideWorkspaceControls
+                workspaceMemberId="mem_owner"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(hostedFull.container.querySelector('[data-testid="open-desktop-migration-button"]')).toBeNull();
+
+      // Standalone mode (`hideWorkspaceControls=false`): desktop migration button remains available.
+      const standalone = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'home' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                authenticated
+                workspaceMemberId="mem_owner"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(standalone.container.querySelector('[data-testid="open-desktop-migration-button"]')).not.toBeNull();
+    } finally {
+      toolsHost.remove();
+      fetchSpy.mockRestore();
+    }
+  });
 });

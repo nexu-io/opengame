@@ -45,7 +45,8 @@ import { AccountHandoffCard } from './AccountHandoffCard';
 import { PilotFailureCard } from './PilotFailureCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, openConcurrencyGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
+import type { CloudAccountSummary } from '../motion/cloudAccountTypes';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { useGameBillingAvailable } from '../gameHostBoundary/availability';
 import { focusRunningTask } from '../gameHostBoundary/chrome';
@@ -3678,8 +3679,10 @@ export function GateActionCard({
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency) && !recovered });
+  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency || isBillingAttention) && !recovered });
   if (hidden) return null;
+  const billingNotice = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null);
+  const isTeamMemberBillingCard = billingNotice.isTeamNonOwner && (isTopUp || isBillingAttention);
   const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
   const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
@@ -3847,20 +3850,41 @@ export function GateActionCard({
   const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
 
   if (isTopUp) {
+    const topUpTitle = isTeamMemberBillingCard ? t('Workspace credits depleted') : t(meta.title);
+    const topUpDescription = isTeamMemberBillingCard
+      ? t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.')
+      : t(meta.description);
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div
+        className="om-sa-action-card om-sa-action-card-structured"
+        data-kind={card.kind}
+        data-paid={isTeamMemberBillingCard ? undefined : 'true'}
+        data-role-notice={isTeamMemberBillingCard ? 'team-member' : undefined}
+        role="group"
+        aria-label={topUpTitle}
+      >
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
               <RemixIcon name={meta.icon} size={15} />
             </span>
-            <strong>{t(meta.title)}</strong>
+            <strong>{topUpTitle}</strong>
           </div>
           {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
+          <p id={descriptionId}>{topUpDescription}</p>
+          {isTeamMemberBillingCard && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
+              <RemixIcon name="information-line" size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
           <div className="om-sa-action-card-kv-list">
             {balanceText && (
               <div className="om-sa-action-card-kv">
@@ -3879,7 +3903,7 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after top-up')}</strong>
             </div>
           </div>
-          {showCampaignPromo && (
+          {!isTeamMemberBillingCard && showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
@@ -3892,24 +3916,39 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              onClick={handleTrigger}
-            >
-              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
-            </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{t(meta.cta)}</span>
-            </Button>
+            {isTeamMemberBillingCard ? (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                data-testid="gate-action-check-balance"
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{t('Check balance')}</span>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-action-card-ghost om-sa-action-card-btn"
+                  onClick={handleTrigger}
+                >
+                  {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-deliverable-btn om-sa-action-card-btn"
+                  data-primary
+                  aria-describedby={descriptionId}
+                  onClick={handleTrigger}
+                >
+                  <span>{t(meta.cta)}</span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -4085,20 +4124,41 @@ export function GateActionCard({
   }
 
   if (isBillingAttention) {
+    const billingTitle = isTeamMemberBillingCard ? t('Contact workspace owner about billing') : t(meta.title);
+    const billingDescription = isTeamMemberBillingCard
+      ? t('This team workspace has a billing issue. Contact the workspace owner to update payment so generation can resume.')
+      : t(meta.description);
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div
+        className="om-sa-action-card om-sa-action-card-structured"
+        data-kind={card.kind}
+        data-paid={isTeamMemberBillingCard ? undefined : 'true'}
+        data-role-notice={isTeamMemberBillingCard ? 'team-member' : undefined}
+        role="group"
+        aria-label={billingTitle}
+      >
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
               <RemixIcon name={meta.icon} size={15} />
             </span>
-            <strong>{t(meta.title)}</strong>
+            <strong>{billingTitle}</strong>
           </div>
           {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
+          <p id={descriptionId}>{billingDescription}</p>
+          {isTeamMemberBillingCard && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
+              <RemixIcon name="information-line" size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
           <div className="om-sa-action-card-kv-list">
             <div className="om-sa-action-card-kv">
               <span>{t('Billing status')}</span>
@@ -4113,24 +4173,39 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              onClick={handleViewBilling}
-            >
-              {t('View billing')}
-            </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{t(meta.cta)}</span>
-            </Button>
+            {isTeamMemberBillingCard ? (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                data-testid="gate-action-check-balance"
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{t('Check balance')}</span>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-action-card-ghost om-sa-action-card-btn"
+                  onClick={handleViewBilling}
+                >
+                  {t('View billing')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-deliverable-btn om-sa-action-card-btn"
+                  data-primary
+                  aria-describedby={descriptionId}
+                  onClick={handleTrigger}
+                >
+                  <span>{t(meta.cta)}</span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </div>

@@ -70,9 +70,9 @@ export type ShelfAttachmentStore = AttachmentStore & {
   /**
    * Copies files into a game's project, or a conversation's attachments project, at
    * `gameAttachmentPath(<path, or their own path>)`, so the Agent of a session that mounts that project can read
-   * them. Files already there are not written again.
+   * them. Files already there are not written again. Returns `true` when a Shelf commit actually wrote new files.
    */
-  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
+  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<boolean>;
   /**
    * The Shelf project that holds the attachments of one conversation without a game (OPEND-6562): created on first
    * use, and the same one on every replica after.
@@ -167,10 +167,11 @@ export function shelfAttachmentStore(input: {
           if (result.status !== 'ok') throw new Error('UPLOAD_NOT_FOUND');
           puts.push({ path, body: new Uint8Array(result.body), contentType: file.contentType });
         }
-        if (!puts.length) return;
+        if (!puts.length) return false;
         // The same files copied again, after an uncertain result, are one commit.
         const requestId = createHash('sha256').update(puts.map(put => put.path).join('\n')).digest('hex').slice(0, 32);
         await client.commit({ projectId: gameProjectId, requestId: `og-attachment-copy:${requestId}`, puts });
+        return true;
       } catch (error) {
         throw shelfFailure(error);
       }

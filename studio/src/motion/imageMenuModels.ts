@@ -1,6 +1,6 @@
 import { isCloudWebMode } from './entitlementModalBus';
 import { generationOptions } from '../../../shared/generation-options';
-import { isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, type Model, type ProviderState } from '../../../shared/gateway';
 import { providerRegistry, registeredProvider } from '../../../shared/provider-registry';
 import { openDesignImageReferenceCap, openDesignModelLabel, openDesignModels } from '../../../shared/opendesign-models';
 import { openDesignVideoModels, videoModelBadge, videoModelLabel } from '../../../shared/video-features';
@@ -54,7 +54,7 @@ export function isUnifiedCloudGateway(providers: readonly ProviderState[] | unde
 }
 export function hasIncludedMediaAccess(providers: readonly ProviderState[] | undefined): boolean {
   return Boolean(providers?.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment'
-    && provider.available && provider.mediaEntitlement === 'included'));
+    && provider.available && (provider.mediaEntitlement === 'included' || hasFreeWalletMediaAccess(provider))));
 }
 export function needsUnifiedCloudMediaUpgrade(providers: readonly ProviderState[] | undefined): boolean {
   const provider = providers?.[0];

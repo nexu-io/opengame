@@ -314,13 +314,32 @@
 
 .om-mg-status {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: var(--motion-space-8);
   padding: var(--motion-space-8) var(--motion-space-10);
   border-radius: var(--motion-radius-md);
   font-size: var(--motion-text-xs);
+  line-height: 1.45;
   color: var(--motion-text);
   background: color-mix(in srgb, var(--motion-text) 6%, transparent);
+}
+
+.om-mg-status svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.om-mg-status > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.om-mg-status[data-tone="warn"] {
+  background: color-mix(in srgb, var(--motion-warning) 14%, transparent);
+  color: var(--motion-warning);
 }
 
 .om-mg-status[data-tone="success"] {

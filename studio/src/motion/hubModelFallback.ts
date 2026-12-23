@@ -1,5 +1,5 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import type { ProviderState } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, type ProviderState } from '../../../shared/gateway';
 import type { AssetDraft } from './AssetComposer';
 import type { StudioCreation } from './CreativeWorkspace';
 import { creationModels, selectModelForHub } from './creationModels';
@@ -23,7 +23,9 @@ function isNb3FreePlanGate(
     provider => provider.id === 'opendesign' && provider.credentialSource === 'environment',
   );
   return Boolean(
-    odEnvProvider && (odEnvProvider.mediaEntitlement !== 'included' || odEnvProvider.plan === 'free'),
+    odEnvProvider
+      && !hasFreeWalletMediaAccess(odEnvProvider)
+      && (odEnvProvider.mediaEntitlement !== 'included' || odEnvProvider.plan === 'free'),
   );
 }
 

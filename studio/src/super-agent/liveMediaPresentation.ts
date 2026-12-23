@@ -1,7 +1,31 @@
 /**
  * Pure presentation helpers for live Super Agent media job cards (OPEND-7941).
  */
-import type { SuperAgentLiveMediaJob } from '../../../shared/super-agent.ts';
+import type { SuperAgentArtifact, SuperAgentLiveMediaJob } from '../../../shared/super-agent.ts';
+import { isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness.ts';
+
+/**
+ * Normalizes uncommitted mid-turn Cloud Pilot visual jobs to quiet `remote_ready` before priority
+ * ordering so card rank and rendered presentation stay aligned (OPEND-6755, OPEND-8621).
+ */
+export function normalizeDisplayLiveVisualJobs(
+  jobs: readonly SuperAgentLiveMediaJob[],
+  completedArtifactByJobId: ReadonlyMap<string, SuperAgentArtifact>,
+): SuperAgentLiveMediaJob[] {
+  return jobs
+    .filter(job => job.modality !== 'audio')
+    .map(job => {
+      if (job.state !== 'completed') return job;
+      const art = completedArtifactByJobId.get(job.id);
+      if (!art || !isUncommittedMidTurnPilotMedia(art, true)) return job;
+      return {
+        ...job,
+        state: 'running' as const,
+        stage: 'remote_ready',
+        remoteCompletedAt: job.remoteCompletedAt ?? job.finishedAt ?? job.updatedAt,
+      };
+    });
+}
 
 type TranslateFn = (key: string) => string;
 

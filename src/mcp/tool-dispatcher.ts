@@ -1405,7 +1405,7 @@ export class McpToolDispatcher {
         ? {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
-            ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+            ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}), ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
             ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),

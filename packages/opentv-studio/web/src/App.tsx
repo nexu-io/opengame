@@ -64,7 +64,11 @@ export function App() {
       const data = event.data as { type?: unknown; path?: unknown } | null;
       if (!data) return;
       if (data.type === 'opentv:refresh-projects') {
-        void useAppStore.getState().refreshProjects();
+        const state = useAppStore.getState();
+        void state.refreshProjects();
+        if (state.homeTab === 'assets' || toRelativePath(router.state.location.pathname) === '/assets') {
+          void state.refreshAllAssets();
+        }
         return;
       }
       if (data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;

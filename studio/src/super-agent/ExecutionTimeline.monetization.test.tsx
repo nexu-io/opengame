@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
@@ -26,6 +27,7 @@ afterEach(async () => {
   container?.remove();
   container = null;
   closeMonetizationGate();
+  setHostedSubscriptionAccount(null);
   vi.restoreAllMocks();
 });
 
@@ -234,5 +236,77 @@ describe('monetization gate card tracking and studio attribution', () => {
       { pageName: 'creative_studio', provider: 'opendesign' },
     );
     expect(req?.studioId).toBe('super_agent');
+  });
+
+  it('shows non-intrusive contact-owner notices instead of checkout buttons for team admin/editor on mid-run depletion (ODC-116)', async () => {
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      plan: 'pro',
+      balance: '0.00',
+      activeWorkspace: {
+        id: 'ws_team_2',
+        slug: 'studio-team',
+        name: 'Alpha Studio',
+        role: 'admin',
+        workspaceType: 'team',
+      },
+    });
+    const designRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'design' as const, workType: 'design' as const },
+      suppressed: false,
+    };
+
+    // 1) GateActionCard top_up
+    await render(
+      <V2RouteContext.Provider value={designRouteCtx}>
+        <GateActionCard
+          card={{ id: 'card-team-topup', kind: 'top_up', entry: 'agent_top_up' }}
+          handoffKey="chat-team:1:card-team-topup"
+        />
+      </V2RouteContext.Provider>,
+    );
+    expect(container!.querySelector('[data-testid="gate-action-contact-owner"]')?.textContent).toContain('Alpha Studio');
+    expect(container!.querySelector('[data-testid="gate-action-check-balance"]')).not.toBeNull();
+    expect(container!.textContent).not.toContain('Top up credits');
+    expect(container!.textContent).not.toContain('More plans');
+
+    // 2) PilotFailureCard top_up
+    const chat: SuperAgentChat = {
+      id: 'chat-team-pilot-quota',
+      title: 'Team prototype',
+      engine: 'codex',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error: 'Not enough credits to continue.',
+      pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+      createdAt: 100,
+      updatedAt: 200,
+      artifacts: [],
+      approvals: [],
+      messages: [{ id: 'u1', role: 'user', text: 'Build dashboard', createdAt: 100 }],
+    };
+    await act(async () => {
+      root!.render(
+        <I18nProvider>
+          <V2RouteContext.Provider value={designRouteCtx}>
+            <ExecutionTimeline
+              chat={chat}
+              busy={false}
+              sending={false}
+              onContinue={vi.fn()}
+              onOpenArtifactId={vi.fn()}
+              onPreviewAttachment={vi.fn()}
+              onCopyText={vi.fn()}
+              onApprove={vi.fn()}
+            />
+          </V2RouteContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(container!.querySelector('[data-testid="pilot-failure-contact-owner"]')?.textContent).toContain('Alpha Studio');
+    expect(container!.querySelector('[data-testid="pilot-failure-check-balance"]')).not.toBeNull();
+    expect(container!.textContent).not.toContain('Top up credits');
   });
 });

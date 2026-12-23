@@ -13,6 +13,8 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { ImageArtifactView } from './ImageArtifactView';
+import { isUncommittedMidTurnPilotMedia, resolveViewerMediaUrl } from './imagePreviewReadiness';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -2791,68 +2793,6 @@ function WorkspaceFileArtifactView({
   );
 }
 
-function ImageArtifactView({ url, title }: { url: string; title: string }) {
-  const { t } = useI18n();
-  const [zoom, setZoom] = useState(1);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-    setZoom(1);
-  }, [url]);
-
-  return (
-    <div className="om-sa-media-stage" data-kind="image">
-      <div className="om-sa-zoom-bar">
-        <IconButton
-          variant="ghost"
-          className="motion-icon-button"
-          aria-label={t('Zoom out')}
-          disabled={zoom <= 0.25}
-          onClick={() => setZoom(v => Math.max(0.25, Number((v - 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-out-line" size={15} />}
-        />
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-zoom-readout"
-          onClick={() => setZoom(1)}
-          title={t('Reset zoom')}
-        >
-          {Math.round(zoom * 100)}%
-        </Button>
-        <IconButton
-          variant="ghost"
-          className="motion-icon-button"
-          aria-label={t('Zoom in')}
-          disabled={zoom >= 3}
-          onClick={() => setZoom(v => Math.min(3, Number((v + 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-in-line" size={15} />}
-        />
-      </div>
-
-      <div className="om-sa-image-checkerboard">
-        {failed ? (
-          <div className="om-empty om-sa-viewer-empty" role="alert">
-            <RemixIcon name="error-warning-line" size={24} />
-            <p>{t('Could not load image preview')}</p>
-            <Button variant="ghost" className="om-button h-auto" onClick={() => setFailed(false)}>
-              {t('Retry')}
-            </Button>
-          </div>
-        ) : (
-          <img
-            src={url}
-            alt={title}
-            style={{ transform: `scale(${zoom})` }}
-            onError={() => setFailed(true)}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
 function mapCloudGameSearchToResources(
   projects: readonly GameSearchProjectItem[],
   templates: readonly GameSearchTemplateItem[],
@@ -3998,8 +3938,7 @@ export function ArtifactBrowserPane({
     : undefined;
 
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
-    ? activeArtifact.url ? gameResourceUrl(activeArtifact.url)
-      : activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined
+    ? resolveViewerMediaUrl(activeArtifact) ?? undefined
     : undefined;
   const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
     ? resolveMotionExportPlayUrl(activeArtifact, cloud)
@@ -5786,7 +5725,17 @@ export function ArtifactBrowserPane({
             active={active}
           />
         ) : activeArtifact.kind === 'asset-image' && resolvedMediaUrl ? (
-          <ImageArtifactView url={resolvedMediaUrl} title={activeArtifact.title} />
+          <ImageArtifactView
+            url={resolvedMediaUrl}
+            fallbackUrl={
+              activeArtifact.assetId && activeArtifact.versionId
+                ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId)
+                : undefined
+            }
+            title={activeArtifact.title}
+            pending={isUncommittedMidTurnPilotMedia(activeArtifact, Boolean(chatRunning))}
+            chatRunning={Boolean(chatRunning)}
+          />
         ) : activeArtifact.kind === 'asset-video' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
             <ManagedMediaElement kind="video" src={resolvedMediaUrl} />

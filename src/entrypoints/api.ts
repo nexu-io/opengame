@@ -1447,13 +1447,13 @@ function createCloudMediaJobsPort(deps: {
       if (grant && rule) {
         const state = signupUsageState(grant);
         const useSignupCredit = grantOnly || (preflightBilling?.plan === 'free' && !preflightBilling.unavailable
-          && preflightBilling.mediaEntitlement === 'not-included');
+          && preflightBilling.mediaEntitlement === 'not-included' && preflightBilling.hasWalletBalance !== true);
         if (state === 'active' && useSignupCredit) {
           grantOnly = true;
           activeGrantRule = rule;
         }
         if (auth.entry === 'mcp' && preflightBilling?.plan === 'free' && !preflightBilling.unavailable && preflightBilling.hasBalance === false
-          && (state === 'exhausted' || state === 'expired')) {
+          && preflightBilling.hasWalletBalance !== true && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
             status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
           });

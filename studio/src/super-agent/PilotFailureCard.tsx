@@ -4,8 +4,9 @@ import type { SuperAgentPilotFailure } from '../../../shared/super-agent';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion/pageTracking';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -21,6 +22,9 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
   const routeCtx = useV2RouteContext({ page: 'chat' });
   const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
   const topUp = failure.guidance === 'top_up';
+  const { account } = useAccountSummary({ eager: false });
+  const billingNotice = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null);
+  const isTeamMemberTopUp = topUp && billingNotice.isTeamNonOwner;
   const hookId = topUp ? 'failure_card_topup' : 'failure_card_tier_upgrade';
   const [entryId, setEntryId] = useState(newCampaignEntryId);
   const reportedRef = useRef(false);
@@ -44,7 +48,9 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
     );
   }, [hookId, entryId, resolvedStudio, routeCtx.suppressed]);
 
-  const title = topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
+  const title = isTeamMemberTopUp
+    ? t('Workspace credits depleted')
+    : topUp ? t('Top up OpenDesign balance') : t('Upgrade plan for this model');
   const primaryAction = topUp
     ? () => {
         const clickedId = entryId;
@@ -73,7 +79,13 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
       }
     : onChooseModel;
   return (
-    <div className="om-sa-action-card om-sa-action-card-structured" data-kind={topUp ? 'top_up' : 'upgrade_tier'} role="group" aria-label={title}>
+    <div
+      className="om-sa-action-card om-sa-action-card-structured"
+      data-kind={topUp ? 'top_up' : 'upgrade_tier'}
+      data-role-notice={isTeamMemberTopUp ? 'team-member' : undefined}
+      role="group"
+      aria-label={title}
+    >
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
           <span className="om-sa-action-card-icon" aria-hidden="true">
@@ -82,15 +94,39 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
           <strong>{title}</strong>
         </div>
       </div>
-      {message && <div className="om-sa-action-card-body om-sa-action-card-copy"><p>{t(message)}</p></div>}
+      {(message || isTeamMemberTopUp) && (
+        <div className="om-sa-action-card-body om-sa-action-card-copy">
+          {message && <p>{t(message)}</p>}
+          {isTeamMemberTopUp && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="pilot-failure-contact-owner">
+              <RemixIcon name="information-line" size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       <div className="om-sa-action-card-foot">
         <div className="om-sa-action-card-actions">
-          {chrome?.openSubscriptionSettings && (
+          {!isTeamMemberTopUp && chrome?.openSubscriptionSettings && (
             <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={chrome.openSubscriptionSettings}>
               {topUp ? t('Subscription & usage') : t('Upgrade plan')}
             </Button>
           )}
-          {primaryAction && (
+          {isTeamMemberTopUp ? (
+            <Button
+              variant="plain"
+              type="button"
+              className="om-sa-action-card-ghost om-sa-action-card-btn"
+              data-testid="pilot-failure-check-balance"
+              onClick={primaryAction}
+            >
+              {t('Check balance')}
+            </Button>
+          ) : primaryAction && (
             <Button variant="plain" type="button" className="om-sa-deliverable-btn om-sa-action-card-btn" data-primary onClick={primaryAction}>
               {topUp ? t('Top up credits') : t('Choose model')}
             </Button>

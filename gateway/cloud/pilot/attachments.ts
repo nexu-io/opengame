@@ -137,7 +137,7 @@ export type PilotAttachmentSources = {
     locale?: string;
   } | null>;
   /** Copies files into a game's or a conversation's attachments project at `gameAttachmentPath(<path, or their own path>)`. */
-  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
+  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<boolean | void>;
 };
 
 /**
@@ -147,7 +147,7 @@ export type PilotAttachmentSources = {
 export type AttachmentTarget = { shelfProjectId: string; mountDir: string };
 
 /** What a turn hands Pilot: the attachment list for the input text, and the images the model is shown. */
-export type PilotHandover = { text: string; attachments: AttachmentRef[] };
+export type PilotHandover = { text: string; attachments: AttachmentRef[]; copiedToShelf?: boolean };
 
 /** A turn's attachments, checked when the turn starts and handed over once its session is known. */
 export type PilotTurnAttachments = {
@@ -650,12 +650,15 @@ export async function preparePilotAttachments(
         if (!uniqueByPath.has(sandboxPath)) uniqueByPath.set(sandboxPath, file);
       }
       const uniqueFiles = [...uniqueByPath.values()];
+      let copiedToShelf = false;
       if (target && uniqueFiles.length) {
-        await sources.copyToGame(target.shelfProjectId, uniqueFiles.map(file => ({
+        const committed = await sources.copyToGame(target.shelfProjectId, uniqueFiles.map(file => ({
           from: file.shelf!,
           contentType: file.mimeType,
           ...(file.target ? { path: file.target } : {}),
         })));
+        // Explicit `false` means every file was already present on Shelf (no commit); `true` or `void` signals a write.
+        copiedToShelf = committed !== false;
       }
       const shownUnique = showImages ? shownImages(uniqueFiles) : new Set<Stored>();
       const shownPaths = new Set([...shownUnique].map(file => pathOf.get(file)!));
@@ -701,7 +704,7 @@ export async function preparePilotAttachments(
         name: (file.target ?? file.shelf!.path).split('/').pop()!,
         ...(file.sizeBytes ? { sizeBytes: file.sizeBytes } : {}),
       }));
-      return { text, attachments: references };
+      return { text, attachments: references, ...(copiedToShelf ? { copiedToShelf: true } : {}) };
     },
   };
 }

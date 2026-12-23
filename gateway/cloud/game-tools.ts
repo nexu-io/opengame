@@ -257,19 +257,28 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
 
   /**
    * Refreshes the running Pilot sandbox mount after a server-side Shelf commit (e.g. applyDesignSystem,
-   * installRuntimeKits, importBuiltInProp) so Pilot's FUSE mount and baseRevision stay synced with Shelf HEAD
-   * instead of hitting `file_error` / `shelf_commit_failed` on the next tool call (OPEND-8628).
+   * installRuntimeKits, importBuiltInProp, customize save, tune commit) so Pilot's FUSE mount and baseRevision
+   * stay synced with Shelf HEAD instead of hitting stale lockless mount failures on the next tool call
+   * (OPEND-8585, OPEND-8628).
+   *
+   * Strictly passes `{ remount: true }` without `force: true` so uncommitted local sandbox edits are never
+   * overwritten; treats remount refusal/failure as non-fatal because the Shelf commit is already durable.
    */
   async function remountAfterShelfCommit(
     owner: CloudDataOwner,
     claims: PilotTurnClaims,
     project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
+    meta: { tool: string; prevRevision?: string; nextRevision?: string },
   ): Promise<void> {
+    // Idempotent no-op writes (e.g. prop/kit already byte-identical in Shelf) do not advance Shelf HEAD.
+    if (meta.nextRevision && meta.prevRevision && meta.nextRevision === meta.prevRevision) {
+      return;
+    }
     try {
       await mountWithConflictRetry(owner, claims, project, { remount: true });
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
-      const msg = error instanceof Error ? error.message : '';
+      const msg = error instanceof Error ? error.message : String(error);
       // Offline/synthetic unit tests or already-ended turns have no active Pilot session to remount.
       if (
         code === 'pilot_turn_ended'
@@ -281,14 +290,19 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       ) {
         return;
       }
-      if (error instanceof PilotSessionError) {
-        throw fail(
-          `Project changes were saved to Shelf, but refreshing the sandbox mount failed: ${error.message} Repeat the call with the same requestId.`,
-          503,
-          error.code,
-        );
-      }
-      throw error;
+      // Best-effort post-commit refresh: never drop a durable Shelf commit receipt or retry with force=true
+      // when Pilot refuses remount (e.g. 409 mount_conflict / open_write_handles on concurrent local edits).
+      console.warn('[cloud-game-tools] Post-commit Pilot remount skipped/failed; keeping committed Shelf result', {
+        chatId: claims.chatId,
+        turnId: claims.turnId,
+        projectId: project.projectId,
+        shelfProjectId: project.shelfProjectId ?? null,
+        tool: meta.tool,
+        prevRevision: meta.prevRevision ?? null,
+        nextRevision: meta.nextRevision ?? null,
+        code: typeof code === 'string' ? code : null,
+        error: msg,
+      });
     }
   }
   // Shelf-bound games only: the data directory argument is used for games kept on disk, never here.
@@ -796,11 +810,16 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         ...(expectedRevision ? { expectedRevision } : {}),
         source: 'agent',
       });
-      await remountAfterShelfCommit(owner, claims, {
-        projectId: call.projectId,
-        shelfProjectId,
-        access: mounted.access,
-      });
+      await remountAfterShelfCommit(
+        owner,
+        claims,
+        {
+          projectId: call.projectId,
+          shelfProjectId,
+          access: mounted.access,
+        },
+        { tool: 'apply_design_system', prevRevision: incomingRevision, nextRevision: applied.revision },
+      );
       return {
         studio: 'design',
         projectId: applied.project.id,
@@ -937,12 +956,22 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       }
       if (tool === 'import_game_prop') {
         const res = await games.importBuiltInProp(gameId, call.args.catalogId, call.args.palette, revision);
-        await remountAfterShelfCommit(owner, claims, { projectId: gameId, shelfProjectId: projectId, access: mounted.access });
+        await remountAfterShelfCommit(
+          owner,
+          claims,
+          { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+          { tool, prevRevision: revision, nextRevision: res.revision },
+        );
         return res;
       }
       if (tool === 'install_runtime_kit') {
         const res = await games.installRuntimeKits(gameId, call.args.kitIds ?? call.args.catalogId, revision);
-        await remountAfterShelfCommit(owner, claims, { projectId: gameId, shelfProjectId: projectId, access: mounted.access });
+        await remountAfterShelfCommit(
+          owner,
+          claims,
+          { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+          { tool, prevRevision: revision, nextRevision: res.revision },
+        );
         return res;
       }
       if (tool === 'customize') {
@@ -955,7 +984,12 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
           throw fail('Save requires the current Shelf revision.', 409, 'revision_conflict');
         }
         const res = await games.updateRemixState(gameId, call.args.customization, revision);
-        await remountAfterShelfCommit(owner, claims, { projectId: gameId, shelfProjectId: projectId, access: mounted.access });
+        await remountAfterShelfCommit(
+          owner,
+          claims,
+          { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+          { tool, prevRevision: revision, nextRevision: res.shelfRevision },
+        );
         return res;
       }
       if (tool === 'tune') {
@@ -963,7 +997,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         if (call.args.action === 'commit' && !call.args.patch) throw fail('Supply the tuning patch to commit', 400, 'invalid_patch');
         const res = await tuning.toolAction({ ...args, expectedRevision: revision } as Parameters<typeof tuning.toolAction>[0]);
         if (call.args.action === 'commit') {
-          await remountAfterShelfCommit(owner, claims, { projectId: gameId, shelfProjectId: projectId, access: mounted.access });
+          const nextRevision = (res as { state?: { shelfRevision?: string } } | null)?.state?.shelfRevision;
+          await remountAfterShelfCommit(
+            owner,
+            claims,
+            { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+            { tool, prevRevision: revision, nextRevision },
+          );
         }
         return res;
       }

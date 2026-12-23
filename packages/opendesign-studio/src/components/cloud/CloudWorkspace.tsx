@@ -345,20 +345,25 @@ function Projects({
     }
   }
 
-  const catalogHeaderTools = catalogOnly ? (
+  const showWorkspaceControls = oidc && !hideWorkspaceControls;
+  const showDesktopMigration = !hideWorkspaceControls;
+  const showStandaloneHeader = !catalogOnly && (!hosted || showWorkspaceControls || showDesktopMigration);
+  const catalogHeaderTools = catalogOnly && (showWorkspaceControls || showDesktopMigration) ? (
     <>
-      {oidc && !hideWorkspaceControls && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
-      {oidc && !hideWorkspaceControls && <CloudMemberConsole context={context} />}
-      <Button
-        size="sm"
-        variant="secondary"
-        icon={<ArrowUpFromLine />}
-        data-testid="open-desktop-migration-button"
-        disabled={!!creating || workspaceReadOnly}
-        onClick={() => setMigrating(true)}
-      >
-        {copy.start}
-      </Button>
+      {showWorkspaceControls && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
+      {showWorkspaceControls && <CloudMemberConsole context={context} />}
+      {showDesktopMigration && (
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<ArrowUpFromLine />}
+          data-testid="open-desktop-migration-button"
+          disabled={!!creating || workspaceReadOnly}
+          onClick={() => setMigrating(true)}
+        >
+          {copy.start}
+        </Button>
+      )}
     </>
   ) : undefined;
 
@@ -369,24 +374,24 @@ function Projects({
       </div>,
       catalogToolsHost,
     )}
-    {!catalogOnly && <header className={styles.bar} data-hosted={hosted}>
+    {showStandaloneHeader && <header className={styles.bar} data-hosted={hosted}>
       <div className={styles.identity}>
         {!hosted && <>
           <img alt="" src="/logo-mark.svg" width="30" height="30" />
           <strong>Open Design</strong>
-          {oidc && !hideWorkspaceControls && <Divider orientation="vertical" />}
+          {showWorkspaceControls && <Divider orientation="vertical" />}
         </>}
-        {oidc && !hideWorkspaceControls && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
+        {showWorkspaceControls && <CloudWorkspaceSwitcher context={context} select={select} disabled={!!creating} />}
       </div>
       <div className={styles.tools}>
-        {oidc && !hideWorkspaceControls && <CloudMemberConsole context={context} />}
-        <Button size="sm" variant="secondary" icon={<ArrowUpFromLine />} data-testid="open-desktop-migration-button"
-          disabled={!!creating || workspaceReadOnly} onClick={() => setMigrating(true)}>{copy.start}</Button>
+        {showWorkspaceControls && <CloudMemberConsole context={context} />}
+        {showDesktopMigration && <Button size="sm" variant="secondary" icon={<ArrowUpFromLine />} data-testid="open-desktop-migration-button"
+          disabled={!!creating || workspaceReadOnly} onClick={() => setMigrating(true)}>{copy.start}</Button>}
         {!hosted && <Button size="sm" variant="ghost" icon={<LogOut />} aria-label={t('settings.amrLogout')}
           title={t('settings.amrLogout')} onClick={() => void logout().catch(() => setError(true))} />}
       </div>
     </header>}
-    {migrating && <DesktopMigrationModal workspaceId={client.workspaceId} onClose={() => setMigrating(false)} onCompleted={reload}
+    {showDesktopMigration && migrating && <DesktopMigrationModal workspaceId={client.workspaceId} onClose={() => setMigrating(false)} onCompleted={reload}
       onOpenTarget={oidc ? async (destination, projectId) => {
         const target = (await cloudDirectory()).find(row => row.workspaceId === destination);
         if (!mounted.current || !target) throw new Error('Unavailable migration target');

@@ -2175,6 +2175,230 @@ describe('cloud game tools', () => {
       (error: Error & { status?: number }) => error.status === 404,
     );
   });
+
+  test('OPEND-8585: proactive safe remount after all direct Shelf writes, no-op skip, and non-fatal dirty-slot handling', async () => {
+    const mountCalls: Array<{
+      projectId: string;
+      shelfProjectId?: string;
+      access: string;
+      opts?: Record<string, unknown>;
+    }> = [];
+    let nextMountError: (() => Error | null) | undefined;
+    const remountTools = createCloudGameTools({
+      storeFor,
+      shelf: shelf.client,
+      projects,
+      revisionWaitMs: WAIT_MS,
+      mountConflictRetryMs: 1,
+      tmpDir: snapshotDir,
+      mountProject: async (_owner, _claims, project, opts) => {
+        mountCalls.push({
+          projectId: project.projectId,
+          shelfProjectId: project.shelfProjectId,
+          access: project.access,
+          opts: opts ? { ...opts } : undefined,
+        });
+        const err = nextMountError?.();
+        if (err) throw err;
+        return {
+          name: project.projectId,
+          shelfProjectId: project.shelfProjectId!,
+          access: project.access,
+          path: `/workspace/projects/${project.projectId}/`,
+          writable: project.access === 'rw',
+        };
+      },
+    });
+    const chatId = 'opend-8585-remount-chat';
+    const turnClaims = claims({ chatId });
+    const created = await remountTools.createGame(turnClaims, {
+      action: 'create',
+      requestId: 'req-opend-8585-game',
+      fields: { prompt: 'Build a 3D arcade game', genre: 'casual', style: '3d' },
+    });
+    const store = await storeFor(OWNER);
+    const games = gameProjectsFor(store.directory);
+    const shelfProjectId = (await games.getShelfBinding(created.projectId))!;
+    mountCalls.length = 0;
+
+    // A1: import_game_prop advances Shelf rev 1 -> 2 -> 3 and triggers safe remount=true (never force) each time.
+    const prop1 = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_import_game_prop',
+      args: { catalogId: 'opengame-kits:environment/brazier_pillar' },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: 'r1' } },
+    }) as { revision: string; path: string };
+    assert.equal(prop1.revision, 'r2');
+    assert.equal(mountCalls.length, 1);
+    assert.deepEqual(mountCalls[0], {
+      projectId: created.projectId,
+      shelfProjectId,
+      access: 'rw',
+      opts: { remount: true },
+    });
+    assert.equal('force' in (mountCalls[0].opts ?? {}), false, 'proactive remount must never set force');
+
+    const prop2 = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_import_game_prop',
+      args: { catalogId: 'opengame-kits:pickups/credit_coin' },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: prop1.revision } },
+    }) as { revision: string };
+    assert.equal(prop2.revision, 'r3');
+    assert.equal(mountCalls.length, 2);
+
+    // Idempotent re-import (no new Shelf commit, revision unchanged) must NOT call mountProject.
+    const prop1Replay = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_import_game_prop',
+      args: { catalogId: 'opengame-kits:environment/brazier_pillar' },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: prop2.revision } },
+    }) as { revision: string };
+    assert.equal(prop1Replay.revision, prop2.revision);
+    assert.equal(mountCalls.length, 2, 'idempotent prop re-import must skip remount');
+
+    // A2: install_runtime_kit remounts when installed, skips when already present (no-op).
+    const kit1 = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['one-hand-input'] },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: prop2.revision } },
+    }) as { revision: string; installed: string[] };
+    assert.notEqual(kit1.revision, prop2.revision);
+    assert.ok(kit1.installed.length > 0);
+    assert.equal(mountCalls.length, 3);
+    assert.deepEqual(mountCalls[2].opts, { remount: true });
+
+    const kit1Replay = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_install_runtime_kit',
+      args: { kitIds: ['one-hand-input'] },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: kit1.revision } },
+    }) as { revision: string; installed: string[] };
+    assert.equal(kit1Replay.revision, kit1.revision);
+    assert.deepEqual(kit1Replay.installed, []);
+    assert.equal(mountCalls.length, 3, 'idempotent runtime kit re-install must skip remount');
+
+    // A4: tune(commit) remounts; tune(get) and tune(apply_draft) do not.
+    const tuningDoc = JSON.stringify({
+      version: 1,
+      values: [{ id: 'pace', label: 'Pace', type: 'number', value: 2, min: 1, max: 10 }],
+    });
+    const existingFiles = Object.fromEntries(shelf.snapshot(shelfProjectId, kit1.revision).files);
+    const tuningRev = shelf.commit(shelfProjectId, { ...existingFiles, 'tuning.json': tuningDoc });
+    await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_tune',
+      args: { action: 'get' },
+      write: false,
+      revisions: { byProject: { [shelfProjectId]: tuningRev } },
+    });
+    await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_tune',
+      args: { action: 'apply_draft', patch: { pace: 5 } },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: tuningRev } },
+    });
+    assert.equal(mountCalls.length, 3, 'tune get/apply_draft must not remount');
+
+    const tuned = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_tune',
+      args: { action: 'commit', patch: { pace: 8 } },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: tuningRev } },
+    }) as { state: { shelfRevision: string } };
+    assert.notEqual(tuned.state.shelfRevision, tuningRev);
+    assert.equal(mountCalls.length, 4);
+    assert.deepEqual(mountCalls[3].opts, { remount: true });
+
+    // A3: customize(save) remounts; customize(get) does not.
+    const metaPath = path.join(store.directory, 'games', created.projectId, 'game.json');
+    const storedMeta = JSON.parse(await readFile(metaPath, 'utf8')) as Record<string, unknown>;
+    storedMeta.remix = {
+      skins: [{ id: 'original', label: 'Original' }, { id: 'night', label: 'Night' }],
+      params: [{ id: 'tempo', label: 'Tempo', type: 'number', default: 2, min: 1, max: 10 }],
+    };
+    await writeFile(metaPath, JSON.stringify(storedMeta));
+    await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_customize',
+      args: { subAction: 'get' },
+      write: false,
+      revisions: { byProject: { [shelfProjectId]: tuned.state.shelfRevision } },
+    });
+    assert.equal(mountCalls.length, 4, 'customize get must not remount');
+
+    const customized = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_customize',
+      args: {
+        subAction: 'save',
+        shelfRevision: tuned.state.shelfRevision,
+        customization: { skinId: 'night', params: { tempo: 6 } },
+      },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: tuned.state.shelfRevision } },
+    }) as { shelfRevision: string };
+    assert.notEqual(customized.shelfRevision, tuned.state.shelfRevision);
+    assert.equal(mountCalls.length, 5);
+    assert.deepEqual(mountCalls[4].opts, { remount: true });
+
+    // Non-fatal dirty-slot handling: when Pilot rejects remount with 409 mount_conflict (retries once)
+    // or 409 open_write_handles / PilotSessionError, the durable Shelf commit receipt is STILL returned
+    // cleanly without throwing and without ever passing force=true.
+    const beforeConflictCalls = mountCalls.length;
+    nextMountError = () => Object.assign(new Error('slot has uncommitted local edits'), { status: 409, code: 'mount_conflict' });
+    const propUnderDirtyConflict = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_import_game_prop',
+      args: { catalogId: 'opengame-kits:pickups/field_medkit' },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: customized.shelfRevision } },
+    }) as { revision: string; path: string };
+    assert.notEqual(propUnderDirtyConflict.revision, customized.shelfRevision);
+    assert.match(propUnderDirtyConflict.path, /field_medkit\.glb$/);
+    assert.equal(mountCalls.length - beforeConflictCalls, 2, 'mount_conflict retries once before degrading non-fatally');
+
+    const beforeHandlesCalls = mountCalls.length;
+    nextMountError = () => Object.assign(new Error('open write handles'), { status: 409, code: 'open_write_handles' });
+    const propUnderOpenHandles = await remountTools.callGameTool(turnClaims, {
+      gameId: created.projectId,
+      name: 'openmotion_game_import_game_prop',
+      args: { catalogId: 'opengame-kits:pickups/relic_gem' },
+      write: true,
+      revisions: { byProject: { [shelfProjectId]: propUnderDirtyConflict.revision } },
+    }) as { revision: string };
+    assert.notEqual(propUnderOpenHandles.revision, propUnderDirtyConflict.revision);
+    assert.equal(mountCalls.length - beforeHandlesCalls, 1, 'open_write_handles degrades cleanly without retry');
+
+    // A5: applyDesignSystem also preserves committed Shelf result when PilotSessionError occurs on remount.
+    nextMountError = undefined;
+    const designCreated = await remountTools.createDesign(turnClaims, {
+      requestId: 'req-opend-8585-design',
+      title: 'Remount Safety Design',
+      scenario: 'prototype',
+    });
+    const designs = designProjectsFor(store.directory);
+    const designShelfId = (await designs.shelfProject(designCreated.projectId))!;
+    const designRev1 = (await shelf.client.getRevision({ projectId: designShelfId })).revision;
+    nextMountError = () => new PilotSessionError('pilot_unavailable', 'sandbox temporarily unreachable');
+    const appliedUnderError = await remountTools.applyDesignSystem(turnClaims, {
+      projectId: designCreated.projectId,
+      designSystemId: 'stripe',
+      requestId: 'req-opend-8585-ds-error',
+      revisions: { byProject: { [designShelfId]: designRev1 } },
+    });
+    assert.notEqual(appliedUnderError.revision, designRev1);
+    assert.equal(appliedUnderError.designSystemId, 'stripe');
+    assert.ok(mountCalls.every(call => !('force' in (call.opts ?? {}))), 'no remount call ever passes force');
+  });
 });
 
 test('PostgreSQL two-replica turn create guard: concurrent creates make 1 game, failed first rolls back, receipt never expires (OPEND-6677)',

@@ -8448,7 +8448,7 @@ export class SuperAgentConversations {
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
-        await shelf.copyToGame(projectId, files);
+        return shelf.copyToGame(projectId, files);
       },
       hasGame: async gameId => {
         try {

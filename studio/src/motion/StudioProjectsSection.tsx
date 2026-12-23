@@ -153,7 +153,7 @@ function navigateToMotionStudioHome() {
   writeWorkspaceHistory(target, false, { page: index === null ? null : { href: location.href, index }, settings: null });
 }
 
-function useWorkspaceScopeVersion(workspaceKey: string): number {
+export function useWorkspaceScopeVersion(workspaceKey: string): number {
   const [scope, setScope] = useState(() => ({
     key: workspaceKey,
     hydrated: workspaceKey !== '',
@@ -288,13 +288,13 @@ export function useMyTvProjects(active: boolean, workspaceKey = '', tvWorkspaceI
   return useCloudProjectList(active, load, workspaceKey);
 }
 
-function ProjectSkeletonGrid() {
+export function ProjectSkeletonGrid({ previewKind }: { previewKind?: string } = {}) {
   return (
     <div className="om-asset-grid" aria-busy="true">
       {Array.from({ length: 6 }, (_, idx) => (
         <div key={idx} className="om-asset-tile om-card om-asset-skeleton-tile" aria-hidden="true">
           <div className="om-asset-open">
-            <span className="om-asset-preview om-media-surface">
+            <span className="om-asset-preview om-media-surface" data-kind={previewKind}>
               <Skeleton className="om-asset-poster-skeleton" />
             </span>
             <span className="om-asset-tile-caption">

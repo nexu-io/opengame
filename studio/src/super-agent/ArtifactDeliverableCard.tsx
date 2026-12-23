@@ -31,6 +31,7 @@ import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePub
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
+import { assetImageCoverCandidateUrls, isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness';
 import {
   createDesignCloudClient,
   resolveDesignCloudRuntime,
@@ -543,13 +544,10 @@ function buildCoverCandidates(artifact: SuperAgentArtifact): string[] {
   }
 
   if (artifact.kind === 'asset-image') {
-    pushUnique(artifact.previewUrl || artifact.url);
+    for (const url of assetImageCoverCandidateUrls(artifact)) pushUnique(url);
     return candidates;
   }
-
-  if (artifact.previewUrl) {
-    pushUnique(artifact.previewUrl);
-  }
+  if (artifact.previewUrl) pushUnique(artifact.previewUrl);
   return candidates;
 }
 
@@ -585,7 +583,7 @@ export function ArtifactDeliverableCard({
 
   useEffect(() => {
     setCoverIdx(0);
-  }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url]);
+  }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url, generating]);
 
   const meta = artifactDeliverableMeta(artifact);
   const isHero = layout === 'hero';
@@ -630,14 +628,14 @@ export function ArtifactDeliverableCard({
     onOpenArtifactId(artifact.id);
   };
 
-  const coverCandidates = buildCoverCandidates(artifact);
-  const thumbUrl = unfinishedGame ? null : coverCandidates[coverIdx] ?? null;
+  const uncommittedMidTurnMedia = isUncommittedMidTurnPilotMedia(artifact, generating);
+  const thumbUrl = unfinishedGame || uncommittedMidTurnMedia ? null : buildCoverCandidates(artifact)[coverIdx] ?? null;
   const designStageUrl = useDesignArtifactPreviewUrl(
     artifact,
     isHero && artifact.kind === 'design-project',
     cloud,
   );
-  const stageVideoUrl = !thumbUrl && !designStageUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
+  const stageVideoUrl = !uncommittedMidTurnMedia && !thumbUrl && !designStageUrl && (artifact.kind === 'motion-export' || artifact.kind === 'asset-video')
     ? (artifact.kind === 'motion-export' && cloud
         ? resolveMotionExportPlayUrl(artifact, true)
         : gameResourceUrl((artifact.url || artifact.downloadUrl || '').replace(/^\/api\//, '/motion-api/'))) || null

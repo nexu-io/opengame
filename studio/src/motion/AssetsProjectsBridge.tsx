@@ -26,74 +26,76 @@ import {
   type TvProjectSummary,
 } from './StudioProjectsSection';
 import { motionApi, type SavedProject } from './useWorkspace';
+import { TvAssetsGrid, TvProjectsRow as TvWorkspaceProjectsRow, useMyTvWorkspace, type MyTvWorkspace, type TvProjectCard } from './tv/TvAssetsSection';
 import './studioProjects.css';
 
 export {
   DesignProjectsGrid,
   MotionProjectsGrid,
+  TvAssetsGrid,
   TvProjectsGrid,
   useMyDesignProjects,
   useMyMotionProjects,
   useMyTvProjects,
+  useMyTvWorkspace,
   type AssetLibraryViewMode,
   type AssetVisibilityFilter,
+  type MyTvWorkspace,
   type ProjectOwnerFallback,
   type StudioProjectCardActions,
+  type TvProjectCard,
   type TvProjectSummary,
 };
 
+export type StudioProjectView = 'design' | 'motion' | 'games' | 'tv';
+
+export function useStudioProjectCatalogs({
+  active,
+  cloudWeb,
+  kind,
+  studioProjectView,
+  workspaceKey,
+  externalWorkspaceId,
+}: {
+  active: boolean;
+  cloudWeb: boolean;
+  kind: AssetKind;
+  studioProjectView: StudioProjectView | null;
+  workspaceKey: string;
+  externalWorkspaceId?: string | null;
+}) {
+  const showAll = kind === 'all' && !studioProjectView;
+  const design = useMyDesignProjects(active && (studioProjectView === 'design' || showAll), workspaceKey);
+  const motion = useMyMotionProjects(active && (studioProjectView === 'motion' || showAll), workspaceKey);
+  const tv = useMyTvWorkspace(active && cloudWeb && (studioProjectView === 'tv' || showAll), workspaceKey, externalWorkspaceId);
+  return { design, motion, tv };
+}
+
 export function useAssetsTabSync({
   enabled,
-  setDesignView,
-  setMotionView,
-  setGamesView,
-  setTvView,
+  setStudioProjectView,
   setKind,
 }: {
   enabled: boolean;
-  setDesignView: Dispatch<SetStateAction<boolean>>;
-  setMotionView: Dispatch<SetStateAction<boolean>>;
-  setGamesView: Dispatch<SetStateAction<boolean>>;
-  setTvView?: Dispatch<SetStateAction<boolean>>;
+  setStudioProjectView: Dispatch<SetStateAction<StudioProjectView | null>>;
   setKind: Dispatch<SetStateAction<AssetKind>>;
 }) {
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    if (tab === 'design') {
-      setDesignView(true);
-      setMotionView(false);
-      setGamesView(false);
-      setTvView?.(false);
-      setKind(current => (current === 'trash' ? 'all' : current));
-    } else if (tab === 'motion') {
-      setMotionView(true);
-      setDesignView(false);
-      setGamesView(false);
-      setTvView?.(false);
-      setKind(current => (current === 'trash' ? 'all' : current));
-    } else if (tab === 'games') {
-      setGamesView(true);
-      setDesignView(false);
-      setMotionView(false);
-      setTvView?.(false);
-      setKind(current => (current === 'trash' ? 'all' : current));
-    } else if (tab === 'tv') {
-      setTvView?.(true);
-      setDesignView(false);
-      setMotionView(false);
-      setGamesView(false);
+    if (tab === 'design' || tab === 'motion' || tab === 'games' || tab === 'tv') {
+      setStudioProjectView(tab);
       setKind(current => (current === 'trash' ? 'all' : current));
     }
-  }, [enabled, setDesignView, setMotionView, setGamesView, setTvView, setKind]);
+  }, [enabled, setStudioProjectView, setKind]);
 }
 
 type ManagedProjectTarget =
   | { kind: 'design'; project: DesignProject }
   | { kind: 'motion'; project: SavedProject }
   | { kind: 'game'; project: GameCard }
-  | { kind: 'tv'; project: TvProjectSummary };
+  | { kind: 'tv'; project: TvProjectSummary | TvProjectCard };
 
 async function requestTvJson(path: string, init: RequestInit, tvWorkspaceId?: string) {
   const headers: Record<string, string> = {
@@ -336,8 +338,7 @@ export function TrashedDesignProjectsPanel({
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const { locale, t } = useI18n();
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const { t } = useI18n();
   const trashed = useTrashedDesignProjects(active, workspaceKey);
   const [deletingProject, setDeletingProject] = useState<DesignProject | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
@@ -345,10 +346,10 @@ export function TrashedDesignProjectsPanel({
   const handleRestore = async (project: DesignProject) => {
     try {
       await designClient.restoreProject(project.id);
-      onToast(isZh ? `已恢复设计项目「${project.title}」` : `Restored "${project.title}"`);
+      onToast(t('Restored "{title}"', { title: project.title }));
       trashed.refresh();
     } catch (error) {
-      onError((error as Error).message || (isZh ? '恢复设计项目失败' : 'Failed to restore design project.'));
+      onError((error as Error).message || t('Failed to restore design project.'));
     }
   };
 
@@ -357,11 +358,11 @@ export function TrashedDesignProjectsPanel({
     setDeletingBusy(true);
     try {
       await designClient.deleteProject(deletingProject.id);
-      onToast(isZh ? '已彻底删除设计项目' : 'Design project deleted permanently');
+      onToast(t('Design project deleted permanently'));
       setDeletingProject(null);
       trashed.refresh();
     } catch (error) {
-      onError((error as Error).message || (isZh ? '删除设计项目失败' : 'Failed to delete design project.'));
+      onError((error as Error).message || t('Failed to delete design project.'));
     } finally {
       setDeletingBusy(false);
     }
@@ -380,20 +381,18 @@ export function TrashedDesignProjectsPanel({
       {deletingProject && (
         <SettingsDialog
           onClose={() => { if (!deletingBusy) setDeletingProject(null); }}
-          title={isZh ? '彻底删除设计项目' : 'Delete design project permanently'}
+          title={t('Delete design project permanently')}
         >
           <div className="om-asset-action-dialog">
             <p className="om-muted">
-              {isZh
-                ? `确定要彻底删除设计项目「${deletingProject.title}」吗？此操作无法撤销。`
-                : `Permanently delete design project "${deletingProject.title}"? This action cannot be undone.`}
+              {t('Permanently delete design project "{title}"? This action cannot be undone.', { title: deletingProject.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
               <Button type="button" variant="ghost" disabled={deletingBusy} onClick={() => setDeletingProject(null)}>
                 {t('Cancel')}
               </Button>
               <Button type="button" variant="danger" loading={deletingBusy} onClick={() => void confirmDelete()}>
-                {isZh ? '彻底删除' : 'Delete permanently'}
+                {t('Delete permanently')}
               </Button>
             </div>
           </div>
@@ -420,13 +419,13 @@ export function AllStudioProjectsShelf({
 }: {
   designData: ReturnType<typeof useMyDesignProjects>;
   motionData: ReturnType<typeof useMyMotionProjects>;
-  tvData?: ReturnType<typeof useMyTvProjects>;
+  tvData?: MyTvWorkspace;
   isTeamWorkspace: boolean;
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   designActions?: StudioProjectCardActions<DesignProject>;
   motionActions?: StudioProjectCardActions<SavedProject>;
-  tvActions?: StudioProjectCardActions<TvProjectSummary>;
+  tvActions?: StudioProjectCardActions<TvProjectCard>;
   onViewAllDesign: () => void;
   onViewAllMotion: () => void;
   onViewAllTv?: () => void;
@@ -452,7 +451,7 @@ export function AllStudioProjectsShelf({
       />
       {extraRow}
       {tvData && onViewAllTv && (
-        <TvProjectsRow
+        <TvWorkspaceProjectsRow
           data={tvData}
           isTeamWorkspace={isTeamWorkspace}
           readOnly={readOnly}

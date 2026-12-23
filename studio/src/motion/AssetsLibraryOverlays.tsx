@@ -139,7 +139,7 @@ export function AssetsLibraryHeader({
       : gamesView
         ? t('Search games')
         : tvView
-          ? (isZh ? '搜索 TV 项目' : 'Search TV projects')
+          ? t('Search TV projects')
           : t('Search library assets');
 
   return (

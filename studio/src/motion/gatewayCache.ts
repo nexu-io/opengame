@@ -1,5 +1,5 @@
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
-import type { GatewayStatus, Model } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, type GatewayStatus, type Model } from '../../../shared/gateway';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode, getCloudAuthHint } from '../utils/cloudRuntime';
@@ -126,7 +126,7 @@ export function peekCachedMediaGateway(): LoadedGateway | undefined {
   // Do not paint an upgrade gate from a previous signed-in cloud billing read.
   // The user's subscription may have changed in the AMR console since that read.
   if (entry?.cloud && entry.authScope.startsWith('workspace:') &&
-      entry.value.status.providers.some(provider => provider.mediaEntitlement === 'not-included')) {
+      entry.value.status.providers.some(provider => provider.mediaEntitlement === 'not-included' && !hasFreeWalletMediaAccess(provider))) {
     return undefined;
   }
   return entry?.value;

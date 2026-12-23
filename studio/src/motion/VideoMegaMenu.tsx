@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { defaultCapabilities, findCapability, listCapabilitiesForChannel, type CapabilityDefinition } from '../../../shared/capability-registry';
+import { hasFreeWalletMediaAccess } from '../../../shared/gateway';
 import { openDesignVideoModels } from '../../../shared/video-features';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -72,7 +73,9 @@ export function VideoMegaMenu({ catalog, destination, onNavigate }: {
   const liveVideoCaps = videoFeatureCaps.filter(cap => cap.status === 'live');
   const upcomingVideoCaps = videoFeatureCaps.filter(cap => cap.status === 'coming_soon');
 
-  const anyOpenDesignReady = providers.some(provider => isOpenDesignProvider(provider.id) && provider.available && provider.mediaEntitlement !== 'not-included');
+  const anyOpenDesignReady = providers.some(
+    provider => isOpenDesignProvider(provider.id) && provider.available && (provider.mediaEntitlement !== 'not-included' || hasFreeWalletMediaAccess(provider)),
+  );
   const presentModelIds = new Set(families.flatMap(family => family.variants.map(variant => variant.modelId)));
   const unifiedCloudEmpty = isUnifiedCloudGateway(providers) && !anyOpenDesignReady;
   const pendingOpenDesign = unifiedCloudEmpty ? [] : openDesignVideoModels.filter(entry => !presentModelIds.has(entry.modelId));

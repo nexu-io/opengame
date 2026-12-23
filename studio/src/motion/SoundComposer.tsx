@@ -26,7 +26,7 @@ import {
   findCapability,
   resolveCapabilityOptions,
 } from '../../../shared/capability-registry';
-import { isModelRunnableOnProvider, type GenerationJob, type Model } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, type GenerationJob, type Model } from '../../../shared/gateway';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../../shared/generation-options';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -181,7 +181,7 @@ export function SoundComposer({
   const cloudProvider = unifiedCloudOnly ? gateway?.status.providers[0] : undefined;
   const cloudMediaLocked = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
   const cloudUpgradeNeeded = cloudMediaLocked && !failed && !studio.guestPreview && !cloudGuestSubmit;
-  const hostedPlanUpgrade = cloudWeb && cloudProvider && !selected && !cloudMediaLocked && cloudProvider.mediaEntitlement !== 'included'
+  const hostedPlanUpgrade = cloudWeb && cloudProvider && !selected && !cloudMediaLocked && !hasFreeWalletMediaAccess(cloudProvider) && cloudProvider.mediaEntitlement !== 'included'
     ? upgradePlan(account)
     : undefined;
   const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && compatible.length > 0 && hasEntitlementModalListeners());

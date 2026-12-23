@@ -54,6 +54,8 @@ export type AccountMediaEntitlement = {
   mediaEntitlement: 'included' | 'not-included' | 'unknown';
   plan?: string;
   hasBalance?: boolean;
+  /** True when post-debt spendable wallet cash (excluding signup-grant-only credit) is positive (ODC-144). */
+  hasWalletBalance?: boolean;
   /** Live account model IDs explicitly returned by the server's per-user catalog on a `not-included` plan (e.g. Go-entitled MAGI-2). */
   entitledModelIds?: string[];
   /** Advisory status of the current workspace's AMR signup gift (no balance amounts). */
@@ -131,17 +133,34 @@ export type GenerationJob = { id: string; projectId?: string; library?: LibraryG
   trackingHost?: { host_agent: string; host_agent_source: string; mcp_client_name?: string; mcp_client_version?: string } };
 
 /**
+ * True when a Free-plan unified OpenDesign gateway provider is unlocked for pay-as-you-go
+ * media generation via positive spendable wallet balance (ODC-144 / OPEND-8625).
+ */
+export function hasFreeWalletMediaAccess(
+  provider: (Pick<ProviderState, 'id' | 'available'> & Partial<Pick<ProviderState, 'credentialSource' | 'plan' | 'mediaEntitlement' | 'hasWalletBalance'>>) | undefined,
+): boolean {
+  if (!provider?.available) return false;
+  if (provider.id !== 'opendesign' || provider.credentialSource !== 'environment') return false;
+  if (provider.mediaEntitlement !== 'not-included') return false;
+  return provider.plan?.trim().toLowerCase() === 'free' && provider.hasWalletBalance === true;
+}
+
+/**
  * True when a model is runnable on its provider's live status.
  * Signed-in Free/Go accounts (`mediaEntitlement === 'not-included'`) still run specific
  * live models explicitly listed in `provider.entitledModelIds` by the server catalog
- * (e.g. Go-entitled MAGI-2), while keeping all other account models and placeholders locked.
+ * (e.g. Go-entitled MAGI-2), or all live models when a Free workspace has positive
+ * spendable wallet balance (`hasWalletBalance === true`), while keeping placeholders locked.
  */
 export function isModelRunnableOnProvider(
   model: Pick<Model, 'id' | 'provider'> & Partial<Pick<Model, 'source'>>,
-  providers: readonly (Pick<ProviderState, 'id' | 'available' | 'mediaEntitlement' | 'entitledModelIds'> & Partial<Pick<ProviderState, 'plan' | 'credentialSource' | 'signupGrantState' | 'signupGrantExpiresAt'>>)[],
+  providers: readonly (Pick<ProviderState, 'id' | 'available' | 'mediaEntitlement' | 'entitledModelIds'> & Partial<Pick<ProviderState, 'plan' | 'credentialSource' | 'hasWalletBalance' | 'signupGrantState' | 'signupGrantExpiresAt'>>)[],
 ): boolean {
   const provider = providers.find(item => item.id === model.provider);
   if (!provider?.available) return false;
+  if (hasFreeWalletMediaAccess(provider)) {
+    return model.source === 'live';
+  }
   if (model.provider === 'opendesign' && provider.credentialSource === 'environment'
       && (model.id === `opendesign:${NB3_LITE_MODEL}` || model.id === `opendesign:${NB3_FLAGSHIP_MODEL}`)) {
     // Preview descriptions are never evidence of scoped authorization.

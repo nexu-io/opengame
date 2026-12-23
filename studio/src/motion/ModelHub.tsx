@@ -23,6 +23,7 @@ import { mediaLabels, sceneDestination, type StudioDestination } from './creativ
 import { hasOpenDesignPreviewForHub, selectModelForHub } from './creationModels';
 import type { GameCard } from '../../../shared/game-contract';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
+import { isNb3FreeView } from './useComposerGrant';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
@@ -462,9 +463,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   };
 
   const eyebrowText = t(hub.eyebrow);
-  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
-    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
-  );
+  const nb3FreeView = isNb3FreeView({ cloudWeb, hubId: hub.id, signedIn, gateway, account: account.account });
   const grant = account.account?.signupGrant;
   const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
     ? 'unknown' : signupGrantState(grant);

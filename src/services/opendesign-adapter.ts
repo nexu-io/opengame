@@ -1,4 +1,3 @@
-import { normalizePlanTier } from './billing-plan.ts';
 import { Readable } from 'node:stream';
 import {
   ProviderError,
@@ -12,7 +11,8 @@ import {
 import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
 import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
 import { signupRestrictionMessage } from './signup-restriction.ts';
-import { signupGrantImageModel, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, parseSignupGrantOffer, type SignupGrantOffer } from '../../shared/signup-grant.ts';
+import { parseGatewayBillingSummary } from './opendesign-billing.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
@@ -1036,66 +1036,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           headers: this.buildHeaders(ctx),
           signal: upstreamSignal,
         });
-        const walletObj =
-          body.wallet && typeof body.wallet === 'object'
-            ? (body.wallet as Record<string, unknown>)
-            : null;
-        const rawWalletBalance = walletObj?.balanceUsd ?? body.balanceUsd;
-        const rawBalance = body.totalAvailableCreditsUsd ?? rawWalletBalance;
-        const balanceStr =
-          typeof rawBalance === 'number' || typeof rawBalance === 'string'
-            ? String(rawBalance)
-            : null;
-        const numericBalance = balanceStr !== null ? Number(balanceStr) : NaN;
-        const walletBalanceStr =
-          typeof rawWalletBalance === 'number' || typeof rawWalletBalance === 'string'
-            ? String(rawWalletBalance)
-            : balanceStr;
-        const rawDebt =
-          walletObj?.debtUsd ??
-          body.debtUsd ??
-          walletObj?.arrearsUsd ??
-          body.arrearsUsd;
-        const debtNum =
-          typeof rawDebt === 'number' || typeof rawDebt === 'string' ? Number(rawDebt) : 0;
-        const numericWallet = walletBalanceStr !== null ? Number(walletBalanceStr) : NaN;
-        const postDebtWallet = Number.isFinite(numericWallet)
-          ? numericWallet - (Number.isFinite(debtNum) && debtNum > 0 ? debtNum : 0)
-          : NaN;
-        const tier = normalizePlanTier(body.membershipTier ?? body.plan, {
-          hasKnownBalance: balanceStr !== null,
-          subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
+        return parseGatewayBillingSummary(body, {
+          includeScopedSignupGrantUsage: Boolean(ctx.appUserId && ctx.externalWorkspaceId),
         });
-        const rawInterval = [
-          body.billingInterval,
-          body.billingCycle,
-          body.subscriptionInterval,
-          body.interval,
-          body.period,
-        ]
-          .find((value): value is string => typeof value === 'string' && value.trim().length > 0)
-          ?.trim()
-          .toLowerCase();
-        const billingInterval: 'month' | 'year' | undefined =
-          rawInterval && /(year|annual)/.test(rawInterval)
-            ? 'year'
-            : rawInterval && /month/.test(rawInterval)
-              ? 'month'
-              : undefined;
-        const signupGrant = parseSignupGrant(body.signupGrant);
-        const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId ? parseSignupGrantUsage(body.signupGrantUsage) : undefined;
-        const summary: GatewayBillingSummary = {
-          plan: tier.plan,
-          mediaEntitlement: tier.mediaEntitlement,
-          hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
-          balanceUsd: balanceStr,
-          walletBalanceUsd: walletBalanceStr,
-          hasWalletBalance: Number.isFinite(postDebtWallet) ? postDebtWallet > 0 : undefined,
-          ...(billingInterval ? { billingInterval } : {}),
-          ...(signupGrant !== undefined ? { signupGrant } : {}),
-          ...(signupGrantUsage ? { signupGrantUsage } : {}),
-        };
-        return summary;
       } catch (error) {
         const errorStatus = error instanceof GatewayError ? error.status : undefined;
         return {

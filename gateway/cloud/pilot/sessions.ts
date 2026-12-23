@@ -141,6 +141,16 @@ export interface PilotSessions {
    * so later sessions of the conversation mount it too (OPEND-6562).
    */
   mountAttachments(turn: PilotTurn, session: PilotSession, shelfProjectId: string): Promise<void>;
+  /**
+   * Refreshes an already-mounted project slot with `remount: true` (never `force: true`) after a direct Shelf
+   * write such as copying turn attachments into a mounted writable game project (OPEND-8585). Best-effort on
+   * dirty-slot conflicts so uncommitted local sandbox edits are never overwritten.
+   */
+  remountProject?(
+    turn: PilotTurn,
+    session: PilotSession,
+    project: Pick<SuperAgentPilotMount, 'projectId' | 'shelfProjectId' | 'access'>,
+  ): Promise<void>;
 }
 
 export type PilotSessionErrorCode =
@@ -819,6 +829,29 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       if (current && !current.mounts?.some(item => sameMount(item, mount))) {
         current.mounts = [...(current.mounts ?? []).filter(item => item.projectId !== ATTACHMENTS_MOUNT), mount];
         await deps.persist(turn);
+      }
+    },
+
+    async remountProject(turn, session, project) {
+      const client = requireClient();
+      const signal = turn.abortController?.signal;
+      const deadline = turnDeadline(turn);
+      try {
+        await mountSessionProject(client, session.sessionId, project, deadline, true);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (errorCode(error) === 'not_found' && await sessionGone(client, session.sessionId, deadline)) {
+          throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
+        }
+        // Best-effort refresh: never pass force=true and never fail the turn if the slot has uncommitted local edits
+        // (409 mount_conflict / open_write_handles) or a transient remount error; Pilot's backstop handles recovery.
+        log('Pilot project remount skipped after attachment copy', {
+          chatId: turn.chat.id,
+          sessionId: session.sessionId,
+          projectId: project.projectId,
+          shelfProjectId: project.shelfProjectId,
+          code: errorCode(error) ?? null,
+        });
       }
     },
 

@@ -9,6 +9,7 @@ import { ensureLocaleNamespaces } from '../i18n/messages';
 import { RemixIcon } from '../icons/RemixIcons';
 import { findMediaStudio } from '../../../shared/studio-catalog';
 import { clearStudioRemixParams } from './studioUrlPrefill';
+import { isNb3FreeView } from './useComposerGrant';
 import { useAccountSummary } from './AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, useBlackFridayActive } from './campaignAttribution';
 import { studioDestination } from './creativeStudios';
@@ -316,11 +317,7 @@ export function StudioCommunityShowcase({
   }, [visible, catalog, selectedHub, cases, onRemix, t]);
 
   const gateway = catalog?.status.providers.find(item => item.id === 'opendesign') ?? catalog?.status.providers[0];
-  const nb3FreeView = Boolean(
-    cloudWeb && selectedHub?.id === 'nano-banana-3' && (
-      !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
-    ),
-  );
+  const nb3FreeView = isNb3FreeView({ cloudWeb, hubId: selectedHub?.id, signedIn, gateway, account: account.account });
   const grant = account.account?.signupGrant;
   const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
     ? 'unknown' : signupGrantState(grant);

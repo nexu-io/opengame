@@ -1,29 +1,21 @@
 import { smallUploadLimit, type InitUploadRequest } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import type { AssetItem, CanvasDocument } from '../../../../../packages/opentv-shared/types.ts';
-import { classifyDroppedFile } from '../../../../../packages/opentv-shared/asset-drop.ts';
+import type { CanvasDocument } from '../../../../../packages/opentv-shared/types.ts';
 import { cloudSignal } from './cloud.ts';
+import {
+  assetItem,
+  cloudAssetId,
+  getSignedCache,
+  seedSignedAssetUrls,
+  setSignedCacheEntry,
+  signedUrl,
+  type AssetRow,
+  type SignedAssetEntry,
+} from './cloudAssetCache.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 import { putPart } from './transport.ts';
 
-export type AssetRow = {
-  assetId: string;
-  projectId: string;
-  projectName?: string;
-  blobSha256?: string;
-  remoteCdnUrl?: string;
-  sizeBytes?: string | number;
-  createdAt?: string;
-  kind?: AssetItem['kind'];
-  mimeType?: string;
-  name?: string;
-  relativePath?: string;
-  category?: AssetItem['category'];
-  prompt?: string;
-  source?: AssetItem['source'];
-  canvasId?: string;
-  url?: string;
-  previewUrl?: string;
-};
+export { assetItem, cloudAssetId, seedSignedAssetUrls, signedUrl, type AssetRow };
+
 type Bound = { blobSha256: string; asset?: AssetRow };
 type Plan = { deduplicated: true } & Bound | {
   deduplicated: false; uploadId: string; partSizeBytes: number;
@@ -58,69 +50,20 @@ export async function upload(request: CloudRequest, file: Blob, projectId?: stri
   });
 }
 
-export function assetItem(row: AssetRow, file?: File): AssetItem {
-  const leaf = file?.name ?? row.name ?? row.assetId.split('/').pop() ?? row.assetId;
-  const size = file?.size ?? (row.sizeBytes !== undefined ? Number(row.sizeBytes) : undefined);
-  const mimeType = file?.type || row.mimeType;
-  const inferredKind = classifyDroppedFile(leaf, mimeType)?.assetKind;
-  const kind: AssetItem['kind'] =
-    (row.kind && row.kind !== 'other' ? row.kind : undefined)
-    ?? inferredKind
-    ?? row.kind
-    ?? 'other';
-  const resolvedUrl = row.url || row.previewUrl || row.remoteCdnUrl;
-  return {
-    id: row.assetId,
-    projectId: row.projectId,
-    projectName: row.projectName,
-    canvasId: row.canvasId,
-    relativePath: row.relativePath || row.assetId,
-    name: leaf,
-    kind,
-    category: row.category,
-    mimeType,
-    sizeBytes: Number.isFinite(size) ? size : undefined,
-    prompt: row.prompt,
-    source: row.source ?? 'uploaded',
-    sha256: row.blobSha256,
-    url: resolvedUrl,
-    createdAt: row.createdAt ?? new Date().toISOString(),
-  };
-}
-
-type Signed = { url: string; expiresAt: string };
-const caches = new WeakMap<AbortSignal, Map<string, Signed>>();
-const key = (project: string, id: string) => JSON.stringify([project, id]);
-
-// Generated media (video/image/audio) have a job UUID as the asset key and an extension display path.
-export function cloudAssetId(path: string) {
-  return path.replace(
-    /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|png|jpe?g|webp|mp3|wav|m4a)$/i,
-    '$1',
-  );
-}
-
-export function signedUrl(project: string, id: string) {
-  const signal = cloudSignal();
-  const entry = signal && caches.get(signal)?.get(key(project, cloudAssetId(id)));
-  return entry && Date.parse(entry.expiresAt) > Date.now() ? entry.url : '';
-}
-
 // Keep temporary bearer URLs out of the persisted graph and undo history.
 export async function signAssets(request: CloudRequest, projectId: string, ids: string[], refresh = false) {
   const signal = cloudSignal();
   if (!signal) return;
-  const cache = caches.get(signal) ?? new Map<string, Signed>();
-  caches.set(signal, cache);
+  const cache = getSignedCache(signal);
   const pending = [...new Set(ids.map(cloudAssetId))].filter(id => id && (refresh || !signedUrl(projectId, id)));
   for (let i = 0; i < pending.length; i += 100) {
     signal.throwIfAborted();
     const assetIds = pending.slice(i, i + 100);
-    const { urls } = await request<{ urls: Record<string, Signed> }>('/assets/sign', {
+    const { urls } = await request<{ urls: Record<string, SignedAssetEntry> }>('/assets/sign', {
       method: 'POST', signal, body: JSON.stringify({ projectId, assetIds }),
     });
     signal.throwIfAborted();
-    for (const [id, value] of Object.entries(urls)) cache.set(key(projectId, id), value);
+    for (const [id, value] of Object.entries(urls)) setSignedCacheEntry(cache, projectId, id, value);
   }
 }
 

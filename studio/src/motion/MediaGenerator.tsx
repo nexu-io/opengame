@@ -3,6 +3,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
+import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
@@ -117,10 +118,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     return () => { const now = usePlayerStore.getState(); if (now.timelineProjectId === openingSession.current.projectId && now.timelineSessionEpoch === openingSession.current.epoch && now.rangeSelection === owned) usePlayerStore.setState({ rangeSelection: previous }); };
   }, [request.target, start, duration, activeProjectId, activeSession]);
   const choices = data?.models.filter(m => m.modality === mediaKind && (!editing || m.supportsImageReference) && (kind !== 'voice' || m.mode === 'text-to-speech') && (kind !== 'music' || m.mode !== 'text-to-speech')) ?? [];
-  const available = (model: Model) => {
-    const provider = data?.status.providers.find(p => p.id === model.provider);
-    return Boolean(provider?.available && provider.mediaEntitlement !== 'not-included');
-  };
+  const available = (model: Model) => isModelRunnableOnProvider(model, data?.status.providers ?? []);
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
   const accountProvider = data?.status.providers.find(p => p.id === 'account');

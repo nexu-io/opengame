@@ -96,7 +96,12 @@ export interface HostedSubscriptionAccount {
   authMode?: 'oidc' | 'dev';
   appUserId?: string | null;
   consoleUrl?: string | null;
-  activeWorkspace?: { externalWorkspaceId?: string | null } | null;
+  activeWorkspace?: {
+    externalWorkspaceId?: string | null;
+    workspaceType?: 'personal' | 'team';
+    role?: 'owner' | 'admin' | 'editor' | 'viewer';
+    name?: string;
+  } | null;
 }
 
 let hostedSubscriptionAccount: HostedSubscriptionAccount | null = null;

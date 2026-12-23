@@ -13530,9 +13530,8 @@ it('auto-opens the right preview viewer when a standalone image finishes generat
   };
   const fallback = globalThis.fetch;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input) === `${SUPER_AGENT_API}/chats/${imageChatId}`) {
-      return Response.json({ conversation: runningChat });
-    }
+    if (String(input) === `${SUPER_AGENT_API}/chats/${imageChatId}`) return Response.json({ conversation: runningChat });
+    if (String(input) === '/cloud-api/super-agent/chats/85380000/files?path=assets/purple-kitten.png') return new Response(null, { status: 200, headers: { 'Content-Type': 'image/png', 'Content-Length': '1024' } });
     return fallback(input, init);
   });
 

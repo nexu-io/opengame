@@ -33,8 +33,11 @@ import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
   formatLiveMediaStageLabel,
   isRemoteReadyLiveJob,
+  normalizeDisplayLiveVisualJobs,
   resolveFrozenRemoteElapsedMs,
 } from './liveMediaPresentation';
+import { isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness';
+import { useLiveImageThumbRetry, useSupportingAssetDownload } from './supportingMediaHooks';
 import './liveMedia.css';
 export { formatLiveMediaStageLabel };
 
@@ -294,6 +297,7 @@ type VisualAssetCardProps = {
   artifact: SuperAgentArtifact;
   mediaHeight: number;
   measuredDim?: { width: number; height: number };
+  livePendingFallback?: boolean;
   onMeasureDim?: (id: string, width: number, height: number) => void;
   onPreview: (artifact: SuperAgentArtifact) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
@@ -304,15 +308,16 @@ function VisualAssetCard({
   artifact,
   mediaHeight,
   measuredDim,
+  livePendingFallback = false,
   onMeasureDim,
   onPreview,
   onNotify,
   onOpenInAssets,
 }: VisualAssetCardProps) {
   const { t } = useI18n();
-  const [downloadBusy, setDownloadBusy] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [thumbRetryCount, setThumbRetryCount] = useState(0);
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
   const cardRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -322,6 +327,9 @@ function VisualAssetCard({
   const isVideo = artifact.kind === 'asset-video';
   const isImage = artifact.kind === 'asset-image';
   const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
+  const { downloadBusy, handleDownload } = useSupportingAssetDownload(
+    artifact, mediaDownloadUrl, downloadExtFor(artifact.kind), onNotify,
+  );
 
   useEffect(() => {
     if (!is3d || nearViewport) return;
@@ -382,6 +390,7 @@ function VisualAssetCard({
     prevPosterRef.current = rawPosterSrc;
     if (srcChanged) {
       setThumbFailed(false);
+      setThumbRetryCount(0);
     }
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
@@ -394,21 +403,19 @@ function VisualAssetCard({
     }
   }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc, rawPosterSrc]);
 
-  const handleDownload = async () => {
-    if (!mediaDownloadUrl || downloadBusy) return;
-    setDownloadBusy(true);
-    try {
-      const filename = await triggerFetchDownload(
-        mediaDownloadUrl,
-        `${safeFilenameSlug(artifact.title, artifact.id)}.${downloadExtFor(artifact.kind)}`,
-      );
-      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-    } finally {
-      setDownloadBusy(false);
-    }
-  };
+  const handleRetryLiveThumb = useCallback(() => {
+    setThumbRetryCount(count => count + 1);
+    setThumbFailed(false);
+    setImgLoaded(false);
+  }, []);
+  const retryingLiveThumb = useLiveImageThumbRetry({
+    enabled: livePendingFallback,
+    isImage,
+    thumbFailed,
+    rawPosterSrc,
+    retryCount: thumbRetryCount,
+    onRetry: handleRetryLiveThumb,
+  });
 
   const visualModality: 'image' | '3d' | 'video' = is3d ? '3d' : isVideo ? 'video' : 'image';
   const badge = visualBadgeSpec(visualModality, t);
@@ -480,6 +487,7 @@ function VisualAssetCard({
             <>
               {!imgLoaded && <Skeleton className="om-sa-visual-skeleton" />}
               <img
+                key={`${posterSrc}:${thumbRetryCount}`}
                 ref={imgRef}
                 className={`om-sa-visual-card-img${artifact.transparent ? ' motion-color-checkerboard' : ''}`}
                 src={posterSrc}
@@ -500,6 +508,8 @@ function VisualAssetCard({
                 }}
               />
             </>
+          ) : retryingLiveThumb ? (
+            <Skeleton className="om-sa-visual-skeleton" />
           ) : isVideo && artifact.url ? (
             <>
               <div className="om-sa-visual-video-frame">
@@ -968,7 +978,10 @@ export function SupportingAssetLightbox({
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
   const portalContainer = useStudioPortalContainer();
-  const [downloadBusy, setDownloadBusy] = useState(false);
+  const mediaDownloadUrl = artifact?.downloadUrl || (artifact?.url ? appendDownloadParam(artifact.url) : undefined);
+  const { downloadBusy, handleDownload } = useSupportingAssetDownload(
+    artifact, mediaDownloadUrl, artifact ? downloadExtFor(artifact.kind) : 'png', onNotify,
+  );
 
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
   const hasNav = siblings.length > 1 && currentIdx >= 0;
@@ -1006,7 +1019,6 @@ export function SupportingAssetLightbox({
 
   if (!artifact) return null;
 
-  const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
   const measured = measuredDims[artifact.id];
   const w = artifact.width ?? measured?.width;
   const h = artifact.height ?? measured?.height;
@@ -1032,22 +1044,6 @@ export function SupportingAssetLightbox({
   }
   if (modelDetail) metaParts.push(modelDetail);
   const metaLine = metaParts.join(' · ');
-
-  const handleDownload = async () => {
-    if (!mediaDownloadUrl || downloadBusy) return;
-    setDownloadBusy(true);
-    try {
-      const filename = await triggerFetchDownload(
-        mediaDownloadUrl,
-        `${safeFilenameSlug(artifact.title, artifact.id)}.${downloadExtFor(artifact.kind)}`,
-      );
-      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-    } finally {
-      setDownloadBusy(false);
-    }
-  };
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
@@ -1593,15 +1589,6 @@ export function LiveMediaShelf({
     filteredItems: filteredJobs,
   } = useSupportingMediaFilters(jobs, modalityOfLiveJob, t);
 
-  const orderedVisualJobs = useMemo(
-    () => orderLiveJobsActiveFirst(filteredJobs.filter(job => job.modality !== 'audio')),
-    [filteredJobs],
-  );
-  const orderedAudioJobs = useMemo(
-    () => orderLiveJobsActiveFirst(filteredJobs.filter(job => job.modality === 'audio')),
-    [filteredJobs],
-  );
-
   const completedArtifactByJobId = useMemo(() => {
     const map = new Map<string, SuperAgentArtifact>();
     for (const job of jobs) {
@@ -1611,6 +1598,15 @@ export function LiveMediaShelf({
     }
     return map;
   }, [artifacts, jobs]);
+
+  const orderedVisualJobs = useMemo(
+    () => orderLiveJobsActiveFirst(normalizeDisplayLiveVisualJobs(filteredJobs, completedArtifactByJobId)),
+    [completedArtifactByJobId, filteredJobs],
+  );
+  const orderedAudioJobs = useMemo(
+    () => orderLiveJobsActiveFirst(filteredJobs.filter(job => job.modality === 'audio')),
+    [filteredJobs],
+  );
 
   const {
     audioExpanded,
@@ -1650,7 +1646,7 @@ export function LiveMediaShelf({
     for (const job of orderedVisualJobs) {
       if (job.state === 'completed') {
         const art = completedArtifactByJobId.get(job.id);
-        if (art) list.push(art);
+        if (art && !isUncommittedMidTurnPilotMedia(art, true)) list.push(art);
       }
     }
     return list;
@@ -1701,6 +1697,7 @@ export function LiveMediaShelf({
                     artifact={art}
                     mediaHeight={mediaHeight}
                     measuredDim={measuredDims[art.id]}
+                    livePendingFallback
                     onMeasureDim={handleMeasureDim}
                     onPreview={handlePreviewVisual}
                     onNotify={onNotify}

@@ -343,6 +343,32 @@ describe('Pilot session management', () => {
     await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm4', ''), session, 'shelf-chat'), 'session_missing');
   });
 
+  it('remounts a warm writable game slot without force and degrades cleanly on dirty conflicts (OPEND-8585)', async () => {
+    const { pilot, chat, sessions } = setup({
+      locateGame: async gameId => ({ gameId, shelfProjectId: `shelf-${gameId}` }),
+    });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Play', 'game-a'));
+    const mount = { projectId: 'game-a', shelfProjectId: 'shelf-game-a', access: 'rw' as const };
+    await sessions.remountProject!(userTurn(chat, 'm2', 'Attach'), session, mount);
+    assert.deepEqual(pilot.mountCalls[0], {
+      sessionId: 'session-1',
+      input: { shelfProjectId: 'shelf-game-a', name: 'game-a', access: 'rw', remount: true },
+    });
+    assert.equal('force' in pilot.mountCalls[0].input, false, 'remountProject must never pass force');
+
+    // Dirty slot refusal (409 mount_conflict / open_write_handles) or transient unavailable must be non-fatal.
+    pilot.mountFailures.push('mount_conflict', 'open_write_handles', 'unavailable');
+    await sessions.remountProject!(userTurn(chat, 'm3', 'Dirty 1'), session, mount);
+    await sessions.remountProject!(userTurn(chat, 'm4', 'Dirty 2'), session, mount);
+    await sessions.remountProject!(userTurn(chat, 'm5', 'Transient'), session, mount);
+    assert.equal(pilot.mountCalls.length, 4);
+    assert.ok(pilot.mountCalls.every(call => !('force' in call.input)));
+
+    // Missing session still throws session_missing so runPilotTurn rebuilds it cleanly.
+    pilot.sessions.clear();
+    await rejectsWith(sessions.remountProject!(userTurn(chat, 'm6', 'Gone'), session, mount), 'session_missing');
+  });
+
   it('mounts every project read-only for a person who can no longer write, keeping the table as recorded (OPEND-6489)', async () => {
     const { pilot, chat, sessions, projects } = setup({
       locateGame: async gameId => ({ gameId, shelfProjectId: `shelf-${gameId}` }),

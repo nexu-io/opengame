@@ -6006,7 +6006,8 @@ button.om-sa-stream-title:hover:not(:disabled) {
 }
 
 .om-sa-viewer-loading,
-.om-sa-viewer-empty {
+.om-sa-viewer-empty,
+.om-sa-image-pending {
   padding: var(--motion-space-24);
   display: flex;
   flex-direction: column;

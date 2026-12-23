@@ -7,7 +7,7 @@ import { ToolInputError } from '../../shared/tool-input-error.ts';
 type Args = Record<string, unknown>;
 
 const MOTION_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  export: ['subAction', 'workId', 'expectedRevision', 'versionId', 'jobId', 'compositionPath', 'audio', 'review'],
+  export: ['subAction', 'workId', 'expectedRevision', 'expectedVersionId', 'versionId', 'jobId', 'compositionPath', 'audio', 'review'],
   canvas: ['expectedRevision', 'expectedVersionId', 'compositionPath', 'ratio', 'fit', 'summary'],
   work_round: ['subAction', 'mode', 'generation', 'sessionId', 'workId', 'embedded', 'presentation', 'expectedRevision', 'expectedVersionId', 'review', 'display'],
 };

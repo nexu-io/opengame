@@ -50,7 +50,7 @@ export function AssetGalleryToolbar({
   /** The Games category (games made in Game Studio) is shown when onGames is provided. */
   games?: boolean;
   onGames?: () => void;
-  /** The TV category (projects made in TV Studio) is shown when onTv is provided. */
+  /** The TV category (projects and media made in TV Studio) is shown when onTv is provided. */
   tv?: boolean;
   onTv?: () => void;
   /** The Brand Kit category is shown when onBrandKits is provided. */
@@ -89,7 +89,7 @@ export function AssetGalleryToolbar({
       : games
         ? t('Search games')
         : tv
-          ? (isZh ? '搜索 TV 项目' : 'Search TV projects')
+          ? t('Search TV projects')
           : t('Search library assets');
 
   return <div className="om-asset-gallery-toolbar">
@@ -143,7 +143,7 @@ export function AssetGalleryToolbar({
             aria-current={tv ? 'page' : undefined}
             onClick={onTv}
           >
-            TV
+            {t('TV', undefined, 'asset library')}
           </Button>
         )}
         {mediaKindItems.map(item => (

@@ -69,6 +69,8 @@ export function normalizeAccountSummary(raw: CloudSummaryApiResponse): CloudAcco
     mediaEntitlement: raw.billing?.mediaEntitlement,
     signupGrant: parseSignupGrant(raw.billing?.signupGrant),
     hasBalance: raw.billing?.hasBalance,
+    walletBalanceUsd: normalizeBalance(raw.billing?.walletBalanceUsd),
+    hasWalletBalance: raw.billing?.hasWalletBalance,
     signupGrantUsage: authenticated && !raw.billing?.unavailable ? parseSignupGrantUsage(raw.billing?.signupGrantUsage) : undefined,
     modelGateway: raw.modelGateway,
   };

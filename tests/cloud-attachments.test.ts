@@ -116,11 +116,13 @@ test('the Shelf store writes each file under its own ID in one workspace project
   assert.equal(await attachments.find({ kind: 'upload', id: 'u-3', name: 'y.txt', relativePath: 'y.txt' }), null);
 
   // Copied into a game's project under the attachments folder; a file already there is not written again.
-  await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }, { from: two.shelf!, contentType: 'text/plain' }]);
+  const copiedFirst = await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }, { from: two.shelf!, contentType: 'text/plain' }]);
+  assert.equal(copiedFirst, true, 'first copy commits new attachment files to Shelf');
   assert.equal(new TextDecoder().decode(shelf.files.get('game-p:.openmotion/attachments/u-1/a/x.txt')), 'first');
   assert.equal(new TextDecoder().decode(shelf.files.get('game-p:.openmotion/attachments/u-2/b/x.txt')), 'second');
   const commits = shelf.commits.length;
-  await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }]);
+  const copiedSecond = await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }]);
+  assert.equal(copiedSecond, false, 'idempotent repeat returns false when nothing was committed');
   assert.equal(shelf.commits.length, commits, 'nothing new to copy');
 
   // A library file recorded at a revision Shelf has since pruned is copied from the latest revision while its etag

@@ -32,6 +32,7 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  resolveWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
@@ -583,11 +584,19 @@ export function MonetizationGateModal() {
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
+  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
+  const isTeamMemberBillingBlocked = billingNotice.isTeamNonOwner && isBalance && !isPlanNotIncluded && !chatModel;
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
-  const title = chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
+  const title = isTeamMemberBillingBlocked
+    ? (isPastDue ? t('Contact workspace owner about billing') : t('Workspace credits depleted'))
+    : chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
   let description: string | undefined = chatModel ? undefined : presentation.description;
-  if (isMediaQuota) {
+  if (isTeamMemberBillingBlocked) {
+    description = isPastDue
+      ? t('This team workspace has a billing issue. Contact the workspace owner to update payment so generation can resume.')
+      : t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.');
+  } else if (isMediaQuota) {
     description = isUltraMediaQuota ? undefined : t('Higher weekly quota and parallel builds with zero API key setup');
   } else if (isMediaTopUp) {
     description = undefined;
@@ -724,8 +733,8 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
-  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
+  const showPerks = !isTeamMemberBillingBlocked && !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
+  const showCampaignPromo = campaign && !isTeamMemberBillingBlocked && !isPastDue && !isUltra && !isMediaTopUp;
 
   const gatePerks = !showPerks
     ? []
@@ -873,7 +882,8 @@ export function MonetizationGateModal() {
           tabIndex={-1}
           initialFocus={popupRef}
           className="om-mg-popup"
-          data-paid="true"
+          data-paid={isTeamMemberBillingBlocked ? undefined : 'true'}
+          data-role-notice={isTeamMemberBillingBlocked ? 'team-member' : undefined}
           data-campaign={campaign ? 'year-end' : undefined}
           data-testid={`${gate.kind}-gate-dialog`}
         >
@@ -931,6 +941,17 @@ export function MonetizationGateModal() {
               </div>
             )}
 
+            {isTeamMemberBillingBlocked && !recovered && (
+              <div className="om-mg-status" data-tone="warn" role="status" data-testid="monetization-gate-contact-owner">
+                <RemixIcon name="information-line" size={15} />
+                <span>
+                  {billingNotice.workspaceName
+                    ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                    : t('Only the workspace owner can top up credits or update billing.')}
+                </span>
+              </div>
+            )}
+
             {recovered && !resumeError && (
               <div className="om-mg-status" data-tone="success" role="status" data-testid="monetization-gate-recovered">
                 <RemixIcon name="checkbox-circle-fill" size={15} />
@@ -979,44 +1000,59 @@ export function MonetizationGateModal() {
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={() => handleDismiss('close_button')}>
-              {isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
+              {isTeamMemberBillingBlocked || isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
             </Button>
-            {isPastDue && gate.onRecovered && !recovered && (
+            {isTeamMemberBillingBlocked ? (
               <Button
                 variant="plain"
                 type="button"
-                className="om-mg-secondary"
-                data-testid="monetization-gate-billing-continue"
-                disabled={retryingResume}
-                onClick={() => void runOnRecovered(gate)}
+                className="om-mg-primary"
+                data-testid="monetization-gate-member-check"
+                disabled={checking}
+                onClick={handleManualCheck}
               >
-                {t("I've updated payment — continue")}
+                <span>{t('Check balance')}</span>
               </Button>
+            ) : (
+              <>
+                {isPastDue && gate.onRecovered && !recovered && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-mg-secondary"
+                    data-testid="monetization-gate-billing-continue"
+                    disabled={retryingResume}
+                    onClick={() => void runOnRecovered(gate)}
+                  >
+                    {t("I've updated payment — continue")}
+                  </Button>
+                )}
+                {isUltraMediaQuota ? <a
+                  className="om-mg-primary"
+                  href={workspacePageHref(window.location.href, { settings: 'subscription' })}
+                  onClick={event => {
+                    if (openSubscriptionSettings && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                      event.preventDefault();
+                      closeMonetizationGate();
+                      openSubscriptionSettings();
+                    }
+                  }}
+                  data-testid="monetization-gate-cta"
+                >
+                  {t('Subscription & usage')}
+                </a> : <a
+                  className="om-mg-primary"
+                  href={primaryHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleOpenPricing}
+                  onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
+                  data-testid="monetization-gate-cta"
+                >
+                  <span>{primaryLabel}</span>
+                </a>}
+              </>
             )}
-            {isUltraMediaQuota ? <a
-              className="om-mg-primary"
-              href={workspacePageHref(window.location.href, { settings: 'subscription' })}
-              onClick={event => {
-                if (openSubscriptionSettings && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-                  event.preventDefault();
-                  closeMonetizationGate();
-                  openSubscriptionSettings();
-                }
-              }}
-              data-testid="monetization-gate-cta"
-            >
-              {t('Subscription & usage')}
-            </a> : <a
-              className="om-mg-primary"
-              href={primaryHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleOpenPricing}
-              onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
-              data-testid="monetization-gate-cta"
-            >
-              <span>{primaryLabel}</span>
-            </a>}
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>
