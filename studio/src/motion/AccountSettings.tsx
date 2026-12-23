@@ -1,4 +1,6 @@
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { workspaceBlocked } from './workspaceTransition';
+import { subscribeWorkspaceSync } from './cloudWorkspaceSync';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
@@ -313,30 +315,22 @@ function invalidateCloudBillingSummary(): void {
 }
 function recordFreshCloudSummary(raw: CloudSummaryApiResponse, billing: boolean): void {
   if (raw.authenticated !== true) return;
-  const at = Date.now();
-  recentCloudAccountSummary = { value: raw, at };
-  if (billing) {
-    recentCloudBillingSummary = { value: raw, at };
-  }
+  recentCloudAccountSummary = { value: raw, at: Date.now() };
+  if (billing) recentCloudBillingSummary = recentCloudAccountSummary;
 }
 function readFreshCloudSummary(billing: boolean): { value: CloudSummaryApiResponse; isBilling: boolean } | null {
   const now = Date.now();
   const billingFresh = recentCloudBillingSummary && now - recentCloudBillingSummary.at < CLOUD_BILLING_SUMMARY_FRESH_MS
     ? recentCloudBillingSummary
     : null;
-  if (billing) {
-    return billingFresh ? { value: billingFresh.value, isBilling: true } : null;
-  }
+  if (billing) return billingFresh ? { value: billingFresh.value, isBilling: true } : null;
   const accountFresh = recentCloudAccountSummary && now - recentCloudAccountSummary.at < CLOUD_ACCOUNT_SUMMARY_FRESH_MS
     ? recentCloudAccountSummary
     : null;
   if (billingFresh && (!accountFresh || billingFresh.at >= accountFresh.at)) {
     return { value: billingFresh.value, isBilling: true };
   }
-  if (accountFresh) {
-    return { value: accountFresh.value, isBilling: false };
-  }
-  return null;
+  return accountFresh ? { value: accountFresh.value, isBilling: false } : null;
 }
 export function resetAccountSummaryCacheForTest() {
   invalidateCloudAccountSummary();
@@ -716,6 +710,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     () => null,
   );
   const account = cloud ? hostedAccount : localAccount;
+  useEffect(() => cloud && enabled && !isDesktopApp()
+    ? subscribeWorkspaceSync(() => hostedAccountSummary) : undefined, [cloud, enabled]);
   const updateAccount = cloud ? publishHostedAccount : setLocalAccount;
   const request = useRef(0);
   const setAccount = useCallback((value: AccountSummary) => { request.current++; syncAccountAttributionBoundary(value); setMotionSignedIn(value.state === 'signed-in'); updateAccount(value); setError(false); }, [updateAccount]);
@@ -749,6 +745,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           return result.account;
         }
         value = result.account;
+        // A background summary cannot move a live draft to the next workspace.
+        if (value.state === 'signed-in' && hostedAccountSummary?.userId === value.userId &&
+            hostedAccountSummary?.activeWorkspace?.id !== value.activeWorkspace?.id && workspaceBlocked()) return;
         rawForCache = result.raw;
         cacheAsBilling = result.isBilling;
         silentSignedIn = result.silentSignedIn;

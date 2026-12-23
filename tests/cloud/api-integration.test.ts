@@ -1,5 +1,6 @@
 import { projectSessionRequest, verifyProjectSessionSwitch } from './session-recovery-api-cases.ts';
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { registerWorkspaceSyncCases } from './workspace-sync-api-cases.ts';
 import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
@@ -27,12 +28,10 @@ import sharp from 'sharp';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isIntegrationInfo } from '../../shared/integration.ts';
 import {
-  InMemoryAuthCache,
-  InMemoryAuthStore,
+  InMemoryAuthCache, InMemoryAuthStore,
   OidcService,
   SESSION_COOKIE_NAME,
-  createBrowserSession,
-  createPat,
+  createBrowserSession, createPat,
   generatePkcePair,
 } from '../../src/auth/index.ts';
 import {
@@ -741,6 +740,7 @@ it('returns an uncacheable 413 for oversized user feedback without an unhandled 
   assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
 });
 
+registerWorkspaceSyncCases(createApiFixture);
 registerSignupGrantCases(createApiFixture, SILENT_LOGGER, 'opengame');
 
 describe('Cloud read ownership', () => {

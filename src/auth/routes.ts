@@ -1,3 +1,4 @@
+import { browserSessionSummary } from './workspace-sync.ts';
 import {
   HANDOFF_SILENT_PREFIX, SILENT_SIGNIN_COOKIE_PREFIX, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
   silentSignInCookieName, silentSignInCookie, markHandoffDenial, releaseHandoffGroup, HANDOFF_COOKIE_PREFIX,
@@ -1248,23 +1249,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   });
 
   app.get('/auth/me', authMiddleware, async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Vary', 'Cookie, Authorization');
     const auth = getAuthContext(c);
     const workspaces = await deps.store.listUserWorkspaces(auth.userId);
-    return c.json({
-      authenticated: true,
-      authMode: auth.authMode,
-      authMethod: auth.authMethod,
-      user: {
-        id: auth.userId,
-        appUserId: auth.appUserId ?? null,
-        email: auth.email ?? null,
-        displayName: auth.displayName ?? 'User',
-      },
-      activeWorkspaceId: auth.workspaceId,
-      role: auth.role,
-      scopes: [...auth.scopes],
-      workspaces,
-    });
+    return c.json(browserSessionSummary(auth, workspaces));
   });
 
   // -------------------------------------------------------------------------

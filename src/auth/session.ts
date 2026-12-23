@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { createLogger } from '../infra/logger.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sessionLineageRoot } from './session-lineage-store.ts';
 import {
@@ -9,6 +10,7 @@ import {
   sha256Hex,
   type AuthKeyValueCache,
   type AuthStore,
+  type SessionWorkspace,
 } from './store.ts';
 
 export const SESSION_COOKIE_NAME = 'om_session';
@@ -21,6 +23,7 @@ export const ONETAP_CTX_TTL_SEC = 300;
 export const DESKTOP_OIDC_CTX_COOKIE_NAME = 'om_desktop_oidc_ctx';
 export const DEFAULT_SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 const SESSION_CACHE_TTL_SEC = 60;
+const sessionLog = createLogger({ bindings: { component: 'session' } });
 
 // Bind the fallback to the explicit cookie seen at login (which may itself be expired).
 // An explicit callback always writes a fresh token, including One Tap and desktop.
@@ -182,6 +185,24 @@ export function sessionCacheKey(tokenHash: string): string {
   return `om:auth:session:${tokenHash}`;
 }
 
+// A delayed set after eviction must not repopulate the session with an old
+// workspace. The revision outlives the maximum lifetime of a cached payload.
+function workspaceRevisionKey(tokenHash: string): string {
+  return sessionCacheKey(tokenHash) + ':workspace-revision';
+}
+
+export async function invalidateWorkspaceSession(cache: AuthKeyValueCache, tokenHash: string) {
+  // Redis may reject SET under memory pressure while DEL still works.
+  // A cache hit also checks the database revision if both operations fail.
+  const [marker, payload] = await Promise.allSettled([
+    cache.set(workspaceRevisionKey(tokenHash), randomBase64Url(16), DEFAULT_SESSION_TTL_SEC),
+    cache.del(sessionCacheKey(tokenHash)),
+  ]);
+  if (marker.status === 'rejected' || payload.status === 'rejected') {
+    sessionLog.warn('Workspace cache invalidation incomplete', { marker: marker.status, payload: payload.status });
+  }
+}
+
 export interface CreatedBrowserSession {
   sessionId: string;
   token: string;
@@ -227,6 +248,8 @@ export async function createBrowserSession(
 }
 
 interface CachedSessionPayload {
+  cacheRevision?: string;
+  workspaceRevision: number;
   id: string;
   userId: string;
   workspaceId: string;
@@ -235,6 +258,7 @@ interface CachedSessionPayload {
 }
 
 export interface ResolvedBrowserSession {
+  sessionWorkspace: SessionWorkspace;
   auth: AuthContext;
   csrfTokenHash: string;
   tokenHash: string;
@@ -300,21 +324,35 @@ export async function resolveBrowserSessionByTokenHash(
     }
   }
 
+  let cacheRevision: string | undefined;
   let sessionMeta: CachedSessionPayload | null = null;
   if (options.cache) {
-    const cached = await options.cache.get(cacheKey);
+    const [cached, revision] = await Promise.all([
+      options.cache.get(cacheKey), options.cache.get(workspaceRevisionKey(tokenHash)),
+    ]);
+    cacheRevision = revision ?? undefined;
     if (cached) {
       try {
         const parsed = JSON.parse(cached) as CachedSessionPayload;
-        if (parsed.expiresAtMs > Date.now()) {
+        // Legacy payloads have no database revision. Refill them from the session row.
+        if (parsed.expiresAtMs > Date.now() && Number.isInteger(parsed.workspaceRevision) &&
+            parsed.cacheRevision === cacheRevision) {
           sessionMeta = parsed;
-        } else {
-          await options.cache.del(cacheKey);
         }
       } catch {
-        await options.cache.del(cacheKey);
+        // fail-open: malformed cache entries must be reloaded from the database.
       }
+      // fail-open: the rejected entry is never used, even if Redis refuses deletion.
+      if (!sessionMeta) await options.cache.del(cacheKey).catch(() => {});
     }
+  }
+
+  let membership = null;
+  if (sessionMeta && (!options.requestedWorkspaceId || isUuid(options.requestedWorkspaceId))) {
+    membership = await store.findMembership(
+      options.requestedWorkspaceId || sessionMeta.workspaceId, sessionMeta.userId, sessionMeta,
+    );
+    if (!membership) sessionMeta = null;
   }
 
   if (!sessionMeta) {
@@ -328,6 +366,8 @@ export async function resolveBrowserSessionByTokenHash(
       return null;
     }
     sessionMeta = {
+      cacheRevision,
+      workspaceRevision: row.workspaceRevision,
       id: row.id,
       userId: row.userId,
       workspaceId: row.workspaceId,
@@ -336,12 +376,14 @@ export async function resolveBrowserSessionByTokenHash(
     };
     if (options.cache) {
       const remainingSec = Math.floor((sessionMeta.expiresAtMs - Date.now()) / 1000);
-      if (remainingSec > 0) {
+      // A switch may have completed during the database lookup. Readers also
+      // check the marker because the cache write itself can finish late.
+      if (remainingSec > 0 && await options.cache.get(workspaceRevisionKey(tokenHash)) === (cacheRevision ?? null)) {
         await options.cache.set(
           cacheKey,
           JSON.stringify(sessionMeta),
           Math.min(SESSION_CACHE_TTL_SEC, remainingSec),
-        );
+        ).catch(() => {}); // fail-open: the authoritative row was already verified.
       }
     }
     void store.touchSession(row.id).catch(() => {});
@@ -357,7 +399,7 @@ export async function resolveBrowserSessionByTokenHash(
     targetWorkspaceId = options.requestedWorkspaceId;
   }
 
-  const membership = await store.findMembership(targetWorkspaceId, sessionMeta.userId);
+  membership ??= await store.findMembership(targetWorkspaceId, sessionMeta.userId);
   if (!membership) {
     if (options.requestedWorkspaceId && options.requestedWorkspaceId !== sessionMeta.workspaceId) {
       throw new CloudError(
@@ -387,6 +429,8 @@ export async function resolveBrowserSessionByTokenHash(
       displayName: membership.user.displayName,
       avatarUrl: membership.user.avatarUrl,
     },
+    // Keep the original selection independent of a request-scoped workspace header.
+    sessionWorkspace: { workspaceId: sessionMeta.workspaceId, revision: sessionMeta.workspaceRevision },
     csrfTokenHash: sessionMeta.csrfTokenHash,
     tokenHash,
     expiresAt: new Date(sessionMeta.expiresAtMs),

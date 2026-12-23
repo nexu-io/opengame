@@ -80,6 +80,49 @@ describe('AMR Identity Lookup, 60s Multi-Workspace Cache, Ban/503 Handling, DCR 
     }
   });
 
+  it('binds the browser membership to its verified subject without changing subsequent project requests', async () => {
+    const config = oidcConfig();
+    const store = new InMemoryAuthStore();
+    const identity = { oidcSub: 'subject', appUserId: 'actor', displayName: 'User', role: 'owner' as const };
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      ...identity, externalWorkspaceId: 'personal', workspaceName: 'Workspace', workspaceType: 'personal',
+    });
+    await store.projectAmrUserAndWorkspace({
+      ...identity, externalWorkspaceId: 'team', workspaceName: 'Workspace', workspaceType: 'team',
+    });
+    const session = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+    const headers = { Cookie: `om_session=${session.token}` };
+    const amrIdentity = new AmrIdentityClient({
+      apiUrl: config.OPENDESIGN_API_URL, internalToken: config.OPENDESIGN_INTERNAL_API_TOKEN!,
+      fetcher: async url => {
+        assert.equal(new URL(String(url)).searchParams.get('workspaceId'), 'personal');
+        return Response.json({
+          active: true, status: 'active', authUserId: 'subject', appUserId: 'actor',
+          workspace: {
+            workspaceId: 'personal', workspaceMemberId: 'member', workspaceType: 'personal',
+            workspaceName: 'Workspace', role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable',
+          },
+        });
+      },
+    });
+    const deps = { config, store, amrIdentity };
+    const app = new Hono<AuthEnv>();
+    app.route('/', createAuthRoutes(deps));
+    app.get('/project', createAuthMiddleware(deps), c => c.json({ owner: getAuthContext(c).workspaceId }));
+    const response = await app.request('/auth/me', { headers });
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    const me = await response.json();
+    assert.equal(me.authUserId, 'subject');
+    assert.equal(me.user.appUserId, 'actor');
+    assert.equal(me.workspaceMemberId, 'member');
+    assert.equal(me.activeWorkspaceId, workspace.id);
+    assert.deepEqual(await (await app.request('/project', { headers })).json(), { owner: workspace.id });
+    const unverified = await createAuthRoutes({ config, store }).request('/auth/me', { headers });
+    const local = await unverified.json();
+    assert.equal(local.authUserId, undefined);
+    assert.equal(local.workspaceMemberId, undefined);
+  });
+
   it('isolates 60s identity cache by (authUserId, externalWorkspaceId), enforces ban=401 and AMR-down=503', async () => {
     const config = oidcConfig();
     const store = new InMemoryAuthStore();

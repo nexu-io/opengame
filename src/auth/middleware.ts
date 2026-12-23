@@ -35,7 +35,14 @@ import {
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
-import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
+import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore, type SessionWorkspace } from './store.ts';
+
+export const expiredSessionResponse = {
+  code: 'UNAUTHORIZED',
+  errorCode: 'auth_required',
+  sessionExpired: true,
+  error: 'Session expired or revoked',
+} as const;
 
 export type AuthEnv = {
   Variables: {
@@ -44,6 +51,7 @@ export type AuthEnv = {
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
+    sessionWorkspace?: SessionWorkspace;
   };
 };
 
@@ -282,6 +290,10 @@ async function finalizeAuthContext(
   return { ...auth, entry };
 }
 
+export function workspaceOverride(request: Request): string | null {
+  return request.headers.get('x-openmotion-workspace-id');
+}
+
 /**
  * Best-effort optional auth resolution for guest-accessible endpoints such as `POST /motion-api/tracking`.
  * Never throws, never returns 401/403, and never auto-provisions dev tenants when no explicit
@@ -292,7 +304,7 @@ export async function resolveOptionalTrackingAuth(
   request: Request,
 ): Promise<AuthContext | null> {
   try {
-    const requestedWorkspaceId = request.headers.get('x-openmotion-workspace-id') ?? null;
+    const requestedWorkspaceId = workspaceOverride(request);
 
     const authHeader = request.headers.get('authorization');
     if (authHeader !== undefined && authHeader !== null) {
@@ -380,15 +392,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
           cache: deps.cache,
         });
         if (!resolved) {
-          return c.json(
-            {
-              code: 'UNAUTHORIZED',
-              errorCode: 'auth_required',
-              sessionExpired: true,
-              error: 'Session expired or revoked',
-            },
-            401,
-          );
+          return c.json(expiredSessionResponse, 401);
         }
         if (isMutatingMethod(c.req.method) && !verifyCsrfOrigin(c.req.raw, deps.config.APP_PUBLIC_ORIGIN)) {
           return c.json(
@@ -399,6 +403,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
+        c.set('sessionWorkspace', resolved.sessionWorkspace);
         c.set('sessionTokenHash', resolved.tokenHash);
         await next();
         return;

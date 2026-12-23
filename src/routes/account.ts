@@ -4,10 +4,12 @@ import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
+import type { AmrIdentityClient } from '../auth/amr-identity.ts';
+import { verifyWorkspaceSelection } from '../auth/workspace-sync.ts';
 import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
-import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
+import { expiredSessionResponse, getAuthContext, workspaceOverride, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
-import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from '../auth/session.ts';
+import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, invalidateWorkspaceSession } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
@@ -18,6 +20,7 @@ import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../serv
 export interface AccountRoutesDeps {
   config: AppConfig;
   authStore: AuthStore;
+  amrIdentity?: AmrIdentityClient;
   gateway: PlatformModelGateway;
   cache?: AuthKeyValueCache;
   logger?: Logger;
@@ -138,9 +141,38 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     });
   });
 
+  app.post('/workspaces/sync', async (c) => {
+    const auth = getAuthContext(c);
+    c.header('Cache-Control', 'private, no-store');
+    const tokenHash = c.get('sessionTokenHash');
+    const origin = new URL(deps.config.APP_PUBLIC_ORIGIN);
+    if (!deps.amrIdentity || !auth.sessionId || !tokenHash ||
+        origin.protocol !== 'https:' || c.req.header('origin') !== origin.origin ||
+        workspaceOverride(c.req.raw) !== null ||
+        !c.req.header('content-type')?.startsWith('application/json')) return c.json({ ok: false }, 403);
+    try {
+      const expected = c.get('sessionWorkspace');
+      if (!expected || expected.workspaceId !== auth.workspaceId) return c.json({ ok: false }, 409);
+      let body: unknown;
+      try { body = await c.req.json(); } catch { return c.json({ ok: false }, 400); }
+      const member = await verifyWorkspaceSelection(
+        body, auth, deps.authStore, deps.amrIdentity, deps.cache,
+      );
+      if (!member || c.req.raw.signal.aborted) return c.json({ ok: false }, 409);
+      const updated = await deps.authStore.updateSessionWorkspace(auth.sessionId, member.workspace.id, expected);
+      // Pilot resolves the workspace from the active DB membership on each request.
+      if (deps.cache) await invalidateWorkspaceSession(deps.cache, tokenHash);
+      if (!updated) return c.json({ ok: false, code: 'WORKSPACE_CHANGED' }, 409);
+      return c.json({ ok: true, activeWorkspaceId: member.workspace.id });
+    } catch {
+      return c.json({ ok: false }, 503);
+    }
+  });
+
   app.post('/workspaces/switch', async (c) => {
     const auth = getAuthContext(c);
-    if (auth.authMethod !== 'session_cookie' || !auth.sessionId) {
+    const expected = c.get('sessionWorkspace');
+    if (auth.authMethod !== 'session_cookie' || !auth.sessionId || !expected) {
       return c.json(
         {
           code: 'FORBIDDEN',
@@ -164,10 +196,15 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       );
     }
 
-    await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId);
     const sessionTokenHash = c.get('sessionTokenHash');
+    const updated = await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId, expected);
+    if (deps.cache && sessionTokenHash) await invalidateWorkspaceSession(deps.cache, sessionTokenHash);
+    if (!updated) {
+      const active = sessionTokenHash && await deps.authStore.findActiveSessionByTokenHash(sessionTokenHash);
+      if (!active || active.id !== auth.sessionId) return c.json({ ok: false, ...expiredSessionResponse }, 401);
+      return c.json({ ok: false, code: 'WORKSPACE_CHANGED' }, 409);
+    }
     if (deps.cache && sessionTokenHash) {
-      await deps.cache.del(sessionCacheKey(sessionTokenHash));
       const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
       if (!membership.workspace.externalWorkspaceId) {
         await deps.cache.del(pilotCacheKey).catch(() => {

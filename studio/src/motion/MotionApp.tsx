@@ -1,3 +1,4 @@
+import { idleWorkspaceRoute, pinWorkspace } from './workspaceEditGuard';
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { type AuthRecoveryDetail } from './authRecoveryStore';
@@ -79,6 +80,8 @@ function MotionAppContent() {
   const { t } = useI18n();
   const host = useStudioHost();
   const routerLocation = useLocation();
+  const pinned = !idleWorkspaceRoute(routerLocation);
+  useEffect(() => pinned ? pinWorkspace() : undefined, [pinned]);
   const [route, setRoute] = useState(() => ({
     projectId: editorProjectIdFromPath(routerLocation.pathname) ?? requestedProject(routerLocation.search, routerLocation.hash),
     sessionId: new URLSearchParams(routerLocation.search).get('session'),

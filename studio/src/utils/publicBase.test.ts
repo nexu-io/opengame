@@ -8,6 +8,7 @@ import { workspacePageHref } from '../motion/workspacePageRouting';
 import { navigateWorkspaceHistory } from './workspaceHistory';
 import { renderStudioBuiltUrl } from './builtAssetUrl';
 import { apiUrl } from '../../../shared/api-paths';
+import { hostAccountPaths } from '../../../gateway/account-paths';
 import { browserRequest } from '../motion/diagnosticRequests';
 
 type Host = Window & typeof globalThis;
@@ -309,4 +310,14 @@ describe('built file URLs', () => {
     expect(evaluate({})).toBe('/editor-assets/a.png');
     expect(evaluate({ __odAssetUrl: (file: string) => `/studio-assets/game/abc123/${file}` })).toBe('/studio-assets/game/abc123/editor-assets/a.png');
   });
+});
+
+it.each(['/studio', '/studio/_api/site'])('keeps the host selection URL at the origin with API prefix %s', async apiPrefix => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({ ...base, apiPrefix }));
+  resetPublicBaseCache();
+  const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}));
+  host.fetch = transport;
+  uninstall = installPublicBaseRouting(host);
+  await host.fetch(hostAccountPaths.currentWorkspace);
+  expect(new URL(String(transport.mock.calls[0][0]), origin).href).toBe(origin + hostAccountPaths.currentWorkspace);
 });

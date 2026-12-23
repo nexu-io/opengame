@@ -1,3 +1,4 @@
+import { workspaceBlocked } from './workspaceTransition';
 import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 
 export type SwrCacheScope = 'public' | 'private';
@@ -389,6 +390,10 @@ if (typeof window !== 'undefined') {
       // pair once, rather than reopening streams for an intermediate scope during logout.
       const nextScope = storage.getItem(PRIVATE_SCOPE_STORAGE_KEY)?.trim() || null;
       const previousScope = activePrivateScope;
+      // A peer can finish booting before this document becomes idle. Keep the
+      // old editor's owner until reload, but always process sign-out and user changes.
+      if (previousScope && nextScope && previousScope !== nextScope &&
+          previousScope.split(':')[0] === nextScope.split(':')[0] && workspaceBlocked()) return;
       const scopeChanged = previousScope !== nextScope;
       const raw = storage.getItem(ACCOUNT_CHANGE_STORAGE_KEY);
       const accountChanged = raw !== null && raw !== lastAccountChange;

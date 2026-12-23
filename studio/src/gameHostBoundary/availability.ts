@@ -1,10 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
+import { subscribeWorkspaceBlock, workspaceBlocked } from '../motion/workspaceTransition';
+import { pinWorkspace } from '../motion/workspaceEditGuard';
 import { guardLaneDraft } from '../utils/motionLane';
 
 export const modelCatalogAvailable = true;
 
-export function useGameDraftGuard(hasUnsavedInput: boolean): void {
+export function useGameDraftGuard(hasUnsavedInput: boolean, activeTask = false): boolean {
+  useEffect(() => hasUnsavedInput || activeTask ? pinWorkspace() : undefined, [hasUnsavedInput, activeTask]);
   useEffect(() => hasUnsavedInput ? guardLaneDraft() : undefined, [hasUnsavedInput]);
+  return useSyncExternalStore(subscribeWorkspaceBlock, workspaceBlocked, () => false);
 }
 
 // Standalone Studio owns its session and billing UI. The mounted Game product

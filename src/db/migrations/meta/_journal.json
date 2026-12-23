@@ -239,6 +239,13 @@
       "when": 1798444800000,
       "tag": "0033_library_quota_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798790400000,
+      "tag": "0037_session_workspace_revision",
+      "breakpoints": true
     }
   ]
 }

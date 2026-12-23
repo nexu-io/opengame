@@ -7,6 +7,11 @@ export const HOME_DRAFT_STORAGE_KEY = 'motion.home.draft.v1';
 export { STUDIO_DRAFTS_STORAGE_KEY };
 export const HAD_AUTH_SESSION_KEY = 'openmotion.auth.had-session.v1';
 export const AUTH_RECOVERY_EVENT = 'motion:auth-recovery';
+const draftListeners = new Set<() => void>();
+export function subscribeStudioDrafts(listener: () => void) {
+  draftListeners.add(listener);
+  return () => { draftListeners.delete(listener); };
+}
 export const AUTH_PENDING_DRAFT_CHANGED_EVENT = 'motion:auth-pending-draft-changed';
 export const PENDING_DRAFT_TTL_MS = 30 * 60_000;
 
@@ -151,6 +156,7 @@ export function savePersistedStudioDraft(key: string, draft: unknown): void {
     } else {
       studioSessionStorage()?.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
     }
+    for (const notify of draftListeners) notify();
   } catch {
     // Ignore storage quota / private mode failures.
   }
@@ -167,6 +173,7 @@ export function clearPersistedStudioDraft(key: string): void {
     } else {
       studioSessionStorage()?.setItem(STUDIO_DRAFTS_STORAGE_KEY, JSON.stringify(current));
     }
+    for (const notify of draftListeners) notify();
   } catch {
     // Ignore storage failures.
   }
@@ -318,7 +325,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
     const parsed = JSON.parse(raw) as Partial<AuthPendingDraft>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.idempotencyKey !== 'string') return null;
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
-      window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
+      clearAuthPendingDraft();
       return null;
     }
     const validGameSource =

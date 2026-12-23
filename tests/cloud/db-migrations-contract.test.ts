@@ -176,6 +176,80 @@ describe('Database migrations contract', () => {
   );
 });
 
+it('accepts only one concurrent workspace selection per revision in PostgreSQL', { skip: !ONLINE_DB_URL }, async () => {
+  await runMigrations({ connectionString: ONLINE_DB_URL! });
+  const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 6 });
+  try {
+    const store = createPgAuthStore(handle.db);
+    const id = randomUUID();
+    const profile = { oidcSub: id, appUserId: id, displayName: 'Fixture', role: 'owner' as const };
+    const { user, workspace: personal } = await store.projectAmrUserAndWorkspace({
+      ...profile, externalWorkspaceId: 'personal-' + id, workspaceName: 'Personal', workspaceType: 'personal',
+    });
+    const { workspace: team } = await store.projectAmrUserAndWorkspace({
+      ...profile, externalWorkspaceId: 'team-' + id, workspaceName: 'Team', workspaceType: 'team',
+    });
+    const session = await createBrowserSession(store, { userId: user.id, workspaceId: personal.id });
+    const expected = { workspaceId: personal.id, revision: 0 };
+    const switchToTeam = () => store.updateSessionWorkspace(session.sessionId, team.id, expected);
+    const writes = await Promise.all(Array.from({ length: 6 }, switchToTeam));
+    assert.equal(writes.filter(Boolean).length, 1);
+    assert.equal(await store.updateSessionWorkspace(session.sessionId, personal.id, {
+      workspaceId: team.id, revision: 1,
+    }), true);
+    assert.equal(await switchToTeam(), false);
+    const row = await store.findActiveSessionByTokenHash(session.tokenHash);
+    assert.equal(row?.workspaceId, personal.id);
+    assert.equal(row?.workspaceRevision, 2);
+  } finally {
+    await handle.close();
+  }
+});
+
+it('rechecks expiry after waiting for the session row lock', { skip: !ONLINE_DB_URL }, async t => {
+  await runMigrations({ connectionString: ONLINE_DB_URL! });
+  const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 3 });
+  try {
+    const store = createPgAuthStore(handle.db);
+    const id = randomUUID();
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      oidcSub: id, appUserId: id, displayName: 'Owner', role: 'owner',
+      externalWorkspaceId: id, workspaceName: 'Personal', workspaceType: 'personal',
+    });
+    const session = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+    const params = [session.sessionId];
+    const holder = await handle.pool.connect();
+    let pending: Promise<boolean>;
+    try {
+      await holder.query("UPDATE auth_sessions SET expires_at = clock_timestamp() + interval '2 seconds' WHERE id = $1", params);
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM auth_sessions WHERE id = $1 FOR UPDATE', params);
+      pending = store.updateSessionWorkspace(session.sessionId, workspace.id, {
+        workspaceId: workspace.id, revision: 0,
+      });
+      await t.waitFor(async () => {
+        const blocked = await holder.query(`SELECT 1 FROM pg_locks
+          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`);
+        assert.equal(blocked.rowCount, 1);
+      });
+      const remaining = await holder.query('SELECT expires_at > clock_timestamp() AS active FROM auth_sessions WHERE id = $1', params);
+      assert.equal(remaining.rows[0].active, true);
+      await t.waitFor(async () => {
+        const expired = await holder.query('SELECT 1 FROM auth_sessions WHERE id = $1 AND expires_at <= clock_timestamp()', params);
+        assert.equal(expired.rowCount, 1);
+      }, { timeout: 5_000 });
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    assert.equal(await pending, false);
+    const row = await handle.pool.query('SELECT workspace_revision FROM auth_sessions WHERE id = $1', params);
+    assert.equal(row.rows[0].workspace_revision, 0);
+  } finally {
+    await handle.close();
+  }
+});
+
 describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
   it('links, counts, detects and revokes lineage members with the PG store', { skip: !ONLINE_DB_URL }, async () => {
     await runMigrations({ connectionString: ONLINE_DB_URL! });
@@ -243,7 +317,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798790400000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -326,7 +400,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           await runMigrations({ connectionString });
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
-          assert.deepEqual(migrated.slice(-2).map(row => Number(row.created_at)), [1798358400000, 1798444800000]);
+          assert.deepEqual(migrated.slice(-3).map(row => Number(row.created_at)), [1798358400000, 1798444800000, 1798790400000]);
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
           assert.deepEqual(await products(), existing);
