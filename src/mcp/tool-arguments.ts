@@ -178,19 +178,26 @@ export function normalizeMotionInspection(params: Args) {
 }
 
 function example(name: string, args: Args) {
-  const studio = args.studio === 'motion' ? 'motion' : 'game';
+  const studio = args.studio === 'motion' || args.studio === 'tv' ? args.studio : 'game';
   switch (name) {
     case 'opendesign_project_read':
-      return args.studio === 'design' ? { studio: 'design', action: 'get', projectId: 'PROJECT_ID' } : { studio, action: 'list' };
+      if (args.studio === 'design') return { studio: 'design', action: 'get', projectId: 'PROJECT_ID' };
+      return studio === 'tv' ? { studio: 'tv', action: 'get', projectId: 'PROJECT_ID' } : { studio, action: 'list' };
     case 'opendesign_project_write':
       return {
         studio: args.studio === 'design' ? 'design' : studio, action: 'create', requestId: 'REQUEST_ID', title: 'Demo',
         ...(studio === 'motion' ? { requirements: 'Demo' } : {}),
       };
     case 'opendesign_verify':
-      return { studio, verifier: studio === 'motion' ? 'info' : 'validate', projectId: 'PROJECT_ID' };
+      return {
+        studio,
+        verifier: studio === 'motion' ? 'info' : studio === 'tv' ? 'tv_canvas_audit' : 'validate',
+        projectId: 'PROJECT_ID',
+      };
     case 'opendesign_studio_action':
-      return studio === 'motion' ? { studio, action: 'work_round' } : { studio, action: 'search_game_props', projectId: 'PROJECT_ID' };
+      if (studio === 'motion') return { studio, action: 'work_round' };
+      if (studio === 'tv') return { studio, action: 'canvas_author', projectId: 'PROJECT_ID', params: { operations: [] } };
+      return { studio, action: 'search_game_props', projectId: 'PROJECT_ID' };
     case projectManagementTool.name:
       return { action: 'info', projectId: 'project' };
     default:

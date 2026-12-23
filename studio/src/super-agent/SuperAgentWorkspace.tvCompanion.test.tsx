@@ -190,6 +190,163 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     expect(createBodies).toHaveLength(0);
   });
 
+  it('reopens the server-persisted activeCanvasId when revisiting a linked TV project without canvasId (OPEND-8409)', async () => {
+    const onChatIdChange = vi.fn();
+    const now = Date.now();
+    const linkedConversation = {
+      id: 'sa-existing-tv-revisit',
+      title: 'Multi-Canvas Drama',
+      intent: 'tv',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      approvals: [],
+      // Stale initial artifact from before the user switched to Canvas 2 inside the iframe
+      activeArtifactId: 'tv:tv-proj-revisit:tv-canvas-1',
+      artifacts: [
+        {
+          id: 'tv:tv-proj-revisit:tv-canvas-1',
+          kind: 'web',
+          title: 'Multi-Canvas Drama',
+          url: '/opentv-app/projects/tv-proj-revisit/canvas/tv-canvas-1',
+          updatedAt: now,
+        },
+      ],
+    };
+
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-revisit') {
+        return Response.json({
+          project: { id: 'tv-proj-revisit', name: 'Multi-Canvas Drama', activeCanvasId: 'tv-canvas-2' },
+        });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && (!init?.method || init.method === 'GET')) {
+        if (url.searchParams.get('gameId') === 'tv-proj-revisit') {
+          return Response.json({
+            conversations: [{ id: 'sa-existing-tv-revisit', title: 'Multi-Canvas Drama', intent: 'tv', state: 'idle' }],
+            externalTasks: [],
+          });
+        }
+        return Response.json({ conversations: [], externalTasks: [] });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-existing-tv-revisit')) {
+        return Response.json({ conversation: linkedConversation });
+      }
+      return Response.json({});
+    });
+
+    function Harness() {
+      const [chatId, setChatId] = useState<string | null>(null);
+      return (
+        <SuperAgentWorkspace
+          active
+          chatId={chatId}
+          requestedMode={chatId ? null : 'tv'}
+          requestedTvCanvas={chatId ? null : { projectId: 'tv-proj-revisit', workspaceId: 'ws-1' }}
+          onChatIdChange={(nextId, replace) => {
+            onChatIdChange(nextId, replace);
+            setChatId(nextId);
+          }}
+          onOpenDesignProject={vi.fn()}
+          onOpenMotionProject={vi.fn()}
+          onOpenAsset={vi.fn()}
+          onOpenBrandKit={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+        />
+      );
+    }
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <Harness />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => expect(onChatIdChange).toHaveBeenCalledWith('sa-existing-tv-revisit', true));
+    await vi.waitFor(() => {
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-revisit/canvas/tv-canvas-2');
+      expect(iframe?.src).not.toContain('tv-canvas-1');
+    });
+  });
+
+  it('restores the server-persisted activeCanvasId when hard-reloading a TV companion /agent/:chatId directly (OPEND-8409)', async () => {
+    const now = Date.now();
+    const savedConversation = {
+      id: 'sa-reload-tv-1',
+      title: 'Reload Multi-Canvas Drama',
+      intent: 'tv',
+      engine: 'pilot',
+      model: 'gemini-3.8-flash',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      approvals: [],
+      activeArtifactId: 'tv:tv-proj-reload:tv-canvas-1',
+      artifacts: [
+        {
+          id: 'tv:tv-proj-reload:tv-canvas-1',
+          kind: 'web',
+          title: 'Reload Multi-Canvas Drama',
+          url: '/opentv-app/projects/tv-proj-reload/canvas/tv-canvas-1?cloud=1&embed=studio&workspaceId=ws-1',
+          updatedAt: now,
+        },
+      ],
+    };
+
+    const { container, root } = mountTvCompanionTest(async (url) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-reload') {
+        return Response.json({
+          project: { id: 'tv-proj-reload', name: 'Reload Multi-Canvas Drama', activeCanvasId: 'tv-canvas-2' },
+        });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-reload-tv-1')) {
+        return Response.json({ conversation: savedConversation });
+      }
+      if (url.pathname.endsWith('/super-agent/chats')) {
+        return Response.json({ conversations: [{ ...savedConversation, artifactCount: 1 }], externalTasks: [] });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId="sa-reload-tv-1"
+            requestedMode={null}
+            requestedTvCanvas={null}
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-reload/canvas/tv-canvas-2');
+      expect(iframe?.src).not.toContain('tv-canvas-1');
+    });
+  });
+
   it('clears the TV companion loading state when chat creation fails so fallback preview stays usable', async () => {
     const onChatIdChange = vi.fn();
     const { container, root } = mountTvCompanionTest(async (url, init) => {

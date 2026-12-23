@@ -2039,6 +2039,9 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
 
     // 1. Unit checks for deterministic studio inference (never overrides explicit studio, ignores opendesign_project_write)
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: '', action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: null, action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: '  ', action: 'bind_node_asset' }).studio, 'tv');
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'canvas' }).studio, 'motion');
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'capture_cover' }).studio, 'game');
     assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'canvas_audit' }).studio, 'tv');
@@ -2108,6 +2111,49 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       { auth, supportsMcpAppsUi: false },
     );
     assert.notEqual(auditedWithoutStudio.isError, true, JSON.stringify(auditedWithoutStudio.structuredContent));
+
+    const authoredWithBlankStudioAndSnakeCase = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: '  ',
+        project_id: 'tv-proj-1',
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(
+      authoredWithBlankStudioAndSnakeCase.isError,
+      true,
+      JSON.stringify(authoredWithBlankStudioAndSnakeCase.structuredContent),
+    );
+    assert.equal(mock.calls.authorCanvas, 2);
+
+    const missingProjectIdTvHint = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(missingProjectIdTvHint.isError, true);
+    const missingProjectIdMsg = (missingProjectIdTvHint.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(missingProjectIdMsg, /studio:\s*"tv"/);
+    assert.doesNotMatch(missingProjectIdMsg, /search_game_props/);
+
+    const invalidTypeTvHint = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        action: 'canvas_author',
+        projectId: 12345,
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(invalidTypeTvHint.isError, true);
+    const invalidTypeMsg = (invalidTypeTvHint.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(invalidTypeMsg, /"studio":"tv"/);
+    assert.doesNotMatch(invalidTypeMsg, /search_game_props/);
 
     // 4. opendesign_catalog(studio="tv", kind="craft") returns valid TV kinds + read_skill hint
     const badCatalog = await dispatcher.dispatch(

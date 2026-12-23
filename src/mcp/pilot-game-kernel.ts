@@ -186,7 +186,7 @@ const PILOT_VERIFIER_OWNER: Readonly<Record<string, 'game' | 'motion' | 'tv'>> =
  * multi-studio project/file tools untouched.
  */
 export function inferPilotToolStudio(name: string, rawArgs: Args): Args {
-  if (rawArgs.studio !== undefined) return rawArgs;
+  if (typeof rawArgs.studio === 'string' && rawArgs.studio.trim() !== '') return rawArgs;
   if (name === 'opendesign_studio_action' && typeof rawArgs.action === 'string') {
     const inferred = Object.hasOwn(PILOT_STUDIO_ACTION_OWNER, rawArgs.action)
       ? PILOT_STUDIO_ACTION_OWNER[rawArgs.action]
