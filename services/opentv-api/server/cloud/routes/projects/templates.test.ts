@@ -612,7 +612,7 @@ test('OPEND-8410: GET /projects/templates/:id/preview returns full bundle canvas
   assert.equal(writeQueries.length, 0);
 });
 
-test('POST /projects/import strips untrusted external URLs and rejects chunked oversized multipart bodies mid-stream', async () => {
+test('POST /projects/import strips untrusted URLs (including timeline/stage3d), preserves allowlisted template media, and streams oversized multipart aborts', async () => {
   const { db, insertedCanvases, insertedAssets } = makeFakeDb();
   const storedObjects = new Map<string, Buffer>();
   const storage = {
@@ -632,8 +632,12 @@ test('POST /projects/import strips untrusted external URLs and rejects chunked o
   });
   app.route('/projects', templates(db));
 
-  // Archive embedding loopback SSRF URL and arbitrary https URL inside node asset refs (no bundled files).
-  const maliciousArchive = buildStoredZip([
+  const trustedTemplateUrl = 'https://files.tapnow.art/templates/hero-frame.png';
+  // Archive combining:
+  // 1) an allowlisted Prism/community template media placeholder (`remote/...` on files.tapnow.art)
+  // 2) attacker SSRF / arbitrary https URLs on asset refs
+  // 3) attacker URLs inside editorTimeline clips and stage3d cameras/models
+  const mixedArchive = buildStoredZip([
     {
       name: 'project.json',
       data: Buffer.from(JSON.stringify({ name: 'PoC Import', canvases: [{ file: 'canvases/canvas-1.canvas.json' }] })),
@@ -648,11 +652,32 @@ test('POST /projects/import strips untrusted external URLs and rejects chunked o
             type: 'image',
             data: {
               inputAssets: [
-                { relativePath: 'assets/ssrf.png', url: 'http://127.0.0.1:18080/x', sourceUrl: 'http://169.254.169.254/latest/meta-data/' },
-                { relativePath: 'assets/redirect.png', url: 'https://evil.example/phish.png' },
+                { relativePath: 'remote/hero-frame.png', kind: 'image', url: trustedTemplateUrl, sourceUrl: 'http://127.0.0.1:18080/leak' },
+                { relativePath: 'remote/evil-host.png', kind: 'image', url: 'https://evil.example/phish.png' },
+                { relativePath: 'assets/ssrf.png', kind: 'image', url: 'http://127.0.0.1:18080/x', sourceUrl: 'http://169.254.169.254/latest/meta-data/' },
               ],
-              outputAssets: [{ relativePath: 'assets/out.png', url: 'https://evil.example/out.png' }],
-              takeHistory: [{ id: 't1', outputAssets: [{ relativePath: 'assets/take.png', url: 'https://evil.example/take.png' }] }],
+              outputAssets: [{ relativePath: 'assets/out.png', kind: 'image', url: 'https://evil.example/out.png' }],
+              takeHistory: [{ id: 't1', outputAssets: [{ relativePath: 'assets/take.png', kind: 'image', url: 'https://evil.example/take.png' }] }],
+            },
+          },
+          {
+            id: 'n-stage',
+            type: 'stage3d',
+            data: {
+              stage3d: {
+                modelUrl: 'https://evil.example/scene.glb',
+                previewUrl: 'https://evil.example/preview.png',
+                cameras: [{ id: 'cam-1', lastCaptureUrl: 'http://127.0.0.1:18080/cam.png' }],
+              },
+            },
+          },
+          {
+            id: 'n-editor',
+            type: 'editor',
+            data: {
+              editorTimeline: {
+                clips: [{ id: 'clip-1', thumbnailUrl: 'https://evil.example/thumb.png', url: 'http://127.0.0.1:18080/clip.mp4' }],
+              },
             },
           },
         ],
@@ -664,44 +689,71 @@ test('POST /projects/import strips untrusted external URLs and rejects chunked o
   const res = await app.request('http://opentv.test/projects/import', {
     method: 'POST',
     headers: { 'content-type': 'application/zip' },
-    body: new Uint8Array(maliciousArchive),
+    body: new Uint8Array(mixedArchive),
   });
   assert.equal(res.status, 201);
   const imported = (await res.json()) as { assets: Array<{ assetId: string; kind: string }> };
-  assert.equal(imported.assets.length, 0, 'untrusted user import must not persist remote_cdn_url assets');
-  assert.equal(insertedAssets.length, 0);
+  assert.deepEqual(imported.assets, [{ assetId: 'remote/hero-frame.png', kind: 'remote' }]);
+  assert.deepEqual(insertedAssets, [{ assetId: 'remote/hero-frame.png', sha256: trustedTemplateUrl }]);
 
   const savedGraph = insertedCanvases[0]?.graph as {
-    nodes: Array<{ data: { inputAssets: Array<Record<string, unknown>>; outputAssets: Array<Record<string, unknown>>; takeHistory: Array<{ outputAssets: Array<Record<string, unknown>> }> } }>;
+    nodes: Array<{ id: string; data: Record<string, unknown> }>;
   };
-  for (const ref of savedGraph.nodes[0].data.inputAssets) {
-    assert.equal('url' in ref, false);
-    assert.equal('sourceUrl' in ref, false);
-  }
-  assert.equal('url' in savedGraph.nodes[0].data.outputAssets[0], false);
-  assert.equal('url' in savedGraph.nodes[0].data.takeHistory[0].outputAssets[0], false);
+  const imgNode = savedGraph.nodes.find(n => n.id === 'n1')!;
+  const inputAssets = imgNode.data.inputAssets as Array<Record<string, unknown>>;
+  assert.equal(inputAssets[0].url, trustedTemplateUrl, 'allowlisted template media URL must be preserved');
+  assert.equal('sourceUrl' in inputAssets[0], false);
+  assert.equal('url' in inputAssets[1], false, 'non-allowlisted remote/ host must be stripped');
+  assert.equal('url' in inputAssets[2], false, 'loopback SSRF URL must be stripped');
+  assert.equal('sourceUrl' in inputAssets[2], false);
+  assert.equal('url' in (imgNode.data.outputAssets as Array<Record<string, unknown>>)[0], false);
+  assert.equal('url' in ((imgNode.data.takeHistory as Array<{ outputAssets: Array<Record<string, unknown>> }>)[0].outputAssets[0]), false);
 
-  // Oversized chunked multipart upload (no Content-Length header) must fail with 413 mid-stream via bodyLimit.
+  const stageNode = savedGraph.nodes.find(n => n.id === 'n-stage')!;
+  const stage3d = stageNode.data.stage3d as { modelUrl?: unknown; previewUrl?: unknown; cameras: Array<Record<string, unknown>> };
+  assert.equal('modelUrl' in stage3d, false);
+  assert.equal('previewUrl' in stage3d, false);
+  assert.equal('lastCaptureUrl' in stage3d.cameras[0], false);
+
+  const editorNode = savedGraph.nodes.find(n => n.id === 'n-editor')!;
+  const clips = (editorNode.data.editorTimeline as { clips: Array<Record<string, unknown>> }).clips;
+  assert.equal('thumbnailUrl' in clips[0], false);
+  assert.equal('url' in clips[0], false);
+
+  // Oversized chunked multipart upload (no Content-Length header) must abort via streaming receiveArchive
+  // without buffering the full payload in memory.
+  const boundary = '----opentvstreamtest';
+  const preamble = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="big.zip"\r\nContent-Type: application/zip\r\n\r\n`,
+  );
   const oneMiB = new Uint8Array(1024 * 1024);
   let chunksSent = 0;
+  let canceled = false;
   const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(preamble);
+    },
     pull(controller) {
-      if (chunksSent >= 70) {
+      if (chunksSent >= 200) {
         controller.close();
         return;
       }
       chunksSent += 1;
       controller.enqueue(oneMiB);
     },
+    cancel() {
+      canceled = true;
+    },
   });
   const chunkedReq = new Request('http://opentv.test/projects/import', {
     method: 'POST',
-    headers: { 'content-type': 'multipart/form-data; boundary=----opentvtest' },
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
     body: stream,
     duplex: 'half',
   } as RequestInit);
   const chunkedRes = await app.request(chunkedReq);
   assert.equal(chunkedRes.status, 413);
   assert.equal(((await chunkedRes.json()) as { error: string }).error, 'archive_too_large');
-  assert.ok(chunksSent < 70, `expected bodyLimit to abort stream early, sent ${chunksSent} chunks`);
+  assert.ok(chunksSent <= 70, `expected streaming pipeline to abort near 64-65 MiB cap (well before 200 MiB EOF), sent ${chunksSent} chunks`);
+  assert.equal(canceled, true, 'expected upstream request stream to be canceled on ArchiveTooLarge');
 });
