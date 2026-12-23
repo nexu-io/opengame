@@ -428,6 +428,60 @@ export async function handlePilotAssetRead(
   ports: McpDomainPorts,
   rawArgs: Args,
 ): Promise<{ result: Args; isMultimodalRead?: boolean }> {
+  const rawParams = isPlainRecord(rawArgs.params) ? rawArgs.params : undefined;
+  const tvProjectId =
+    (rawArgs.studio === 'tv' || rawParams?.studio === 'tv')
+      ? ((typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim())
+          || (typeof rawParams?.projectId === 'string' && rawParams.projectId.trim())
+          || undefined)
+      : undefined;
+  if (tvProjectId && ports.pilotTv?.getCanvasOutputs) {
+    requireScopes(ctx.auth, ['assets:read']);
+    const canvasId =
+      (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
+      || (typeof rawParams?.canvasId === 'string' && rawParams.canvasId.trim())
+      || undefined;
+    const rawNodeId =
+      (typeof rawArgs.nodeId === 'string' && rawArgs.nodeId.trim())
+      || (typeof rawParams?.nodeId === 'string' && rawParams.nodeId.trim())
+      || undefined;
+    const rawNodeIds = Array.isArray(rawParams?.nodeIds)
+      ? rawParams.nodeIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : rawNodeId
+        ? [rawNodeId]
+        : undefined;
+    const tvOutputs = await ports.pilotTv.getCanvasOutputs(tvActorFromAuth(ctx.auth), {
+      projectId: tvProjectId,
+      ...(canvasId ? { canvasId } : {}),
+      ...(rawNodeIds?.length ? { nodeIds: rawNodeIds } : {}),
+    });
+    const assets = tvOutputs.outputs.flatMap(node =>
+      node.assets.map(asset => ({
+        assetId: asset.assetId,
+        nodeId: node.nodeId,
+        nodeLabel: node.label,
+        modality: asset.kind,
+        status: node.status,
+        model: node.model,
+        aspectRatio: node.aspectRatio,
+        name: asset.name ?? asset.assetId,
+        ...(asset.url ? { url: asset.url } : {}),
+        ...(asset.sizeBytes !== undefined ? { sizeBytes: asset.sizeBytes } : {}),
+      })),
+    );
+    return {
+      result: {
+        studio: 'tv',
+        projectId: tvOutputs.projectId,
+        canvasId: tvOutputs.canvasId,
+        revision: tvOutputs.revision,
+        assets,
+        outputs: tvOutputs.outputs,
+        total: assets.length,
+      },
+    };
+  }
+
   const def = pilotTurnToolsByName.get('opendesign_asset_read')!;
   const args = normalizePilotAssetReadArgs(rawArgs);
   validateInput(def.inputSchema, args);

@@ -131,6 +131,7 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
   // A lost/expired snapshot must never cause a paid retry with newly edited inputs.
   // Orders already dispatched still reconcile using their durable PG receipts.
   const ready = new Set<string>();
+  let runStatus: string = 'running';
   const jobs = await transaction(db, async cx => {
     await cx.query('SELECT 1 FROM tv_dag_runs WHERE workspace_id=$1 AND run_id=$2 FOR UPDATE', [ws, run]);
     const { rows } = await cx.query<JobView>(jobView + ' AND j.run_id=$2 FOR UPDATE OF j', [ws, run]);
@@ -193,16 +194,22 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     const status = states.has('cancelling') ? 'cancelling'
       : (states.has('queued') || states.has('running') || states.has('submitting')) ? 'running'
       : states.has('failed') ? 'failed' : states.size === 1 && states.has('succeeded') ? 'succeeded' : 'cancelled';
+    runStatus = status;
     await cx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, run, status]);
     return rows;
   });
   let readyIdx = 0;
   const shouldStagger = ready.size > 2;
+  const waveSize = Math.max(2, Number(process.env.OPENTV_VIDEO_CONCURRENCY || 4));
   for (const job of jobs) {
     if (ready.has(job.id)) {
-      // Gently stagger large fan-out bursts so >4 starting nodes do not slam upstream providers
-      // in the exact same millisecond while still saturating the workspace concurrency pool.
-      const staggerDelayMs = shouldStagger && readyIdx > 0 ? Math.min(3_500, readyIdx * 350) : 0;
+      // Pace large fan-out batches (e.g. 19-30 nodes) into calm waves matching workspace concurrency
+      // so upstream providers are not hit with simultaneous bursts (OPEND-8748).
+      const waveIndex = Math.floor(readyIdx / waveSize);
+      const inWaveIdx = readyIdx % waveSize;
+      const staggerDelayMs = shouldStagger && readyIdx > 0
+        ? Math.min(20_000, waveIndex * 3_500 + inWaveIdx * 450)
+        : 0;
       readyIdx += 1;
       await bus.enqueue(ws, job.id, staggerDelayMs, plan?._trace);
     }
@@ -213,6 +220,32 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
       type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
       jobId: job.id, payload: { job }, timestamp: new Date().toISOString(),
     }));
+  }
+  // Emit a deterministic terminal batch wakeup event when all jobs in a run finish (OPEND-8748).
+  if (jobs.length > 0 && (runStatus === 'succeeded' || runStatus === 'failed' || runStatus === 'cancelled')) {
+    const first = jobs[0];
+    const failedNodes = jobs
+      .filter(j => j.status === 'failed')
+      .map(j => ({ nodeId: j.nodeId, jobId: j.id, errorCode: j.errorCode ?? 'GENERATION_FAILED', errorMessage: j.errorMessage ?? 'Generation failed.' }));
+    await bus.client.publish(channel(ws) + 'proj:' + first.projectId, JSON.stringify({
+      type: 'run:completed',
+      projectId: first.projectId,
+      canvasId: first.canvasId,
+      runId: run,
+      payload: {
+        runId: run,
+        status: runStatus,
+        counts: {
+          total: jobs.length,
+          succeeded: jobs.filter(j => j.status === 'succeeded').length,
+          failed: failedNodes.length,
+          cancelled: jobs.filter(j => j.status === 'cancelled').length,
+          skipped: jobs.filter(j => j.status === 'skipped_upstream_failed').length,
+        },
+        ...(failedNodes.length > 0 ? { failedNodes } : {}),
+      },
+      timestamp: new Date().toISOString(),
+    })).catch(() => {});
   }
   return jobs;
 }

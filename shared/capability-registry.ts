@@ -522,7 +522,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
   {
     id: 'image-to-video',
     title: 'Image to video',
-    summary: 'Animate pinned first/end frames or reference image assets into a motion video clip.',
+    summary: 'Animate pinned first/end frames or multi-image character/scene references into a motion video clip (up to 9 references depending on model max_input_images).',
     modality: 'video',
     category: 'generate',
     icon: 'movie-line',
@@ -530,7 +530,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'medium',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 1, maxReferences: 5 },
+    input: { promptRequired: true, minReferences: 1, maxReferences: 9 },
     executor: { kind: 'model', mode: 'text-to-video' },
   },
   {
@@ -731,7 +731,7 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
   {
     id: 'speech',
     title: 'Text to speech',
-    summary: 'Synthesize spoken narration or dialogue from text with a selected voice model.',
+    summary: 'Synthesize spoken narration or dialogue from pure spoken text only. Pass voice, emotion, and speed via options/parameters—never embed acting or voice-direction notes inside the spoken prompt.',
     modality: 'audio',
     category: 'audio-voice',
     icon: 'voiceprint-line',
@@ -739,7 +739,50 @@ export const defaultCapabilities: readonly CapabilityDefinition[] = [
     channels: { gui: true, mcp: true },
     costTier: 'low',
     requiresExplicitApproval: true,
-    input: { promptRequired: true, minReferences: 0, maxReferences: 0 },
+    input: {
+      promptRequired: true,
+      minReferences: 0,
+      maxReferences: 0,
+      controls: [
+        {
+          key: 'voice',
+          label: 'Voice profile',
+          defaultValue: 'narrator_elder',
+          choices: [
+            { value: 'narrator_elder', label: 'Elder narrator (Chinese/bilingual)', prompt: '' },
+            { value: 'male_deep', label: 'Deep authoritative male', prompt: '' },
+            { value: 'male_warm', label: 'Warm young/adult male', prompt: '' },
+            { value: 'female_young', label: 'Clear young female', prompt: '' },
+            { value: 'female_warm', label: 'Warm mature female', prompt: '' },
+            { value: 'narrator_en', label: 'English cinematic narrator', prompt: '' },
+            { value: 'male_en', label: 'English male voice', prompt: '' },
+            { value: 'female_en', label: 'English female voice', prompt: '' },
+          ],
+        },
+        {
+          key: 'emotion',
+          label: 'Delivery emotion',
+          defaultValue: 'neutral',
+          choices: [
+            { value: 'neutral', label: 'Neutral / steady', prompt: '' },
+            { value: 'dramatic', label: 'Dramatic / solemn', prompt: '' },
+            { value: 'gentle', label: 'Gentle / warm', prompt: '' },
+            { value: 'tense', label: 'Tense / urgent', prompt: '' },
+            { value: 'melancholic', label: 'Melancholic / restrained', prompt: '' },
+          ],
+        },
+        {
+          key: 'speed',
+          label: 'Speaking pace',
+          defaultValue: 'normal',
+          choices: [
+            { value: 'slow', label: 'Slow (0.85x)', prompt: '' },
+            { value: 'normal', label: 'Normal (1.0x)', prompt: '' },
+            { value: 'fast', label: 'Brisk (1.15x)', prompt: '' },
+          ],
+        },
+      ],
+    },
     executor: { kind: 'model', mode: 'text-to-speech' },
   },
   {

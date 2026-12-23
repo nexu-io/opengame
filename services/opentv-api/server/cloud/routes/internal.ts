@@ -8,9 +8,12 @@ import {
   TV_PROJECT_ASPECT_RATIOS,
   type TvCanvasGraphDocument,
   type TvInternalAuthorResponse,
+  type TvInternalCanvasOutputsResponse,
   type TvInternalCanvasRecord,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
+  type TvInternalNodeOutputAsset,
+  type TvInternalNodeOutputSummary,
   type TvInternalProduceResponse,
   type TvInternalProjectListItem,
   type TvInternalQuoteCard,
@@ -1082,6 +1085,140 @@ export function internalSuperAgentRoutes(
       embedPath: embedPathFor(projectId, canvasId),
     };
     return c.json(record);
+  });
+
+  // 4b. Read generated canvas node media outputs with signed URLs for SuperAgent review (OPEND-8746)
+  app.get('/projects/:projectId/canvas/outputs', async c => {
+    const projectId = c.req.param('projectId');
+    const resolved = resolveInternalScope(c);
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const workspaceId = scope.workspaceId;
+    const requestedCanvasId = c.req.query('canvasId');
+    const rawNodeIds = c.req.query('nodeIds') || c.req.query('nodeId') || '';
+    const filterNodeIds = new Set(
+      rawNodeIds
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean),
+    );
+
+    const proj = await db.query<{ title: string }>(
+      `SELECT title FROM tv_projects p
+       WHERE p.workspace_id = $1 AND p.project_id = $2
+         AND ${tvProjectReadableSql('p.', '$3', '$4')}`,
+      [workspaceId, projectId, scope.workspaceType, scope.memberId],
+    );
+    if (!proj.rowCount) return c.json({ error: 'PROJECT_NOT_FOUND' }, 404);
+
+    const canvasRows = requestedCanvasId
+      ? (await db.query<{ canvas_id: string; graph: TvCanvasGraphDocument; revision: string }>(
+          `SELECT canvas_id, graph, revision::text FROM tv_canvases
+           WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
+          [workspaceId, projectId, requestedCanvasId],
+        )).rows
+      : (await db.query<{ canvas_id: string; graph: TvCanvasGraphDocument; revision: string }>(
+          `SELECT canvas_id, graph, revision::text FROM tv_canvases
+           WHERE workspace_id = $1 AND project_id = $2
+           ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+           LIMIT 1`,
+          [workspaceId, projectId],
+        )).rows;
+    if (!canvasRows.length) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
+    const { canvas_id: canvasId, graph, revision } = canvasRows[0];
+    const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+
+    // Load project asset blob keys once so we can sign accessible short-lived URLs.
+    const assetRows = await db.query<{
+      asset_id: string;
+      s3_key: string | null;
+      remote_cdn_url: string | null;
+      size_bytes: string | null;
+    }>(
+      `SELECT a.asset_id, b.s3_key, a.remote_cdn_url, b.size_bytes::text
+       FROM tv_project_assets a
+       LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+       WHERE a.workspace_id = $1 AND a.project_id = $2`,
+      [workspaceId, projectId],
+    );
+    const assetMap = new Map<string, { s3Key?: string; remoteUrl?: string; sizeBytes?: number }>();
+    for (const row of assetRows.rows) {
+      const sizeBytes = row.size_bytes ? Number(row.size_bytes) : undefined;
+      const entry = {
+        ...(row.s3_key ? { s3Key: row.s3_key } : {}),
+        ...(row.remote_cdn_url ? { remoteUrl: row.remote_cdn_url } : {}),
+        ...(Number.isFinite(sizeBytes) ? { sizeBytes } : {}),
+      };
+      assetMap.set(row.asset_id, entry);
+      const stripped = row.asset_id.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      if (stripped && !assetMap.has(stripped)) assetMap.set(stripped, entry);
+    }
+
+    const outputs: TvInternalNodeOutputSummary[] = [];
+    for (const node of nodes) {
+      if (filterNodeIds.size > 0 && !filterNodeIds.has(node.id)) continue;
+      const data = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+      const type = String(node.type ?? data.nodeType ?? 'node').trim().toLowerCase();
+      const status = typeof data.status === 'string' && data.status.trim() ? data.status.trim() : 'idle';
+      const rawAssets = Array.isArray(data.outputAssets) ? data.outputAssets : [];
+      const outputText = typeof data.outputText === 'string' && data.outputText.trim()
+        ? data.outputText.trim().slice(0, 1000)
+        : undefined;
+      const errorCode = typeof data.errorCode === 'string' && data.errorCode.trim() ? data.errorCode.trim() : undefined;
+      const errorMessage = typeof data.errorMessage === 'string' && data.errorMessage.trim() ? data.errorMessage.trim() : undefined;
+
+      if (filterNodeIds.size === 0 && rawAssets.length === 0 && !outputText && !errorCode && status !== 'error') {
+        continue;
+      }
+
+      const assets: TvInternalNodeOutputAsset[] = [];
+      for (const rawItem of rawAssets) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const rec = rawItem as Record<string, unknown>;
+        const assetId = String(rec.id ?? rec.assetId ?? rec.relativePath ?? '').trim();
+        if (!assetId) continue;
+        const stripped = assetId.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+        const relPath = typeof rec.relativePath === 'string' ? rec.relativePath.trim() : undefined;
+        const meta = assetMap.get(assetId) ?? assetMap.get(stripped) ?? (relPath ? assetMap.get(relPath) : undefined);
+        let url: string | undefined = meta?.remoteUrl;
+        if (!url && meta?.s3Key && options.storage) {
+          try {
+            url = await options.storage.signGet(meta.s3Key);
+          } catch {
+            // fail-open: still return asset metadata even if signing fails
+          }
+        }
+        assets.push({
+          assetId,
+          kind: typeof rec.kind === 'string' && rec.kind.trim() ? rec.kind.trim() : type,
+          ...(typeof rec.name === 'string' && rec.name.trim() ? { name: rec.name.trim() } : {}),
+          ...(relPath ? { relativePath: relPath } : {}),
+          ...(url ? { url } : {}),
+          ...(meta?.sizeBytes !== undefined ? { sizeBytes: meta.sizeBytes } : {}),
+        });
+      }
+
+      outputs.push({
+        nodeId: node.id,
+        ...(typeof data.label === 'string' && data.label.trim() ? { label: data.label.trim() } : {}),
+        type,
+        status,
+        ...(typeof data.model === 'string' && data.model.trim() ? { model: data.model.trim() } : {}),
+        ...(typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? { aspectRatio: data.aspectRatio.trim() } : {}),
+        ...(errorCode ? { errorCode } : {}),
+        ...(errorMessage ? { errorMessage } : {}),
+        ...(outputText ? { outputText } : {}),
+        assets,
+      });
+    }
+
+    const response: TvInternalCanvasOutputsResponse = {
+      projectId,
+      canvasId,
+      revision,
+      outputs,
+    };
+    return c.json(response);
   });
 
   // 5. Batch DAG graph authoring with CAS revision lock and AI output-slot write protection
