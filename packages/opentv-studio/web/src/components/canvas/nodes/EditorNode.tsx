@@ -23,6 +23,7 @@ import { buildInitialTimelineFromCanvas } from '@/components/workbenches/videoed
 import { useAppStore } from '@/store/useAppStore';
 import { displayNodeLabel, openMediaLightbox, resolveMediaStageLayout } from '@/utils/nodeVisuals';
 import { ReviewCaptions } from '../ReviewCaptions';
+import { isEditorNodeStitching } from './editorStitchState';
 import { NodeFrame } from './NodeFrame';
 
 type EditorQuickTemplate = 'montage' | 'talking-head' | 'drama-batch';
@@ -45,7 +46,9 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const [playing, setPlaying] = useState(false);
   const [naturalDims, setNaturalDims] = useState<{ url: string; width: number; height: number } | null>(null);
 
-  const isRunning = nodeData.status === 'running' || nodeData.status === 'queued';
+  const isRunning = useAppStore((s) =>
+    isEditorNodeStitching(nodeData.status, s.jobs, activeProjectId, canvas?.id, id),
+  );
 
   const { exportTask } = useI18n();
   const plan = connectedSources(canvas, id);
@@ -371,6 +374,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               variant="primary"
               size="sm"
               data-testid="open-video-editor-btn"
+              title={isRunning ? (isZh ? '当前正在合成中，可进入查看进度' : 'Stitching in progress') : undefined}
               icon={<RiTimelineView size={13} aria-hidden="true" />}
               onClick={handleOpenWorkbench}
             >
@@ -383,11 +387,28 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               size="sm"
               loading={isRunning || checkingSources}
               disabled={isRunning || checkingSources || !hasRenderableClips}
-              title={hasRenderableClips ? undefined : blockedReason}
-              icon={isRunning ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
+              aria-busy={isRunning || checkingSources || undefined}
+              title={
+                isRunning
+                  ? isZh
+                    ? '正在合成成片…'
+                    : 'Stitching video…'
+                  : hasRenderableClips
+                    ? undefined
+                    : blockedReason
+              }
+              icon={isRunning || checkingSources ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
               onClick={handleStitch}
             >
-              <span>{isZh ? '快速合成' : 'Quick Stitch'}</span>
+              <span>
+                {isRunning
+                  ? isZh
+                    ? '合成中…'
+                    : 'Stitching…'
+                  : isZh
+                    ? '快速合成'
+                    : 'Quick Stitch'}
+              </span>
             </Button>
           </div>
         </div>

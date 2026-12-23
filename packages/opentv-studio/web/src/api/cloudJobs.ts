@@ -168,7 +168,7 @@ export function draftTracker(
   };
 }
 
-type Batch = { canvasId: string; expectedRevision: string; batchId: string; nodeId?: string };
+type Batch = { canvasId: string; expectedRevision: string; batchId: string; nodeId?: string; nodeIds?: string[] };
 type Card = { quoteId: string; baselineCost: string; retakeCap: string };
 export async function quoteBatch(
   request: CloudRequest, project: string, batch: Batch, signal: AbortSignal,

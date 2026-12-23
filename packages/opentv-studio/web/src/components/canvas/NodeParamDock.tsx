@@ -170,6 +170,7 @@ import {
   type DockPopoverAlign,
   type DockPopoverLayoutResult,
 } from './dockPopoverPosition';
+import { isEditorNodeStitching } from './nodes/editorStitchState';
 import {
   PromptMentionEditor,
   type PromptMentionEditorHandle,
@@ -2426,6 +2427,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     const ar = editorTimeline?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
     const res = (editorTimeline?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
     const subCount = editorTimeline?.subtitles?.length ?? 0;
+    const editorStitchBusy =
+      isRunning ||
+      stitching ||
+      isEditorNodeStitching(node.data.status, jobs, activeProjectId, canvas?.id, node.id);
     const clipCount = 'clips' in editorPlan ? editorPlan.clips.length : editorPlan.sources.length;
     const missing = 'missingNodes' in editorPlan ? editorPlan.missingNodes
       : editorPlan.blocked ? connectedSources(canvas, node.id).missingNodes : [];
@@ -2464,13 +2469,31 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="secondary"
                 size="xs"
                 data-testid="dock-run-btn"
-                disabled={editorPlan.blocked || (!editorTimeline && isRunBlocked)}
-                title={editorPlan.blocked ? hint : editorTimeline ? undefined : mediaIssue?.message ?? (!nodeModelCheck.ready ? nodeModelCheck.reason : undefined)}
-                loading={isRunning || stitching}
-                icon={isRunning || stitching ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
+                disabled={editorStitchBusy || editorPlan.blocked || (!editorTimeline && isRunBlocked)}
+                title={
+                  editorStitchBusy
+                    ? isZh
+                      ? '正在合成成片…'
+                      : 'Stitching video…'
+                    : editorPlan.blocked
+                      ? hint
+                      : editorTimeline
+                        ? undefined
+                        : mediaIssue?.message ?? (!nodeModelCheck.ready ? nodeModelCheck.reason : undefined)
+                }
+                loading={editorStitchBusy}
+                icon={editorStitchBusy ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
                 onClick={handleRun}
               >
-                <span>{isZh ? '直接合成' : 'Quick Stitch'}</span>
+                <span>
+                  {editorStitchBusy
+                    ? isZh
+                      ? '合成中…'
+                      : 'Stitching…'
+                    : isZh
+                      ? '直接合成'
+                      : 'Quick Stitch'}
+                </span>
               </Button>
               <Button
                 type="button"

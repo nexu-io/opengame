@@ -10,6 +10,7 @@ import { isCloud } from '../api/cloud';
 import { api, ApiError, JobCancelledError } from '../api/client';
 import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
+import { resolveCloudSelectionBatch } from './cloudBatchSelection';
 import { runInputTarget } from './runInputTarget';
 import type { WorkflowErrors } from './runPreflight';
 import { canvasKey, linkBilling, type AppState } from './useAppStore';
@@ -35,23 +36,42 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   const copy = getTranslations(state.locale).cloud;
   const canvas = state.getActiveCanvas();
   if (!canvas || ctx.signal.aborted || requestingQuote.has(ctx)) return;
-  if ('nodeIds' in scope && scope.nodeIds.length !== 1) {
-    state.pushToast(copy.selection, 'warning');
-    return;
+  let nodeId: string | undefined;
+  let quoteNodeIds: string[] | undefined;
+  let validationTargetIds: string[] = [];
+  if ('nodeIds' in scope) {
+    const resolved = resolveCloudSelectionBatch(canvas.nodes, scope.nodeIds);
+    if (resolved.kind === 'empty') return;
+    if (resolved.kind === 'no-billable') {
+      state.pushToast(
+        state.locale === 'zh-CN'
+          ? '所选节点均为无需计费的结构节点，请选择至少一个已配置模型的生成节点或单个剪辑器节点。'
+          : 'Selected nodes are non-billable structural nodes. Select at least one model-configured generation node or a single editor node.',
+        'warning',
+      );
+      return;
+    }
+    if (resolved.kind === 'single-editor') {
+      nodeId = resolved.editorId;
+    } else if (resolved.quoteNodeIds.length === 1) {
+      nodeId = resolved.quoteNodeIds[0];
+      validationTargetIds = resolved.billableNodeIds;
+    } else {
+      quoteNodeIds = resolved.quoteNodeIds;
+      validationTargetIds = resolved.billableNodeIds;
+    }
   }
-  const nodeId = 'nodeIds' in scope ? scope.nodeIds[0] : undefined;
-  if ('nodeIds' in scope && (!nodeId || !canvas.nodes.some(n => n.id === nodeId))) return;
-  if (nodeId) {
-    const targetNode = canvas.nodes.find(n => n.id === nodeId);
-    if (targetNode && targetNode.type !== 'editor') {
-      const { validateCanvasNodeInputs } = await import('./runPreflight');
-      if (!ctx.stillOnCanvas(canvas)) return;
-      const latest = get();
-      const latestCanvas = latest.getActiveCanvas();
-      const latestNode = latestCanvas?.nodes.find(n => n.id === nodeId);
-      if (latestCanvas && latestNode) {
+  if (validationTargetIds.length > 0) {
+    const { validateCanvasNodeInputs } = await import('./runPreflight');
+    if (!ctx.stillOnCanvas(canvas)) return;
+    const latest = get();
+    const latestCanvas = latest.getActiveCanvas();
+    if (latestCanvas) {
+      for (const targetId of validationTargetIds) {
+        const latestNode = latestCanvas.nodes.find(n => n.id === targetId);
+        if (!latestNode || latestNode.type === 'editor') continue;
         const validationIssue = validateCanvasNodeInputs(latestCanvas, latestNode, {
-          overrides,
+          overrides: targetId === nodeId ? overrides : undefined,
           locale: latest.locale,
           entities: latest.getActiveProject()?.entities,
           models: latest.models,
@@ -60,13 +80,13 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
         if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
           trackUiClick('canvas_run', 'run_blocked', {
             option_value: validationIssue.code || 'validation',
-            trigger: 'run_node',
+            trigger: quoteNodeIds ? 'run_workflow' : 'run_node',
             work_id: latestCanvas.projectId,
           });
           if (runInputTarget(validationIssue.code)) {
             ctx.store.setState({
-              focusNodeId: nodeId,
-              runInputFocus: { canvas: latestCanvas, nodeId, code: validationIssue.code },
+              focusNodeId: targetId,
+              runInputFocus: { canvas: latestCanvas, nodeId: targetId, code: validationIssue.code },
             });
           }
           latest.pushToast(validationIssue.message, 'warning');
@@ -75,7 +95,7 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
       }
     }
   }
-  if (!nodeId) {
+  if (!nodeId && !quoteNodeIds) {
     const pricedNodes = canvas.nodes.filter(
       n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0 && ['image', 'video', 'audio', 'text', 'script'].includes(n.type),
     );
@@ -98,8 +118,9 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
     }
   }
   const { projectId, id: canvasId } = canvas;
+  const targetIdSet = quoteNodeIds ? new Set(quoteNodeIds) : nodeId ? new Set([nodeId]) : null;
   const active = () => get().jobs.some(j => j.projectId === projectId && j.canvasId === canvasId &&
-    (!nodeId || j.nodeId === nodeId) && !j.finishedAt);
+    (!targetIdSet || (j.nodeId ? targetIdSet.has(j.nodeId) : false)) && !j.finishedAt);
   if (active()) return;
   requestingQuote.add(ctx);
   try {
@@ -112,7 +133,12 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
     const expectedRevision = await ctx.prepareCanvas(projectId, canvasId, 'run');
     if (!expectedRevision || ctx.signal.aborted) return;
     const current = get().getActiveCanvas();
-    const batch = { canvasId, expectedRevision, batchId: crypto.randomUUID(), nodeId };
+    const batch = {
+      canvasId,
+      expectedRevision,
+      batchId: crypto.randomUUID(),
+      ...(quoteNodeIds ? { nodeIds: quoteNodeIds } : nodeId ? { nodeId } : {}),
+    };
     const run = await api.quoteBatch(projectId, batch, ctx.signal, async card => {
       if (!ctx.stillOnCanvas(current) || active()) return false;
       if (!await state.requestConfirmation(copy.quote(card.baselineCost, card.retakeCap))) return false;
