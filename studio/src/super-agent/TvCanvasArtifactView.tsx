@@ -15,6 +15,8 @@ import {
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from '../motion/AccountSettings';
+import { buildLoginUrl, navigateToHostedLogin } from '../motion/accountLogin';
+import { currentReturnToPath } from '../motion/authRecoveryStore';
 
 export type PendingTvCanvasFocus = {
   projectId: string;
@@ -48,9 +50,15 @@ export function TvCanvasArtifactView({
 }: TvCanvasArtifactViewProps) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
-  const effectiveWorkspaceId = readValidTvWorkspaceId(
-    workspaceId ?? account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  const activeAccountWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
+  const explicitWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  const effectiveWorkspaceId = explicitWorkspaceId ?? activeAccountWorkspaceId;
+  const effectiveWriteAccess =
+    !explicitWorkspaceId || explicitWorkspaceId === activeAccountWorkspaceId
+      ? (account?.activeWorkspace?.effectiveWriteAccess ?? null)
+      : null;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loadedRef = useRef(false);
   const liveCanvasRef = useRef<{ projectId: string; canvasId: string } | null>(null);
@@ -124,8 +132,8 @@ export function TvCanvasArtifactView({
   }, [iframeSrc]);
 
   useEffect(
-    () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId),
-    [locale, effectiveWorkspaceId],
+    () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId, effectiveWriteAccess),
+    [locale, effectiveWorkspaceId, effectiveWriteAccess, reloadKey],
   );
 
   // Handle auth renewal, node-to-composer attachment, and AI Chat focus requests from the embedded canvas.
@@ -151,8 +159,11 @@ export function TvCanvasArtifactView({
       if (!payload || typeof payload !== 'object') return;
 
       if (payload.type === 'opentv:auth-required') {
-        const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
+        const returnTo = currentReturnToPath();
+        void navigateToHostedLogin(
+          buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
+          { returnTo, hookId: 'session_expired_401', entryType: 'tv' },
+        );
         return;
       }
 

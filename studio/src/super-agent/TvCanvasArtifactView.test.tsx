@@ -1,13 +1,25 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { TvStudioPage } from '../motion/TvStudioPage';
+import { clearAuthReturnExpectation } from '../motion/authRecoveryStore';
+import { authPrefixes, mountAuthPrefix } from '../motion/publicBaseTestUtils';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { TvCanvasArtifactView } from './TvCanvasArtifactView';
+
+let mockedAccount = {
+  activeWorkspace: {
+    id: 'ws-1',
+    externalWorkspaceId: 'ws-ext-1',
+    effectiveWriteAccess: 'writable' as 'writable' | 'read_only' | 'unknown' | undefined,
+  },
+};
 
 vi.mock('../motion/AccountSettings', () => ({
   useAccountSummary: () => ({
-    account: { activeWorkspace: { id: 'ws-1', externalWorkspaceId: 'ws-ext-1' } },
+    account: mockedAccount,
   }),
 }));
 
@@ -47,6 +59,17 @@ function mountWithMessageCapture(node: React.ReactElement) {
   return { container, emitMessage };
 }
 
+beforeEach(() => {
+  setCachedCloudDisklessMode(true);
+  mockedAccount = {
+    activeWorkspace: {
+      id: 'ws-1',
+      externalWorkspaceId: 'ws-ext-1',
+      effectiveWriteAccess: 'writable',
+    },
+  };
+});
+
 afterEach(() => {
   if (activeRoot) {
     act(() => {
@@ -58,6 +81,8 @@ afterEach(() => {
     activeContainer.remove();
     activeContainer = null;
   }
+  setCachedCloudDisklessMode(null);
+  clearAuthReturnExpectation();
   vi.restoreAllMocks();
 });
 
@@ -158,30 +183,128 @@ describe('TvCanvasArtifactView', () => {
     );
   });
 
-  it('redirects to login preserving current conversation URL on opentv:auth-required', () => {
-    const assignSpy = vi.fn();
-    vi.spyOn(window.location, 'assign').mockImplementation(assignSpy);
-    window.history.replaceState({}, '', '/chats/chat-42?tab=tv');
+  it.each(authPrefixes)(
+    'redirects split-pane opentv:auth-required through auth mount "%s" with internal returnTo',
+    (prefix) => {
+      mountAuthPrefix(prefix);
+      const assignSpy = vi.fn();
+      vi.spyOn(window.location, 'assign').mockImplementation(assignSpy);
+      const internalReturnTo = '/chats/chat-42?tab=tv#shot-3';
+      window.history.replaceState({}, '', (prefix ? '/studio' : '') + internalReturnTo);
 
-    const { container, emitMessage } = mountWithMessageCapture(
+      const prefixedCanvasUrl = prefix
+        ? `/studio${canvasUrl}`
+        : canvasUrl;
+      const { container, emitMessage } = mountWithMessageCapture(
+        <I18nProvider>
+          <TvCanvasArtifactView url={prefixedCanvasUrl} title="TV Canvas" reloadKey={0} />
+        </I18nProvider>,
+      );
+      const iframe = container.querySelector('iframe')!;
+      expect(iframe.getAttribute('src')).toContain(`${prefix ? '/studio' : ''}/opentv-app/projects/proj-1/canvas/canvas-1`);
+      expect(iframe.getAttribute('src')).not.toContain('/studio/studio/');
+
+      const fakeFrameWindow = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: fakeFrameWindow,
+      });
+
+      emitMessage(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          source: fakeFrameWindow,
+          data: { type: 'opentv:auth-required', returnPath: '/projects/proj-1/canvas/canvas-1' },
+        }),
+      );
+      expect(assignSpy).toHaveBeenCalledOnce();
+      const login = new URL(String(assignSpy.mock.calls[0][0]), window.location.origin);
+      expect(login.pathname).toBe(`${prefix}/auth/login`);
+      expect(login.searchParams.get('returnTo')).toBe(internalReturnTo);
+    },
+  );
+
+  it('syncs effectiveWriteAccess on iframe load for matching workspace and omits it for foreign workspaceId', () => {
+    mockedAccount = {
+      activeWorkspace: {
+        id: 'ws-1',
+        externalWorkspaceId: 'ws-ext-1',
+        effectiveWriteAccess: 'read_only',
+      },
+    };
+    const { container } = mountWithMessageCapture(
       <I18nProvider>
-        <TvCanvasArtifactView url={canvasUrl} title="TV Canvas" reloadKey={0} />
+        <TvCanvasArtifactView url={canvasUrl} title="Read-Only Canvas" reloadKey={0} />
       </I18nProvider>,
     );
     const iframe = container.querySelector('iframe')!;
-    const fakeFrameWindow = { postMessage: vi.fn() } as unknown as Window;
+    const postMessageSpy = vi.fn();
     Object.defineProperty(iframe, 'contentWindow', {
       configurable: true,
-      value: fakeFrameWindow,
+      value: { postMessage: postMessageSpy } as unknown as Window,
     });
 
-    emitMessage(
-      new MessageEvent('message', {
-        origin: window.location.origin,
-        source: fakeFrameWindow,
-        data: { type: 'opentv:auth-required', returnPath: '/projects/proj-1/canvas/canvas-1' },
+    act(() => {
+      iframe.dispatchEvent(new Event('load'));
+    });
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'opentv:host-sync',
+        workspaceId: 'ws-ext-1',
+        effectiveWriteAccess: 'read_only',
       }),
+      window.location.origin,
     );
-    expect(assignSpy).toHaveBeenCalledWith('/auth/login?returnTo=%2Fchats%2Fchat-42%3Ftab%3Dtv');
+
+    // Foreign workspaceId prop must not inherit activeWorkspace write-access flag.
+    act(() => {
+      activeRoot?.render(
+        <I18nProvider>
+          <TvCanvasArtifactView
+            url={canvasUrl}
+            title="Foreign Workspace Canvas"
+            reloadKey={0}
+            workspaceId="ws-foreign-9"
+          />
+        </I18nProvider>,
+      );
+    });
+    const lastSync = postMessageSpy.mock.calls.at(-1)?.[0] as Record<string, unknown>;
+    expect(lastSync.type).toBe('opentv:host-sync');
+    expect(lastSync.workspaceId).toBe('ws-foreign-9');
+    expect(lastSync.effectiveWriteAccess).toBeUndefined();
   });
+
+  it.each(authPrefixes)(
+    'redirects TvStudioPage opentv:auth-required through auth mount "%s" only when active',
+    (prefix) => {
+      mountAuthPrefix(prefix);
+      const assignSpy = vi.fn();
+      vi.spyOn(window.location, 'assign').mockImplementation(assignSpy);
+
+      const { container, emitMessage } = mountWithMessageCapture(
+        <I18nProvider>
+          <TvStudioPage active={true} subPath="/projects/proj-1/canvas/canvas-1" />
+        </I18nProvider>,
+      );
+      const iframe = container.querySelector('iframe')!;
+      const fakeFrameWindow = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: fakeFrameWindow,
+      });
+
+      emitMessage(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          source: fakeFrameWindow,
+          data: { type: 'opentv:auth-required', returnPath: '/projects/proj-1/canvas/canvas-1' },
+        }),
+      );
+      expect(assignSpy).toHaveBeenCalledOnce();
+      const login = new URL(String(assignSpy.mock.calls[0][0]), window.location.origin);
+      expect(login.pathname).toBe(`${prefix}/auth/login`);
+      expect(login.searchParams.get('returnTo')).toBe('/studios/tv/projects/proj-1/canvas/canvas-1');
+    },
+  );
 });
