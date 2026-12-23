@@ -1616,5 +1616,12 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются, а {completed} уже завершены. Подтверждение запустит их повторно и снова спишет кредиты.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются на этом холсте. Подтверждение запустит их повторно и снова спишет кредиты.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {completed} узлов уже завершены. Подтверждение создаст их повторно и снова спишет кредиты.",
-  "Short Drama project": "Проект мини-драмы"
+  "Short Drama project": "Проект мини-драмы",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "Холст изменился или расчёт устарел. Обновите расчёт, чтобы продолжить.",
+  "Refresh quote": "Обновить расчёт",
+  "Refreshing quote…": "Обновление расчёта…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Расчёт обновлён по актуальному состоянию холста. Проверьте кредиты и подтвердите.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Не удалось обновить расчёт. Попросите Super Agent пересчитать стоимость.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "Подтверждено {count} узлов ({credits} кредитов). Все узлы сценария на этом холсте запущены или уже завершены.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Ориентировочно {credits} кредитов за оставшиеся {count}/{total} узлов (включая до {retakeCapPercent}% запаса). Подтверждённые узлы сразу запустятся на холсте справа."
 }

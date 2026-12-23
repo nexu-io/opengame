@@ -10,10 +10,12 @@ import agentPanelCss from '../agent/agent-panel.css?inline';
 import { launchCloudPrompt } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
+import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiAttachment2 from 'open-design-ui/icons/attachment-2';
 import RiBrainLine from 'open-design-ui/icons/brain-line';
+import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCompass3Line from 'open-design-ui/icons/compass-3-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
@@ -103,6 +105,8 @@ export function HomeView() {
   const readOnlyTitle = isZh ? '当前工作区为只读状态，暂不支持新建或编辑' : 'This workspace is read-only';
   const allLocalAgents = useAppStore((s) => s.allLocalAgents);
   const localAgents = useAppStore((s) => s.localAgents);
+  const cloudAgentModels = useAppStore((s) => s.cloudAgentModels);
+  const cloudDefaultAgentModelId = useAppStore((s) => s.cloudDefaultAgentModelId);
   const accountStatus = useAppStore((s) => s.accountStatus);
   const providers = useAppStore((s) => s.providers);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
@@ -126,6 +130,30 @@ export function HomeView() {
   const trackSkillMarketplaceAction = useSkillsStore((s) => s.trackSkillMarketplaceAction);
 
   const drafts = useAppStore((s) => s.preferences);
+  const [cloudSelectedModelId, setCloudSelectedModelId] = useState<string>(() => {
+    try {
+      return drafts.get('opentv.cloud.agentModelId') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const effectiveCloudModel = useMemo(() => {
+    if (!cloudAgentModels.length) return null;
+    return (
+      cloudAgentModels.find((m) => m.id === cloudSelectedModelId)
+      ?? cloudAgentModels.find((m) => m.id === cloudDefaultAgentModelId)
+      ?? cloudAgentModels[0]
+    );
+  }, [cloudAgentModels, cloudSelectedModelId, cloudDefaultAgentModelId]);
+  const handleSelectCloudModel = useCallback((modelId: string) => {
+    setCloudSelectedModelId(modelId);
+    try {
+      drafts.set('opentv.cloud.agentModelId', modelId);
+    } catch {
+      // ignore storage quota errors
+    }
+    trackUiClick('home_composer', 'open_agent_picker', { model_id: modelId });
+  }, [drafts]);
   const scope = agentDraftScope(accountStatus);
   const storageKey = homeDraftKey(accountStatus);
   const [texts, updateTexts] = useState<Record<string, string>>({});
@@ -681,6 +709,7 @@ export function HomeView() {
         aspectRatio,
         executionMode,
         permissionMode,
+        ...(effectiveCloudModel ? { modelId: effectiveCloudModel.id } : {}),
         createProject,
         navigate,
         setCreating,
@@ -1224,6 +1253,49 @@ export function HomeView() {
                     void useAppStore.getState().refreshAgents();
                   }} onSelect={handlePickerSelect}
                 />}
+                {isCloud() && effectiveCloudModel && (
+                  <Dropdown>
+                    <DropdownTrigger
+                      render={
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="otv-mode-status-chip"
+                          disabled={busy}
+                          data-testid="home-cloud-model-picker"
+                          title={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
+                          aria-label={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
+                          style={{ maxWidth: 180 }}
+                        >
+                          <RiBrainLine size={12} aria-hidden="true" />
+                          <span className="otv-truncate">{effectiveCloudModel.label}</span>
+                          <RiArrowDownSLine size={12} aria-hidden="true" />
+                        </Button>
+                      }
+                    />
+                    <DropdownContent
+                      container={portalContainer}
+                      placement="bottom-start"
+                      positionerClassName="otv-od-positioner"
+                      style={{ maxHeight: 280, overflowY: 'auto', minWidth: 200 }}
+                    >
+                      {cloudAgentModels.map((model) => {
+                        const isSelected = model.id === effectiveCloudModel.id;
+                        return (
+                          <DropdownItem
+                            key={model.id}
+                            onClick={() => handleSelectCloudModel(model.id)}
+                            data-selected={isSelected || undefined}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                          >
+                            <span className="otv-truncate">{model.label}</span>
+                            {isSelected && <RiCheckLine size={13} aria-hidden="true" />}
+                          </DropdownItem>
+                        );
+                      })}
+                    </DropdownContent>
+                  </Dropdown>
+                )}
               </div>
 
               <div className="otv-composer-right">

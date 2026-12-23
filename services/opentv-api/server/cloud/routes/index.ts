@@ -193,7 +193,7 @@ export function cloudApp(
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
     const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
-      ? media(env, tracedFetch, activeMonitor, 'internal_pilot')
+      ? wrapCachedCatalogMedia(media(env, tracedFetch, activeMonitor, 'internal_pilot'))
       : undefined;
     const cachedCatalogLoader = pricing
       ? createCachedCatalogLoader((actor) =>
@@ -217,6 +217,7 @@ export function cloudApp(
         storage,
         ...(pricing
           ? {
+              media: pricing,
               estimateNodeCredits: async (node, actor) => {
                 const liveCatalog = cachedCatalogLoader
                   ? await cachedCatalogLoader(actor).catch(() => undefined)

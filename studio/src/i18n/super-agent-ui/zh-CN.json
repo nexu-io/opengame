@@ -1611,5 +1611,12 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "注意：包含 {active} 个运行中节点、{completed} 个已完成节点，确认将重复生成并再次扣费。",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "注意：包含 {active} 个正在运行/排队的节点，确认将重复生成并再次扣费。",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。",
-  "Short Drama project": "短剧项目"
+  "Short Drama project": "短剧项目",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "画布内容已变更或当前报价已过期，点击刷新报价即可继续。",
+  "Refresh quote": "刷新报价",
+  "Refreshing quote…": "正在刷新报价…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "已按最新画布刷新报价，核对积分后即可直接确认生成。",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "暂时无法刷新报价，请让 Super Agent 重新报价。",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "已确认本阶段 {count} 个节点（{credits} 积分），当前画布全部工作流节点均已启动或完成。",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "本阶段预计消耗 {credits} 积分（剩余全部 {count}/{total} 个节点，含最高 {retakeCapPercent}% 重拍缓冲）；确认后将直接在右侧画布开始生成。"
 }

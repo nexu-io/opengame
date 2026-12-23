@@ -1617,5 +1617,12 @@
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Aviso de solapamiento: {active} nodo(s) ya están en ejecución y {completed} ya están completados. Confirmar los volverá a generar y cobrar.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Aviso de solapamiento: {active} nodo(s) ya están en ejecución en este lienzo. Confirmar los volverá a ejecutar y cobrar.",
   "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Aviso de solapamiento: {completed} nodo(s) ya están completados. Confirmar los volverá a generar y cobrar.",
-  "Short Drama project": "Proyecto de miniserie"
+  "Short Drama project": "Proyecto de miniserie",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "El lienzo cambió o esta cotización expiró. Actualiza la cotización para continuar.",
+  "Refresh quote": "Actualizar cotización",
+  "Refreshing quote…": "Actualizando cotización…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Cotización actualizada con el estado más reciente del lienzo. Revisa los créditos y confirma.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "No se pudo actualizar la cotización. Pide a Super Agent que vuelva a cotizar.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "Confirmados {count} nodos ({credits} créditos). Todos los nodos del flujo en este lienzo ya están en curso o completados.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Estimación de {credits} créditos para los {count}/{total} nodos restantes (incluye hasta {retakeCapPercent}% de margen). Los nodos confirmados comienzan directamente en el lienzo derecho."
 }

@@ -937,6 +937,7 @@ export function RouteViewport({
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
+                  ...(launch.modelId ? { modelId: launch.modelId } : {}),
                   interactionTrack: isZeroToOneWithoutAttachments ? 'creative-align' : 'direct',
                   supportsChoiceCard: isZeroToOneWithoutAttachments,
                   ...(hasTvCanvas

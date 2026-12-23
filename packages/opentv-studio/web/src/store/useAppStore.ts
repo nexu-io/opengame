@@ -783,6 +783,8 @@ export interface AppState extends ConfirmationState {
   canLogin: boolean;
   canLogout: boolean;
   modelDefaults: Record<string, string>;
+  cloudAgentModels: Array<{ id: string; label: string; provider?: string }>;
+  cloudDefaultAgentModelId: string | null;
   localAgents: LocalAgentInfo[];
   allLocalAgents: LocalAgentInfo[];
   customAgents: LocalAgentInfo[];
@@ -1783,6 +1785,8 @@ function createAppStore(
   canLogout: true,
   billing: { available: false },
   modelDefaults: {},
+  cloudAgentModels: [],
+  cloudDefaultAgentModelId: null,
   localAgents: [],
   allLocalAgents: [],
   customAgents: [],
