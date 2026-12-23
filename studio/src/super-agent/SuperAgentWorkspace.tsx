@@ -1147,14 +1147,13 @@ export function SuperAgentWorkspace({
       ));
     if (candidates.length === 0) return;
     let cancelled = false;
-    const inflightKeys = new Set<string>();
+    const startedSyncKeys: string[] = [];
     for (const target of candidates) {
       const syncKey = `${id}:${target.projectId}:${target.workspaceId ?? ''}`;
       syncedTvActiveCanvasRef.current.add(syncKey);
-      inflightKeys.add(syncKey);
+      startedSyncKeys.push(syncKey);
       void fetchTvProjectOverview(target.projectId, target.workspaceId, { needCanvasId: true })
         .then(overview => {
-          inflightKeys.delete(syncKey);
           if (cancelled || !overview?.canvasId) return;
           const nextCanvasId = overview.canvasId;
           setResolvedTvCanvasByProject(prev => (
@@ -1162,13 +1161,12 @@ export function SuperAgentWorkspace({
           ));
         })
         .catch(() => {
-          inflightKeys.delete(syncKey);
           // fail-open: keep persisted artifact URL if overview lookup fails
         });
     }
     return () => {
       cancelled = true;
-      for (const syncKey of inflightKeys) {
+      for (const syncKey of startedSyncKeys) {
         syncedTvActiveCanvasRef.current.delete(syncKey);
       }
     };
