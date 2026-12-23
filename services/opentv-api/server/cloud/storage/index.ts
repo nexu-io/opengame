@@ -6,6 +6,14 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
+export const IMMUTABLE_BLOB_CACHE_CONTROL = 'private, max-age=31536000, immutable';
+const BLOB_KEY_RE = /^ws\/[\w-]+\/blobs\/[a-f0-9]{64}$/;
+
+export function inlinePreviewCacheControl(expiresInSec: number): string {
+  const maxAge = Math.max(60, Math.floor(expiresInSec));
+  return `private, max-age=${maxAge}, immutable`;
+}
+
 export function blobKey(workspaceId: string, sha256: string) {
   if (!/^[\w-]+$/.test(workspaceId) || !/^[a-f0-9]{64}$/.test(sha256)) throw new Error('Invalid blob key');
   return 'ws/' + workspaceId + '/blobs/' + sha256;
@@ -59,7 +67,19 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
     abort(Key: string, UploadId: string) {
       return client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId }));
     },
-    signGet(Key: string, options?: { responseContentDisposition?: string; responseContentType?: string }) {
+    signGet(
+      Key: string,
+      options?: {
+        responseContentDisposition?: string;
+        responseContentType?: string;
+        responseCacheControl?: string;
+      },
+    ) {
+      const responseCacheControl =
+        options?.responseCacheControl ??
+        (!options?.responseContentDisposition && BLOB_KEY_RE.test(Key)
+          ? inlinePreviewCacheControl(expiresIn)
+          : undefined);
       return getSignedUrl(
         signer,
         new GetObjectCommand({
@@ -70,6 +90,9 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
             : {}),
           ...(options?.responseContentType
             ? { ResponseContentType: options.responseContentType }
+            : {}),
+          ...(responseCacheControl
+            ? { ResponseCacheControl: responseCacheControl }
             : {}),
         }),
         { expiresIn },
@@ -85,7 +108,15 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
       }
     },
     put(Key: string, Body: Buffer | Uint8Array, ContentType?: string) {
-      return client.send(new PutObjectCommand({ Bucket, Key, Body, ...(ContentType && { ContentType }) }));
+      return client.send(
+        new PutObjectCommand({
+          Bucket,
+          Key,
+          Body,
+          ...(ContentType && { ContentType }),
+          ...(BLOB_KEY_RE.test(Key) ? { CacheControl: IMMUTABLE_BLOB_CACHE_CONTROL } : {}),
+        }),
+      );
     },
     async hash(Key: string) {
       const { Body } = await client.send(new GetObjectCommand({ Bucket, Key }));

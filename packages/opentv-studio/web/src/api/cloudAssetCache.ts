@@ -1,6 +1,6 @@
 import type { AssetItem } from '../../../../../packages/opentv-shared/types.ts';
 import { classifyDroppedFile } from '../../../../../packages/opentv-shared/asset-drop.ts';
-import { cloudSignal } from './cloud.ts';
+import { cloudScope, cloudSignal } from './cloud.ts';
 
 export type AssetRow = {
   assetId: string;
@@ -24,6 +24,11 @@ export type AssetRow = {
 
 export type SignedAssetEntry = { url: string; expiresAt: string };
 
+export const SIGNED_ASSET_STORAGE_PREFIX = 'opentv.signedAssets.v1:';
+export const SIGNED_URL_SAFETY_BUFFER_MS = 60_000;
+export const MAX_PERSISTED_SIGNED_ENTRIES = 300;
+const AMZ_DATE_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+
 const caches = new WeakMap<AbortSignal, Map<string, SignedAssetEntry>>();
 const cacheKey = (project: string, id: string) => JSON.stringify([project, id]);
 
@@ -35,36 +40,146 @@ export function cloudAssetId(path: string) {
   );
 }
 
+function isFreshSignedEntry(entry: SignedAssetEntry | undefined, nowMs = Date.now()): entry is SignedAssetEntry {
+  if (!entry || typeof entry.url !== 'string' || !/^https:\/\//i.test(entry.url)) return false;
+  const expiresMs = Date.parse(entry.expiresAt);
+  return Number.isFinite(expiresMs) && expiresMs > nowMs + SIGNED_URL_SAFETY_BUFFER_MS;
+}
+
+function storageKeyForWorkspace(workspaceId: string | undefined): string | null {
+  if (!workspaceId || !/^[\w-]+$/.test(workspaceId)) return null;
+  return SIGNED_ASSET_STORAGE_PREFIX + workspaceId;
+}
+
+function readPersistedCache(workspaceId: string | undefined): Map<string, SignedAssetEntry> {
+  const map = new Map<string, SignedAssetEntry>();
+  const key = storageKeyForWorkspace(workspaceId);
+  if (!key || typeof globalThis.sessionStorage === 'undefined') return map;
+  try {
+    const raw = globalThis.sessionStorage.getItem(key);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return map;
+    const nowMs = Date.now();
+    for (const item of parsed) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const [k, entry] = item as [unknown, SignedAssetEntry];
+      if (typeof k === 'string' && isFreshSignedEntry(entry, nowMs)) {
+        map.set(k, entry);
+      }
+    }
+  } catch {
+    // fail-open: corrupt or unavailable sessionStorage simply falls back to in-memory cache
+  }
+  return map;
+}
+
+export function flushSignedCache(cache: Map<string, SignedAssetEntry>, workspaceId?: string) {
+  const key = storageKeyForWorkspace(workspaceId ?? cloudScope()?.id);
+  if (!key || typeof globalThis.sessionStorage === 'undefined') return;
+  const nowMs = Date.now();
+  const valid: Array<[string, SignedAssetEntry]> = [];
+  for (const [k, entry] of cache) {
+    if (isFreshSignedEntry(entry, nowMs)) {
+      valid.push([k, entry]);
+    } else {
+      cache.delete(k);
+    }
+  }
+  const bounded = valid.length > MAX_PERSISTED_SIGNED_ENTRIES
+    ? valid.slice(valid.length - MAX_PERSISTED_SIGNED_ENTRIES)
+    : valid;
+  try {
+    if (bounded.length === 0) {
+      globalThis.sessionStorage.removeItem(key);
+    } else {
+      globalThis.sessionStorage.setItem(key, JSON.stringify(bounded));
+    }
+  } catch {
+    // fail-open: QuotaExceededError or private browsing leaves the in-memory cache intact
+  }
+}
+
 export function getSignedCache(signal: AbortSignal): Map<string, SignedAssetEntry> {
   const existing = caches.get(signal);
   if (existing) return existing;
-  const created = new Map<string, SignedAssetEntry>();
+  const activeScope = cloudScope();
+  const workspaceId = activeScope?.controller.signal === signal ? activeScope.id : undefined;
+  const created = readPersistedCache(workspaceId);
   caches.set(signal, created);
   return created;
 }
 
-export function setSignedCacheEntry(cache: Map<string, SignedAssetEntry>, project: string, id: string, entry: SignedAssetEntry) {
-  cache.set(cacheKey(project, cloudAssetId(id)), entry);
+export function setSignedCacheEntry(
+  cache: Map<string, SignedAssetEntry>,
+  project: string,
+  id: string,
+  entry: SignedAssetEntry,
+  options?: { persist?: boolean },
+) {
+  const key = cacheKey(project, cloudAssetId(id));
+  // Refresh Map insertion order so bounded sessionStorage persistence keeps most-recent entries.
+  cache.delete(key);
+  cache.set(key, entry);
+  if (options?.persist !== false) {
+    flushSignedCache(cache);
+  }
+}
+
+export function evictSignedCacheEntry(
+  cache: Map<string, SignedAssetEntry>,
+  project: string,
+  id: string,
+  options?: { persist?: boolean },
+) {
+  const deleted = cache.delete(cacheKey(project, cloudAssetId(id)));
+  if (deleted && options?.persist !== false) {
+    flushSignedCache(cache);
+  }
 }
 
 export function signedUrl(project: string, id: string) {
   const signal = cloudSignal();
-  const entry = signal && caches.get(signal)?.get(cacheKey(project, cloudAssetId(id)));
-  return entry && Date.parse(entry.expiresAt) > Date.now() ? entry.url : '';
+  if (!signal) return '';
+  const cache = getSignedCache(signal);
+  const key = cacheKey(project, cloudAssetId(id));
+  const entry = cache.get(key);
+  if (isFreshSignedEntry(entry)) return entry.url;
+  if (entry) {
+    cache.delete(key);
+    flushSignedCache(cache);
+  }
+  return '';
 }
 
-function parseSignedUrlExpiryMs(url: string): number {
-  const fallbackMs = 9 * 60_000;
+function parseSignedUrlExpiresAtIso(url: string, nowMs = Date.now()): string {
+  const fallbackMs = 15 * 60_000;
   try {
     const parsed = new URL(url);
     const amzExpires = Number(parsed.searchParams.get('X-Amz-Expires'));
-    if (Number.isFinite(amzExpires) && amzExpires > 120) {
-      return (amzExpires - 60) * 1000;
+    const expiresSec = Number.isFinite(amzExpires) && amzExpires > 0 ? amzExpires : undefined;
+    const amzDate = parsed.searchParams.get('X-Amz-Date');
+    const match = amzDate ? AMZ_DATE_RE.exec(amzDate) : null;
+    if (match && expiresSec) {
+      const signedAtMs = Date.UTC(
+        Number(match[1]),
+        Number(match[2]) - 1,
+        Number(match[3]),
+        Number(match[4]),
+        Number(match[5]),
+        Number(match[6]),
+      );
+      if (Number.isFinite(signedAtMs)) {
+        return new Date(signedAtMs + expiresSec * 1000).toISOString();
+      }
+    }
+    if (expiresSec) {
+      return new Date(nowMs + expiresSec * 1000).toISOString();
     }
   } catch {
-    // ignore malformed URL
+    // fail-open: malformed URL falls back to default TTL
   }
-  return fallbackMs;
+  return new Date(nowMs + fallbackMs).toISOString();
 }
 
 /**
@@ -76,22 +191,30 @@ export function seedSignedAssetUrls(rows: readonly AssetRow[]): AssetRow[] {
   const signal = cloudSignal();
   const cache = signal ? getSignedCache(signal) : undefined;
   const unsigned: AssetRow[] = [];
+  let wrote = false;
+  const nowMs = Date.now();
   for (const row of rows) {
     const candidate = row.url || row.previewUrl || row.remoteCdnUrl;
     if (typeof candidate === 'string' && /^https:\/\//i.test(candidate)) {
       if (cache && row.projectId) {
         const entry: SignedAssetEntry = {
           url: candidate,
-          expiresAt: new Date(Date.now() + parseSignedUrlExpiryMs(candidate)).toISOString(),
+          expiresAt: parseSignedUrlExpiresAtIso(candidate, nowMs),
         };
-        const ids = new Set([row.assetId, row.relativePath].filter((v): v is string => Boolean(v)));
-        for (const rawId of ids) {
-          setSignedCacheEntry(cache, row.projectId, rawId, entry);
+        if (isFreshSignedEntry(entry, nowMs)) {
+          const ids = new Set([row.assetId, row.relativePath].filter((v): v is string => Boolean(v)));
+          for (const rawId of ids) {
+            setSignedCacheEntry(cache, row.projectId, rawId, entry, { persist: false });
+            wrote = true;
+          }
         }
       }
       continue;
     }
     unsigned.push(row);
+  }
+  if (cache && wrote) {
+    flushSignedCache(cache);
   }
   return unsigned;
 }

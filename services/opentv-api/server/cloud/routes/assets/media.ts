@@ -38,6 +38,35 @@ export function formatAttachmentDisposition(rawFilename: string): string {
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
+const AMZ_DATE_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+
+export function computeSignedUrlExpiresAt(url: string, fallbackSeconds = 900, nowMs = Date.now()): string {
+  try {
+    const parsed = new URL(url);
+    const amzExpires = Number(parsed.searchParams.get('X-Amz-Expires'));
+    const expiresSec = Number.isFinite(amzExpires) && amzExpires > 0 ? amzExpires : fallbackSeconds;
+    const amzDate = parsed.searchParams.get('X-Amz-Date');
+    const match = amzDate ? AMZ_DATE_RE.exec(amzDate) : null;
+    if (match) {
+      const signedAtMs = Date.UTC(
+        Number(match[1]),
+        Number(match[2]) - 1,
+        Number(match[3]),
+        Number(match[4]),
+        Number(match[5]),
+        Number(match[6]),
+      );
+      if (Number.isFinite(signedAtMs)) {
+        return new Date(signedAtMs + expiresSec * 1000).toISOString();
+      }
+    }
+    return new Date(nowMs + expiresSec * 1000).toISOString();
+  } catch {
+    // fail-open: non-URL test stubs fall back to relative TTL
+    return new Date(nowMs + fallbackSeconds * 1000).toISOString();
+  }
+}
+
 export async function signed(
   store: Storage,
   workspace: string,
@@ -54,10 +83,9 @@ export async function signed(
       )
     : remote(media);
   if (!url) return;
-  const seconds = media.blob_sha256 ? Number(new URL(url).searchParams.get('X-Amz-Expires')) : 900;
   return {
     url,
-    expiresAt: new Date(Date.now() + seconds * 1000).toISOString(),
+    expiresAt: media.blob_sha256 ? computeSignedUrlExpiresAt(url, 900) : new Date(Date.now() + 900 * 1000).toISOString(),
     attachmentReady: Boolean(media.blob_sha256 && responseContentDisposition),
   };
 }

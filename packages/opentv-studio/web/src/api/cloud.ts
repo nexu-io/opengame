@@ -26,9 +26,23 @@ export function subscribeWorkspace(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+const SIGNED_ASSET_STORAGE_PREFIX = 'opentv.signedAssets.v1:';
+
+function clearWorkspaceSignedCache(workspaceId: string | undefined) {
+  if (!workspaceId || typeof globalThis.sessionStorage === 'undefined') return;
+  try {
+    globalThis.sessionStorage.removeItem(SIGNED_ASSET_STORAGE_PREFIX + workspaceId);
+  } catch {
+    // fail-open: storage may be unavailable in restricted contexts
+  }
+}
+
 // An empty workspace means cloud sign-in is required. Never fall back to local APIs.
 export function switchWorkspace(id?: string) {
   const previous = scope;
+  if (previous?.id && previous.id !== id) {
+    clearWorkspaceSignedCache(previous.id);
+  }
   scope = id === undefined ? undefined : { generation: ++generation, id, controller: new AbortController() };
   previous?.controller.abort();
   abortJobRequests();

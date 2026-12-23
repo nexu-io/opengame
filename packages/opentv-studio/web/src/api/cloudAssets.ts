@@ -4,6 +4,8 @@ import { cloudSignal } from './cloud.ts';
 import {
   assetItem,
   cloudAssetId,
+  evictSignedCacheEntry,
+  flushSignedCache,
   getSignedCache,
   seedSignedAssetUrls,
   setSignedCacheEntry,
@@ -56,6 +58,10 @@ export async function signAssets(request: CloudRequest, projectId: string, ids: 
   if (!signal) return;
   const cache = getSignedCache(signal);
   const pending = [...new Set(ids.map(cloudAssetId))].filter(id => id && (refresh || !signedUrl(projectId, id)));
+  if (refresh && pending.length > 0) {
+    for (const id of pending) evictSignedCacheEntry(cache, projectId, id, { persist: false });
+    flushSignedCache(cache);
+  }
   for (let i = 0; i < pending.length; i += 100) {
     signal.throwIfAborted();
     const assetIds = pending.slice(i, i + 100);
@@ -63,7 +69,10 @@ export async function signAssets(request: CloudRequest, projectId: string, ids: 
       method: 'POST', signal, body: JSON.stringify({ projectId, assetIds }),
     });
     signal.throwIfAborted();
-    for (const [id, value] of Object.entries(urls)) setSignedCacheEntry(cache, projectId, id, value);
+    for (const [id, value] of Object.entries(urls)) {
+      setSignedCacheEntry(cache, projectId, id, value, { persist: false });
+    }
+    flushSignedCache(cache);
   }
 }
 

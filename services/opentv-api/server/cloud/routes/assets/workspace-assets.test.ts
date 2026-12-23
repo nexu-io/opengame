@@ -123,3 +123,33 @@ test('workspace-assets skips trashed entries and validates safe same-origin file
   assert.equal(inferUploadMimeType('scene.webp', 'application/octet-stream', 'image'), 'image/webp');
   assert.equal(inferUploadMimeType('untitled', undefined, 'video'), 'video/mp4');
 });
+
+test('storage.signGet emits immutable private Cache-Control for inline blob previews and computeSignedUrlExpiresAt parses X-Amz-Date', async () => {
+  const { blobKey, storage } = await import('../../storage/index.ts');
+  const { computeSignedUrlExpiresAt } = await import('./media.ts');
+
+  const store = storage({
+    S3_BUCKET: 'test-bucket',
+    S3_REGION: 'us-east-1',
+    S3_ENDPOINT: 'https://s3.example.test',
+    S3_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+    S3_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    S3_PRESIGN_GET_TTL_SEC: '900',
+  });
+  const key = blobKey('ws_1', 'a'.repeat(64));
+
+  const previewUrl = new URL(await store.signGet(key));
+  assert.equal(previewUrl.searchParams.get('response-cache-control'), 'private, max-age=900, immutable');
+  assert.equal(previewUrl.searchParams.get('response-content-disposition'), null);
+
+  const downloadUrl = new URL(await store.signGet(key, { responseContentDisposition: 'attachment; filename="a.png"' }));
+  assert.equal(downloadUrl.searchParams.get('response-cache-control'), null);
+  assert.equal(downloadUrl.searchParams.get('response-content-disposition'), 'attachment; filename="a.png"');
+
+  const exactExpiry = computeSignedUrlExpiresAt(
+    'https://s3.example.test/bucket/key?X-Amz-Date=20261223T080000Z&X-Amz-Expires=900',
+    900,
+    Date.UTC(2026, 11, 23, 8, 5, 0),
+  );
+  assert.equal(exactExpiry, '2026-12-23T08:15:00.000Z');
+});
