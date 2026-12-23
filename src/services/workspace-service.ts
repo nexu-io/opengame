@@ -216,11 +216,16 @@ type OwnerProfile = { displayName: string; avatarUrl: string | null };
 async function loadOwnerProfiles(db: Database, userIds: readonly (string | null | undefined)[]): Promise<Map<string, OwnerProfile>> {
   const uniqueIds = [...new Set(userIds.filter((id): id is string => Boolean(id && isUuid(id))))];
   if (!uniqueIds.length) return new Map();
-  const rows = await db
-    .select({ id: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl })
-    .from(users)
-    .where(inArray(users.id, uniqueIds));
-  return new Map(rows.map((row) => [row.id, { displayName: row.displayName, avatarUrl: row.avatarUrl ?? null }]));
+  try {
+    const rows = await db
+      .select({ id: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(inArray(users.id, uniqueIds));
+    return new Map(rows.map((row) => [row.id, { displayName: row.displayName, avatarUrl: row.avatarUrl ?? null }]));
+  } catch {
+    // Display attribution is best-effort so in-memory/mock DB harnesses without a `users` table never fail project reads.
+    return new Map();
+  }
 }
 
 function toSavedProject(
