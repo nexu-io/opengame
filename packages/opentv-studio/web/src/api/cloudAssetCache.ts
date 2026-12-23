@@ -182,10 +182,23 @@ function parseSignedUrlExpiresAtIso(url: string, nowMs = Date.now()): string {
   return new Date(nowMs + fallbackMs).toISOString();
 }
 
+function sameAssetPath(a: string, b: string): boolean {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    return ua.origin === ub.origin && ua.pathname === ub.pathname;
+  } catch {
+    // fail-open: malformed URLs are treated as different so the newer value wins
+    return false;
+  }
+}
+
 /**
  * Seeds the per-workspace signed URL cache from presigned `url`/`previewUrl` already returned by
  * `GET /api/opentv/assets` (or `/projects/:id/assets`), returning only rows that still need
- * an explicit `POST /assets/sign` call. Eliminates N+1 signing storms on large workspaces (OPEND-8412).
+ * an explicit `POST /assets/sign` call. Eliminates N+1 signing storms on large workspaces (OPEND-8412)
+ * while preserving still-fresh cached URLs for the same immutable blob path so browser HTTP disk
+ * cache stays warm across reloads.
  */
 export function seedSignedAssetUrls(rows: readonly AssetRow[]): AssetRow[] {
   const signal = cloudSignal();
@@ -204,6 +217,10 @@ export function seedSignedAssetUrls(rows: readonly AssetRow[]): AssetRow[] {
         if (isFreshSignedEntry(entry, nowMs)) {
           const ids = new Set([row.assetId, row.relativePath].filter((v): v is string => Boolean(v)));
           for (const rawId of ids) {
+            const existing = cache.get(cacheKey(row.projectId, cloudAssetId(rawId)));
+            if (isFreshSignedEntry(existing, nowMs) && sameAssetPath(existing.url, candidate)) {
+              continue;
+            }
             setSignedCacheEntry(cache, row.projectId, rawId, entry, { persist: false });
             wrote = true;
           }
@@ -229,7 +246,11 @@ export function assetItem(row: AssetRow, file?: File): AssetItem {
     ?? inferredKind
     ?? row.kind
     ?? 'other';
-  const resolvedUrl = row.url || row.previewUrl || row.remoteCdnUrl;
+  const candidateUrl = row.url || row.previewUrl || row.remoteCdnUrl;
+  const cachedUrl = row.projectId ? signedUrl(row.projectId, row.assetId) : '';
+  const resolvedUrl = cachedUrl && candidateUrl && sameAssetPath(cachedUrl, candidateUrl)
+    ? cachedUrl
+    : (candidateUrl || cachedUrl || undefined);
   return {
     id: row.assetId,
     projectId: row.projectId,

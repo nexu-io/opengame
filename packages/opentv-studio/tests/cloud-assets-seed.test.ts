@@ -4,6 +4,7 @@ import { switchWorkspace } from '../web/src/api/cloud.ts';
 import {
   MAX_PERSISTED_SIGNED_ENTRIES,
   SIGNED_ASSET_STORAGE_PREFIX,
+  assetItem,
   seedSignedAssetUrls,
   signedUrl,
   type AssetRow,
@@ -105,6 +106,19 @@ test('signed URLs persist across same-workspace reloads in sessionStorage, respe
       ['asset-1'],
     );
     assert.equal(signCalls, 1);
+
+    // seedSignedAssetUrls preserves the already-cached URL when the immutable S3 blob path is
+    // unchanged (so background GET /assets refreshes never bust browser disk cache), but replaces
+    // it immediately if the asset points to a new SHA-256 blob path.
+    const sameBlobNewSig = 'https://s3.example.test/ws/ws_cache_a/blobs/sha1?X-Amz-Date=20261223T090500Z&X-Amz-Expires=900&X-Amz-Signature=different';
+    seedSignedAssetUrls([{ projectId: 'proj-a', assetId: 'asset-1', url: sameBlobNewSig }]);
+    assert.equal(signedUrl('proj-a', 'asset-1'), stableUrl);
+    assert.equal(assetItem({ projectId: 'proj-a', assetId: 'asset-1', url: sameBlobNewSig }).url, stableUrl);
+
+    const newBlobUrl = 'https://s3.example.test/ws/ws_cache_a/blobs/sha2?X-Amz-Expires=900';
+    seedSignedAssetUrls([{ projectId: 'proj-a', assetId: 'asset-1', url: newBlobUrl }]);
+    assert.equal(signedUrl('proj-a', 'asset-1'), newBlobUrl);
+    assert.equal(assetItem({ projectId: 'proj-a', assetId: 'asset-1', url: newBlobUrl }).url, newBlobUrl);
 
     // Explicit refresh=true (e.g. RecoverableMedia retry) evicts and replaces persisted entry.
     const renewedUrl = 'https://s3.example.test/ws/ws_cache_a/blobs/sha1?renewed=1';
