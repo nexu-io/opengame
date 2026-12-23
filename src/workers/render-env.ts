@@ -1,5 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { compositionDepthWalk } from '../studio/engine/composition-error.ts';
+import { projectPath } from '../../shared/project-validation.ts';
 import { isTemplateEntry } from '@hyperframes/core/compiler';
 import {
   STUDIO_MANUAL_EDITS_PATH,
@@ -283,13 +285,27 @@ async function readOptionalUtf8(filePath: string): Promise<string | null> {
  */
 export async function injectStudioRenderParityIntoHydratedDir(
   projectDir: string,
-  compositionPath = 'index.html',
+  compositionPath: string,
+  files: readonly { path: string }[],
 ): Promise<{ injectedManualEdits: boolean; injectedStudioMotion: boolean }> {
-  const normalizedComposition = compositionPath.replace(/^\/+/, '') || 'index.html';
-  const entryFullPath = path.resolve(projectDir, normalizedComposition);
+  const entry = compositionPath.replace(/^\/+/, '') || 'index.html';
+  const entryFullPath = path.resolve(projectDir, entry);
   const resolvedRoot = path.resolve(projectDir);
   if (entryFullPath !== resolvedRoot && !entryFullPath.startsWith(`${resolvedRoot}${path.sep}`)) {
     throw new Error(`INVALID_PATH: Composition path escapes hydrated render directory: ${compositionPath}`);
+  }
+
+  // Read only validated HTML snapshot members. Never open arbitrary paths from markup.
+  const htmlFiles = new Set(files.filter(file => /\.html?$/i.test(file.path)).map(file => projectPath(file.path, true)));
+  const normalizedComposition = path.relative(resolvedRoot, entryFullPath).split(path.sep).join('/');
+  if (!htmlFiles.has(normalizedComposition)) {
+    throw new Error(`INVALID_PATH: Composition is not an HTML snapshot member: ${compositionPath}`);
+  }
+  const walk = compositionDepthWalk({ exists: file => htmlFiles.has(file) }, [normalizedComposition, 'index.html']);
+  let step = walk.next();
+  while (!step.done) {
+    const file = step.value;
+    step = walk.next(htmlFiles.has(file) ? await readFile(path.join(resolvedRoot, file), 'utf8') : null);
   }
 
   const [manualEditsJson, studioMotionJson] = await Promise.all([

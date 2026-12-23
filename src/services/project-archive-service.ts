@@ -218,7 +218,7 @@ function requireArchiveEntry(projectTitle: string, files: ReadonlyMap<string, Bu
   }
 }
 
-async function validateZipProjectInMemory(projectTitle: string, files: ReadonlyMap<string, Buffer>): Promise<void> {
+async function validateZipProjectInMemory(projectId: string, projectTitle: string, files: ReadonlyMap<string, Buffer>): Promise<void> {
   requireArchiveEntry(projectTitle, files);
   const now = new Date();
   const records: VirtualFileRecord[] = [];
@@ -239,7 +239,7 @@ async function validateZipProjectInMemory(projectTitle: string, files: ReadonlyM
   }
 
   const virtual = new InMemoryVirtualProject({
-    projectId: 'archive-validation',
+    projectId,
     projectName: projectTitle,
     revision: '0'.repeat(64),
     files: records,
@@ -247,7 +247,7 @@ async function validateZipProjectInMemory(projectTitle: string, files: ReadonlyM
   });
 
   // Verify HTML/composition parsing works cleanly without local disk.
-  await lintProjectInMemory(virtual);
+  await lintProjectInMemory(virtual, { entry: 'export' });
 }
 
 export class ProjectArchiveService {
@@ -563,7 +563,7 @@ export class ProjectArchiveService {
         zipEntries.set(`${folder}/${row.path}`, buf);
       }
 
-      await validateZipProjectInMemory(target.title, projectBuffers);
+      await validateZipProjectInMemory(target.id, target.title, projectBuffers);
 
       manifestProjects.push({
         folder,

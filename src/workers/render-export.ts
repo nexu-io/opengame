@@ -746,8 +746,7 @@ export async function hydrateSnapshotFilesToDir(params: {
     hydratedCount = params.files.length;
   }
 
-  // Inject studio manual edits & studio motion render parity scripts into the ephemeral HTML copy (#9 §6.3).
-  const parity = await injectStudioRenderParityIntoHydratedDir(resolvedRoot, params.compositionPath);
+  const parity = await injectStudioRenderParityIntoHydratedDir(resolvedRoot, params.compositionPath, params.files);
 
   return {
     projectDir: resolvedRoot,

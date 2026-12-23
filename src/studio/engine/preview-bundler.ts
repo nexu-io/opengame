@@ -1,3 +1,5 @@
+import { readPreviewEntry } from './preview-entry.ts';
+import { checkCompositionDepth } from './composition-error.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
@@ -24,7 +26,6 @@ import {
   emitVariablesByCompScript,
   ensureExternalLinkTag,
   ensureExternalScriptTag,
-  extractStandaloneEntryFromIndex,
   headStyleRuns,
   inlineScriptRuns,
   inlineSubCompositions,
@@ -33,7 +34,6 @@ import {
   isAlwaysAppliedStyle,
   isJavaScriptType,
   isNonRelativeUrl,
-  isTemplateEntry,
   parseHTMLContent,
   parseHostVariableValues,
   parsesAsScript,
@@ -105,6 +105,7 @@ export interface FontCssCachePort {
 }
 
 export interface BundlePreviewOptions {
+  readonly depthLogEntry?: 'preview';
   readonly entryFile?: string;
   /** Origin serving Studio's static bridge, only for a token-enabled document. */
   readonly bridgeOrigin?: string;
@@ -801,26 +802,13 @@ export async function bundlePreviewInMemory(
   options: BundlePreviewOptions = {},
 ): Promise<string | null> {
   const entryFile = normalizeVirtualPath(options.entryFile ?? 'index.html');
-  const rawEntry = project.readText(entryFile);
-  if (rawEntry === null) return null;
+  const entry = readPreviewEntry(project, entryFile, options.depthLogEntry);
+  if (entry === null) return null;
+  const { entryHtml, sourceDir, rootSource } = entry;
 
   const runtimeUrl = options.runtimeUrl ?? '/api/runtime.js';
   const baseHref = options.baseHref ?? `/api/projects/${encodeURIComponent(project.projectId)}/preview/`;
   const gsapBaseUrl = resolvePreviewGsapBaseUrl(options.gsapBaseUrl);
-
-  // If entry is a <template> sub-composition, mount it inside index.html shell if present.
-  let entryHtml = rawEntry;
-  let sourceDir = virtualDirname(entryFile);
-  if (isTemplateEntry(rawEntry) && entryFile !== 'index.html') {
-    const indexHtml = project.readText('index.html');
-    if (indexHtml !== null) {
-      const shell = extractStandaloneEntryFromIndex(indexHtml, entryFile, rawEntry);
-      if (shell) {
-        entryHtml = shell;
-        sourceDir = '';
-      }
-    }
-  }
 
   // Stamp deterministic data-hf-id attributes in memory, then compile timing attributes purely in memory.
   const stampedHtml = ensureHfIds(entryHtml);
@@ -864,7 +852,6 @@ export async function bundlePreviewInMemory(
     if (resolved) host.setAttribute('data-composition-src', encodeUrlPath(posix.relative('/' + sourceDir, '/' + resolved)));
   }
   const circularSources = new Set<string>();
-  const rootSource = entryHtml === rawEntry ? entryFile : 'index.html';
   let allCompositionsResolved = true;
   const smallMountedSources = new Set<string>();
   const subCompResult = inlineSubCompositions(document, subCompHosts, {
@@ -1091,7 +1078,7 @@ export async function buildSubCompositionHtmlInMemory(
   options: BundlePreviewOptions = {},
 ): Promise<string | null> {
   const compPath = normalizeVirtualPath(compPathInput);
-  const rawComp = project.readText(compPath);
+  const rawComp = checkCompositionDepth(project, [compPath, 'index.html'], options.depthLogEntry);
   if (rawComp === null) return null;
 
   const runtimeUrl = options.runtimeUrl ?? '/api/runtime.js';

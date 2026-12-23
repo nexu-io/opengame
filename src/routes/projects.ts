@@ -238,7 +238,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     const assetNameInfo = await deps.assetNames.readAssetNames(auth, requestedId, {
       paths: virtual.listFiles().map((f) => f.path),
     });
-    const info = infoInMemory(virtual);
+    const info = infoInMemory(virtual, 'index.html', 'detail');
     return c.json({
       ...status,
       activeId: catalog?.activeId,
@@ -271,7 +271,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     const assetNameInfo = await deps.assetNames.readAssetNames(auth, projectId, {
       paths: virtual.listFiles().map((f) => f.path),
     });
-    const info = infoInMemory(virtual);
+    const info = infoInMemory(virtual, 'index.html', 'detail');
     const activeAgentTurn = await resolveActiveAgentTurnSafe(deps.resolveActiveAgentTurn, auth, projectId);
 
     return c.json({

@@ -1,5 +1,6 @@
 import { createTextPatch } from '../../shared/create-text-patch.ts';
-import { stampHfIdsInPlace, walkCompositionDescendants } from '@hyperframes/parsers/hf-ids';
+import { stampCompositionHtml } from '../studio/engine/composition-error.ts';
+import { walkCompositionDescendants } from '@hyperframes/parsers/hf-ids';
 import { parseSourceDocument, type SourceMutationTarget } from '@hyperframes/studio-server/source-mutation';
 import { projectEditInputs } from '../../packages/edit-core/project-inputs.ts';
 import { applyProjectEdit, type CompositionEdit, type EditRequest } from '../../packages/edit-core/commands.ts';
@@ -180,7 +181,7 @@ export async function commitProjectEdit(files: ProjectFilesService, auth: AuthCo
     if (files.textPatchWrites) {
       if (guard.source === 'agent' && staleProject) await files.checkObservedFiles(auth, projectId, guard, versions);
       const edits = Array.from(changed, ([path, source]) => {
-        const content = /\.html?$/i.test(path) ? stampHfIdsInPlace(source) : source;
+        const content = /\.html?$/i.test(path) ? stampCompositionHtml(source) : source;
         const baseVersion = versions.get(path) ?? null;
         const patch = baseVersion === null ? null : createTextPatch(snapshot.sources.get(path)!, content);
         return {path, baseVersion, ...(patch === null ? {content} : {patch})};

@@ -2,7 +2,7 @@ import { applyCanvasCommand, patchCanvasElement } from '../../../packages/edit-c
 import { groupCanvasElements } from '../../../packages/edit-core/canvas-source.ts';
 import type { CanvasBox, MeasuredCanvasPosition } from '../../../packages/edit-core/canvas-box.ts';
 import { randomUUID } from 'node:crypto';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampCompositionHtml } from '../engine/composition-error.ts';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { CloudError, isCloudError } from '../../contracts/errors.ts';
@@ -629,7 +629,7 @@ export function createStudioFileMutationsRoutes(
         return c.json({ ok: false, outcome: 'conflict', error: `File changed before cut: ${safePath}` }, 409);
       }
       // A legacy anonymous clip gets its deterministic hf-id during preview bundling.
-      const basis = targets.some(cut => cut.target.hfId && !cut.target.id) ? stampHfIdsInPlace(before) : before;
+      const basis = targets.some(cut => cut.target.hfId && !cut.target.id) ? stampCompositionHtml(before) : before;
       let cutRes: ReturnType<typeof applyAtomicCutsToHtml>;
       try {
         cutRes = applyAtomicCutsToHtml(basis, targets, takenIds);
@@ -642,7 +642,7 @@ export function createStudioFileMutationsRoutes(
       if (cutRes.splitCount !== targets.length) {
         return c.json({ ok: false, outcome: 'conflict', error: `Split target changed: ${safePath}` }, 409);
       }
-      const after = stampHfIdsInPlace(cutRes.after);
+      const after = stampCompositionHtml(cutRes.after);
       for (const id of cutRes.rightHalfIds) takenIds.add(id);
 
       const version = fileContentVersion(after);
@@ -957,7 +957,7 @@ export function createStudioFileMutationsRoutes(
     }
 
     const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
-    const after = stampHfIdsInPlace(inserted.html);
+    const after = stampCompositionHtml(inserted.html);
     const committed = await deps.files.commitChanges(auth, {
       projectId,
       ops: [{ op: 'upsert_text', path: filePath, content: after }],

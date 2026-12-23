@@ -4,7 +4,7 @@ import { appendTextRevisions, commitTextEdits, type PendingTextRevision, type Te
 import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampCompositionHtml } from '../studio/engine/composition-error.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
@@ -935,7 +935,7 @@ export class ProjectFilesService {
       if (op.op === 'upsert_text') {
         let text = op.content;
         if (op.stampHfIds && (safePath.endsWith('.html') || safePath.endsWith('.htm'))) {
-          text = stampHfIdsInPlace(text);
+          text = stampCompositionHtml(text);
         }
         const buffer = Buffer.from(text, 'utf8');
         if (buffer.byteLength > MAX_TEXT_FILE_BYTES) {

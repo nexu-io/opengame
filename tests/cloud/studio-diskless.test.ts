@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerCompositionDepthCases } from './composition-depth-cases.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { parseHTMLContent } from '@hyperframes/core/compiler';
@@ -58,10 +59,7 @@ import { compThumbnailKey, derivedAssetKey, exportKey, thumbnailKey } from '../.
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
-// ---------------------------------------------------------------------------
-// Compact Self-Contained In-Memory Drizzle PG + S3 + Redis Test Harness
-// ---------------------------------------------------------------------------
-
+// In-memory Drizzle, storage and event fixtures.
 type Row = Record<string, unknown>;
 const UUID_TABLES = new Set([
   'workspaces',
@@ -564,7 +562,7 @@ class MockStorage implements StoragePort {
   async ensureBucketAndCors(): Promise<void> {}
 }
 
-function createStudioTestEnv(options?: {
+export function createStudioTestEnv(options?: {
   renderProgressKeepaliveMs?: number;
   programmatic?: boolean;
   fontCatalog?: Parameters<typeof createDisklessStudioApp>[0]['fontCatalog'];
@@ -673,6 +671,7 @@ function createStudioTestEnv(options?: {
   const archivesApp = createArchivesRouter({ archives, resolveAuth: () => auth });
 
   return {
+    db,
     pgClient,
     storage,
     hotTextCache,
@@ -1328,6 +1327,7 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.deepEqual(conflict.committed, []);
   });
 
+  registerCompositionDepthCases(createStudioTestEnv);
   it('splits a legacy anonymous clip using its preview-stamped hf-id', async () => {
     const env = createStudioTestEnv({ programmatic: true });
     const { projectId } = await env.workspace.createProject(env.auth);

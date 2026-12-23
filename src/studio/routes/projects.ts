@@ -330,7 +330,7 @@ export function createStudioProjectsRoutes(deps: DisklessStudioDeps): Hono<{ Var
       revision,
       (filePath) => virtual.readText(filePath) ?? extraCodeText.get(filePath) ?? null,
     );
-    const info = editor ? null : infoInMemory(virtual);
+    const info = editor ? null : infoInMemory(virtual, 'index.html', 'detail');
 
     const deferredDetails = editor && deps.fontCatalog && fileList.some(file => FONT_EXT.test(file.path));
     const assetDetails = deferredDetails
