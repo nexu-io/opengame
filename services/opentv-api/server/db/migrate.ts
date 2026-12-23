@@ -81,6 +81,10 @@ export async function migrate(input: string | Client, { env }: Pick<NodeJS.Proce
   const { url, schema } = typeof input === 'string'
     ? { url: new URL(input), schema: 'public' } : await clientTarget(input);
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('Invalid PostgreSQL URL');
+  // Atlas honors search_path in URLs but pg ignores it. Keep the caller's TLS parameters intact.
+  if (typeof input === 'string' && url.searchParams.has('search_path')) {
+    throw new Error('DATABASE_URL does not support search_path for migrations');
+  }
   url.searchParams.set('lock_timeout', '5000');
   const bootstrap = new Client({ connectionString: url.href, connectionTimeoutMillis: 10_000, lock_timeout: 5000 });
   const args = ['--dir', pathToFileURL(directory).href, '--url', url.href, '--revisions-schema', schema];
@@ -108,7 +112,11 @@ export async function migrate(input: string | Client, { env }: Pick<NodeJS.Proce
     try {
       const exists = async (table: string) =>
         (await bootstrap.query('SELECT to_regclass($1) IS NOT NULL AS present', [table])).rows[0].present;
-      if (!await exists(schema + '.atlas_schema_revisions') && await exists('migration_history.applied')) {
+      // Atlas creates this table before its first revision commits. A retry may still need adoption.
+      const revisions = schema + '.atlas_schema_revisions';
+      const adopted = await exists(revisions) &&
+        (await bootstrap.query(`SELECT EXISTS (SELECT 1 FROM ${revisions} LIMIT 1) AS adopted`)).rows[0].adopted;
+      if (!adopted && await exists('migration_history.applied')) {
         const { rows } = await bootstrap.query<{ version: string }>('SELECT version FROM migration_history.applied');
         const version = legacyBaseline(rows.map(row => row.version));
         if (version) await atlas('set', version);

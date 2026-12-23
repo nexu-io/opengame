@@ -16,6 +16,11 @@ test('runtime accepts any database name and rejects missing or malformed URLs', 
   }
 });
 
+test('migration URLs reject search_path before connecting', async () => {
+  await assert.rejects(migrate('postgres://localhost/unused?sslmode=require&search_path=other'),
+    /DATABASE_URL.*search_path/);
+});
+
 test('Atlas adoption requires a known contiguous OpenTV prefix', () => {
   assert.equal(legacyBaseline([]), undefined);
   assert.equal(legacyBaseline(['0002_assets.sql', '0001_core.sql']), '20261201000002');
@@ -71,3 +76,44 @@ test('two init containers adopt a populated legacy database once and preserve ca
       await admin.end();
     }
   });
+
+for (const count of [0, 1]) {
+  test(`Atlas retries before the first revision with ${count} legacy receipts`,
+    { skip: !adminUrl }, async () => {
+      const admin = new Client({ connectionString: adminUrl! });
+      const name = 'retry_' + randomUUID().replaceAll('-', '');
+      const url = new URL(adminUrl!);
+      url.pathname = '/' + name;
+      await admin.connect();
+      try {
+        await admin.query('CREATE DATABASE ' + name);
+        const client = new Client({ connectionString: url.href });
+        try {
+          await client.connect();
+          // Atlas creates its real revisions table before rejecting a dirty database.
+          await client.query('CREATE TABLE unrelated (id int)');
+          await assert.rejects(migrate(url.href), /not clean/);
+          await client.query('DROP TABLE unrelated');
+          assert.equal((await client.query('SELECT 1 FROM public.atlas_schema_revisions')).rowCount, 0);
+
+          const dir = new URL('../db/migrations/', import.meta.url);
+          const files = orderedMigrations(await readdir(dir));
+          await client.query('CREATE SCHEMA migration_history');
+          await client.query('CREATE TABLE migration_history.applied (version text PRIMARY KEY)');
+          for (const file of files.slice(0, count)) {
+            await client.query(await readFile(new URL(file, dir), 'utf8'));
+            await client.query('INSERT INTO migration_history.applied VALUES ($1)', [file.slice(10)]);
+          }
+          assert.deepEqual(await migrate(url.href), files.slice(count));
+          assert.deepEqual(await migrate(url.href), []);
+          assert.equal((await client.query('SELECT 1 FROM public.atlas_schema_revisions')).rowCount, files.length);
+          assert.equal((await client.query('SELECT 1 FROM migration_history.applied')).rowCount, count);
+        } finally {
+          await client.end();
+          await admin.query('DROP DATABASE ' + name);
+        }
+      } finally {
+        await admin.end();
+      }
+    });
+}

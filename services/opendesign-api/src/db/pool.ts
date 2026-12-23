@@ -2,10 +2,12 @@ import { Pool } from 'pg';
 import { CloudError } from '../contracts/errors.js';
 import { createPgDatabase, type TransactionalDb } from './types.js';
 
+const MIN_PG_POOL_MAX = 4;
+
 export function poolMax(value: string | undefined) {
   if (value === undefined) return 16;
-  if (!/^[1-9]\d*$/.test(value) || Number(value) > 100) {
-    throw new Error('PG_POOL_MAX must be an integer from 1 to 100');
+  if (!/^[1-9]\d*$/.test(value) || Number(value) < MIN_PG_POOL_MAX || Number(value) > 100) {
+    throw new Error(`PG_POOL_MAX must be an integer from ${MIN_PG_POOL_MAX} to 100`);
   }
   return Number(value);
 }
@@ -20,8 +22,7 @@ export function createPool(env: NodeJS.ProcessEnv, onError = () => console.error
 // Project transactions can recheck session liveness before they commit. Leave
 // one connection for those reads, even when Pilot also holds advisory locks.
 export function runtimeDatabases(pool: Pool) {
-  const max = pool.options.max;
-  const capacity = max <= 2 ? max : max - 1;
+  const capacity = pool.options.max - 1;
   const waiting = new Set<() => void>();
   let active = 0;
   async function enter(ms: number) {

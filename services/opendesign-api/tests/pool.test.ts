@@ -5,12 +5,12 @@ import { postgresSessions } from '../src/auth/session.js';
 import { poolMax, runtimeDatabases, sessionDatabase } from '../src/db/pool.js';
 import { createRuntimeFromEnv } from '../src/runtime.js';
 
-test('PG_POOL_MAX is a bounded positive integer', () => {
+test('PG_POOL_MAX reserves capacity for Pilot, projects and session revalidation', () => {
   assert.equal(poolMax(undefined), 16);
-  assert.equal(poolMax('1'), 1);
+  assert.equal(poolMax('4'), 4);
   assert.equal(poolMax('100'), 100);
-  for (const value of ['', ' ', '0', '-1', '101', '1.2', '2x', '1e1']) {
-    assert.throws(() => poolMax(value), /PG_POOL_MAX/);
+  for (const value of ['', ' ', '0', '1', '2', '3', '-1', '101', '1.2', '2x', '1e1']) {
+    assert.throws(() => poolMax(value), /PG_POOL_MAX must be an integer from 4 to 100/);
   }
 });
 
@@ -48,14 +48,16 @@ test('runtime owns one pool for project, session and Pilot work and ends it once
 
 test('Pilot and project transactions leave a checkout for session revalidation',
   { skip: !process.env.TEST_DATABASE_URL }, async () => {
-    const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: 3, connectionTimeoutMillis: 500 });
+    const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL, max: poolMax('4'), connectionTimeoutMillis: 500 });
     const { db, pilotLocks } = runtimeDatabases(pool);
     try {
       await pilotLocks.withTransaction(async () => {
-        await assert.rejects(pilotLocks.withTransaction(async () => {}), /Pilot lock capacity/);
-        await db.withTransaction(async () => {
-          assert.equal((await sessionDatabase(pool).query('SELECT 1')).rowCount, 1);
-          assert.equal(pool.totalCount, 3);
+        await pilotLocks.withTransaction(async () => {
+          await assert.rejects(pilotLocks.withTransaction(async () => {}), /Pilot lock capacity/);
+          await db.withTransaction(async () => {
+            assert.equal((await sessionDatabase(pool).query('SELECT 1')).rowCount, 1);
+            assert.equal(pool.totalCount, 4);
+          });
         });
       });
       assert.equal(pool.idleCount, pool.totalCount);

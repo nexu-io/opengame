@@ -19,6 +19,11 @@ test('baseline requires a known contiguous prefix and deduplicates historical al
   assert.throws(() => legacyBaseline(['0002_design_core.sql']), /Gap/);
 });
 
+test('migration URLs reject search_path before connecting', async () => {
+  await assert.rejects(migrate('postgres://localhost/unused?sslmode=require&search_path=other'),
+    /DATABASE_URL.*search_path/);
+});
+
 test('rejects duplicate numeric migration prefixes before querying the database', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'cloud-migrations-dup-'));
   t.after(() => rm(dir, { recursive: true }));
@@ -87,6 +92,48 @@ test('archive tickets persist only digests and revoke across PostgreSQL pools',
       await client.end();
     }
   });
+
+// Requires CREATEDB to exercise the production URL path without modifying the caller's public schema.
+const adminUrl = process.env.OPENDESIGN_ATLAS_TEST_DATABASE_URL;
+for (const count of [0, 1]) {
+  test(`Atlas retries before the first revision with ${count} legacy receipts`,
+    { skip: !adminUrl }, async () => {
+      const admin = new Client({ connectionString: adminUrl! });
+      const name = 'retry_' + randomUUID().replaceAll('-', '');
+      const url = new URL(adminUrl!);
+      url.pathname = '/' + name;
+      await admin.connect();
+      try {
+        await admin.query('CREATE DATABASE ' + name);
+        const client = new Client({ connectionString: url.href });
+        try {
+          await client.connect();
+          // Atlas creates its real revisions table before rejecting a dirty database.
+          await client.query('CREATE TABLE unrelated (id int)');
+          await assert.rejects(migrate(url.href), /not clean/);
+          await client.query('DROP TABLE unrelated');
+          assert.equal((await client.query('SELECT 1 FROM public.atlas_schema_revisions')).rowCount, 0);
+
+          const dir = new URL('../migrations/', import.meta.url);
+          const files = await listMigrationFiles();
+          await client.query('CREATE TABLE public.opendesign_schema_migrations (version text PRIMARY KEY)');
+          for (const file of files.slice(0, count)) {
+            await client.query(await readFile(new URL(file, dir), 'utf8'));
+            await client.query('INSERT INTO public.opendesign_schema_migrations VALUES ($1)', [file.slice(10)]);
+          }
+          assert.deepEqual(await migrate(url.href), files.slice(count));
+          assert.deepEqual(await migrate(url.href), []);
+          assert.equal((await client.query('SELECT 1 FROM public.atlas_schema_revisions')).rowCount, files.length);
+          assert.equal((await client.query('SELECT 1 FROM public.opendesign_schema_migrations')).rowCount, count);
+        } finally {
+          await client.end();
+          await admin.query('DROP DATABASE ' + name);
+        }
+      } finally {
+        await admin.end();
+      }
+    });
+}
 
 test('upgrading a Contract A lane preserves prior move and Pilot receipts without replaying DDL',
   { skip: !process.env.TEST_DATABASE_URL }, async () => {
