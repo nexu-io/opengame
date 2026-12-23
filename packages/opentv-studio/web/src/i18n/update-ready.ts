@@ -1,7 +1,7 @@
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
-import type { Locale } from './locale';
+import { withLocaleFallback, type Locale } from './locale';
 
-const text = {
+const text = withLocaleFallback({
   'zh-CN': {
     title: (version: string) => `${BRAND.displayName} ${version} 新版本已就绪`,
     body: '重启即可完成更新。重启前会保存画布；有生成或 Agent 任务在运行时会先提示你。',
@@ -34,7 +34,7 @@ const text = {
     status: (version: string) => `새 버전 ${version} 준비 완료`,
     region: '앱 업데이트',
   },
-} satisfies Record<Locale, unknown>;
+});
 
 export function updateReadyText(locale: string) {
   return text[locale as Locale] ?? text['en-US'];

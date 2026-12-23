@@ -24,7 +24,13 @@ import { streamPreviews } from '@/data/examplePreviews';
 import { useMediaScrubber } from '@/components/common/useMediaScrubber';
 import { productMediaUrl } from '../../api/transport';
 import { cloudEnabled } from '../../api/cloud';
-import type { FeaturedCanvasCase, FeaturedCategory } from '../../data/featuredCases';
+import {
+  localizedFeaturedCategory,
+  resolveFeaturedCaseCopy,
+  type FeaturedCanvasCase,
+  type FeaturedCategory,
+} from '../../data/featuredCases';
+import type { Locale } from '../../i18n/locale';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
@@ -51,8 +57,11 @@ export interface TemplateCategoryMeta {
   en: string;
 }
 
-export function buildTemplateRemixPrompt(item: FeaturedCanvasCase, zh: boolean): string {
-  const normalizedPrompt = normalizeCreationPrompt(item.creationPrompt);
+export function buildTemplateRemixPrompt(item: FeaturedCanvasCase, localeOrZh: Locale | boolean): string {
+  const locale: Locale = typeof localeOrZh === 'boolean' ? (localeOrZh ? 'zh-CN' : 'en-US') : localeOrZh;
+  const zh = locale === 'zh-CN';
+  const locCopy = resolveFeaturedCaseCopy(item, locale);
+  const normalizedPrompt = normalizeCreationPrompt(locCopy.creationPrompt);
   if (normalizedPrompt) return normalizedPrompt;
 
   const graphNodes = item.nodes?.length ? item.nodes : (item.buildGraph?.().nodes ?? []);
@@ -69,10 +78,10 @@ export function buildTemplateRemixPrompt(item: FeaturedCanvasCase, zh: boolean):
     return nodePrompts.join('\n\n');
   }
 
-  const title = zh ? item.titleZh : item.titleEn;
-  const subtitle = zh ? item.subtitleZh : item.subtitleEn;
+  const title = locCopy.title;
+  const subtitle = locCopy.subtitle;
   const modelsText = item.models?.length ? ` (${item.models.slice(0, 4).join(', ')})` : '';
-  const durationText = item.durationLabel ? (zh ? `，目标时长约 ${item.durationLabel}` : `, target duration ~${item.durationLabel}`) : '';
+  const durationText = locCopy.durationLabel ? (zh ? `，目标时长约 ${locCopy.durationLabel}` : `, target duration ~${locCopy.durationLabel}`) : '';
 
   if (zh) {
     return `参考「${title}」的节奏与镜头语言，帮我策划一条 ${item.aspectRatio} 的原创复刻作品${durationText}。\n核心参考：${subtitle}${modelsText ? `\n推荐参考模型：${item.models?.slice(0, 4).join(' / ')}` : ''}\n请先拆解 4 幕核心分镜（含黄金 3 秒钩子、冲突升级、反转高潮、结尾留钩），并给出可直接替换的主角人设、关键帧提示词与台词配音建议。`;
@@ -526,7 +535,8 @@ export function TemplateDetailModal({
 }: TemplateDetailModalProps) {
   const t = useI18n();
   const featuredHref = useHref('/featured');
-  const zh = useAppStore((s) => s.locale === 'zh-CN');
+  const locale = useAppStore((s) => s.locale);
+  const zh = locale === 'zh-CN';
   const pushToast = useAppStore((s) => s.pushToast);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -642,15 +652,20 @@ export function TemplateDetailModal({
   }, [item, liveModels, previewNodes]);
 
   const resolvedPrompt = useMemo(
-    () => (item ? buildTemplateRemixPrompt(item, zh) : ''),
-    [item, zh],
+    () => (item ? buildTemplateRemixPrompt(item, locale) : ''),
+    [item, locale],
+  );
+
+  const locCopy = useMemo(
+    () => (item ? resolveFeaturedCaseCopy(item, locale) : null),
+    [item, locale],
   );
 
   const resolvedBeats = useMemo<TemplateBeat[]>(() => {
     if (!item) return [];
-    if (item.beats && item.beats.length > 0) return item.beats;
+    if (locCopy?.beats && locCopy.beats.length > 0) return locCopy.beats;
     return defaultBeatsForCategory(item.category, zh);
-  }, [item, zh]);
+  }, [item, locCopy, zh]);
 
   const relatedItems = useMemo<FeaturedCanvasCase[]>(() => {
     if (!item) return [];
@@ -660,10 +675,9 @@ export function TemplateDetailModal({
     return [...sameCat, ...others].slice(0, 4);
   }, [allItems, item]);
 
-  const categoryMeta = item ? categories.find((c) => c.id === item.category) : undefined;
-  const categoryLabel = categoryMeta ? (zh ? categoryMeta.zh : categoryMeta.en) : '';
-  const title = item ? (zh ? item.titleZh : item.titleEn) : '';
-  const subtitle = item ? (zh ? item.subtitleZh : item.subtitleEn) : '';
+  const categoryLabel = item ? localizedFeaturedCategory(item.category, locale) : '';
+  const title = locCopy?.title ?? '';
+  const subtitle = locCopy?.subtitle ?? '';
   const resolvedCover = item?.coverImage ? productMediaUrl(item.coverImage) : undefined;
   const rawPoster = item?.sample?.poster || item?.coverImage;
   const poster = rawPoster ? productMediaUrl(rawPoster) : undefined;
@@ -680,10 +694,10 @@ export function TemplateDetailModal({
 
   const modeLabel =
     mode === 'canvas'
-      ? (zh ? '含完整画布' : 'Full Canvas')
+      ? t.featuredWall.canvas
       : mode === 'reference'
-        ? (zh ? '含画布参考' : 'Canvas Blueprint')
-        : (zh ? 'AI 0-1 复刻' : 'AI Remix');
+        ? t.featuredWall.blueprint
+        : t.featuredWall.aiRemix;
 
   const handleCopyPrompt = async () => {
     if (!resolvedPrompt) return;
@@ -888,7 +902,7 @@ export function TemplateDetailModal({
                           onRemix(item);
                         }}
                       >
-                        {mode === 'canvas' ? (zh ? '复制项目' : 'Copy Project') : (zh ? '一键做同款' : 'Remix Template')}
+                        {mode === 'canvas' ? t.featuredWall.copyProject : t.featuredWall.remixTemplate}
                       </Button>
 
                       {onPreviewCanvas && canPreviewCanvas && (
@@ -905,7 +919,7 @@ export function TemplateDetailModal({
                           }}
                         >
                           <RiEyeLine size={16} aria-hidden="true" />
-                          {zh ? '预览画布' : 'Preview Canvas'}
+                          {t.featuredWall.previewCanvas}
                         </Button>
                       )}
 
@@ -914,9 +928,9 @@ export function TemplateDetailModal({
                           type="button"
                           variant="secondary"
                           size="md"
-                          aria-label={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
-                          title={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
-                          data-icon-tooltip={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
+                          aria-label={copiedPrompt ? t.featuredWall.promptCopied : t.featuredWall.copyPrompt}
+                          title={copiedPrompt ? t.featuredWall.promptCopied : t.featuredWall.copyPrompt}
+                          data-icon-tooltip={copiedPrompt ? t.featuredWall.promptCopied : t.featuredWall.copyPrompt}
                           icon={copiedPrompt ? <RiCheckLine size={16} /> : <RiFileCopyLine size={16} />}
                           onClick={() => void handleCopyPrompt()}
                         />
@@ -928,9 +942,9 @@ export function TemplateDetailModal({
                           href={item.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title={isMultiEpisode ? (zh ? '查看完整剧集' : 'View full series') : (zh ? '查看原页' : 'Open source')}
-                          aria-label={isMultiEpisode ? (zh ? '查看完整剧集' : 'View full series') : (zh ? '查看原页' : 'Open source')}
-                          data-icon-tooltip={isMultiEpisode ? (zh ? '查看完整剧集' : 'View full series') : (zh ? '查看原页' : 'Open source')}
+                          title={isMultiEpisode ? t.featuredWall.viewFullSeries : t.featuredWall.openSource}
+                          aria-label={isMultiEpisode ? t.featuredWall.viewFullSeries : t.featuredWall.openSource}
+                          data-icon-tooltip={isMultiEpisode ? t.featuredWall.viewFullSeries : t.featuredWall.openSource}
                           data-testid="template-source-link"
                         >
                           <RiExternalLinkLine size={16} aria-hidden="true" />
@@ -941,9 +955,9 @@ export function TemplateDetailModal({
                         type="button"
                         variant="secondary"
                         size="lg"
-                        aria-label={zh ? '分享模板链接' : 'Share template'}
-                        title={copiedShare ? (zh ? '已复制链接' : 'Link copied') : (zh ? '复制模板链接' : 'Copy template link')}
-                        data-icon-tooltip={copiedShare ? (zh ? '已复制链接' : 'Link copied') : (zh ? '复制模板链接' : 'Copy template link')}
+                        aria-label={t.featuredWall.shareTemplate}
+                        title={copiedShare ? t.featuredWall.linkCopied : t.featuredWall.copyTemplateLink}
+                        data-icon-tooltip={copiedShare ? t.featuredWall.linkCopied : t.featuredWall.copyTemplateLink}
                         icon={copiedShare ? <RiCheckLine size={16} /> : <RiShareLine size={16} />}
                         onClick={() => void handleShare()}
                       />
@@ -956,14 +970,14 @@ export function TemplateDetailModal({
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        <span>{zh ? `查看完整剧集（${item.episodesLabel}）` : `View full series (${item.episodesLabel})`}</span>
+                        <span>{`${t.featuredWall.viewFullSeries} (${locCopy?.episodesLabel || item.episodesLabel})`}</span>
                         <RiExternalLinkLine size={12} aria-hidden="true" />
                       </a>
                     )}
 
                     {isMultiEpisode && (
                       <p className="otv-tpl-footnote">
-                        {zh ? '连载剧集模板仅收录第 1 集（EP01）作为预览参考。' : 'Serialized templates include Episode 1 (EP01) only.'}
+                        {t.featuredWall.serializedNote}
                       </p>
                     )}
                   </div>
@@ -982,8 +996,8 @@ export function TemplateDetailModal({
                   onClick={() => setActiveTab('primary')}
                 >
                   {showWorkflowNodes
-                    ? (zh ? `工作流节点 (${item.nodeCount})` : `Workflow Nodes (${item.nodeCount})`)
-                    : (zh ? '镜头骨架' : 'Shot Beats')}
+                    ? t.featuredWall.workflowNodes(item.nodeCount)
+                    : t.featuredWall.shotBeats}
                 </Button>
                 <Button
                   type="button"
@@ -993,7 +1007,7 @@ export function TemplateDetailModal({
                   className={`otv-tpl-tab ${activeTab === 'prompt' ? 'active' : ''}`}
                   onClick={() => setActiveTab('prompt')}
                 >
-                  {zh ? '参考提示词' : 'Reference Prompt'}
+                  {t.featuredWall.referencePrompt}
                 </Button>
               </div>
 
@@ -1027,18 +1041,14 @@ export function TemplateDetailModal({
                             size="xs"
                             onClick={() => setShowAllNodes(true)}
                           >
-                            {zh
-                              ? `展开全部 ${allPreviewNodes.length} 个预览节点`
-                              : `Show all ${allPreviewNodes.length} preview nodes`}
+                            {t.featuredWall.showAllNodes(allPreviewNodes.length)}
                           </Button>
                         </div>
                       )}
 
                       {item.nodeCount > previewNodes.length && (
                         <p className="otv-tpl-workflow-note" style={{ marginBottom: 0 }}>
-                          {zh
-                            ? `当前展示前 ${previewNodes.length} 个核心节点（完整画布共 ${item.nodeCount} 个节点）。`
-                            : `Showing ${previewNodes.length} key preview nodes (${item.nodeCount} total in full canvas).`}
+                          {t.featuredWall.showingNodesSummary(previewNodes.length, item.nodeCount)}
                         </p>
                       )}
 
@@ -1056,16 +1066,14 @@ export function TemplateDetailModal({
                             }}
                           >
                             <RiEyeLine size={14} aria-hidden="true" />
-                            {zh ? '免建项查看完整画布与全部提示词' : 'Inspect Full Read-Only Canvas'}
+                            {t.featuredWall.inspectFullCanvas}
                             <RiArrowRightLine size={13} aria-hidden="true" />
                           </Button>
                         </div>
                       )}
 
                       <p className="otv-tpl-workflow-note">
-                        {zh
-                          ? '打开后仅复制到你的工作区，可自由替换提示词与模型，不会自动运行扣费。'
-                          : 'Opening copies this workflow to your workspace without auto-generating.'}
+                        {t.featuredWall.noAutoChargeNote}
                       </p>
                     </div>
                   ) : (
@@ -1101,7 +1109,7 @@ export function TemplateDetailModal({
                     <div className="otv-tpl-prompt-actions">
                       <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopyPrompt()}>
                         {copiedPrompt ? <RiCheckLine size={13} aria-hidden="true" /> : <RiFileCopyLine size={13} aria-hidden="true" />}
-                        {copiedPrompt ? (zh ? '已复制' : 'Copied') : (zh ? '复制提示词' : 'Copy prompt')}
+                        {copiedPrompt ? t.featuredWall.copied : t.featuredWall.copyPrompt}
                       </Button>
                     </div>
                   </div>
@@ -1112,7 +1120,7 @@ export function TemplateDetailModal({
             {relatedItems.length > 0 && (
               <section className="otv-tpl-related">
                 <div className="otv-tpl-related-head">
-                  <h3>{zh ? '同类模板推荐' : 'Related Templates'}</h3>
+                  <h3>{t.featuredWall.relatedTemplates}</h3>
                   {categoryLabel && (
                     <Button
                       type="button"
@@ -1123,21 +1131,22 @@ export function TemplateDetailModal({
                         onClose();
                       }}
                     >
-                      {zh ? `全部${categoryLabel}` : `All ${categoryLabel}`}
+                      {t.featuredWall.allInCategory(categoryLabel)}
                       <RiArrowRightLine size={13} aria-hidden="true" />
                     </Button>
                   )}
                 </div>
                 <div className="otv-tpl-related-grid">
                   {relatedItems.map((rel) => {
-                    const relTitle = zh ? rel.titleZh : rel.titleEn;
+                    const relCopy = resolveFeaturedCaseCopy(rel, locale);
+                    const relTitle = relCopy.title;
                     const relMode = resolveTemplateMode(rel);
                     const relMeta =
                       relMode === 'canvas'
-                        ? `${rel.nodeCount} ${zh ? '节点' : 'nodes'} · ${zh ? '含画布' : 'Canvas'}`
+                        ? `${rel.nodeCount} ${t.featuredWall.nodes} · ${t.featuredWall.canvas}`
                         : relMode === 'reference'
-                          ? `${rel.nodeCount} ${zh ? '节点' : 'nodes'} · ${zh ? '画布参考' : 'Blueprint'}`
-                          : `${rel.aspectRatio}${rel.durationLabel ? ` · ${rel.durationLabel}` : ''} · ${zh ? 'AI 复刻' : 'AI Remix'}`;
+                          ? `${rel.nodeCount} ${t.featuredWall.nodes} · ${t.featuredWall.blueprint}`
+                          : `${rel.aspectRatio}${relCopy.durationLabel ? ` · ${relCopy.durationLabel}` : ''} · ${t.featuredWall.aiRemix}`;
                     return (
                       <Button
                         key={rel.id}

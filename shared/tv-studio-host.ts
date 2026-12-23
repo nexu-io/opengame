@@ -2,12 +2,36 @@ import type { SuperAgentArtifact } from './super-agent.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
 const TV_STUDIO_CANVAS_SUBPATH_RE = /^\/projects\/([^/?#]+)\/(?:canvas|storyboard)(?:\/([^/?#]+))?(?:\/)?(?:[?#].*)?$/;
-const TV_LOCALE_MAP: Record<string, 'zh-CN' | 'en'> = {
-  'zh-CN': 'zh-CN',
+export type TvStudioHostLocale =
+  | 'zh-CN'
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'pt-BR'
+  | 'ru'
+  | 'tr';
+
+const TV_LOCALE_BY_BASE: Record<string, TvStudioHostLocale> = {
+  zh: 'zh-CN',
+  en: 'en',
+  de: 'de',
+  es: 'es',
+  fr: 'fr',
+  it: 'it',
+  ja: 'ja',
+  ko: 'ko',
+  pt: 'pt-BR',
+  ru: 'ru',
+  tr: 'tr',
 };
 
-export function toTvLocale(locale: string): 'zh-CN' | 'en' {
-  return TV_LOCALE_MAP[locale] ?? 'en';
+export function toTvLocale(locale: string): TvStudioHostLocale {
+  const base = locale.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+  return TV_LOCALE_BY_BASE[base] ?? 'en';
 }
 
 export function readTvHostTheme(): 'light' | 'dark' {

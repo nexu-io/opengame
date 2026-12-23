@@ -504,6 +504,10 @@ export interface WorkflowTemplateLocalization {
   badge?: string;
   posterTag?: string;
   tags?: string[];
+  durationLabel?: string;
+  episodesLabel?: string;
+  creationPrompt?: string;
+  beats?: TemplateBeat[];
 }
 
 export interface WorkflowTemplate {

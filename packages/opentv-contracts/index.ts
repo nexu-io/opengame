@@ -335,10 +335,23 @@ export interface TvStudioHostAgentModel {
   provider?: string;
 }
 
+export type TvStudioHostLocale =
+  | 'zh-CN'
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'pt-BR'
+  | 'ru'
+  | 'tr';
+
 export interface TvStudioHostSyncMessage {
   type: 'opentv:host-sync';
   theme: 'light' | 'dark';
-  locale: 'zh-CN' | 'en';
+  locale: TvStudioHostLocale;
   workspaceId?: string;
   agentModels?: TvStudioHostAgentModel[];
   defaultAgentModelId?: string;

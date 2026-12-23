@@ -11,8 +11,15 @@ import { useLocation, useNavigate } from 'react-router';
 import { ensureNonOverlappingLayout } from '@shared/canvas-graph';
 import type { WorkflowTemplateCategory } from '@shared/types';
 import {
-  FEATURED_CANVAS_CASES, FEATURED_CATEGORIES as CATEGORIES, remixMetaLine, type FeaturedCanvasCase, type FeaturedCategory,
+  FEATURED_CANVAS_CASES,
+  FEATURED_CATEGORIES as CATEGORIES,
+  localizedFeaturedCategory,
+  remixMetaLine,
+  resolveFeaturedCaseCopy,
+  type FeaturedCanvasCase,
+  type FeaturedCategory,
 } from '../../data/featuredCases';
+import { resolveTemplateLocalization } from '@shared/prism-templates';
 import { buildTemplatePreviewPath, buildWorkspacePath } from '../../router/paths';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
@@ -99,8 +106,8 @@ export function FeaturedTemplateWall({
 
     const toFeaturedCase = (tpl: (typeof templates)[number]): FeaturedCanvasCase => {
       const local = fallbackByServerId.get(tpl.id);
-      const en = tpl.i18n?.['en-US'];
-      const cn = tpl.i18n?.['zh-CN'];
+      const en = resolveTemplateLocalization(tpl.i18n, 'en-US');
+      const cn = resolveTemplateLocalization(tpl.i18n, 'zh-CN');
       const mappedCategory = mapTemplateCategory(tpl.category);
       const kind: FeaturedCanvasCase['kind'] =
         tpl.kind ??
@@ -147,6 +154,7 @@ export function FeaturedTemplateWall({
         author: tpl.author,
         featured: tpl.featured,
         isOfficial: Boolean(local),
+        ...(tpl.i18n ? { i18n: tpl.i18n } : {}),
       };
     };
 
@@ -242,11 +250,15 @@ export function FeaturedTemplateWall({
     const q = variant === 'page' ? searchQuery.trim().toLowerCase() : '';
     if (!q) return byCat;
     return byCat.filter((item) => {
+      const locCopy = resolveFeaturedCaseCopy(item, locale);
       const hay = [
+        locCopy.title,
+        locCopy.subtitle,
         item.titleZh,
         item.titleEn,
         item.subtitleZh,
         item.subtitleEn,
+        ...(locCopy.tags ?? []),
         ...(item.tags ?? []),
         ...(item.models ?? []),
       ]
@@ -255,7 +267,7 @@ export function FeaturedTemplateWall({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [category, featuredItems, searchQuery, variant]);
+  }, [category, featuredItems, locale, searchQuery, variant]);
 
   const modeCounts = useMemo(() => {
     let canvas = 0;
@@ -276,7 +288,7 @@ export function FeaturedTemplateWall({
           return modeFilter === 'agent-remix' ? mode === 'agent-remix' : mode !== 'agent-remix';
         });
     const visible = [...filtered];
-    const title = (item: FeaturedCanvasCase) => (zh ? item.titleZh : item.titleEn).trim().toLowerCase();
+    const title = (item: FeaturedCanvasCase) => resolveFeaturedCaseCopy(item, locale).title.trim().toLowerCase();
     // Only move a nearby alternative forward. Small catalogs can still show repeats.
     for (let i = 1; i < visible.length; i++) {
       const previous = visible[i - 1];
@@ -287,7 +299,7 @@ export function FeaturedTemplateWall({
       if (offset >= 0) visible.splice(i, 0, ...visible.splice(i + 1 + offset, 1));
     }
     return visible;
-  }, [categoryItems, modeFilter, variant, zh]);
+  }, [categoryItems, locale, modeFilter, variant]);
 
   const displayedItems = variant === 'home'
     ? items.slice(0, HOME_VISIBLE_LIMIT)
@@ -314,7 +326,9 @@ export function FeaturedTemplateWall({
     });
     onOpeningChange(item.id);
     try {
-      const title = zh ? item.titleZh : item.titleEn;
+      const locCopy = resolveFeaturedCaseCopy(item, locale);
+      const title = locCopy.title;
+      const subtitle = locCopy.subtitle;
       let created;
       if (item.serverTemplateId && mode === 'canvas') {
         created = await createProjectFromTemplate(item.serverTemplateId, title);
@@ -325,7 +339,7 @@ export function FeaturedTemplateWall({
           name: title,
           kind: item.kind,
           aspectRatio: item.aspectRatio,
-          description: zh ? item.subtitleZh : item.subtitleEn,
+          description: subtitle,
         });
         const graph = item.buildGraph();
         const { nodes: laidOutNodes } = ensureNonOverlappingLayout(graph.nodes, graph.edges);
@@ -334,13 +348,13 @@ export function FeaturedTemplateWall({
         setNodes(laidOutNodes, false);
         setEdges(graph.edges, true);
       } else {
-        const prompt = buildTemplateRemixPrompt(item, zh);
+        const prompt = buildTemplateRemixPrompt(item, locale);
         const handoffToSuperAgent = isStudioEmbed() && !cloudEnabled('CanvasDirector');
         created = await createProject({
           name: title,
           kind: item.kind,
           aspectRatio: item.aspectRatio,
-          description: zh ? item.subtitleZh : item.subtitleEn,
+          description: subtitle,
           initialPrompt: prompt,
           launchAgent: false,
         });
@@ -414,7 +428,7 @@ export function FeaturedTemplateWall({
             <div className="otv-muted otv-featured-page-subtitle">
               {t.community.featuredSubtitle}
               {featuredItems.length > 0 && !(modeCounts.canvas > 0 && modeCounts.remix > 0) &&
-                ` · ${zh ? `共 ${featuredItems.length} 套` : `${featuredItems.length} total`}`}
+                ` · ${t.featuredWall.totalCount(featuredItems.length)}`}
             </div>
           </div>
           <div className="otv-featured-page-actions">
@@ -424,8 +438,8 @@ export function FeaturedTemplateWall({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={zh ? '搜索模板名称、标签或模型...' : 'Search templates, tags, or models...'}
-                aria-label={zh ? '搜索模板' : 'Search templates'}
+                placeholder={t.featuredWall.searchPlaceholder}
+                aria-label={t.featuredWall.searchAria}
                 data-testid="featured-search-input"
               />
               {searchQuery && (
@@ -433,7 +447,7 @@ export function FeaturedTemplateWall({
                   type="button"
                   variant="ghost"
                   size="xs"
-                  aria-label={zh ? '清空搜索' : 'Clear search'}
+                  aria-label={t.featuredWall.clearSearch}
                   icon={<RiCloseLine size={12} aria-hidden="true" />}
                   onClick={() => setSearchQuery('')}
                 />
@@ -455,9 +469,7 @@ export function FeaturedTemplateWall({
               void navigate('/featured');
             }}
           >
-            {zh
-              ? (featuredItems.length > 8 ? `全部模板 (${featuredItems.length})` : '全部模板')
-              : (featuredItems.length > 8 ? `All templates (${featuredItems.length})` : 'All templates')}
+            {featuredItems.length > 8 ? `${t.featuredWall.allTemplates} (${featuredItems.length})` : t.featuredWall.allTemplates}
             <RiArrowRightLine size={13} aria-hidden="true" />
           </Button>
         </div>
@@ -476,18 +488,18 @@ export function FeaturedTemplateWall({
                 trackUiClick('featured_wall', 'filter_category', { option_value: tab.id });
               }}
             >
-              {zh ? tab.zh : tab.en}
+              {localizedFeaturedCategory(tab.id, locale)}
             </Button>
           ))}
         </div>
 
         {variant === 'page' && (modeCounts.canvas > 0 && modeCounts.remix > 0) && (
-          <div className="otv-featured-mode-filters" role="group" aria-label={zh ? '按模式筛选' : 'Filter by mode'}>
+          <div className="otv-featured-mode-filters" role="group" aria-label={t.featuredWall.filterByMode}>
             {(
               [
-                { id: 'all', label: zh ? `全部 ${modeCounts.all}` : `All ${modeCounts.all}` },
-                { id: 'canvas', label: zh ? `含画布 ${modeCounts.canvas}` : `Canvas ${modeCounts.canvas}` },
-                { id: 'agent-remix', label: zh ? `AI 复刻 ${modeCounts.remix}` : `AI Remix ${modeCounts.remix}` },
+                { id: 'all', label: `${t.featuredWall.all} ${modeCounts.all}` },
+                { id: 'canvas', label: `${t.featuredWall.canvas} ${modeCounts.canvas}` },
+                { id: 'agent-remix', label: `${t.featuredWall.aiRemix} ${modeCounts.remix}` },
               ] as const
             ).map((opt) => (
               <Button
@@ -512,23 +524,25 @@ export function FeaturedTemplateWall({
       {displayedItems.length === 0 ? (
         <div className="otv-featured-empty">
           {searchQuery.trim()
-            ? (zh ? '没有找到匹配的模板，试试更换关键词' : 'No matching templates found')
-            : (zh ? '当前分类暂无模板' : 'No templates in this category yet')}
+            ? t.featuredWall.noMatchingTemplates
+            : t.featuredWall.noCategoryTemplates}
         </div>
       ) : (
         <div className="otv-featured-grid" data-category={category}>
           {displayedItems.map((item, idx) => {
             const position = idx + 1;
-            const title = zh ? item.titleZh : item.titleEn;
-            const subtitle = zh ? item.subtitleZh : item.subtitleEn;
+            const locCopy = resolveFeaturedCaseCopy(item, locale);
+            const title = locCopy.title;
+            const subtitle = locCopy.subtitle;
+            const durationOrEpisodes = locCopy.durationLabel || locCopy.episodesLabel;
             const sample = item.sample;
             const mode = resolveTemplateMode(item);
             const metaLine =
               mode === 'canvas'
-                ? `${zh ? '含画布' : 'Canvas'} · ${item.nodeCount} ${zh ? '节点' : 'nodes'} · ${item.durationLabel || item.estCost}${subtitle ? ` · ${subtitle}` : ''}`
+                ? `${t.featuredWall.canvas} · ${item.nodeCount} ${t.featuredWall.nodes} · ${locCopy.durationLabel || item.estCost}${subtitle ? ` · ${subtitle}` : ''}`
                 : mode === 'reference'
-                  ? `${zh ? '画布参考' : 'Blueprint'} · ${item.nodeCount} ${zh ? '节点' : 'nodes'}${item.durationLabel ? ` · ${item.durationLabel}` : ''}${subtitle ? ` · ${subtitle}` : ''}`
-                  : remixMetaLine(zh, item.category, item.aspectRatio, item.durationLabel || item.episodesLabel);
+                  ? `${t.featuredWall.blueprint} · ${item.nodeCount} ${t.featuredWall.nodes}${locCopy.durationLabel ? ` · ${locCopy.durationLabel}` : ''}${subtitle ? ` · ${subtitle}` : ''}`
+                  : remixMetaLine(locale, item.category, item.aspectRatio, durationOrEpisodes);
 
             return (
               <FeaturedTemplateCard
@@ -572,7 +586,7 @@ export function FeaturedTemplateWall({
               void navigate(target);
             }}
           >
-            {zh ? `查看全部 ${items.length} 个模板` : `View all ${items.length} templates`}
+            {t.featuredWall.viewAllTemplates(items.length)}
             <RiArrowRightLine size={13} aria-hidden="true" />
           </Button>
         </div>

@@ -1,3 +1,5 @@
+import { withLocaleFallback } from './locale.ts';
+
 const copy = {
   'zh-CN': {
     current: (plan: string) => `当前 · ${plan}`,
@@ -25,4 +27,4 @@ const copy = {
   },
 };
 
-export const membership = { ...copy, 'ja-JP': copy['en-US'], 'ko-KR': copy['en-US'] };
+export const membership = withLocaleFallback({ ...copy, 'ja-JP': copy['en-US'], 'ko-KR': copy['en-US'] });
