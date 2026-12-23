@@ -31,6 +31,8 @@ import {
   type TvInternalAuthorResponse,
   type TvInternalBindNodeAssetRequest,
   type TvInternalBindNodeAssetResponse,
+  type TvInternalEditorStitchRequest,
+  type TvInternalEditorStitchResponse,
   type TvInternalIngestProjectAssetResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
@@ -148,6 +150,8 @@ export interface PilotTvPort {
   getQuoteStatus(actor: PilotTvActor, input: { projectId: string; quoteId: string }): Promise<TvInternalQuoteCard | null>;
   /** Paid production dispatch (ONLY callable after human confirmation + fingerprint + retake cap verification). */
   executeStageProduce(actor: PilotTvActor, input: TvInternalProduceRequest): Promise<TvInternalProduceResponse>;
+  /** 0-credit local FFmpeg editor timeline save & direct render dispatch (OPEND-8745). */
+  stitchEditor?(actor: PilotTvActor, input: TvInternalEditorStitchRequest): Promise<TvInternalEditorStitchResponse>;
   adaptDrama?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
   sculta3d?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
   interactiveStory?(actor: PilotTvActor, input: { projectId: string; subAction: string; params: Args }): Promise<Args>;
@@ -1521,6 +1525,63 @@ export async function dispatchPilotTvTool(
           );
         }
 
+        const isExplicitStitchAction =
+          !isDryRun
+          && (subAction === 'stitch' || params.stitchOnly === true || stage === 'stitch');
+
+        const dispatchZeroCreditEditorStitch = async (targetEditorNodeId?: string) => {
+          requireTvScopes(auth, ['projects:write']);
+          const port = requireTvPort(tvPort);
+          if (!port.stitchEditor) {
+            throw new CloudError('SERVICE_UNAVAILABLE', 'TV zero-credit editor stitch service is unavailable.', {
+              status: 503,
+              applied: false,
+            });
+          }
+          const editorTimeline = isPlainRecord(params.editorTimeline)
+            ? params.editorTimeline
+            : isPlainRecord(params.timeline)
+              ? params.timeline
+              : undefined;
+          const packaging = isPlainRecord(params.packaging) ? params.packaging : undefined;
+          const hasExplicitRev =
+            (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
+            || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
+          const stitchRes = await port.stitchEditor(actor, {
+            ...(requestId ? { requestId } : {}),
+            workspaceId: actor.workspaceId,
+            memberId: actor.memberId,
+            role: actor.role,
+            projectId,
+            ...(canvasId ? { canvasId } : {}),
+            ...(targetEditorNodeId ?? nodeId ? { nodeId: targetEditorNodeId ?? nodeId } : {}),
+            ...(hasExplicitRev ? { expectedRevision: assertTvRevision(params.expectedRevision) } : {}),
+            ...(editorTimeline ? { editorTimeline } : {}),
+            ...(packaging ? { packaging } : {}),
+            ...(Array.isArray(params.subtitles) ? { subtitles: params.subtitles as TvInternalEditorStitchRequest['subtitles'] } : {}),
+            ...(typeof params.subtitlesSrt === 'string' ? { subtitlesSrt: params.subtitlesSrt } : {}),
+            ...(typeof params.burnSubtitles === 'boolean' ? { burnSubtitles: params.burnSubtitles } : {}),
+            ...(typeof params.keepClipAudio === 'boolean' ? { keepClipAudio: params.keepClipAudio } : {}),
+            ...(typeof params.fps === 'number' && Number.isFinite(params.fps) ? { fps: params.fps } : {}),
+          });
+          return {
+            workId: projectId,
+            result: {
+              ...stitchRes,
+              studio: 'tv',
+              action: 'stage_produce',
+              subAction: 'stitch',
+              zeroCredit: true,
+              confirmationRequired: false,
+              embedPath: stitchRes.embedPath || buildTvEmbedPath(stitchRes.projectId, stitchRes.canvasId),
+            },
+          };
+        };
+
+        if (isExplicitStitchAction) {
+          return dispatchZeroCreditEditorStitch(nodeId ?? (nodeIds?.length === 1 ? nodeIds[0] : undefined));
+        }
+
         if (isDryRun) {
           // Quote preview is read-only and MUST NEVER dispatch or queue any paid job.
           requireTvScopes(auth, ['projects:read']);
@@ -1529,10 +1590,43 @@ export async function dispatchPilotTvTool(
             (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
             || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
           let expectedRevision = hasExplicitRev ? assertTvRevision(params.expectedRevision) : '';
-          if (!canvasId || !expectedRevision) {
-            const liveCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
-            if (!canvasId) canvasId = liveCanvas.canvasId;
-            if (!expectedRevision) expectedRevision = assertTvRevision(liveCanvas.revision);
+          let dryRunCanvas: TvInternalCanvasRecord | undefined;
+          if (!canvasId || !expectedRevision || stage === 'stitch' || nodeId || nodeIds) {
+            dryRunCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+            if (!canvasId) canvasId = dryRunCanvas.canvasId;
+            if (!expectedRevision) expectedRevision = assertTvRevision(dryRunCanvas.revision);
+          }
+          // 0-credit editor-only quote preview: inform caller directly instead of failing INVALID_BATCH (OPEND-8745).
+          const dryRunTargetIds = nodeIds ?? (nodeId ? [nodeId] : undefined);
+          const dryRunNodesById = new Map((dryRunCanvas?.graph?.nodes ?? []).map(n => [n.id, n]));
+          const targetsAreEditorOnly =
+            stage === 'stitch'
+            || (Boolean(dryRunTargetIds?.length) && dryRunTargetIds!.every(id => {
+              const target = dryRunNodesById.get(id);
+              const kind = target ? nodeType(target) : '';
+              return kind === 'editor' || kind === 'stitch';
+            }));
+          if (targetsAreEditorOnly) {
+            const editorNodeId =
+              dryRunTargetIds?.[0]
+              ?? (dryRunCanvas?.graph?.nodes ?? []).find(n => {
+                const k = nodeType(n);
+                return k === 'editor' || k === 'stitch';
+              })?.id;
+            return {
+              workId: projectId,
+              result: {
+                studio: 'tv',
+                action: 'stage_produce',
+                dryRun: true,
+                zeroCredit: true,
+                confirmationRequired: false,
+                queuedJobs: 0,
+                ...(editorNodeId ? { nodeId: editorNodeId } : {}),
+                advisory:
+                  'Editor stitching uses local FFmpeg at 0 credits and requires no human quote confirmation. Call stage_produce with params.subAction="stitch" (optionally with editorTimeline, packaging, and subtitles) to render directly.',
+              },
+            };
           }
           const quote = await port.previewQuote(actor, {
             workspaceId: actor.workspaceId,
@@ -1572,6 +1666,22 @@ export async function dispatchPilotTvTool(
           };
         }
 
+        const quoteId = typeof params.quoteId === 'string' ? params.quoteId.trim() : '';
+        // If caller targeted ONLY an editor node without quoteId, auto-route to 0-credit direct stitch (OPEND-8745).
+        if (!quoteId && (nodeId || (nodeIds && nodeIds.length === 1))) {
+          const candidateId = nodeId ?? nodeIds![0];
+          const port = requireTvPort(tvPort);
+          if (port.stitchEditor) {
+            const liveCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+            const target = (liveCanvas.graph?.nodes ?? []).find(n => n.id === candidateId);
+            const targetKind = target ? nodeType(target) : '';
+            if (targetKind === 'editor' || targetKind === 'stitch') {
+              if (!canvasId) canvasId = liveCanvas.canvasId;
+              return dispatchZeroCreditEditorStitch(candidateId);
+            }
+          }
+        }
+
         const expectedRevision = assertTvRevision(params.expectedRevision);
         if (!canvasId) {
           throw new ToolInputError('params.canvasId is required for paid stage_produce execution.', 'canvasId', 'missing');
@@ -1582,7 +1692,6 @@ export async function dispatchPilotTvTool(
         if (!requestId) {
           throw new ToolInputError('requestId is required for paid stage_produce execution.', 'requestId', 'missing');
         }
-        const quoteId = typeof params.quoteId === 'string' ? params.quoteId.trim() : '';
         if (!quoteId) {
           throw new CloudError(
             'FORBIDDEN',
@@ -2192,6 +2301,8 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
     },
     executeStageProduce: (actor, input) =>
       requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/produce`, actor, input),
+    stitchEditor: (actor, input) =>
+      requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/canvas/stitch`, actor, input),
     adaptDrama: (actor, input) => {
       const subPath = input.projectId
         ? `/projects/${encodeURIComponent(input.projectId)}/adapt`

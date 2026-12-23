@@ -8,7 +8,15 @@ import { downloadAdaptSource } from './adapt-source.ts';
 import { projectAssets } from './assets.ts';
 import { claim, finish, publish, type Output } from './db.ts';
 import { download } from './fetch.ts';
-import { encodeWindow, readerWindows, extractFrames, probe, stitch } from './ffmpeg.ts';
+import {
+  encodeWindow,
+  extractFrames,
+  probe,
+  readerWindows,
+  stitch,
+  type StitchAudioTrackInput,
+  type StitchClipInput,
+} from './ffmpeg.ts';
 import type { MediaObjects } from './objects.ts';
 import { withSandbox, type MediaConfig } from './runtime.ts';
 import { build, render, sculta } from './sculta.ts';
@@ -36,21 +44,89 @@ const id = z.string().min(1).max(256);
 const workspaceId = id.regex(/^[\w-]+$/);
 const scope = { workspaceId, projectId: id, jobId: id };
 const envelope = z.object({ workspaceId, projectId: id.optional(), jobId: id.optional() });
+const subtitleStyleSchema = z.enum(['default', 'guofeng', 'cinematic', 'bold']);
 const cue = z.object({
-  start: z.int().nonnegative(), end: z.int().positive(), text: z.string().max(4096),
+  start: z.int().nonnegative(),
+  end: z.int().positive(),
+  text: z.string().max(4096),
+  speaker: z.string().max(64).optional(),
+  color: z.string().max(16).optional(),
+  tag: z.string().max(64).optional(),
+  style: subtitleStyleSchema.optional(),
 }).refine(c => c.end > c.start);
+
+const clipConfigSchema = z.object({
+  assetId: id,
+  trimStartSec: z.number().finite().nonnegative().optional(),
+  trimEndSec: z.number().finite().positive().optional(),
+  durationSec: z.number().finite().positive().optional(),
+  speed: z.number().finite().min(0.25).max(4).optional(),
+  transitionIn: z.enum(['none', 'cut', 'fade', 'dissolve', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft']).optional(),
+  transitionDurationSec: z.number().finite().nonnegative().max(4).optional(),
+  keepAudio: z.boolean().optional(),
+  filterPreset: z.enum(['none', 'cinema', 'noir', 'warm', 'cool', 'vivid']).optional(),
+});
+
+const audioTrackSchema = z.object({
+  assetId: id,
+  startSec: z.number().finite().nonnegative().optional(),
+  trimStartSec: z.number().finite().nonnegative().optional(),
+  trimEndSec: z.number().finite().positive().optional(),
+  durationSec: z.number().finite().positive().optional(),
+  volume: z.number().finite().min(0).max(3).optional(),
+  role: z.enum(['vo', 'bgm', 'sfx', 'audio']).optional(),
+  fadeInSec: z.number().finite().nonnegative().max(8).optional(),
+  fadeOutSec: z.number().finite().nonnegative().max(8).optional(),
+  reverb: z.enum(['none', 'underwater', 'cave']).optional(),
+});
+
+const packagingSchema = z.object({
+  fps: z.number().finite().min(1).max(120).optional(),
+  keepClipAudio: z.boolean().optional(),
+  duckBgm: z.boolean().optional(),
+  targetLufs: z.number().finite().min(-24).max(-8).optional(),
+  vignette: z.boolean().optional(),
+  subtitlePreset: subtitleStyleSchema.optional(),
+  speakerStyles: z.record(z.string(), z.object({
+    color: z.string().max(16).optional(),
+    tag: z.string().max(64).optional(),
+  })).optional(),
+  titleCard: z.object({
+    title: z.string().max(240),
+    subtitle: z.string().max(240).optional(),
+    episode: z.string().max(80).optional(),
+    startSec: z.number().finite().nonnegative().optional(),
+    durationSec: z.number().finite().positive().optional(),
+    style: z.enum(['guofeng', 'modern']).optional(),
+  }).optional(),
+  endingCard: z.object({
+    text: z.string().max(240),
+    subtitle: z.string().max(240).optional(),
+    durationSec: z.number().finite().positive().optional(),
+    style: z.enum(['guofeng', 'modern']).optional(),
+  }).optional(),
+});
 
 // Queue inputs refer only to workspace assets. Cue times are in milliseconds.
 const schema = z.discriminatedUnion('kind', [
   z.object({ ...scope, kind: z.literal('probe'), assetId: id }),
-  z.object({ ...scope, kind: z.enum(['stitch', 'export']),
+  z.object({
+    ...scope,
+    kind: z.enum(['stitch', 'export']),
     adaptFilm: z.boolean().optional(),
     writeToCanvas: z.boolean().optional(),
+    standaloneExport: z.boolean().optional(),
     canvasId: id.optional(),
     nodeId: id.optional(),
     runId: id.optional(),
     orderSeq: id.optional(),
-    clips: z.array(id).min(1), audio: z.array(id).max(16).default([]), subtitles: z.array(cue).max(5000).default([]) }),
+    clips: z.array(id).min(1),
+    clipConfigs: z.array(clipConfigSchema).max(64).optional(),
+    audio: z.array(id).max(32).default([]),
+    audioTracks: z.array(audioTrackSchema).max(32).optional(),
+    subtitles: z.array(cue).max(5000).default([]),
+    packaging: packagingSchema.optional(),
+  }),
   build.extend(scope),
   render.extend(scope),
   z.object({ kind: z.literal('adapt_analyze'), readVideo: z.boolean().optional(), workspaceId,
@@ -126,19 +202,56 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           }
           for (const { angle, file } of model.previews) await output(angle, file, 'image/png');
         } else {
-          if (job.clips.length > config.maxClips) throw new Error('Too many clips');
-          const clips = [];
-          for (const id of job.clips) {
-            const file = await asset(id);
-            clips.push({ file, info: await probe(s, file) });
+          const rawClipConfigs: Array<z.infer<typeof clipConfigSchema>> = job.clipConfigs?.length
+            ? job.clipConfigs
+            : job.clips.map(assetId => ({ assetId }));
+          if (rawClipConfigs.length > config.maxClips) throw new Error('Too many clips');
+          const clips: StitchClipInput[] = [];
+          for (const cfg of rawClipConfigs) {
+            const file = await asset(cfg.assetId);
+            clips.push({
+              file,
+              info: await probe(s, file),
+              trimStartSec: cfg.trimStartSec,
+              trimEndSec: cfg.trimEndSec,
+              durationSec: cfg.durationSec,
+              speed: cfg.speed,
+              transitionIn: cfg.transitionIn,
+              transitionDurationSec: cfg.transitionDurationSec,
+              keepAudio: cfg.keepAudio,
+              filterPreset: cfg.filterPreset,
+            });
           }
-          const audio = [];
-          for (const id of job.audio) audio.push(await asset(id));
-          const result = await stitch(s, clips, audio, job.subtitles);
+          const rawAudioTracks: Array<z.infer<typeof audioTrackSchema>> = job.audioTracks?.length
+            ? job.audioTracks
+            : job.audio.map(assetId => ({ assetId, startSec: 0, role: 'audio' as const }));
+          const audioTracks: StitchAudioTrackInput[] = [];
+          for (const track of rawAudioTracks) {
+            const file = await asset(track.assetId);
+            audioTracks.push({
+              file,
+              startSec: track.startSec,
+              trimStartSec: track.trimStartSec,
+              trimEndSec: track.trimEndSec,
+              durationSec: track.durationSec,
+              volume: track.volume,
+              role: track.role,
+              fadeInSec: track.fadeInSec,
+              fadeOutSec: track.fadeOutSec,
+              reverb: track.reverb,
+            });
+          }
+          const result = await stitch(s, clips, audioTracks, job.subtitles, job.packaging ?? {});
           metadata = result.info;
           await output('video', result.file, 'video/mp4');
           // Make the film addressable after BullMQ expires its result.
-          if (job.kind === 'stitch' && (job.adaptFilm || job.writeToCanvas)) outputs.video.assetId = job.jobId;
+          if (job.kind === 'stitch') {
+            if (job.writeToCanvas || job.adaptFilm) {
+              outputs.video.assetId = job.jobId;
+            } else if (job.standaloneExport) {
+              outputs.video.assetId = `${job.jobId}.mp4`;
+            }
+          }
           await output('cover', result.cover, 'image/jpeg');
         }
       }

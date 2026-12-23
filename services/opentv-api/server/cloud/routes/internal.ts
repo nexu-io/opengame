@@ -9,6 +9,7 @@ import {
   type TvCanvasGraphDocument,
   type TvInternalAuthorResponse,
   type TvInternalCanvasRecord,
+  type TvInternalEditorStitchResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
   type TvInternalProduceResponse,
@@ -75,6 +76,8 @@ import {
 } from './interactive/stories.ts';
 import { canvasFields } from './projects/canvases.ts';
 import { checkTvProjectAccess, transaction, tvProjectReadableSql } from './projects/common.ts';
+import { buildResolvedStitchPlan } from './projects/stitch-plan.ts';
+import type { MediaJob } from '../workers/media/jobs.ts';
 import {
   assignDefaultDagPositions,
   ensureNodeLabel,
@@ -247,6 +250,35 @@ const quotePreviewSchema = z.strictObject({
   stage: z.enum(['casting', 'keyframes', 'production', 'stitch', 'retake']).optional(),
   nodeId: quoteNodeIdStr.optional(),
   nodeIds: z.array(quoteNodeIdStr).min(1).max(100).optional(),
+});
+
+const internalEditorStitchSchema = z.strictObject({
+  requestId: idStr.optional(),
+  workspaceId: workspaceIdStr,
+  workspaceType: workspaceTypeSchema.optional(),
+  memberId: idStr.optional(),
+  role: z.string().max(64).optional(),
+  projectId: idStr.optional(),
+  canvasId: idStr.optional(),
+  nodeId: quoteNodeIdStr.optional(),
+  expectedRevision: revisionStr.optional(),
+  editorTimeline: z.record(z.string(), z.unknown()).optional(),
+  packaging: z.record(z.string(), z.unknown()).optional(),
+  subtitles: z.array(z.looseObject({
+    startSec: z.number().finite().min(0).optional(),
+    endSec: z.number().finite().positive().optional(),
+    start: z.number().finite().min(0).optional(),
+    end: z.number().finite().positive().optional(),
+    text: z.string().trim().min(1).max(2000),
+    speaker: z.string().max(64).optional(),
+    color: z.string().max(16).optional(),
+    tag: z.string().max(64).optional(),
+    style: z.enum(['default', 'guofeng', 'cinematic', 'bold']).optional(),
+  })).max(5000).optional(),
+  subtitlesSrt: z.string().max(256_000).optional(),
+  burnSubtitles: z.boolean().optional(),
+  keepClipAudio: z.boolean().optional(),
+  fps: z.number().finite().min(1).max(120).optional(),
 });
 
 const produceRequestSchema = z.strictObject({
@@ -2202,6 +2234,279 @@ export function internalSuperAgentRoutes(
     }
 
     return c.json(outcome.body, outcome.status);
+  });
+
+  // 8b. 0-credit Agent auto-edit & direct FFmpeg stitch trigger (OPEND-8745)
+  // Persists optional editorTimeline/packaging/subtitles on the editor node and dispatches
+  // tv-worker-media directly without requiring a paid quote confirmation.
+  app.post('/projects/:projectId/canvas/stitch', async c => {
+    const projectId = c.req.param('projectId');
+    const rawBody = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    const parsed = internalEditorStitchSchema.safeParse(rawBody);
+    if (!parsed.success) return c.json(invalidInputBody(parsed.error), 400);
+    const input = parsed.data;
+    const resolved = resolveInternalScope(c, {
+      workspaceId: input.workspaceId,
+      memberId: input.memberId,
+      workspaceType: input.workspaceType,
+    });
+    if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
+    const { scope } = resolved;
+    const access = await checkInternalProjectAccess(db, scope, projectId, 'write');
+    if (!access.ok) return c.json(access.body, access.status);
+
+    const bus = getBus();
+    if (!bus || typeof bus.enqueueMedia !== 'function') {
+      return c.json({
+        error: 'MEDIA_WORKER_UNAVAILABLE',
+        code: 'MEDIA_WORKER_UNAVAILABLE',
+        message: 'Cloud media stitch worker queue is not configured.',
+      }, 503);
+    }
+
+    const canvasLookup = await db.query<{
+      canvas_id: string;
+      graph: TvCanvasGraphDocument;
+      node_positions: Record<string, { x?: number; y?: number }> | null;
+      revision: string;
+    }>(
+      input.canvasId
+        ? `SELECT canvas_id, graph, node_positions, revision::text
+           FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`
+        : `SELECT canvas_id, graph, node_positions, revision::text
+           FROM tv_canvases WHERE workspace_id = $1 AND project_id = $2
+           ORDER BY CASE WHEN jsonb_typeof(graph->'nodes') = 'array' THEN jsonb_array_length(graph->'nodes') ELSE 0 END DESC, revision DESC, canvas_id ASC
+           LIMIT 1`,
+      input.canvasId ? [scope.workspaceId, projectId, input.canvasId] : [scope.workspaceId, projectId],
+    );
+    if (canvasLookup.rows.length === 0) {
+      return c.json({ error: 'CANVAS_NOT_FOUND', code: 'CANVAS_NOT_FOUND' }, 404);
+    }
+    const row = canvasLookup.rows[0];
+    if (input.expectedRevision && row.revision !== input.expectedRevision) {
+      return c.json({
+        error: 'REVISION_CONFLICT',
+        code: 'REVISION_CONFLICT',
+        expectedRevision: input.expectedRevision,
+        currentRevision: row.revision,
+      }, 409);
+    }
+
+    const graphNodes = Array.isArray(row.graph?.nodes) ? [...row.graph.nodes] : [];
+    const graphEdges = Array.isArray(row.graph?.edges) ? [...row.graph.edges] : [];
+    const isEditorNode = (n: { type?: string; data?: Record<string, unknown> }) => {
+      const kind = String(n.type ?? n.data?.nodeType ?? '').trim().toLowerCase();
+      return kind === 'editor' || kind === 'stitch';
+    };
+
+    const editorIdx = input.nodeId
+      ? graphNodes.findIndex(n => n.id === input.nodeId)
+      : (() => {
+          for (let i = graphNodes.length - 1; i >= 0; i--) {
+            if (isEditorNode(graphNodes[i])) return i;
+          }
+          return -1;
+        })();
+    if (editorIdx < 0) {
+      return c.json({
+        error: 'EDITOR_NODE_NOT_FOUND',
+        code: 'EDITOR_NODE_NOT_FOUND',
+        message: input.nodeId
+          ? `Editor node "${input.nodeId}" was not found on canvas "${row.canvas_id}".`
+          : `No editor node found on canvas "${row.canvas_id}".`,
+      }, 404);
+    }
+    const targetNode = graphNodes[editorIdx];
+    if (!isEditorNode(targetNode)) {
+      return c.json({
+        error: 'EDITOR_NODE_REQUIRED',
+        code: 'EDITOR_NODE_REQUIRED',
+        message: `Node "${targetNode.id}" is type "${String(targetNode.type ?? targetNode.data?.nodeType ?? 'unknown')}"; 0-credit direct stitch only applies to editor nodes.`,
+      }, 400);
+    }
+
+    const hasEditorConfigUpdate =
+      input.editorTimeline !== undefined
+      || input.packaging !== undefined
+      || input.subtitles !== undefined
+      || input.subtitlesSrt !== undefined
+      || input.burnSubtitles !== undefined
+      || input.keepClipAudio !== undefined
+      || input.fps !== undefined;
+
+    if (input.editorTimeline) {
+      const forbidden = hasForbiddenOutputWrites(input.editorTimeline);
+      if (forbidden) {
+        return c.json({
+          error: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN',
+          code: 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN',
+          message: `Field "${forbidden}" cannot be written inside editorTimeline.`,
+        }, 400);
+      }
+    }
+
+    let effectiveNodes = graphNodes;
+    if (hasEditorConfigUpdate) {
+      const prevData = (targetNode.data && typeof targetNode.data === 'object' ? targetNode.data : {}) as Record<string, unknown>;
+      const nextData: Record<string, unknown> = {
+        ...prevData,
+        ...(input.editorTimeline !== undefined ? { editorTimeline: input.editorTimeline } : {}),
+        ...(input.packaging !== undefined ? { packaging: input.packaging } : {}),
+        ...(input.subtitles !== undefined ? { subtitles: input.subtitles } : {}),
+        ...(input.subtitlesSrt !== undefined ? { subtitlesSrt: input.subtitlesSrt } : {}),
+        ...(input.burnSubtitles !== undefined ? { burnSubtitles: input.burnSubtitles } : {}),
+        ...(input.keepClipAudio !== undefined ? { keepClipAudio: input.keepClipAudio } : {}),
+        ...(input.fps !== undefined ? { fps: input.fps } : {}),
+      };
+      effectiveNodes = graphNodes.map((n, idx) => (idx === editorIdx ? { ...n, data: nextData } : n));
+    }
+
+    const plan = buildResolvedStitchPlan({
+      nodes: effectiveNodes,
+      edges: graphEdges,
+      nodePositions: row.node_positions ?? undefined,
+      nodeId: targetNode.id,
+      timeline: input.editorTimeline,
+      subtitles: input.subtitles,
+      subtitlesSrt: input.subtitlesSrt,
+      burnSubtitles: input.burnSubtitles,
+      keepClipAudio: input.keepClipAudio,
+      fps: input.fps,
+      packaging: input.packaging,
+    });
+
+    if (!plan.clips.length) {
+      return c.json({
+        error: 'EDITOR_NO_VIDEO_CLIPS',
+        code: 'EDITOR_NO_VIDEO_CLIPS',
+        message: 'No generated video clips are wired or listed in editorTimeline to stitch.',
+      }, 400);
+    }
+
+    const lookupIds = [...new Set([...plan.clips, ...plan.audio])];
+    const assetRows = await db.query<{ asset_id: string }>(
+      `SELECT asset_id FROM tv_project_assets
+       WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
+      [scope.workspaceId, projectId, lookupIds],
+    );
+    const existingSet = new Set(assetRows.rows.map(r => r.asset_id));
+    const missingClips = plan.clips.filter(id => !existingSet.has(id));
+    if (missingClips.length > 0) {
+      return c.json({
+        error: 'EDITOR_MISSING_UPSTREAM_MEDIA',
+        code: 'EDITOR_MISSING_UPSTREAM_MEDIA',
+        message: `Referenced video asset(s) not stored in this project: ${missingClips.join(', ')}`,
+        missingAssets: missingClips,
+      }, 404);
+    }
+    const validAudioTracks = plan.audioTracks.filter(track => existingSet.has(track.assetId));
+    const validAudio = [...new Set(validAudioTracks.map(track => track.assetId))];
+
+    const runId = randomUUID();
+    const jobId = randomUUID();
+    let finalRevision = row.revision;
+
+    await transaction(db, async tx => {
+      if (hasEditorConfigUpdate) {
+        const nextGraph: TvCanvasGraphDocument = { ...row.graph, nodes: effectiveNodes, edges: graphEdges };
+        const updated = await tx.query<{ revision: string }>(
+          `UPDATE tv_canvases
+           SET graph = $4::jsonb, revision = revision + 1
+           WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3 AND revision = $5::bigint
+           RETURNING revision::text`,
+          [scope.workspaceId, projectId, row.canvas_id, JSON.stringify(nextGraph), row.revision],
+        );
+        if (updated.rows.length !== 1) {
+          throw new Denied(409, 'REVISION_CONFLICT');
+        }
+        finalRevision = updated.rows[0].revision;
+      }
+      await tx.query(
+        `INSERT INTO tv_dag_runs(workspace_id, project_id, canvas_id, run_id, revision)
+         VALUES ($1, $2, $3, $4, $5::bigint)`,
+        [scope.workspaceId, projectId, row.canvas_id, runId, finalRevision],
+      );
+      await tx.query(
+        `INSERT INTO tv_jobs(workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [scope.workspaceId, jobId, runId, targetNode.id, scope.memberId || 'agent', input.role ?? 'editor'],
+      );
+    });
+
+    if (hasEditorConfigUpdate) {
+      await publishCanvasUpdated(bus, {
+        workspaceId: scope.workspaceId,
+        projectId,
+        canvasId: row.canvas_id,
+        revision: finalRevision,
+        nodeId: targetNode.id,
+      });
+    }
+
+    const mediaPayload: MediaJob = {
+      kind: 'stitch',
+      workspaceId: scope.workspaceId,
+      projectId,
+      jobId,
+      canvasId: row.canvas_id,
+      nodeId: targetNode.id,
+      runId,
+      orderSeq: '1',
+      writeToCanvas: true,
+      clips: plan.clips,
+      clipConfigs: plan.clipConfigs,
+      audio: validAudio,
+      audioTracks: validAudioTracks,
+      subtitles: plan.subtitles,
+      ...(Object.keys(plan.packaging).length > 0 ? { packaging: plan.packaging } : {}),
+    };
+
+    try {
+      await bus.enqueueMedia(mediaPayload);
+      await bus.client
+        .publish(
+          channel(scope.workspaceId) + 'proj:' + projectId,
+          JSON.stringify({
+            type: 'job:progress',
+            projectId,
+            canvasId: row.canvas_id,
+            nodeId: targetNode.id,
+            jobId,
+            payload: {
+              job: {
+                id: jobId,
+                runId,
+                projectId,
+                canvasId: row.canvas_id,
+                nodeId: targetNode.id,
+                status: 'queued',
+              },
+            },
+            timestamp: new Date().toISOString(),
+          }),
+        )
+        .catch(() => {});
+    } catch (error) {
+      await db.query(
+        `UPDATE tv_jobs SET status = 'failed', error_code='MEDIA_STITCH_ENQUEUE_FAILED', error_message='Could not queue media stitching.'
+         WHERE workspace_id = $1 AND job_id = $2 AND status = 'queued'`,
+        [scope.workspaceId, jobId],
+      );
+      throw error;
+    }
+
+    const response: TvInternalEditorStitchResponse = {
+      jobId,
+      runId,
+      projectId,
+      canvasId: row.canvas_id,
+      nodeId: targetNode.id,
+      revision: finalRevision,
+      status: 'queued',
+      zeroCredit: true,
+      embedPath: embedPathFor(projectId, row.canvas_id),
+    };
+    return c.json(response, 202);
   });
 
   // 9. Adapt drama (real adapt/store.ts & adapt/workflow.ts + honest 501 for cookie-gated async workers)

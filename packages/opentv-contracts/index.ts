@@ -277,6 +277,47 @@ export interface TvInternalProduceResponse {
   retake?: boolean;
 }
 
+/** 0-credit internal editor auto-edit & direct FFmpeg stitch contract (OPEND-8745). */
+export interface TvInternalEditorStitchRequest {
+  requestId?: string;
+  workspaceId: string;
+  memberId?: string;
+  role?: string;
+  projectId: string;
+  canvasId?: string;
+  nodeId?: string;
+  expectedRevision?: string;
+  editorTimeline?: Record<string, unknown>;
+  packaging?: Record<string, unknown>;
+  subtitles?: Array<{
+    startSec?: number;
+    endSec?: number;
+    start?: number;
+    end?: number;
+    text: string;
+    speaker?: string;
+    color?: string;
+    tag?: string;
+    style?: string;
+  }>;
+  subtitlesSrt?: string;
+  burnSubtitles?: boolean;
+  keepClipAudio?: boolean;
+  fps?: number;
+}
+
+export interface TvInternalEditorStitchResponse {
+  jobId: string;
+  runId: string;
+  projectId: string;
+  canvasId: string;
+  nodeId: string;
+  revision: string;
+  status: 'queued';
+  zeroCredit: true;
+  embedPath: string;
+}
+
 export interface TvInternalJobRecord {
   jobId: string;
   runId: string;
