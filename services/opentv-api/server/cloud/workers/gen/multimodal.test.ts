@@ -1455,7 +1455,7 @@ describe('OPEND-8361 generation recovery', () => {
       }),
     } as unknown as Amr;
 
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
       await inspectDue(db, busyApi, services, true);
       assert.equal(job.status, 'queued', `attempt ${attempt} should requeue on server_busy`);
       assert.equal(orders.length, attempt + 1);
@@ -1463,12 +1463,12 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(orders[attempt].status, 'queued');
       assert.notEqual(orders[attempt].idempotency_key, orders[attempt - 1].idempotency_key);
       assert.equal(enqueued.length, attempt);
-      assert.ok(enqueued[attempt - 1].delay >= 3000);
+      assert.ok(enqueued[attempt - 1].delay >= 4000);
       orders[attempt].status = 'running';
       orders[attempt].task_id = `amr-busy-${attempt + 1}`;
       job.status = 'running';
     }
-    assert.equal(released, 3);
+    assert.equal(released, 5);
 
     await inspectDue(db, busyApi, services, true);
     assert.equal(job.status, 'failed');

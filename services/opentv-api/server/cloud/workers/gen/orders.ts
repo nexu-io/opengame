@@ -76,7 +76,7 @@ const TRANSIENT_PROVIDER_FAILURE_CODES = new Set([
   'rate_limited',
 ]);
 
-const MAX_TRANSIENT_ORDER_ATTEMPTS = 4;
+const MAX_TRANSIENT_ORDER_ATTEMPTS = 6;
 
 export function isTransientProviderFailure(failure?: JobFailure): boolean {
   if (!failure?.code) return false;
@@ -84,8 +84,10 @@ export function isTransientProviderFailure(failure?: JobFailure): boolean {
 }
 
 function computeTransientRetryDelayMs(attempt: number): number {
-  const baseMs = Math.min(15_000, 3_000 * Math.pow(2, Math.max(0, attempt - 1)));
-  const jitterMs = Math.floor(Math.random() * 800);
+  // Exponential backoff (~4s, 8s, 16s, 32s, 36s -> ~96s window) with wide stagger jitter
+  // so concurrent batch nodes hitting upstream server_busy do not stampede in lockstep.
+  const baseMs = Math.min(36_000, 4_000 * Math.pow(2, Math.max(0, attempt - 1)));
+  const jitterMs = Math.floor(Math.random() * 4_000);
   return baseMs + jitterMs;
 }
 
