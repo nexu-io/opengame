@@ -424,7 +424,7 @@ function evalInsVal(table: string, col: string, expr: string, params: unknown[])
   if (/^default$/i.test(expr)) {
     if (col === 'id' && UUID_TABLES.has(table)) return randomUUID();
     if (col === 'artifact_id') return randomUUID();
-    if (col.endsWith('_at') || col === 'started_at' || col === 'ended_at') return new Date().toISOString();
+    if (col.endsWith('_at') && !(table === 'jobs' && ['terminal_at', 'deleted_at'].includes(col))) return new Date().toISOString();
     if (col === 'expires_at') return new Date(Date.now() + 86_400_000).toISOString();
     if (['pinned', 'undone', 'trashed', 'remote_terminal', 'save_pending'].includes(col)) return false;
     if (['current_version_number', 'current_history_seq', 'progress'].includes(col)) return 0;

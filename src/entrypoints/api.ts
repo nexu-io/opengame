@@ -1079,7 +1079,7 @@ function splitCloudModelIdentity(rawModel: string): { modelProvider: string; mod
   };
 }
 
-function createCloudMediaJobsPort(deps: {
+export function createCloudMediaJobsPort(deps: {
   consoleUrl: string;
   db: Database;
   gateway: PlatformModelGateway;
@@ -6095,7 +6095,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   shutdown.register('redis-event-bus', () => eventBus.close());
 
   const queues = new QueueService(config.REDIS_URL, {
-    getTraceCarrier: () => lens.exportContext(),
+    db: dbHandle.db, getTraceCarrier: () => lens.exportContext(),
   });
   shutdown.register('bullmq-queues', () => queues.close());
 

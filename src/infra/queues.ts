@@ -19,6 +19,8 @@ import {
   type RenderExportPayloadMap,
 } from '../contracts/jobs.ts';
 import type { LensSerializedContext } from '@powerformer/lens/node';
+import type { Database } from '../db/client.ts';
+import { addQueueJob } from './queue-admission.ts';
 import { createRedisClient } from './redis.ts';
 
 export const QUEUE_DEFAULT_JOB_OPTIONS: Readonly<Record<QueueName, JobsOptions>> = {
@@ -287,6 +289,7 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
 }
 
 export interface QueueServiceOptions {
+  readonly db?: Database;
   /** Optional provider returning a Lens correlation carrier attached to every enqueued job under `_trace`. */
   readonly getTraceCarrier?: () => QueueTraceCarrier | null | undefined;
 }
@@ -298,15 +301,17 @@ export class QueueService {
   readonly mediaGenerate: Queue;
   readonly renderExport: Queue;
   readonly blobGc: Queue;
+  private readonly db?: Database;
   private readonly redisUrl: string;
   private readonly connection: Redis;
   private readonly getTraceCarrier?: () => QueueTraceCarrier | null | undefined;
   private mediaIngestEvents?: { events: QueueEvents; close: () => Promise<void> };
 
   constructor(redisUrl: string, options: QueueServiceOptions = {}) {
+    this.db = options.db;
     this.redisUrl = redisUrl;
     this.getTraceCarrier = options.getTraceCarrier;
-    this.connection = createRedisClient(redisUrl, 'bullmq');
+    this.connection = createRedisClient(redisUrl, 'producer');
 
     this.mediaIngest = new Queue(QUEUE_NAMES.mediaIngest, {
       connection: this.connection,
@@ -397,12 +402,16 @@ export class QueueService {
       }
     }
     const defaultPriority = defaultMediaIngestPriority(name);
-    return this.mediaIngest.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
-      priority: defaultPriority,
-      ...(name === 'library_copy' ? LIBRARY_COPY_JOB_OPTIONS : {}),
-      ...(name === 'export_archive' ? EXPORT_ARCHIVE_JOB_OPTIONS : {}),
-      ...options,
-      ...(jobId ? { jobId } : {}),
+    return addQueueJob({
+      db: this.db, client: this.connection, queue: this.mediaIngest, name,
+      data: attachTraceCarrier(validated, this.getTraceCarrier?.()),
+      options: {
+        priority: defaultPriority,
+        ...(name === 'library_copy' ? LIBRARY_COPY_JOB_OPTIONS : {}),
+        ...(name === 'export_archive' ? EXPORT_ARCHIVE_JOB_OPTIONS : {}),
+        ...options,
+        ...(jobId ? { jobId } : {}),
+      },
     });
   }
 
@@ -425,11 +434,15 @@ export class QueueService {
         }
       }
     }
-    return this.mediaGenerate.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
-      ...(name === 'retry_save_generation' || name === 'resume_generation' ? { priority: 0 } : {}),
-      ...options,
-      jobId,
-      attempts: 1,
+    return addQueueJob({
+      db: this.db, client: this.connection, queue: this.mediaGenerate, name,
+      data: attachTraceCarrier(validated, this.getTraceCarrier?.()),
+      options: {
+        ...(name === 'retry_save_generation' || name === 'resume_generation' ? { priority: 0 } : {}),
+        ...options,
+        jobId,
+        attempts: 1,
+      },
     });
   }
 
@@ -471,11 +484,15 @@ export class QueueService {
         }
       }
     }
-    return this.renderExport.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
-      priority: defaultPriority,
-      ...options,
-      jobId,
-      attempts: 1,
+    return addQueueJob({
+      db: this.db, client: this.connection, queue: this.renderExport, name,
+      data: attachTraceCarrier(validated, this.getTraceCarrier?.()),
+      options: {
+        priority: defaultPriority,
+        ...options,
+        jobId,
+        attempts: 1,
+      },
     });
   }
 
@@ -489,6 +506,10 @@ export class QueueService {
   }
 
   async scheduleBlobGcRepeatable(graceSeconds: number = DEFAULT_BLOB_GC_GRACE_SECONDS): Promise<void> {
+    await this.blobGc.upsertJobScheduler(
+      'reconcile-media-queue', { every: 60_000 },
+      { name: 'reconcile_media_queue', data: validateBlobGcPayload('reconcile_media_queue', {}), opts: { attempts: 1 } },
+    );
     await this.blobGc.upsertJobScheduler(
       'text-revision-checkpoints', { every: 5_000 },
       { name: 'create_text_checkpoints', data: validateBlobGcPayload('create_text_checkpoints', {}) },

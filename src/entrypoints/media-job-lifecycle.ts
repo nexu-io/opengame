@@ -3,7 +3,7 @@ import { isUuid, validateStableRequestId } from '../../shared/project-validation
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
-import { readRetrySaveRequestId } from '../contracts/jobs.ts';
+import { readRetrySaveRequestId, resumeQueueJobId, retrySaveQueueJobId } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
@@ -295,7 +295,7 @@ export async function resumeWorkspaceMediaJob(
         claimToken: null,
         deadlineAt: null,
         startedAt: null,
-        inputPayload: buildRecoveredAttemptPayload(existing.inputPayload),
+        inputPayload: { ...buildRecoveredAttemptPayload(existing.inputPayload), __resumeRequestId: requestId },
         terminalAt: null,
         updatedAt: sql`now()`,
       }),
@@ -325,7 +325,7 @@ export async function resumeWorkspaceMediaJob(
     await deps.queues.enqueueMediaGenerate(
       'resume_generation',
       { jobId, workspaceId: auth.workspaceId, remoteId: existing.remoteId },
-      { jobId: `${jobId}__resume__${requestId}`, priority: 0 },
+      { jobId: resumeQueueJobId(jobId, requestId), priority: 0 },
     );
   } catch (error) {
     await deps.db
@@ -384,7 +384,7 @@ export async function retrySaveWorkspaceMediaJob(
   }
   const existing = await loadWorkspaceMediaJobOrThrow(deps, auth, jobId);
   const buildRetrySaveQueueJobId = (row: typeof jobs.$inferSelect): string =>
-    `${jobId}__retry_save__${row.claimToken ?? 'init'}__${requestId}`;
+    retrySaveQueueJobId(jobId, row.claimToken, requestId);
 
   const replayRetrySave = async (row: typeof jobs.$inferSelect): Promise<Record<string, unknown> | null> => {
     if (readRetrySaveRequestId(row.resultJson) !== requestId) return null;

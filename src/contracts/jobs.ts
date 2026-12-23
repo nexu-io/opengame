@@ -295,6 +295,14 @@ export function readRetrySaveRequestId(resultJson: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+export function resumeQueueJobId(jobId: string, requestId: string): string {
+  return `${jobId}__resume__${requestId}`;
+}
+
+export function retrySaveQueueJobId(jobId: string, claimToken: string | null, requestId: string): string {
+  return `${jobId}__retry_save__${claimToken ?? 'init'}__${requestId}`;
+}
+
 export const mediaGenerateJobSchemas = {
   generate_media: generateMediaPayloadSchema,
   resume_generation: resumeGenerationPayloadSchema,
@@ -418,6 +426,7 @@ export const sweepExpiredReceiptsPayloadSchema = z.object({
 });
 
 export const blobGcJobSchemas = {
+  reconcile_media_queue: z.object({}),
   create_text_checkpoints: z.object({ batchSize: z.number().int().min(1).max(32).default(8) }),
   sweep_unreferenced_blobs: sweepUnreferencedBlobsPayloadSchema,
   sweep_expired_uploads: sweepExpiredUploadsPayloadSchema,

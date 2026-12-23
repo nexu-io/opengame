@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import type { HttpBindings } from '@hono/node-server';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import type { Hono } from 'hono';
-import { Redis } from 'ioredis';
+import { createRedisClient } from '../../infra/redis-client.ts';
 import type { CloudBridgeRequestHandler } from '../../contracts/cloud-bridge-request.ts';
 import type { GameTestConfig } from '../../infra/game-test-config.ts';
 import type { AuthEnv } from '../middleware.ts';
@@ -23,8 +23,8 @@ type Dependencies = {
 };
 
 export async function connectReplayStore(url: string) {
-  const redis = new Redis(url, {
-    lazyConnect: true, enableOfflineQueue: false, autoResendUnfulfilledCommands: false,
+  const redis = createRedisClient(url, 'command', {
+    lazyConnect: true, enableOfflineQueue: false,
     maxRetriesPerRequest: 0, connectTimeout: 3000, commandTimeout: 2000,
   });
   redis.on('error', () => { /* Report failures through the command result without logging connection details. */ });

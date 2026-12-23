@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Redis, type RedisOptions } from 'ioredis';
+import type { Redis } from 'ioredis';
+import { createRedisClient } from './redis-client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { RenderWorkerHealth } from '../contracts/events.ts';
 import { observeDependencyOp } from '../observability/metrics.ts';
@@ -91,31 +92,7 @@ export function renderWorkerHealthKey(): string {
 // Redis Client Factory
 // ---------------------------------------------------------------------------
 
-export type RedisClientPurpose = 'command' | 'pubsub' | 'bullmq';
-
-export function buildRedisOptions(purpose: RedisClientPurpose): RedisOptions {
-  if (purpose === 'bullmq') {
-    // Required by BullMQ: blocking commands must never fail with MaxRetriesPerRequestError.
-    return {
-      maxRetriesPerRequest: null,
-      enableReadyCheck: false,
-    };
-  }
-  if (purpose === 'pubsub') {
-    return {
-      maxRetriesPerRequest: null,
-      enableReadyCheck: true,
-    };
-  }
-  return {
-    maxRetriesPerRequest: 3,
-    enableReadyCheck: true,
-  };
-}
-
-export function createRedisClient(url: string, purpose: RedisClientPurpose = 'command'): Redis {
-  return new Redis(url, buildRedisOptions(purpose));
-}
+export { buildRedisOptions, createRedisClient, type RedisClientPurpose } from './redis-client.ts';
 
 // ---------------------------------------------------------------------------
 // HotTextCache (Immutable SHA-256 Text & Font CSS Cache)

@@ -8,7 +8,7 @@
  *   workspace while Phase 3 cooperative-polling jobs sleeping in BullMQ `delayed` (`claim_token IS NULL`)
  *   hold 0 worker threads, preserving full Plus (20) / Pro & Max (30) / Ultra (100) upstream concurrency.
  */
-import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { ProviderError } from '../../gateway/network.ts';
 import {
   BALANCE_GATE_ERROR_CODES,
@@ -439,6 +439,17 @@ export async function claimMediaJobWithRunningCap(params: {
   const retrySave = params.name === 'retry_save_generation';
   const enforceRunningCap = params.name === 'generate_media' && params.runningCap > 0;
 
+  const eligible = and(
+    eq(jobs.id, params.jobId),
+    eq(jobs.workspaceId, params.workspaceId),
+    eq(jobs.kind, 'media_generate'),
+    eq(jobs.state, 'queued'),
+    isNull(jobs.deletedAt),
+    isNull(jobs.terminalAt),
+    params.name === 'resume_generation' ? isNotNull(jobs.remoteId) : undefined,
+    retrySave ? and(eq(jobs.savePending, true), isNotNull(jobs.remoteId)) : eq(jobs.savePending, false),
+  );
+
   const isEligibleQueuedRow = (row: typeof jobs.$inferSelect | undefined): row is typeof jobs.$inferSelect =>
     Boolean(row && (row.state === undefined || row.state === 'queued') && row.remoteId == null);
 
@@ -446,7 +457,7 @@ export async function claimMediaJobWithRunningCap(params: {
     const rows = await tx
       .select()
       .from(jobs)
-      .where(and(eq(jobs.id, params.jobId), eq(jobs.workspaceId, params.workspaceId), eq(jobs.state, 'queued')))
+      .where(eligible)
       .limit(1);
     return isEligibleQueuedRow(rows[0]) ? { kind: 'cap_exceeded', job: rows[0] } : { kind: 'skipped' };
   };
@@ -463,7 +474,7 @@ export async function claimMediaJobWithRunningCap(params: {
         const queuedRows = await tx
           .select()
           .from(jobs)
-          .where(and(eq(jobs.id, params.jobId), eq(jobs.workspaceId, params.workspaceId), eq(jobs.state, 'queued')))
+          .where(eligible)
           .limit(1);
         const queuedRow = queuedRows[0];
         if (!queuedRow || (queuedRow.state !== undefined && queuedRow.state !== 'queued')) {
@@ -491,10 +502,7 @@ export async function claimMediaJobWithRunningCap(params: {
       )
       .where(
         and(
-          eq(jobs.id, params.jobId),
-          eq(jobs.workspaceId, params.workspaceId),
-          eq(jobs.state, 'queued'),
-          retrySave ? and(eq(jobs.savePending, true), isNotNull(jobs.remoteId)) : undefined,
+          eligible,
           enforceRunningCap
             ? sql`(${jobs.remoteId} IS NOT NULL OR (SELECT count(*) FROM ${jobs} AS og_running WHERE og_running.workspace_id = ${params.workspaceId} AND og_running.kind = 'media_generate' AND og_running.state = 'running' AND og_running.claim_token IS NOT NULL AND og_running.id <> ${params.jobId}) < ${params.runningCap})`
             : undefined,

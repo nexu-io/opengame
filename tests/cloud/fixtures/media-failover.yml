@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports: ["127.0.0.1::5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 30
+  primary:
+    image: redis:7-alpine
+    command: ["redis-server", "--repl-diskless-sync-delay", "0"]
+    ports: ["127.0.0.1::6379"]
+  replica:
+    image: redis:7-alpine
+    command: ["redis-server", "--replicaof", "primary", "6379"]
+    ports: ["127.0.0.1::6379"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli info replication | grep -q master_link_status:up"]
+      interval: 1s
+      retries: 30
