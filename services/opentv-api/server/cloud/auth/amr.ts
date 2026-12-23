@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import {
   extractErrorCodeFromJson,
+  extractErrorCodeFromPartialJson,
   isContentPolicyCode,
   mapStatusToFailureCode,
   type CloudMonitor,
@@ -34,14 +35,19 @@ async function readUpstreamErrorCode(response: Response): Promise<string | undef
   } catch {
     return undefined;
   } finally {
-    await reader.cancel().catch(() => {});
+    // Never `await reader.cancel()` on a cloned tee branch: the WHATWG tee cancel promise only
+    // settles once the sibling branch is also canceled/drained, which deadlocks when the caller
+    // still needs the untouched original `response`. Cancel fire-and-forget so the tee stops
+    // buffering chunks for the discarded branch, and swallow any rejection.
+    void reader.cancel().catch(() => {});
   }
   const text = Buffer.concat(chunks).toString('utf8').trim();
   if (!text.startsWith('{')) return undefined;
   try {
     return extractErrorCodeFromJson(JSON.parse(text));
   } catch {
-    return undefined;
+    // Bodies larger than the sniff cap are truncated, so fall back to recovering the leading code.
+    return extractErrorCodeFromPartialJson(text);
   }
 }
 

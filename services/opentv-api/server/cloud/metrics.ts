@@ -43,8 +43,15 @@ const ALLOWED_FAILURE_CODES = new Set<string>([
   'quote_required', 'not_found', 'conflict', 'rate_limited', 'timeout',
   'upstream_error', 'service_unavailable', 'other',
 ]);
+// Availability, timeout, billing/quota/rate-limit and risk-policy faults share tokens with content
+// moderation codes but are never content-policy rejections. Applied before the positive match.
+const NON_CONTENT_POLICY_CODE_RE =
+  /(?:unavailable|timeout|timed_out|service_error|internal_error|bad_gateway|unreachable|overload|rate_limit|quota|billing|risk_policy|insufficient)/;
+// Underscore is a valid token boundary so prefixed codes like `input_moderation_blocked`,
+// `output_policy_violation` and `output_nsfw` match. Concatenated provider codes
+// (`InputImageSensitiveContentDetected`, `DataInspectionFailed`) are matched unanchored.
 const CONTENT_POLICY_CODE_RE =
-  /(?:^|[^a-z0-9_])(content[_-]policy(?:[_-]violation)?|content[_-]filter|moderation[_-]blocked|safety[_-](?:blocked|filter|policy|violation)|sensitive[_-]?content|cyber[_-]policy|nsfw|datainspectionfailed)(?:$|[^a-z0-9_])|sensitivecontentdetected/i;
+  /(?:^|[^a-z0-9])(?:content_policy[a-z0-9_]*|policy_(?:violation|rejected|blocked)|(?:content_)?safety(?:_[a-z0-9_]+)*|content_filter[a-z0-9_]*|moderation[a-z0-9_]*|(?:unsafe|sensitive|prohibited)_?content[a-z0-9_]*|(?:input|output)_content_(?:rejected|blocked)|nsfw[a-z0-9_]*|cyber_policy)(?:$|[^a-z0-9])|sensitivecontentdetected|datainspectionfailed/;
 const CLOUD_SEGMENTS = new Set([
   'projects', 'assets', 'generation', 'materials', 'adapt', 'remake',
   '3d', 'quotes', 'interactive', 'pilot', 'models', 'features', 'account',
@@ -149,7 +156,9 @@ export function sanitizeTraceCarrier(
 
 export function isContentPolicyCode(raw?: string | null): boolean {
   if (!raw) return false;
-  return CONTENT_POLICY_CODE_RE.test(raw.trim());
+  const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
+  if (!normalized || NON_CONTENT_POLICY_CODE_RE.test(normalized)) return false;
+  return CONTENT_POLICY_CODE_RE.test(normalized);
 }
 
 export function extractErrorCodeFromJson(body: unknown): string | undefined {
@@ -163,6 +172,20 @@ export function extractErrorCodeFromJson(body: unknown): string | undefined {
     if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
   }
   return undefined;
+}
+
+const PARTIAL_ERROR_CODE_RE =
+  /"(?:code|error_code)"\s*:\s*"([^"\\]{1,128})"|"error"\s*:\s*"([^"\\]{1,128})"/;
+
+/**
+ * Best-effort error-code extraction from a bounded, possibly truncated JSON prefix.
+ * Large non-2xx bodies are sniffed up to a byte cap, so `JSON.parse` may fail on the truncation;
+ * this still recovers the leading structured code without reading or forwarding the whole body.
+ */
+export function extractErrorCodeFromPartialJson(text: string): string | undefined {
+  const match = PARTIAL_ERROR_CODE_RE.exec(text);
+  const candidate = (match?.[1] ?? match?.[2])?.trim();
+  return candidate ? candidate : undefined;
 }
 
 export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {

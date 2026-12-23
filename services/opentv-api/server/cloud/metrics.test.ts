@@ -1053,3 +1053,127 @@ test('content_policy_violation maps to dedicated content_policy failure_code acr
     /opentv_multimodal_requests_total\{[^}]*caller_source="external_mcp"[^}]*failure_code="invalid_input"/,
   );
 });
+
+test('isContentPolicyCode covers underscore-prefixed and declared content-policy codes while rejecting availability/billing codes', () => {
+  for (const code of [
+    'content_policy_violation',
+    'content_policy_rejected',
+    'content_policy_blocked',
+    'content_policy',
+    'input_content_policy_violation',
+    'output_content_policy_violation',
+    'policy_violation',
+    'input_policy_violation',
+    'output_policy_violation',
+    'policy_rejected',
+    'policy_blocked',
+    'safety_filter',
+    'safety_policy_violation',
+    'safety_blocked',
+    'content_filter',
+    'content_safety',
+    'content_safety_filter',
+    'input_content_filter',
+    'output_safety_filter',
+    'input_moderation_blocked',
+    'output_moderation_blocked',
+    'moderation_blocked',
+    'moderation_rejected',
+    'unsafe_content',
+    'unsafe_content_detected',
+    'sensitive_content',
+    'input_content_rejected',
+    'output_content_rejected',
+    'nsfw',
+    'nsfw_detected',
+    'output_nsfw',
+    'DataInspectionFailed',
+    'DataInspectionFailed.InputText',
+    'InputImageSensitiveContentDetected',
+    'OutputImageSensitiveContentDetected.PrivacyInformation',
+    'cyber_policy',
+    'CONTENT_POLICY_REJECTED',
+    'content-policy-rejected',
+  ]) {
+    assert.equal(isContentPolicyCode(code), true, `expected content policy match for ${code}`);
+    assert.equal(normalizeFailureCode(code), 'content_policy', `normalizeFailureCode(${code})`);
+  }
+
+  for (const code of [
+    'safety_filter_unavailable',
+    'content_filter_timeout',
+    'policy_unavailable',
+    'moderation_service_error',
+    'moderation_timeout',
+    'risk_policy_rejected',
+    'billing_policy_violation',
+    'quota_policy_violation',
+    'rate_limit_policy_exceeded',
+    'content_policy_service_unavailable',
+    'invalid_input',
+    'unknown',
+    'invalid_request',
+  ]) {
+    assert.equal(isContentPolicyCode(code), false, `expected no content policy match for ${code}`);
+  }
+
+  assert.equal(mapStatusToFailureCode(400, 'input_moderation_blocked'), 'content_policy');
+  assert.equal(mapStatusToFailureCode(403, 'policy_violation'), 'content_policy');
+  assert.equal(mapStatusToFailureCode(400, 'risk_policy_rejected'), 'invalid_input');
+  assert.equal(normalizeFailureCode('moderation_timeout'), 'timeout');
+  assert.equal(normalizeFailureCode('policy_unavailable'), 'service_unavailable');
+});
+
+test('amr.submit handles oversized (>4096-byte) content_policy_violation errors without deadlocking and keeps the full body readable', async t => {
+  const monitor = metrics(baseEnv, {
+    role: 'api',
+    listen: false,
+    collectDefaultMetrics: false,
+  });
+  t.after(() => monitor.close());
+  const actor = { appUserId: 'u1', workspaceId: 'ws1', memberId: 'm1', role: 'owner', writable: true };
+
+  const payload = JSON.stringify({
+    error: { code: 'content_policy_violation', message: `rejected: ${'policy evidence '.repeat(600)}` },
+  });
+  assert.ok(Buffer.byteLength(payload, 'utf8') > 8192, 'error body must exceed the 4096-byte sniff cap');
+
+  const withDeadline = <T,>(promise: Promise<T>, label: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const guard = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} deadlocked`)), 5_000);
+      timer.unref?.();
+    });
+    return Promise.race([promise, guard]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
+
+  const oversizedAmr = amr(
+    baseEnv,
+    async () => new Response(payload, { status: 400, headers: { 'content-type': 'application/json' } }),
+    monitor,
+  );
+  const response = await withDeadline(
+    oversizedAmr.submit(
+      actor,
+      'idem-oversized-policy',
+      JSON.stringify({ model: 'nano-banana-2', prompt: 'harmless mountain landscape' }),
+      'image',
+    ),
+    'amr.submit on oversized error body',
+  );
+  assert.equal(response.status, 400);
+  const bodyText = await withDeadline(response.text(), 'original response.text()');
+  assert.equal(bodyText, payload);
+
+  const prom = await monitor.renderMetrics();
+  assert.match(
+    prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="image",outcome="error",failure_code="content_policy"\} 1\b/,
+  );
+  assert.doesNotMatch(
+    prom,
+    /opentv_multimodal_requests_total\{[^}]*modality="image"[^}]*failure_code="invalid_input"/,
+  );
+});
