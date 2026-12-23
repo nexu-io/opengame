@@ -35,6 +35,12 @@ export interface TvStageQuoteCardData {
   pricedNodeLabels?: Record<string, string>;
   /** Total billable media nodes on the full canvas, used to distinguish partial-stage vs full-canvas quotes. */
   totalCanvasNodeCount?: number;
+  /** Quoted node IDs that already have active queued/running jobs on this canvas (OPEND-8697). */
+  activeNodeIds?: string[];
+  /** Quoted node IDs that are already completed (non-stale) on this canvas (OPEND-8697). */
+  completedNodeIds?: string[];
+  /** True when every quoted node is already active or covered, so the confirm button must stay disabled. */
+  allCovered?: boolean;
   /** True when the quote payload was truncated (e.g., subset `nodeIds` cut off) or lacks `projectId`, so confirmation must fail closed to the canvas. */
   canConfirmInChat: boolean;
   /** True when a later tool call in the same chat already executed this quote. */
@@ -261,9 +267,11 @@ export function parseTvStageQuoteFromToolEvent(
       && root.action === 'stage_produce'
       && root.dryRun === true
       && root.confirmationRequired !== false
+      && root.alreadyCovered !== true
+      && root.estimateOnly !== true
     ) {
       const quote = asRecord(root.quote);
-      if (!quote) return null;
+      if (!quote || quote.alreadyCovered === true) return null;
       const quoteId = readValidString(quote.quoteId, TV_QUOTE_ID_RE);
       const canvasId = readValidString(quote.canvasId, TV_SAFE_ID_RE);
       const expectedRevision = readValidRevision(quote.expectedRevision);
@@ -284,6 +292,13 @@ export function parseTvStageQuoteFromToolEvent(
         ?? (rawNodeIds ? [...rawNodeIds] : rawNodeId ? [rawNodeId] : []);
       const pricedNodeLabels = readValidNodeLabels(quote.pricedNodeLabels);
       const totalCanvasNodeCount = readValidPositiveInt(quote.totalCanvasNodeCount);
+      const activeNodeIds = readValidIdList(quote.activeNodeIds);
+      const completedNodeIds = readValidIdList(quote.completedNodeIds);
+      const overlapIds = new Set([...(activeNodeIds ?? []), ...(completedNodeIds ?? [])]);
+      const allCovered =
+        pricedNodeIds.length > 0
+        && (activeNodeIds?.length ?? 0) > 0
+        && pricedNodeIds.every((id) => overlapIds.has(id));
       const artifactMatch = findMatchingTvArtifact(canvasId, artifacts);
       const projectId =
         readValidString(root.projectId, TV_SAFE_ID_RE)
@@ -312,7 +327,10 @@ export function parseTvStageQuoteFromToolEvent(
         pricedNodeIds,
         ...(pricedNodeLabels ? { pricedNodeLabels } : {}),
         ...(totalCanvasNodeCount !== undefined ? { totalCanvasNodeCount } : {}),
-        canConfirmInChat: Boolean(projectId),
+        ...(activeNodeIds?.length ? { activeNodeIds } : {}),
+        ...(completedNodeIds?.length ? { completedNodeIds } : {}),
+        ...(allCovered ? { allCovered: true } : {}),
+        canConfirmInChat: Boolean(projectId) && !allCovered,
         alreadyExecutedInChat: alreadyConfirmed,
         canvasArtifactId: artifactMatch.artifactId,
         canvasWorkspaceId: artifactMatch.workspaceId,
@@ -324,11 +342,14 @@ export function parseTvStageQuoteFromToolEvent(
   }
 
   // 2. Truncated outputPreview fallback (previewJson caps at 2,400 chars).
-  // Require explicit tv + stage_produce + dryRun: true signals.
+  // Require explicit tv + stage_produce + dryRun: true signals and respect suppression flags.
   if (
     extractClosedJsonString(rawOutput, 'studio') !== 'tv'
     || extractClosedJsonString(rawOutput, 'action') !== 'stage_produce'
     || !/"dryRun"\s*:\s*true\b/.test(rawOutput)
+    || /"confirmationRequired"\s*:\s*false\b/.test(rawOutput)
+    || /"alreadyCovered"\s*:\s*true\b/.test(rawOutput)
+    || /"estimateOnly"\s*:\s*true\b/.test(rawOutput)
   ) {
     return null;
   }

@@ -1607,5 +1607,8 @@
   "Available for slide decks only": "スライド資料のみ PPTX 書き出しに対応しています",
   "Available for HTML and Markdown files only": "HTML および Markdown ファイルのみ PDF 書き出しに対応しています",
   "Selectable text, external fonts & full CSS": "選択可能なテキスト・外部フォント・フル CSS に対応",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "ブラウザによりポップアップがブロックされました。このサイトのポップアップを許可して再試行してください。"
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "ブラウザによりポップアップがブロックされました。このサイトのポップアップを許可して再試行してください。",
+  "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "重複警告：{active} 件のノードが実行中、{completed} 件が完了済みです。確認すると再生成・再課金されます。",
+  "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "重複警告：{active} 件のノードがこのキャンバスで実行中です。確認すると重複実行・再課金されます。",
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "重複警告：{completed} 件のノードは完了済みです。確認すると再生成・再課金されます。"
 }

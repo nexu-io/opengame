@@ -4,6 +4,7 @@ import type { StoreApi } from 'zustand';
 import { isWorkflowSource } from '@shared/node-validation';
 import { mediaLimitMessage } from '@shared/media-limit';
 import type { RunConfirmation } from '@shared/run-review';
+import { connectedSources, timelineSources } from '@shared/stitch-sources';
 import type { CanvasDocument, CanvasNodeData, ModelDescriptor, WorkflowJob } from '@shared/types';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import { isCloud } from '../api/cloud';
@@ -52,7 +53,40 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
       return;
     }
     if (resolved.kind === 'single-editor') {
-      nodeId = resolved.editorId;
+      // OPEND-8702: Pure 0-credit FFmpeg editor nodes must never pop up a paid quote confirmation
+      // modal or fail on quote expectedRevision 409; route directly through the stitch endpoint.
+      const editorId = resolved.editorId;
+      const targetNode = canvas.nodes.find(n => n.id === editorId);
+      if (targetNode && targetNode.type === 'editor') {
+        const savedTimeline = targetNode.data.editorTimeline;
+        const plan = savedTimeline ? timelineSources(savedTimeline) : connectedSources(canvas, editorId);
+        if (plan.blocked) {
+          const exportCopy = getTranslations(state.locale).exportTask;
+          const { connectedStitchHint } = await import('../components/common/StitchNotice');
+          const reason = savedTimeline
+            ? exportCopy.timeline
+            : connectedStitchHint(
+                exportCopy,
+                'sources' in plan ? plan.sources.length : 0,
+                'missingNodes' in plan ? plan.missingNodes.length : 0,
+              );
+          state.pushToast(reason, 'warning');
+          return;
+        }
+        if (savedTimeline) {
+          const { timelineStitchOptions } = await import('../components/workbenches/videoeditor/timelinePreflight');
+          await state.stitchCanvas(timelineStitchOptions(editorId, savedTimeline));
+        } else {
+          const connected = connectedSources(canvas, editorId);
+          await state.stitchCanvas({
+            nodeId: editorId,
+            clipPaths: connected.sources.map((a) => a.relativePath),
+            audioPaths: connected.audioAssets.map((a) => a.relativePath),
+          });
+        }
+        return;
+      }
+      nodeId = editorId;
     } else if (resolved.quoteNodeIds.length === 1) {
       nodeId = resolved.quoteNodeIds[0];
       validationTargetIds = resolved.billableNodeIds;
@@ -153,13 +187,16 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
     }
   } catch (error) {
     if (!ctx.signal.aborted) {
-      const message =
-        error instanceof ApiError && error.status === 409
-          ? copy.changed
-          : error instanceof ApiError && error.message.trim()
+      if (error instanceof ApiError && error.status === 409) {
+        ctx.refreshRemoteCanvas(projectId, canvasId, true);
+        state.pushToast(copy.changed, 'warning');
+      } else {
+        const message =
+          error instanceof ApiError && error.message.trim()
             ? error.message.trim()
             : copy.failed;
-      state.pushToast(message, 'error');
+        state.pushToast(message, 'error');
+      }
     }
   } finally {
     requestingQuote.delete(ctx);

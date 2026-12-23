@@ -1607,5 +1607,8 @@
   "Available for slide decks only": "仅演示文稿 (PPT) 支持导出 PPTX",
   "Available for HTML and Markdown files only": "仅 HTML / Markdown 页面支持导出 PDF",
   "Selectable text, external fonts & full CSS": "文字可选中，支持外链字体与复杂样式",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。"
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。",
+  "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "注意：包含 {active} 个运行中节点、{completed} 个已完成节点，确认将重复生成并再次扣费。",
+  "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "注意：包含 {active} 个正在运行/排队的节点，确认将重复生成并再次扣费。",
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。"
 }

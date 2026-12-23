@@ -516,10 +516,49 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     }
     const validAudio = dedupedAudio.filter(id => existingSet.has(id));
 
-    const burn = input.burnSubtitles !== false && input.timeline?.burnSubtitles !== false;
-    const rawSubtitles = burn
-      ? (input.subtitles ?? input.timeline?.subtitles ?? (input.subtitlesSrt ? parseSrtToCues(input.subtitlesSrt) : []))
-      : [];
+    const editorNode = input.nodeId ? nodes.find(n => n.id === input.nodeId) : undefined;
+    const editorData = (editorNode?.data ?? {}) as Record<string, unknown>;
+    const editorTimelineData =
+      editorData.editorTimeline && typeof editorData.editorTimeline === 'object'
+        ? (editorData.editorTimeline as Record<string, unknown>)
+        : undefined;
+    const burn =
+      input.burnSubtitles !== false
+      && input.timeline?.burnSubtitles !== false
+      && editorTimelineData?.burnSubtitles !== false
+      && editorData.burnSubtitles !== false;
+    const normalizeRawCues = (raw: unknown): Array<{ startSec: number; endSec: number; text: string }> => {
+      if (!Array.isArray(raw)) return [];
+      const out: Array<{ startSec: number; endSec: number; text: string }> = [];
+      for (const item of raw) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+        if (!text) continue;
+        const hasSec = typeof rec.startSec === 'number' || typeof rec.endSec === 'number';
+        const startSec = hasSec ? Number(rec.startSec) : Number(rec.start ?? rec.startMs) / 1000;
+        const endSec = hasSec ? Number(rec.endSec) : Number(rec.end ?? rec.endMs) / 1000;
+        if (Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec) {
+          out.push({ startSec: Math.max(0, startSec), endSec, text });
+        }
+      }
+      return out;
+    };
+    const fallbackNodeSubtitles =
+      normalizeRawCues(editorTimelineData?.subtitles).length > 0
+        ? normalizeRawCues(editorTimelineData?.subtitles)
+        : normalizeRawCues(editorData.subtitles).length > 0
+          ? normalizeRawCues(editorData.subtitles)
+          : normalizeRawCues(editorData.cues).length > 0
+            ? normalizeRawCues(editorData.cues)
+            : typeof editorData.subtitlesSrt === 'string' && editorData.subtitlesSrt.trim()
+              ? parseSrtToCues(editorData.subtitlesSrt)
+              : [];
+    const explicitSubtitles =
+      input.subtitles
+      ?? input.timeline?.subtitles
+      ?? (input.subtitlesSrt ? parseSrtToCues(input.subtitlesSrt) : undefined);
+    const rawSubtitles = burn ? (explicitSubtitles ?? fallbackNodeSubtitles) : [];
     // MediaJob subtitle cues use integer milliseconds ({ start, end, text }).
     const subtitles = rawSubtitles
       .map(cue => ({

@@ -22,6 +22,7 @@ import { connectedStitchHint } from '@/components/common/StitchNotice';
 import { buildInitialTimelineFromCanvas } from '@/components/workbenches/videoeditor/timelineUtils';
 import { useAppStore } from '@/store/useAppStore';
 import { displayNodeLabel, openMediaLightbox, resolveMediaStageLayout } from '@/utils/nodeVisuals';
+import { countEditorSubtitles } from '@/utils/editorSubtitles';
 import { ReviewCaptions } from '../ReviewCaptions';
 import { isEditorNodeStitching } from './editorStitchState';
 import { NodeFrame } from './NodeFrame';
@@ -59,7 +60,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const saved = savedTimeline && timelineSources(savedTimeline);
   const timelineVideoCount = saved?.clips.length ?? 0;
   const timelineAudioCount = savedTimeline?.clips.filter(c => c.track !== 'video').length ?? 0;
-  const timelineSubtitleCount = savedTimeline?.subtitles.length ?? 0;
+  const subtitleCount = countEditorSubtitles(nodeData);
   const hasRenderableClips = !(saved ?? plan).blocked;
   const blockedReason = saved ? exportTask.timeline : connectedStitchHint(exportTask, visualAssets.length, plan.missingNodes.length);
 
@@ -103,15 +104,15 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   });
   const trackSummary = savedTimeline
     ? isZh
-      ? `${timelineVideoCount} 画面 · ${timelineAudioCount} 音轨 · ${timelineSubtitleCount} 字幕`
-      : `${timelineVideoCount} visual · ${timelineAudioCount} audio · ${timelineSubtitleCount} subs`
+      ? `${timelineVideoCount} 画面 · ${timelineAudioCount} 音轨 · ${subtitleCount} 字幕`
+      : `${timelineVideoCount} visual · ${timelineAudioCount} audio · ${subtitleCount} subs`
     : visualAssets.length === 0 && audioAssets.length === 0
       ? isZh
         ? '连接视频、图片或音频节点，或进入工作台编排'
         : 'Connect video/image/audio nodes or open workbench'
       : isZh
-        ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨`
-        : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio`;
+        ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨${subtitleCount > 0 ? ` · ${subtitleCount} 字幕` : ''}`
+        : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio${subtitleCount > 0 ? ` · ${subtitleCount} subs` : ''}`;
 
   const [checkingSources, setCheckingSources] = useState(false);
   const sourceCheck = useRef<AbortController | null>(null);

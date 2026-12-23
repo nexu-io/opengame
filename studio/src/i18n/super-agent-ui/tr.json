@@ -1607,5 +1607,8 @@
   "Available for slide decks only": "Yalnızca sunumlar için kullanılabilir",
   "Available for HTML and Markdown files only": "Yalnızca HTML ve Markdown dosyaları için kullanılabilir",
   "Selectable text, external fonts & full CSS": "Seçilebilir metin, harici yazı tipleri ve tam CSS",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Açılır pencere tarayıcı tarafından engellendi. Bu site için açılır pencerelere izin verip tekrar deneyin."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Açılır pencere tarayıcı tarafından engellendi. Bu site için açılır pencerelere izin verip tekrar deneyin.",
+  "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Çakışma uyarısı: {active} düğüm zaten çalışıyor ve {completed} düğüm zaten tamamlandı. Onaylamak bunları yeniden üretir ve tekrar ücretlendirir.",
+  "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Çakışma uyarısı: {active} düğüm bu tuvalde zaten çalışıyor. Onaylamak bunları yeniden çalıştırır ve tekrar ücretlendirir.",
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Çakışma uyarısı: {completed} düğüm zaten tamamlandı. Onaylamak bunları yeniden üretir ve tekrar ücretlendirir."
 }

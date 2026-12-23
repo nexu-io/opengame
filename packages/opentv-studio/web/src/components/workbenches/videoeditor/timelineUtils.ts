@@ -1,4 +1,5 @@
 import { buildAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
+import { extractNodeSubtitleCues } from '../../../utils/editorSubtitles.ts';
 import type {
   AspectRatio,
   AssetRef,
@@ -368,7 +369,8 @@ export function buildInitialTimelineFromCanvas(
     }
   }
 
-  const subtitles = importSubtitlesFromCanvas(canvas);
+  const nodeSubtitles = extractNodeSubtitleCues(editorNode?.data);
+  const subtitles = nodeSubtitles.length > 0 ? nodeSubtitles : importSubtitlesFromCanvas(canvas);
   const lastRendered = editorNode?.data.outputAssets?.find((a) => a.kind === 'video');
 
   return {

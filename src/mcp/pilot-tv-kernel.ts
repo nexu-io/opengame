@@ -1545,13 +1545,26 @@ export async function dispatchPilotTvTool(
             ...(nodeId ? { nodeId } : {}),
             ...(nodeIds ? { nodeIds } : {}),
           });
+          const estimateOnly = params.estimateOnly === true;
+          const alreadyCovered = quote.alreadyCovered === true;
+          const confirmationRequired = !estimateOnly && !alreadyCovered;
+          const activeCount = quote.activeNodeIds?.length ?? 0;
+          const completedCount = quote.completedNodeIds?.length ?? 0;
+          const advisory = alreadyCovered
+            ? `All ${quote.pricedNodeIds?.length ?? 0} quoted node(s) are already covered (${activeCount} running/queued, ${completedCount} completed). No confirmation card was emitted; do NOT ask the user to confirm again.`
+            : estimateOnly
+              ? 'Read-only credit estimate (estimateOnly=true). No confirmation card was emitted.'
+              : undefined;
           return {
             workId: projectId,
             result: {
               studio: 'tv',
               action: 'stage_produce',
               dryRun: true,
-              confirmationRequired: true,
+              confirmationRequired,
+              ...(alreadyCovered ? { alreadyCovered: true } : {}),
+              ...(estimateOnly ? { estimateOnly: true } : {}),
+              ...(advisory ? { advisory } : {}),
               queuedJobs: 0,
               retakeCapPercent: 100 / TV_RETAKE_CAP_DIVISOR,
               quote,

@@ -1,6 +1,7 @@
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
 import { FrameInput, FrameConflict, useRunInput } from './RunInput';
 import { connectedSources, timelineSources } from '@shared/stitch-sources';
+import { countEditorSubtitles } from '@/utils/editorSubtitles';
 import { timelineStitchOptions } from '../workbenches/videoeditor/timelinePreflight';
 import { connectedStitchHint, StitchNotice } from '../common/StitchNotice';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
@@ -2426,7 +2427,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   if (editorPlan) {
     const ar = editorTimeline?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
     const res = (editorTimeline?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
-    const subCount = editorTimeline?.subtitles?.length ?? 0;
+    const subCount = countEditorSubtitles(node.data);
     const editorStitchBusy =
       isRunning ||
       stitching ||

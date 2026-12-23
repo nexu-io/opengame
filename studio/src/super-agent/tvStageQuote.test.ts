@@ -335,4 +335,62 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(collectExecutedTvQuoteIds([msg]).size).toBe(0);
     expect(extractTurnTvStageQuotes([msg], [TV_ARTIFACT], new Set())).toEqual([]);
   });
+
+  it('suppresses clickable quote cards when confirmationRequired is false or alreadyCovered is true (OPEND-8697)', () => {
+    const coveredEvent = makeQuoteEvent({
+      outputPreview: JSON.stringify({
+        studio: 'tv',
+        action: 'stage_produce',
+        dryRun: true,
+        confirmationRequired: false,
+        alreadyCovered: true,
+        queuedJobs: 0,
+        quote: {
+          quoteId: QUOTE_ID_A,
+          canvasId: 'canvas-1',
+          expectedRevision: '15',
+          batchId: 'stage-default',
+          baselineCost: '70746',
+          retakeCap: '14149',
+          pricedNodeIds: ['n1', 'n2'],
+          activeNodeIds: ['n1'],
+          completedNodeIds: ['n2'],
+          alreadyCovered: true,
+        },
+      }),
+    });
+    expect(parseTvStageQuoteFromToolEvent(coveredEvent, [TV_ARTIFACT])).toBeNull();
+
+    // Even when outputPreview is truncated past 2,400 chars, leading confirmationRequired:false suppresses the card.
+    const truncatedCovered = makeQuoteEvent({
+      outputPreview:
+        `{"studio":"tv","action":"stage_produce","dryRun":true,"confirmationRequired":false,"alreadyCovered":true,"quote":{"quoteId":"${QUOTE_ID_A}","canvasId":"canvas-1","expectedRevision":"15","batchId":"stage-default","baselineCost":"70746","retakeCap":"14149","pricedNodeIds":["n1","n2"`,
+    });
+    expect(parseTvStageQuoteFromToolEvent(truncatedCovered, [TV_ARTIFACT])).toBeNull();
+
+    // Explicit subset quote with partial overlap still parses and exposes active/completed counts for warning UI.
+    const partialOverlap = makeQuoteEvent({
+      outputPreview: JSON.stringify({
+        studio: 'tv',
+        action: 'stage_produce',
+        dryRun: true,
+        confirmationRequired: true,
+        quote: {
+          quoteId: QUOTE_ID_A,
+          canvasId: 'canvas-1',
+          expectedRevision: '15',
+          batchId: 'stage-retry',
+          baselineCost: '1200',
+          retakeCap: '240',
+          nodeIds: ['n1', 'n2'],
+          pricedNodeIds: ['n1', 'n2'],
+          activeNodeIds: ['n1'],
+        },
+      }),
+    });
+    const parsed = parseTvStageQuoteFromToolEvent(partialOverlap, [TV_ARTIFACT]);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.activeNodeIds).toEqual(['n1']);
+    expect(parsed?.canConfirmInChat).toBe(true);
+  });
 });

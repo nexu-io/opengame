@@ -1613,5 +1613,8 @@
   "Available for slide decks only": "Disponible uniquement pour les présentations",
   "Available for HTML and Markdown files only": "Disponible uniquement pour les fichiers HTML et Markdown",
   "Selectable text, external fonts & full CSS": "Texte sélectionnable, polices externes et CSS complet",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Fenêtre contextuelle bloquée par le navigateur. Autorisez les pop-ups pour ce site et réessayez."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Fenêtre contextuelle bloquée par le navigateur. Autorisez les pop-ups pour ce site et réessayez.",
+  "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Avertissement de chevauchement : {active} nœud(s) sont déjà en cours et {completed} sont déjà terminés. Confirmer les régénérera et les facturera à nouveau.",
+  "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Avertissement de chevauchement : {active} nœud(s) sont déjà en cours sur ce canevas. Confirmer les relancera et les facturera à nouveau.",
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Avertissement de chevauchement : {completed} nœud(s) sont déjà terminés. Confirmer les régénérera et les facturera à nouveau."
 }

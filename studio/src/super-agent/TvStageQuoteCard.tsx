@@ -138,6 +138,22 @@ export function TvStageQuoteCard({
   const inlineNodePreview = hasReadableLabels && pricedNodeDisplayNames.length > 0 && pricedNodeDisplayNames.length <= 3
     ? pricedNodeDisplayNames.join(' · ')
     : undefined;
+  const activeOverlapCount = card.activeNodeIds?.length ?? 0;
+  const completedOverlapCount = card.completedNodeIds?.length ?? 0;
+  const overlapWarning = state !== 'confirmed' && (activeOverlapCount > 0 || completedOverlapCount > 0)
+    ? (activeOverlapCount > 0 && completedOverlapCount > 0
+      ? t('Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.', {
+          active: activeOverlapCount,
+          completed: completedOverlapCount,
+        })
+      : activeOverlapCount > 0
+        ? t('Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.', {
+            active: activeOverlapCount,
+          })
+        : t('Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.', {
+            completed: completedOverlapCount,
+          }))
+    : undefined;
 
   if (state === 'dismissed') return null;
 
@@ -260,6 +276,13 @@ export function TvStageQuoteCard({
           <p className="om-sa-approval-summary">{summaryText}</p>
         </div>
       </div>
+
+      {overlapWarning && !errorInfo && (
+        <div className="om-sa-tv-quote-error" role="alert">
+          <WarningIcon size={14} aria-hidden="true" />
+          <span>{overlapWarning}</span>
+        </div>
+      )}
 
       {errorInfo && (
         <div className="om-sa-tv-quote-error" role="alert">

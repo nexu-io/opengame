@@ -242,6 +242,11 @@ export interface TvInternalQuoteCard {
   pricedNodeIds?: string[];
   pricedNodeLabels?: Record<string, string>;
   totalCanvasNodeCount?: number;
+  activeNodeIds?: string[];
+  completedNodeIds?: string[];
+  alreadyCovered?: boolean;
+  skippedActiveNodeIds?: string[];
+  skippedCompletedNodeIds?: string[];
   expiresAt?: string;
 }
 
