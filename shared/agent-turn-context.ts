@@ -154,12 +154,26 @@ function renderProject(tag: 'active_project' | 'project', project: TurnContextPr
   return lines.join('\n');
 }
 
+const IMPLICIT_MEDIA_MODEL_OPTION_KEYS = new Set(['imageModelId', 'videoModelId', 'audioModelId', 'modelId']);
+
+function isUnselectedDefaultMediaOption(tag: SuperAgentContextTag): boolean {
+  if ((tag.source ?? 'default') === 'explicit') return false;
+  const key = tag.optionKey;
+  if (!key) return false;
+  return IMPLICIT_MEDIA_MODEL_OPTION_KEYS.has(key)
+    || key.startsWith('imageParams.')
+    || key.startsWith('videoParams.')
+    || key.startsWith('audioParams.');
+}
+
 /** A mode chip's display label may describe its default engine. Only the actual mode ID was selected. */
 export function composerTurnOptions(message?: Pick<SuperAgentMessage, 'mode' | 'contextTags'>): SuperAgentContextTag[] {
-  return (message?.contextTags ?? []).map(tag => {
-    if (tag.kind !== 'mode' || tag.source !== 'explicit') return tag;
-    return message?.mode ? { ...tag, label: message.mode } : { ...tag, source: 'default' };
-  });
+  return (message?.contextTags ?? [])
+    .filter(tag => !isUnselectedDefaultMediaOption(tag))
+    .map(tag => {
+      if (tag.kind !== 'mode' || tag.source !== 'explicit') return tag;
+      return message?.mode ? { ...tag, label: message.mode } : { ...tag, source: 'default' };
+    });
 }
 
 /** GUI selections are facts about this turn. Legacy tags have no record of a deliberate choice. */

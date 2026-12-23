@@ -27,9 +27,13 @@ import {
   RiUpload2Line,
 } from 'open-design-ui/icons';
 import {
-  DESIGN_PREVIEW_TOKEN_PREFIX,
+  DESIGN_PREVIEW_RENEW_MARGIN_MS,
   designPreviewHref,
+  designPreviewLifetimeMs,
+  designPreviewRenewAfterMs,
   designRoutes,
+  hasDesignPreviewToken,
+  parseDesignPreviewTokenClaims,
   type DesignExportFormat,
 } from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
@@ -471,20 +475,27 @@ export type ArtifactDeliverableCardProps = {
   onOpenInBrandKit?: (kitId?: string) => void;
 };
 
-const cachedCloudDesignPreviewUrls = new Map<string, { previewBase: string; entry: string; expiresAt: number }>();
+type CachedCloudDesignPreview = {
+  previewBase: string;
+  entry: string;
+  receivedAt: number;
+  renewAfterMs: number;
+  lifetimeMs: number;
+};
 
-function parseSignedPreviewExpMs(url?: string | null): number | null {
-  const segment = url?.match(/\/~t\/([^/?#]+)\//)?.[1];
-  if (!segment) return null;
-  try {
-    const token = decodeURIComponent(segment);
-    if (!token.startsWith(DESIGN_PREVIEW_TOKEN_PREFIX)) return null;
-    const payload = token.slice(DESIGN_PREVIEW_TOKEN_PREFIX.length).split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/');
-    const claims = JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4))) as { exp?: unknown };
-    return typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
-  } catch {
-    return null;
-  }
+type ResolvedDesignPreview = {
+  url: string;
+  renewAt: number;
+  expiresAt: number;
+};
+
+const CLOUD_DESIGN_PREVIEW_RETRY_MS = 60_000;
+const CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS = 30_000;
+const cachedCloudDesignPreviewUrls = new Map<string, CachedCloudDesignPreview>();
+
+/** Clears the module-level cloud design preview cache (test-only helper). */
+export function clearCachedCloudDesignPreviewUrlsForTest(): void {
+  cachedCloudDesignPreviewUrls.clear();
 }
 
 function appendPreviewRev(baseUrl: string, revision?: string): string {
@@ -492,6 +503,45 @@ function appendPreviewRev(baseUrl: string, revision?: string): string {
   if (!revision) return clean;
   if (/[?&]rev=/.test(clean)) return clean.replace(/([?&]rev=)[^&]*/, `$1${encodeURIComponent(revision)}`);
   return `${clean}${clean.includes('?') ? '&' : '?'}rev=${encodeURIComponent(revision)}`;
+}
+
+function resolveCloudPreviewFromSignedUrl(
+  url: string | undefined,
+  revision: string | undefined,
+  now: number,
+): ResolvedDesignPreview | null {
+  if (!url) return null;
+  const claims = parseDesignPreviewTokenClaims(url);
+  if (!claims) return null;
+  const expMs = claims.exp * 1000;
+  if (expMs <= now + DESIGN_PREVIEW_RENEW_MARGIN_MS) return null;
+  const lifetimeMs = (claims.exp - claims.iat) * 1000;
+  const renewAfterMs = Math.max(lifetimeMs - DESIGN_PREVIEW_RENEW_MARGIN_MS, CLOUD_DESIGN_PREVIEW_RETRY_MS);
+  return {
+    url: appendPreviewRev(url, revision),
+    renewAt: Math.min(expMs - DESIGN_PREVIEW_RENEW_MARGIN_MS, now + renewAfterMs),
+    expiresAt: Math.min(expMs, now + lifetimeMs),
+  };
+}
+
+function resolveCloudPreviewFromCache(
+  projectId: string,
+  entry: string,
+  revision: string | undefined,
+  now: number,
+): ResolvedDesignPreview | null {
+  const cached = cachedCloudDesignPreviewUrls.get(projectId);
+  if (!cached) return null;
+  const expiresAt = cached.receivedAt + cached.lifetimeMs;
+  if (expiresAt <= now + CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS) {
+    cachedCloudDesignPreviewUrls.delete(projectId);
+    return null;
+  }
+  return {
+    url: appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision),
+    renewAt: cached.receivedAt + cached.renewAfterMs,
+    expiresAt,
+  };
 }
 
 function useDesignArtifactPreviewUrl(
@@ -503,49 +553,162 @@ function useDesignArtifactPreviewUrl(
   const entry = artifact.entry || 'index.html';
   const revision = artifact.revision || (artifact.updatedAt ? String(artifact.updatedAt) : undefined);
 
-  const computeSync = (): string | null => {
+  const computeSync = useCallback((): ResolvedDesignPreview | null => {
     if (!enabled || !projectId) return null;
     if (!cloud) {
-      return appendPreviewRev(designRoutes.raw(projectId, entry), revision);
+      return {
+        url: appendPreviewRev(designRoutes.raw(projectId, entry), revision),
+        renewAt: Infinity,
+        expiresAt: Infinity,
+      };
     }
-    const expMs = parseSignedPreviewExpMs(artifact.url);
-    if (artifact.url && expMs && expMs > Date.now() + 30_000) {
-      return appendPreviewRev(artifact.url, revision);
+    const now = Date.now();
+    const fromCache = resolveCloudPreviewFromCache(projectId, entry, revision, now);
+    const fromArtifact = resolveCloudPreviewFromSignedUrl(artifact.url, revision, now);
+    if (fromCache && fromArtifact) {
+      return fromCache.expiresAt >= fromArtifact.expiresAt ? fromCache : fromArtifact;
     }
-    const cached = cachedCloudDesignPreviewUrls.get(projectId);
-    if (cached && cached.expiresAt > Date.now() + 30_000) {
-      return appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision);
-    }
-    return null;
-  };
+    return fromCache ?? fromArtifact ?? null;
+  }, [enabled, projectId, cloud, artifact.url, entry, revision]);
 
-  const [resolvedUrl, setResolvedUrl] = useState<string | null>(computeSync);
+  const [resolved, setResolved] = useState<ResolvedDesignPreview | null>(computeSync);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const inflightSeqRef = useRef<number | null>(null);
+  const requestSeqRef = useRef(0);
+  const unmountedRef = useRef(false);
+  const resolvedRef = useRef<ResolvedDesignPreview | null>(resolved);
+  resolvedRef.current = resolved;
 
   useEffect(() => {
-    const sync = computeSync();
-    setResolvedUrl(sync);
-    if (!enabled || !projectId || !cloud || sync) return;
-    let cancelled = false;
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      requestSeqRef.current += 1;
+      inflightSeqRef.current = null;
+    };
+  }, []);
+
+  const refreshSignedPreview = useCallback(() => {
+    if (!enabled || !projectId || !cloud) return;
+    const seq = requestSeqRef.current;
+    if (inflightSeqRef.current === seq) return;
+    inflightSeqRef.current = seq;
     void designClient.getProject(projectId)
       .then(res => {
-        if (cancelled || !res?.project) return;
+        if (unmountedRef.current || requestSeqRef.current !== seq || !res?.project) return;
         const nextHref = designPreviewHref(res.project, entry || res.project.entry || 'index.html');
         if (!nextHref) return;
-        const expMs = parseSignedPreviewExpMs(res.project.previewBase ?? nextHref) ?? (Date.now() + 45 * 60_000);
-        if (res.project.previewBase) {
+        const receivedAt = Date.now();
+        const signedTarget = res.project.previewBase ?? nextHref;
+        const hasToken = hasDesignPreviewToken(signedTarget);
+        const lifetimeMs = designPreviewLifetimeMs(signedTarget);
+        const renewAfterMs = designPreviewRenewAfterMs(signedTarget);
+        const effectiveLifetimeMs = hasToken ? (lifetimeMs ?? 60 * 60_000) : Infinity;
+        const effectiveRenewAfterMs = hasToken
+          ? (renewAfterMs ?? Math.max(effectiveLifetimeMs - DESIGN_PREVIEW_RENEW_MARGIN_MS, CLOUD_DESIGN_PREVIEW_RETRY_MS))
+          : Infinity;
+        if (res.project.previewBase && Number.isFinite(effectiveLifetimeMs)) {
           cachedCloudDesignPreviewUrls.set(projectId, {
             previewBase: res.project.previewBase,
             entry: res.project.entry || 'index.html',
-            expiresAt: expMs,
+            receivedAt,
+            renewAfterMs: effectiveRenewAfterMs,
+            lifetimeMs: effectiveLifetimeMs,
           });
         }
-        setResolvedUrl(appendPreviewRev(nextHref, res.project.revision || revision));
+        setResolved({
+          url: appendPreviewRev(nextHref, res.project.revision || revision),
+          renewAt: Number.isFinite(effectiveRenewAfterMs) ? receivedAt + effectiveRenewAfterMs : Infinity,
+          expiresAt: Number.isFinite(effectiveLifetimeMs) ? receivedAt + effectiveLifetimeMs : Infinity,
+        });
       })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [enabled, projectId, cloud, artifact.url, entry, revision]);
+      .catch(() => {
+        // fail-open: transient preview token refresh failures keep compact fallback and schedule next retry
+        if (!unmountedRef.current && requestSeqRef.current === seq) {
+          setRefreshNonce(count => count + 1);
+        }
+      })
+      .finally(() => {
+        if (inflightSeqRef.current === seq) {
+          inflightSeqRef.current = null;
+        }
+      });
+  }, [enabled, projectId, cloud, entry, revision]);
 
-  return resolvedUrl;
+  // Sync on prop/mode changes and immediately mint a fresh token when persisted `artifact.url` is stale/missing.
+  useEffect(() => {
+    requestSeqRef.current += 1;
+    inflightSeqRef.current = null;
+    const sync = computeSync();
+    setResolved(sync);
+    if (!enabled || !projectId || !cloud) return undefined;
+    if (!sync || Date.now() >= sync.renewAt) {
+      refreshSignedPreview();
+    }
+    return () => {
+      requestSeqRef.current += 1;
+      inflightSeqRef.current = null;
+    };
+  }, [computeSync, enabled, projectId, cloud, refreshSignedPreview]);
+
+  // Proactively renew cloud `om_dpt_` tokens before their 1h TTL expires and guard tab wakeups (OPEND-8724).
+  useEffect(() => {
+    if (!enabled || !projectId || !cloud) return undefined;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const current = resolved;
+    if (current && Number.isFinite(current.renewAt)) {
+      const now = Date.now();
+      const delay = now >= current.renewAt
+        ? CLOUD_DESIGN_PREVIEW_RETRY_MS
+        : Math.max(current.renewAt - now, 0);
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        const latest = resolvedRef.current;
+        if (latest && Date.now() >= latest.expiresAt - CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS) {
+          setResolved(null);
+        }
+        refreshSignedPreview();
+      }, delay);
+    }
+
+    const handleVisibilityChange = () => {
+      if (cancelled || typeof document === 'undefined' || document.hidden) return;
+      const latest = resolvedRef.current;
+      const now = Date.now();
+      if (!latest) {
+        refreshSignedPreview();
+        return;
+      }
+      if (!Number.isFinite(latest.expiresAt)) return;
+      if (now >= latest.expiresAt - CLOUD_DESIGN_PREVIEW_RETRY_MS) {
+        // Drop the expired URL before ScaledPreviewThumb can remount the iframe on tab wake.
+        cachedCloudDesignPreviewUrls.delete(projectId);
+        setResolved(null);
+        refreshSignedPreview();
+      } else if (now >= latest.renewAt) {
+        refreshSignedPreview();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
+  }, [enabled, projectId, cloud, resolved, refreshNonce, refreshSignedPreview]);
+
+  if (!resolved) return null;
+  if (cloud && Number.isFinite(resolved.expiresAt) && Date.now() >= resolved.expiresAt - CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS) {
+    return null;
+  }
+  return resolved.url;
 }
 
 /**

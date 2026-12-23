@@ -575,6 +575,64 @@ describe('formatConsumerChatError and interrupted session error banner', () => {
     expect(errorCard.textContent).not.toContain('Agent session was interrupted');
   });
 
+  it('OPEND-8706: localizes truncated file-write & output-limit errors in zh-CN and labels the action button Retry', async () => {
+    const writeTruncatedError = 'File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.';
+    const outputLimitError = 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.';
+    const tZh = (msg: string, values?: Record<string, string | number>) => translate('zh-CN', msg, values);
+
+    expect(formatConsumerChatError(writeTruncatedError, tZh).summary).toBe(
+      '文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。',
+    );
+    expect(formatConsumerChatError(outputLimitError, tZh).summary).toBe(
+      '模型在生成回复前达到思考或输出长度上限，点击「重试」或精简需求后继续。',
+    );
+
+    const now = Date.now();
+    const truncatedChat: SuperAgentChat = {
+      id: 'chat-write-truncated',
+      title: 'Portfolio build',
+      engine: 'pilot',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error: writeTruncatedError,
+      createdAt: now,
+      updatedAt: now,
+      messages: [{ id: 'u1', role: 'user', text: 'Build a portfolio site', createdAt: now }],
+      artifacts: [],
+      approvals: [],
+    };
+
+    const onContinue = vi.fn();
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={truncatedChat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+          onContinue={onContinue}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+
+    const errorCard = document.querySelector('.om-sa-error-card')!;
+    expect(errorCard).toBeTruthy();
+    expect(errorCard.textContent).toContain('文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。');
+    expect(errorCard.textContent).not.toContain('File writing was interrupted');
+    const retryBtn = errorCard.querySelector<HTMLButtonElement>('.om-sa-continue-btn');
+    expect(retryBtn?.textContent?.trim()).toBe('重试');
+    await act(async () => {
+      retryBtn?.click();
+    });
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
   it('visually separates the left chat header and right viewer tab bar in split-pane Studio view', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');

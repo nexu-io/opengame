@@ -266,8 +266,8 @@ test('a failed flush, cancellation or disposal while flushing prevents sign-in',
   }
 });
 
-test('hosted web publishing sends the original sign-in entry through chrome and reports refusal', async t => {
-  const { startPublishSignIn } = await import('./boundary.ts');
+test('hosted web publishing and embedded auth renewal send sign-in through chrome and report refusal', async t => {
+  const { startHostedAuthRenewal, startPublishSignIn } = await import('./boundary.ts');
   const { isCloudWebMode } = await import('../billing/upgrade.ts');
   const { host, state, account } = await mount(t);
   assert.ok(isCloudWebMode());
@@ -277,6 +277,15 @@ test('hosted web publishing sends the original sign-in entry through chrome and 
   assert.deepEqual(state.calls, [['login', {
     mode: 'account', hookId: source.hookId, entryId: source.entryId, returnTo: currentReturnToPath(),
   }]]);
+  await account.cancel();
+  state.calls.length = 0;
+  startHostedAuthRenewal({ entryType: 'tv' });
+  await settle();
+  assert.equal(state.calls.length, 1);
+  assert.equal(state.calls[0][0], 'login');
+  assert.equal(state.calls[0][1].mode, 'account');
+  assert.equal(state.calls[0][1].hookId, 'session_expired_401');
+  assert.equal(state.calls[0][1].returnTo, currentReturnToPath());
   await account.cancel();
   host.chrome.requestSignIn = async () => ok({ started: false });
   startPublishSignIn(source);
@@ -317,9 +326,10 @@ test('polls and upgrade clicks wait for initial billing even if the intent or co
 });
 
 test('late sign-in failures after scope changes never reach the next account', async t => {
-  const { startPublishSignIn } = await import('./boundary.ts');
+  const { startHostedAuthRenewal, startPublishSignIn } = await import('./boundary.ts');
   for (const start of [
     () => startPublishSignIn({ hookId: 'game_publish_signin', entryId: 'entry' }),
+    () => startHostedAuthRenewal({ entryType: 'tv' }),
     () => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }),
     () => requestInteractionSignIn({ action: 'game_favorite', gameId: 'g', favoriteValue: true }),
   ]) {

@@ -31,6 +31,7 @@ import {
   type TvInternalAuthorResponse,
   type TvInternalBindNodeAssetRequest,
   type TvInternalBindNodeAssetResponse,
+  type TvInternalCanvasOutputsResponse,
   type TvInternalIngestProjectAssetResponse,
   type TvInternalInteractiveStoryGraph,
   type TvInternalJobRecord,
@@ -112,6 +113,11 @@ export interface PilotTvPort {
   listProjects(actor: PilotTvActor, options?: { limit?: number; cursor?: string }): Promise<{ projects: TvInternalProjectListItem[]; nextCursor?: string | null }>;
   listTemplates?(actor: PilotTvActor, options?: { locale?: string; query?: string }): Promise<TvInternalTemplateListResponse>;
   getCanvas(actor: PilotTvActor, input: { projectId: string; canvasId?: string }): Promise<TvInternalCanvasRecord>;
+  /** Read generated canvas node media outputs with signed URLs for SuperAgent review (OPEND-8746). */
+  getCanvasOutputs?(
+    actor: PilotTvActor,
+    input: { projectId: string; canvasId?: string; nodeIds?: string[] },
+  ): Promise<TvInternalCanvasOutputsResponse>;
   createProject(
     actor: PilotTvActor,
     input: {
@@ -773,6 +779,45 @@ export async function dispatchPilotTvTool(
             compactSummary,
             compactSummaryBytes,
             summary,
+          },
+        };
+      }
+      if (action === 'outputs' || action === 'read_outputs') {
+        if (port.getCanvasOutputs) {
+          const outputs = await port.getCanvasOutputs(actor, {
+            projectId,
+            ...(canvasId ? { canvasId } : {}),
+            ...(nodeId ? { nodeIds: [nodeId] } : {}),
+          });
+          return {
+            workId: outputs.projectId,
+            result: { studio: 'tv', ...outputs },
+          };
+        }
+        const fallbackOutputs = (record.graph?.nodes ?? [])
+          .filter(n => !nodeId || n.id === nodeId)
+          .map(n => {
+            const d = (n.data && typeof n.data === 'object' ? n.data : {}) as Record<string, unknown>;
+            const rawAssets = Array.isArray(d.outputAssets) ? d.outputAssets : [];
+            return {
+              nodeId: n.id,
+              ...(typeof d.label === 'string' ? { label: d.label } : {}),
+              type: String(n.type ?? d.nodeType ?? 'node'),
+              status: typeof d.status === 'string' ? d.status : 'idle',
+              ...(typeof d.errorCode === 'string' ? { errorCode: d.errorCode } : {}),
+              ...(typeof d.errorMessage === 'string' ? { errorMessage: d.errorMessage } : {}),
+              assets: rawAssets,
+            };
+          })
+          .filter(entry => Boolean(nodeId) || entry.assets.length > 0 || entry.status === 'error');
+        return {
+          workId: record.projectId,
+          result: {
+            studio: 'tv',
+            projectId: record.projectId,
+            canvasId: record.canvasId,
+            revision: record.revision,
+            outputs: fallbackOutputs,
           },
         };
       }
@@ -2109,6 +2154,16 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
       if (input.canvasId) qs.set('canvasId', input.canvasId);
       return requestJson('GET', `/projects/${encodeURIComponent(input.projectId)}/canvas?${qs.toString()}`, actor);
+    },
+    getCanvasOutputs: (actor, input) => {
+      const qs = new URLSearchParams({ workspaceId: actor.workspaceId });
+      if (input.canvasId) qs.set('canvasId', input.canvasId);
+      if (input.nodeIds?.length) qs.set('nodeIds', input.nodeIds.join(','));
+      return requestJson<TvInternalCanvasOutputsResponse>(
+        'GET',
+        `/projects/${encodeURIComponent(input.projectId)}/canvas/outputs?${qs.toString()}`,
+        actor,
+      );
     },
     createProject: (actor, input) =>
       requestJson('POST', '/canvases', actor, {

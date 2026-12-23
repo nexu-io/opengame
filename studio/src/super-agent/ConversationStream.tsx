@@ -586,6 +586,7 @@ export function ConversationStream({
       requestId?: string;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
+      model?: string;
       interactionTrack?: SuperAgentInteractionTrack;
       supportsChoiceCard?: boolean;
       choiceCardResponse?: SuperAgentChoiceCardResponse;
@@ -1155,8 +1156,8 @@ export function ConversationStream({
     : undefined;
   const [signInAgentId, setSignInAgentId] = useState<string | null>(null);
   const signInDialogAgent = signInAgentId ? effectiveAgents.find(item => item.id === signInAgentId) as LocalAgent | undefined : undefined;
-  /** Re-run the failed request (same text and attachments), optionally on another Agent. */
-  const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine) => {
+  /** Re-run the failed request (same text and attachments), optionally on another Agent or cloud model. */
+  const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine, model?: string) => {
     const lastUser = chat ? [...chat.messages].reverse().find(message => message.role === 'user') : undefined;
     if (!lastUser?.text.trim()) return false;
     return onSend(lastUser.text, {
@@ -1169,8 +1170,18 @@ export function ConversationStream({
       ...(lastUser.interactionTrack ? { interactionTrack: lastUser.interactionTrack } : {}),
       ...(lastUser.supportsChoiceCard !== undefined ? { supportsChoiceCard: lastUser.supportsChoiceCard } : {}),
       ...(engine ? { engine } : {}),
+      ...(model ? { model } : {}),
     });
   }, [chat, onSend]);
+  const fallbackCloudModel = useMemo(() => {
+    if (activeRuntime?.id !== PILOT_RUNTIME_ID || chat?.state !== 'failed') return undefined;
+    const models = activeAgent?.models ?? [];
+    const currentModel = chat.model || (selection.model !== 'default' ? selection.model : undefined);
+    const candidate = models.find(item => item.default && item.id !== currentModel)
+      ?? models.find(item => item.id !== currentModel);
+    if (!candidate) return undefined;
+    return { id: candidate.id, label: candidate.label || candidate.id };
+  }, [activeAgent?.models, activeRuntime?.id, chat?.model, chat?.state, selection.model]);
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   const pendingApprovals = chat?.approvals ?? [];
@@ -3735,6 +3746,19 @@ export function ConversationStream({
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
               onChooseModel={() => setModelMenuOpen(true)}
+              fallbackCloudModel={fallbackCloudModel}
+              onSwitchModelAndRetry={(modelId, mode) => {
+                if (mode === 'continue') {
+                  void onSend(t('Continue from where you stopped and finish the task.'), {
+                    interactionTrack: 'direct',
+                    supportsChoiceCard: false,
+                    keepDraftAttachments: true,
+                    model: modelId,
+                  });
+                } else {
+                  void resendFailedTurn(undefined, modelId);
+                }
+              }}
               onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
                 interactionTrack: 'direct',
                 supportsChoiceCard: false,

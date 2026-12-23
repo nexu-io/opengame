@@ -2486,6 +2486,8 @@ export function ExecutionTimeline({
   onApprove,
   onContinue,
   onChooseModel,
+  fallbackCloudModel,
+  onSwitchModelAndRetry,
   onSubmitChoiceCard,
   onChoiceCardDraftChange,
   agentRecovery,
@@ -2523,6 +2525,8 @@ export function ExecutionTimeline({
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
   onContinue?: () => void;
   onChooseModel?: () => void;
+  fallbackCloudModel?: { id: string; label: string };
+  onSwitchModelAndRetry?: (modelId: string, mode: 'retry' | 'continue') => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
   /** Recovery details for a turn that failed because the local Agent is not signed in (errorCode AUTH_ERROR). */
@@ -2685,7 +2689,14 @@ export function ExecutionTimeline({
   const lastTurnActionCards = (lastTurn?.actionCards ?? []).filter(card => billingAvailable || !isBillingActionCard(card));
   const hasTopUpActionCard = lastTurnActionCards.some(card => card.kind === 'top_up');
   const blocked = chat.state === 'failed' && chat.pilotFailure?.canContinue === false;
-  const pilotFailure = billingAvailable && blocked ? chat.pilotFailure : undefined;
+  const pilotFailure = blocked && (billingAvailable || chat.pilotFailure?.guidance === 'choose_model')
+    ? chat.pilotFailure
+    : undefined;
+  const lastTurnHasProgress = Boolean(
+    lastTurn && (lastTurn.assistantItems.length > 0 || lastTurn.workItems.length > 0 || lastTurn.artifacts.length > 0),
+  );
+  const canSwitchToFallbackModel = Boolean(fallbackCloudModel && onSwitchModelAndRetry);
+  const switchToFallbackMode: 'retry' | 'continue' = lastTurnHasProgress ? 'continue' : 'retry';
   const suppressMonetizationErrorCard = shouldSuppressPausedCardForMonetization(chat, lastTurnActionCards);
   const showAgentAuthError = Boolean(chat.error && chat.errorCode === 'AUTH_ERROR' && !isPilotModelAuthFailedMessage(chat.error));
   const showInterruptedCard = !busy && !sending && !chat.error && (
@@ -3255,6 +3266,11 @@ export function ExecutionTimeline({
           message={chat.error}
           studioId={resolvedChatStudio}
           onChooseModel={onChooseModel}
+          fallbackModelLabel={canSwitchToFallbackModel ? fallbackCloudModel?.label : undefined}
+          onSwitchToFallbackModel={canSwitchToFallbackModel && fallbackCloudModel && onSwitchModelAndRetry
+            ? () => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode)
+            : undefined}
+          disabled={Boolean(continueDisabled || busy || sending)}
         />
       )}
 
@@ -3281,6 +3297,10 @@ export function ExecutionTimeline({
         }
         if (!turnFailure) return null;
         const formattedErr = formatConsumerChatError(turnFailure, t);
+        const showErrorCardFallbackModelSwitch = !blocked
+          && canSwitchToFallbackModel
+          && Boolean(fallbackCloudModel && onSwitchModelAndRetry)
+          && (chat.errorCode === 'MODEL_ERROR' || quotaOrRateLimited === 'rate_limited');
         return (
           <div className="om-sa-error-card" role="alert">
             <span className="om-sa-error-icon" aria-hidden="true">
@@ -3303,13 +3323,34 @@ export function ExecutionTimeline({
                 <span>{t('Check plan & credits')}</span>
               </Button>
             )}
+            {showErrorCardFallbackModelSwitch && fallbackCloudModel && onSwitchModelAndRetry && (
+              <Button
+                variant="plain"
+                className="om-sa-continue-btn"
+                data-primary
+                disabled={continueDisabled || busy || sending}
+                onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'chat',
+                      area: 'chat_action_card',
+                      element: 'retry_task',
+                    },
+                    { studio: resolvedChatStudio },
+                  );
+                  onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode);
+                }}
+              >
+                <span>{t('Switch to {model} & retry', { model: fallbackCloudModel.label })}</span>
+              </Button>
+            )}
             {!blocked && onContinue && (
               <Button variant="plain" className="om-sa-continue-btn"
                 disabled={continueDisabled || busy || sending}
                 onClick={onContinue}
               >
                 <RiPlayFill size={14} />
-                <span>{t(quotaOrRateLimited === 'rate_limited' ? 'Retry' : 'Continue')}</span>
+                <span>{t(quotaOrRateLimited === 'rate_limited' || /Click Retry\b/i.test(turnFailure) ? 'Retry' : 'Continue')}</span>
               </Button>
             )}
           </div>

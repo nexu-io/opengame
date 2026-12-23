@@ -103,7 +103,7 @@ export function buildAutoSendTurnPayload(params: {
     ...(payload.mode ? { mode: payload.mode } : {}),
     ...(existingChatId ? {
       followUpBehavior: 'queue' as const,
-      ...(reuse?.runtimeId === PILOT_RUNTIME_ID && !reuse.threadId
+      ...(!reuse?.threadId
         ? { model: selection.runtimeId === PILOT_RUNTIME_ID ? effectiveTurnModel : 'default' }
         : {}),
     } : {

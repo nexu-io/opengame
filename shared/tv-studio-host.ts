@@ -1,3 +1,4 @@
+import { fromPublic } from './public-base.ts';
 import type { SuperAgentArtifact } from './super-agent.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
@@ -103,16 +104,26 @@ export function bindTvHostSync(
   if (typeof window !== 'undefined') {
     window.addEventListener('message', handleReady);
   }
+  const frame = getFrame();
+  if (frame && typeof frame.addEventListener === 'function') {
+    frame.addEventListener('load', pushSync);
+  }
+  const detachLoad = () => {
+    if (frame && typeof frame.removeEventListener === 'function') {
+      frame.removeEventListener('load', pushSync);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('message', handleReady);
+    }
+  };
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-    return () => {
-      if (typeof window !== 'undefined') window.removeEventListener('message', handleReady);
-    };
+    return detachLoad;
   }
   const observer = new MutationObserver(pushSync);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   return () => {
+    detachLoad();
     observer.disconnect();
-    if (typeof window !== 'undefined') window.removeEventListener('message', handleReady);
   };
 }
 
@@ -164,11 +175,13 @@ export function buildTvCanvasArtifactUrl(
 
 export function tvCanvasEmbedPath(url?: string | null): string | null {
   if (!url) return null;
-  if (TV_CANVAS_PATH_RE.test(url)) return url;
+  const candidate = url.startsWith('/') ? fromPublic(url) : url;
+  if (TV_CANVAS_PATH_RE.test(candidate)) return candidate;
   try {
-    const parsed = new URL(url);
-    if (TV_CANVAS_PATH_RE.test(parsed.pathname)) {
-      return `${parsed.pathname}${parsed.search}`;
+    const parsed = new URL(candidate);
+    const pathname = fromPublic(parsed.pathname);
+    if (TV_CANVAS_PATH_RE.test(pathname)) {
+      return `${pathname}${parsed.search}`;
     }
   } catch {
     // fail-open: non-URL strings simply do not match a TV canvas path

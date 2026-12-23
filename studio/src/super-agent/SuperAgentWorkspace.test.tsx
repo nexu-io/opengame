@@ -1753,7 +1753,7 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   expect(viewer.querySelector('.om-sa-image-checkerboard img')?.getAttribute('src')).toContain('/motion-api/assets/asset-img-1');
   expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
 
-  // Reopening on the image starts a balanced split, even with a design tab available.
+  // Reopening on the image uses the standard chat minimum, even with a design tab available.
   await act(async () => viewerToggle.click());
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   await act(async () => viewerToggle.click());
@@ -2025,7 +2025,11 @@ it('clamps Artifact Viewer width against docked sidebar and center stream across
   expect(clampSuperAgentViewerWidth(560, 1280, 240)).toBe(560);
   expect(clampSuperAgentViewerWidth(200, 1280, 240)).toBe(320);
 
-  // 1000px mid-width screen with drawer sidebar (0 docked width): 72% cap = min(719, 699) = 699
+  // Wide screens still leave only the minimum chat width until the user drags.
+  expect(clampSuperAgentViewerWidth(Infinity, 1600, 0)).toBe(1299);
+  expect(clampSuperAgentViewerWidth(Infinity, 1600, 0, 320)).toBe(1279);
+  expect(clampSuperAgentViewerWidth(950, 1600, 0, 320)).toBe(950);
+
   expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(699);
 
   // Tight split (< 620 available) falls back to 55% proportional split without overflowing

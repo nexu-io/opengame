@@ -37,3 +37,9 @@ export function startPublishSignIn({ hookId, entryId }: { hookId: string; entryI
   const failed = account.failureHandler('sign-in');
   void startAccountLogin({ hookId, entryId }).catch(failed);
 }
+
+export function startHostedAuthRenewal({ hookId = 'session_expired_401' }: { hookId?: string; returnTo?: string; entryType?: string } = {}) {
+  const account = gameAccount();
+  const failed = account.failureHandler('sign-in');
+  void startAccountLogin({ hookId }).catch(failed);
+}

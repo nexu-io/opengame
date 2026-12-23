@@ -122,8 +122,16 @@ export function classifyPilotMediaFailure(
     explicitCategory === 'insufficient_quota' ||
     explicitCode === 'insufficient_balance' ||
     explicitCode === 'insufficient_quota' ||
+    explicitCode === 'signup_grant_exhausted' ||
+    explicitCode === 'signup_grant_expired' ||
+    explicitCode === 'signup_grant_insufficient' ||
+    explicitCode === 'signup_grant_unavailable' ||
     lower.includes('insufficient_quota') ||
-    lower.includes('insufficient balance')
+    lower.includes('insufficient balance') ||
+    lower.includes('signup_grant_exhausted') ||
+    lower.includes('signup_grant_expired') ||
+    lower.includes('signup_grant_insufficient') ||
+    lower.includes('signup_grant_unavailable')
   ) {
     return {
       outcome: 'failure',
@@ -168,11 +176,33 @@ export function classifyPilotMediaFailure(
   }
 
   if (
+    explicitCode === 'signup_grant_unsupported_operation' ||
+    lower.includes('signup_grant_unsupported_operation')
+  ) {
+    return {
+      outcome: 'failure',
+      failureStage: 'validation',
+      failureCode: 'entitlement_required',
+      failureCategory: 'user',
+    };
+  }
+
+  if (
     explicitCategory === 'permission_denied' ||
     explicitCode === 'paid_generation_forbidden' ||
     explicitCode === 'paid_media_forbidden' ||
+    explicitCode === 'tier_model_not_entitled' ||
+    explicitCode === 'tier_request_kind_not_entitled' ||
+    explicitCode === 'signup_grant_required' ||
+    explicitCode === 'signup_grant_restricted' ||
+    explicitCode === 'model_access_denied' ||
     lower.includes('permission_denied') ||
     lower.includes('paid_generation_forbidden') ||
+    lower.includes('tier_model_not_entitled') ||
+    lower.includes('tier_request_kind_not_entitled') ||
+    lower.includes('signup_grant_required') ||
+    lower.includes('signup_grant_restricted') ||
+    lower.includes('model_access_denied') ||
     lower.includes('entitlement')
   ) {
     return {
@@ -279,6 +309,25 @@ export function classifyPilotMediaFailure(
       outcome: 'failure',
       failureStage: 'upstream',
       failureCode: 'internal_error',
+      failureCategory: 'infra',
+    };
+  }
+
+  if (
+    explicitCode === 'workspace_task_lease_unavailable' ||
+    explicitCode === 'paid_media_quote_unavailable' ||
+    explicitCode === 'media_submit_unconfirmed' ||
+    explicitCode === 'request_state_unknown' ||
+    explicitCode === 'media_execution_unknown' ||
+    explicitCode === 'audio_outcome_unknown' ||
+    lower.includes('workspace_task_lease_unavailable') ||
+    lower.includes('paid_media_quote_unavailable') ||
+    lower.includes('media_submit_unconfirmed')
+  ) {
+    return {
+      outcome: 'failure',
+      failureStage: 'upstream',
+      failureCode: 'upstream_error',
       failureCategory: 'infra',
     };
   }

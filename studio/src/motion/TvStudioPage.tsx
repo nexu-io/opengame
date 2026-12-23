@@ -13,7 +13,7 @@ import {
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
-import { recordAuthReturnExpectation } from './authRecoveryStore';
+import { buildLoginUrl, navigateToHostedLogin } from './accountLogin';
 import { useAgentRuntimes } from './useAgentRuntimes';
 import './tvStudio.css';
 
@@ -175,8 +175,10 @@ export function TvStudioPage({
         if (activeRef.current) {
           const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
           const returnTo = sub === '/' ? '/studios/tv' : `/studios/tv${sub}`;
-          recordAuthReturnExpectation({ returnTo, entryType: 'tv' });
-          window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
+          void navigateToHostedLogin(
+            buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
+            { returnTo, hookId: 'session_expired_401', entryType: 'tv' },
+          );
         }
         return;
       }
