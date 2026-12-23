@@ -1,11 +1,29 @@
 import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
+import { promisify } from 'node:util';
 import type { Pool } from 'pg';
 import { projectAssets } from './assets.ts';
-import { stitch } from './ffmpeg.ts';
+import { probe, stitch } from './ffmpeg.ts';
 import { mapWithConcurrency } from './jobs.ts';
 import type { MediaObjects } from './objects.ts';
 import { mediaConfig, withSandbox, type Sandbox } from './runtime.ts';
+
+const execFileAsync = promisify(execFile);
+
+function findFfmpegBins(): { ffmpeg: string; ffprobe: string } | null {
+  try {
+    const ffmpeg = execFileSync('which', ['ffmpeg'], { encoding: 'utf8', timeout: 3000 }).trim();
+    const ffprobe = execFileSync('which', ['ffprobe'], { encoding: 'utf8', timeout: 3000 }).trim();
+    if (!ffmpeg || !ffprobe) return null;
+    return { ffmpeg, ffprobe };
+  } catch {
+    // fail-open: skip real-ffmpeg integration test in environments without ffmpeg/ffprobe installed.
+    return null;
+  }
+}
 
 describe('cloud media stitch preparation and encoding defaults', () => {
   it('defaults stitchPreset to fast, validates OPENTV_FFMPEG_PRESET, and defaults prep concurrency to 4', () => {
@@ -203,5 +221,102 @@ describe('cloud media stitch preparation and encoding defaults', () => {
     const codecIdx = encodeCall.args.indexOf('libx264');
     assert.equal(encodeCall.args[codecIdx + 1], '-preset');
     assert.equal(encodeCall.args[codecIdx + 2], 'fast');
+  });
+
+  it('uses lossless stream-copy fast-path on homogeneous MP4 clips and skips libx264 re-encode', async (t) => {
+    const bins = findFfmpegBins();
+    if (!bins) {
+      t.skip('ffmpeg/ffprobe unavailable');
+      return;
+    }
+    const config = mediaConfig({ FFMPEG_PATH: bins.ffmpeg, FFPROBE_PATH: bins.ffprobe });
+    await withSandbox(config, async s => {
+      const clip0 = join(s.dir, 'input-0');
+      const clip1 = join(s.dir, 'input-1');
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'color=c=red:s=360x640:d=2:r=24',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-f', 'mp4', clip0,
+      ]);
+      await execFileAsync(bins.ffmpeg, [
+        '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=360x640:d=2:r=24',
+        '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=2',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-f', 'mp4', clip1,
+      ]);
+
+      const info0 = await probe(s, clip0);
+      const info1 = await probe(s, clip1);
+      const calls: Array<{ binary: string; args: string[] }> = [];
+      const spied: Sandbox = {
+        ...s,
+        async run(binary: string, args: string[]) {
+          calls.push({ binary, args });
+          return s.run(binary, args);
+        },
+      };
+
+      const res = await stitch(spied, [{ file: clip0, info: info0 }, { file: clip1, info: info1 }], [], []);
+      assert.equal(res.info.hasAudio, true);
+      assert.ok(Math.abs(res.info.duration - 4) <= 0.25, `expected ~4s duration, got ${res.info.duration}`);
+      assert.ok((await stat(res.file)).size > 1000);
+      assert.ok((await stat(res.cover)).size > 100);
+
+      const copyCall = calls.find(c => c.binary === config.ffmpeg && c.args.includes('copy') && c.args.includes('concat'));
+      assert.ok(copyCall, 'expected lossless -f concat -c copy fast-path call');
+      assert.equal(copyCall.args.includes('-safe') && copyCall.args[copyCall.args.indexOf('-safe') + 1], '1');
+      assert.equal(calls.some(c => c.binary === config.ffmpeg && c.args.includes('libx264')), false);
+    });
+  });
+
+  it('falls back to normalized libx264 re-encode when stream-copy duration verification fails', async () => {
+    const config = mediaConfig({ OPENTV_FFMPEG_PRESET: 'veryfast', OPENTV_FFMPEG_THREADS: '2' });
+    await withSandbox(config, async s => {
+      const calls: Array<{ binary: string; args: string[] }> = [];
+      let probeCalls = 0;
+      const mocked: Sandbox = {
+        ...s,
+        async run(binary: string, args: string[]) {
+          calls.push({ binary, args });
+          if (binary === config.ffprobe) {
+            probeCalls += 1;
+            // First ffprobe (after stream copy) simulates truncated 3s output; second (after re-encode) returns full 6s.
+            const duration = probeCalls === 1 ? '3.0' : '6.0';
+            return JSON.stringify({
+              format: { duration, format_name: 'mov,mp4,m4a,3gp,3g2,mj2' },
+              streams: [
+                { codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p', width: 720, height: 1280, duration },
+                { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000', channels: 2, duration },
+              ],
+            });
+          }
+          return '';
+        },
+      };
+
+      const homogeneousInfo = {
+        width: 720,
+        height: 1280,
+        duration: 3,
+        hasAudio: true,
+        format: 'mov,mp4,m4a,3gp,3g2,mj2',
+        isImage: false,
+        videoCodec: 'h264',
+        pixFmt: 'yuv420p',
+        frameRate: '24/1',
+        videoTimeBase: '1/12288',
+      };
+      const res = await stitch(
+        mocked,
+        [
+          { file: join(s.dir, 'input-0'), info: homogeneousInfo },
+          { file: join(s.dir, 'input-1'), info: homogeneousInfo },
+        ],
+        [],
+        [],
+      );
+      assert.equal(res.info.duration, 6);
+      assert.ok(calls.some(c => c.binary === config.ffmpeg && c.args.includes('copy') && c.args.includes('concat')));
+      assert.ok(calls.some(c => c.binary === config.ffmpeg && c.args.includes('libx264')));
+    });
   });
 });
