@@ -21,6 +21,9 @@ import {
 } from '../hooks/useVirtualGridRows';
 import { designClient } from './designClient';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
+import { DesktopMigrationModal } from './migration/DesktopMigrationModal';
+import { MigrationHistory } from './migration/MigrationHistory';
+import { createMigrationDemo, migrationDemo, type MigrationBatch } from './migration/migrationAdapter';
 import './design.css';
 
 const DESIGN_GRID_MIN_COL = 276;
@@ -46,6 +49,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename,
   onRestore,
   onDelete,
+  hasMigrated,
 }: {
   filtered: DesignProject[];
   compact: boolean;
@@ -60,6 +64,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename: () => void;
   onRestore: (project: DesignProject) => void;
   onDelete: (project: DesignProject) => void;
+  hasMigrated?: boolean;
 }) {
   const { t } = useI18n();
   const shouldVirtualize = !compact && !loading && filtered.length > DEFAULT_VIRTUALIZE_THRESHOLD;
@@ -164,8 +169,9 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
     return <div className="om-design-muted">{t('Loading design projects…')}</div>;
   }
   if (filtered.length === 0) {
+    if (!trashed && hasMigrated) return null;
     return (
-      <div className="om-design-item-card" style={{ padding: 28, alignItems: 'center', textAlign: 'center' }}>
+      <div className="om-design-item-card" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 12 }}>
         <p className="om-design-muted" style={{ margin: 0 }}>
           {trashed ? t('Trash is empty.') : t('No design projects yet. Create one, import an Open Design ZIP, or send a brief to your MCP Agent.')}
         </p>
@@ -237,6 +243,11 @@ export function DesignProjectList({
   const [importing, setImporting] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; original: string; draft: string } | null>(null);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
+  const [migrationOpen, setMigrationOpen] = useState(!compact && Boolean(migrationDemo));
+  const [migrationLabel, setMigrationLabel] = useState('从桌面端导入');
+  const [migrationAdapter] = useState(() => createMigrationDemo(migrationDemo));
+  const [migrationHistory, setMigrationHistory] = useState<MigrationBatch[]>([]);
+  const historyRef = useRef<HTMLElement>(null);
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -483,6 +494,9 @@ export function DesignProjectList({
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
+            <Button type="button" size="sm" variant="secondary" icon={<RemixIcon name="computer-line" size={14} />} onClick={() => setMigrationOpen(true)}>
+              {migrationLabel}
+            </Button>
             <Button type="button" size="sm" variant="secondary" loading={importing} disabled={deferred} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
               {t('Import ZIP')}
             </Button>
@@ -508,6 +522,20 @@ export function DesignProjectList({
         </div>
       )}
 
+      {!compact && !trashed && migrationHistory.length > 0 && (
+        <section className="om-mig-section" aria-label="导入记录" tabIndex={-1} ref={historyRef}>
+          <div className="om-mig-pair">
+            <strong>导入记录</strong>
+            <span className="om-mig-muted">演示记录仅保留在当前页面</span>
+          </div>
+          {migrationHistory.map(batch => (
+            <MigrationHistory key={batch.id} batch={batch} adapter={migrationAdapter}
+              onDelete={() => setMigrationHistory(prev => prev.filter(entry => entry.id !== batch.id))}
+              onNotify={(msg, variant) => showToast(msg, variant ?? 'info', 'feedback')} />
+          ))}
+        </section>
+      )}
+
       {deferred ? (
         <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 10 }}>
           <RemixIcon name="time-line" size={24} />
@@ -530,7 +558,9 @@ export function DesignProjectList({
         onCancelRename={handleCancelRename}
         onRestore={handleRestore}
         onDelete={handleDelete}
+        hasMigrated={migrationHistory.length > 0 && !compact}
       />}
+
       <Popover.Root
         handle={actionsHandle}
         modal={false}
@@ -600,6 +630,16 @@ export function DesignProjectList({
                     >
                       {t('Export ZIP')}
                     </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled
+                      style={{ justifyContent: 'flex-start', opacity: 0.6 }}
+                      icon={<RemixIcon name="file-ppt-2-line" size={14} />}
+                    >
+                      导出 PPTX / PDF（即将上线，暂可在旧桌面端导出）
+                    </Button>
                     {editors.slice(0, 3).map(ed => (
                       <Button
                         key={ed.id}
@@ -636,6 +676,21 @@ export function DesignProjectList({
           </Popover.Portal>
         )}
       </Popover.Root>
+      {!compact && <DesktopMigrationModal
+        open={migrationOpen}
+        adapter={migrationAdapter}
+        history={migrationHistory}
+        onEntryChange={setMigrationLabel}
+        onClose={() => setMigrationOpen(false)}
+        onCompleted={batch => setMigrationHistory(prev => [batch, ...prev.filter(entry => entry.id !== batch.id)])}
+        onViewItems={() => {
+          setTrashed(false);
+          requestAnimationFrame(() => {
+            historyRef.current?.focus({ preventScroll: true });
+            historyRef.current?.scrollIntoView({ block: 'nearest' });
+          });
+        }}
+      />}
       <StudioToastViewport {...toast} />
     </div>
   );
