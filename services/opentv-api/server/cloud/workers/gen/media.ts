@@ -25,9 +25,9 @@ export interface Media {
   readAsset?(db: Pool, workspaceId: string, projectId: string, assetId: string): Promise<{ bytes: Uint8Array; contentType: string } | null>;
 }
 
-export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | undefined): { assetId: string; kind?: string; contentType: string } | null {
+export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | undefined): { assetId: string; kind?: string; contentType: string; durationSec?: number } | null {
   if (!nodeData) return null;
-  const pickFromAssets = (list: unknown): { assetId: string; kind?: string; contentType: string } | null => {
+  const pickFromAssets = (list: unknown): { assetId: string; kind?: string; contentType: string; durationSec?: number } | null => {
     if (!Array.isArray(list)) return null;
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
@@ -61,7 +61,7 @@ export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | und
         : kind === 'video' ? 'video/mp4'
         : kind === 'audio' ? 'audio/mpeg'
         : 'image/png';
-      return { assetId, kind, contentType };
+      return { assetId, kind, contentType, ...(typeof rec.durationSec === 'number' ? { durationSec: rec.durationSec } : {}) };
     }
     return null;
   };
@@ -229,6 +229,7 @@ export async function writeTake(
   seq: string,
   blob?: BlobInfo,
   kind: 'video' | 'image' | 'audio' = 'video',
+  requestedDurationSec?: number,
 ): Promise<{ projectId: string; canvasId: string }> {
   const { rows: [row] } = await cx.query(`SELECT r.project_id, r.canvas_id, j.node_id
     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
@@ -242,8 +243,10 @@ export async function writeTake(
   }
   const createdAt = new Date().toISOString();
   const ext = kind === 'image' ? '.png' : kind === 'audio' ? '.mp3' : '.mp4';
-  const take = { id: job, createdAt, orderSeq: seq, outputAssets: [
-    { id: job, kind, name: job + ext, relativePath: job + ext, createdAt },
+  const duration = kind === 'video' && requestedDurationSec && requestedDurationSec > 0
+    ? { durationSec: requestedDurationSec } : {};
+  const take = { id: job, createdAt, orderSeq: seq, ...duration, outputAssets: [
+    { id: job, kind, name: job + ext, relativePath: job + ext, createdAt, ...duration },
   ] };
   // Patch the locked JSONB value in SQL. Do not round-trip unrelated bigint fields through JS.
   await cx.query(`WITH target AS (

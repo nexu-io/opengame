@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { wrapCachedCatalogMedia } from '../auth/sessionCoalesce.ts';
 import {
   collectTouchedModelNodeIds,
   createCachedCatalogLoader,
@@ -183,3 +184,15 @@ describe('OPEND-8533: Cloud canvas authoring model catalog guard', () => {
     assert.equal(failRes, undefined, 'transient upstream errors must fail open');
   });
 });
+
+for (const path of ['Studio', 'SuperAgent']) {
+  it(`refreshes a text-only ${path} catalog immediately when media returns`, async () => {
+    const actor = { workspaceId: 'ws', memberId: 'm', appUserId: 'u', role: 'editor', writable: true };
+    let calls = 0;
+    const catalog = async (_actor: Pick<typeof actor, 'workspaceId' | 'memberId'>) => ++calls === 1 ? makeCatalog([{ id: 'chat', modality: 'text' }]) : LIVE_CATALOG;
+    const load = path === 'Studio' ? wrapCachedCatalogMedia({ catalog }).catalog : createCachedCatalogLoader(catalog);
+    await load(actor);
+    assert.equal(await load(actor), LIVE_CATALOG);
+    assert.equal(calls, 2);
+  });
+}

@@ -183,6 +183,7 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
     assert.equal(vidEst.amrBody?.resolution, '480p');
     assert.equal(vidEst.amrBody?.duration, 5);
 
+    assert.throws(() => planSteps({ nodes: [{ id: 'vid', type: 'video', data: { model: 'custom-480p-vid', resolution: '720p' } } as never] }, 'vid', dynamicCatalog), /INVALID_RESOLUTION/);
     // 2. planSteps dynamically adapts both image output profile and video duration/resolution/audio
     const steps = planSteps(
       {
@@ -200,7 +201,6 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
             data: {
               model: 'custom-480p-vid',
               aspectRatio: '9:16',
-              resolution: '720p',
               durationSec: 4,
               generateAudio: false,
               prompt: 'dolly in',

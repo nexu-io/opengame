@@ -1,3 +1,4 @@
+import { bindRetakeReferences, catalogForNode, quoteInputs, validateQuoteGraph } from './estimate-inputs.ts';
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -11,13 +12,11 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, orderKey, planSteps, videoPlanKey, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
-import { graphSchema, normalizeCloudMediaModel, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
-import { findCatalogModel } from './model-capabilities.ts';
-import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
+import { graphSchema, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
 
 export { SUBSET_SCOPE_PREFIX };
@@ -248,43 +247,13 @@ export function planQuotedSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
   quotedNodeIds: ReadonlySet<string>,
   catalog: readonly CloudCatalogModelEntry[] = [],
+  quotedResolutions?: Record<string, string>,
 ): Step[] {
-  if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) {
-    throw new InvalidGraph();
-  }
-  const nodeIds = new Set<string>();
-  const incoming = new Map<string, string[]>();
-  for (const node of graph.nodes) {
-    if (typeof node?.id !== 'string' || !node.id || nodeIds.has(node.id) || !node.data) {
-      throw new InvalidGraph();
-    }
-    nodeIds.add(node.id);
-    incoming.set(node.id, []);
-  }
-  for (const edge of graph.edges ?? []) {
-    if (!nodeIds.has(edge?.source) || !nodeIds.has(edge?.target)) {
-      throw new InvalidGraph();
-    }
-    incoming.get(edge.target)!.push(edge.source);
-  }
-
-  // Verify the full graph is acyclic before computing transitive dependencies.
-  const perm = new Set<string>();
-  const temp = new Set<string>();
-  const checkAcyclic = (curr: string) => {
-    if (perm.has(curr)) return;
-    if (temp.has(curr)) throw new InvalidGraph();
-    temp.add(curr);
-    for (const prev of incoming.get(curr) ?? []) checkAcyclic(prev);
-    temp.delete(curr);
-    perm.add(curr);
-  };
-  for (const curr of nodeIds) checkAcyclic(curr);
-
+  validateQuoteGraph(graph);
   const stepById = new Map<string, Step>();
   for (const node of graph.nodes) {
     if (!quotedNodeIds.has(node.id)) continue;
-    const [step] = planSteps(graph, node.id, catalog);
+    const [step] = planSteps(graph, node.id, catalog, quotedResolutions);
     if (!step) throw new InvalidGraph();
     stepById.set(node.id, step);
   }
@@ -329,6 +298,23 @@ export function fingerprint(
   return digest(
     JSON.stringify([project, input.canvasId, input.expectedRevision, input.batchId, input.nodeId ?? null, graphText]),
   );
+}
+
+// Successful and failed jobs patch outputs without changing the revision. Keep the
+// original signed fingerprint and a second binding for retakes after completion.
+export function retakeFingerprint(
+  project: string, input: Parameters<typeof fingerprint>[1],
+  graph: { nodes: { id: string; data: unknown }[] }, bindings: Record<string, string>,
+) {
+  const nodes = graph.nodes.map(node => {
+    if (!Object.hasOwn(bindings, node.id)) return node;
+    const data = { ...node.data as Record<string, unknown> };
+    for (const key of ['takes', 'takeHistory', 'activeOrderSeq', 'activeTakeIndex', 'outputAssets', 'lastJobId', 'status', 'errorCode', 'errorMessage']) {
+      delete data[key];
+    }
+    return { ...node, data };
+  });
+  return fingerprint(project, input, JSON.stringify({ ...graph, nodes }));
 }
 
 export function buildQuoteDisplayMetadata(
@@ -482,6 +468,7 @@ export function signQuoteCard(
   actor: Pick<WorkspaceActor, 'workspaceId' | 'memberId'>,
   inputFingerprint: string,
   costs: ReadonlyMap<string, bigint>,
+  resolutions?: ReadonlyMap<string, string>,
 ): string {
   return createHmac('sha256', secret)
     .update(
@@ -490,7 +477,10 @@ export function signQuoteCard(
         actor.workspaceId,
         actor.memberId,
         inputFingerprint,
-        [...costs].map(([key, v]) => [key, String(v)]),
+        [...costs].map(([key, v]) => [key, String(v),
+          ...(resolutions?.has(key) ? [resolutions.get(key)] : []),
+          ...(resolutions?.has(videoPlanKey(key)) ? [resolutions.get(videoPlanKey(key))] : []),
+        ]),
       ]),
     )
     .digest('hex');
@@ -506,6 +496,8 @@ async function price(
   actor: WorkspaceActor,
   project: string,
   input: Batch,
+  confirmed?: { input_fingerprint: string; video_resolutions: Record<string, string> },
+  retakeTarget?: string,
 ) {
   const access = await checkTvProjectAccess(db, actor, project);
   if (access === 'hidden') throw new Denied(404, 'PROJECT_NOT_FOUND');
@@ -572,38 +564,10 @@ async function price(
   const nodeScope = batchSelection.nodeScope;
   const rawSelected = batchSelection.selected;
   const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
-  const needsLegacyResolution =
-    !isEditorOnlyBatch &&
-    rawSelected.some(
-      (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
-    );
-  let liveCatalog: CloudCatalogModelEntry[] | undefined;
-  let catalogLoaded = false;
-  const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
-    if (catalogLoaded) return liveCatalog;
-    catalogLoaded = true;
-    if (typeof media.catalog === 'function') {
-      liveCatalog = await media.catalog(actor).catch(() => undefined);
-    }
-    return liveCatalog;
-  };
-  if (needsLegacyResolution) {
-    await loadLiveCatalog();
-  }
-  const pricedSelected = needsLegacyResolution
-    ? rawSelected.map((item) => {
-        if (typeof item.data?.model !== 'string') return item;
-        const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalog);
-        return mapped ? { ...item, data: { ...item.data, model: `opendesign:${mapped}` } } : item;
-      })
-    : rawSelected;
-  const catalogForNode = (item: { type?: string; data?: Record<string, unknown> }) => {
-    const rawModel = typeof item.data?.model === 'string' ? item.data.model : '';
-    if (!rawModel || !liveCatalog?.length) return undefined;
-    const bare = normalizeCloudMediaModel(rawModel);
-    const mod = item.type === 'image' || item.type === 'video' || item.type === 'audio' ? item.type : undefined;
-    return findCatalogModel(liveCatalog, bare, mod);
-  };
+  const resolutions = new Map<string, string>();
+  const { items: pricedSelected, catalog: quoteCatalog } = isEditorOnlyBatch
+    ? { items: rawSelected, catalog: undefined }
+    : await quoteInputs(rawSelected, parsed, resolutions, () => media.catalog?.(actor), confirmed?.video_resolutions);
   const graphNodesById = new Map(fullGraph.nodes.map((n) => [n.id, n]));
   const resolveAudioEstimateText = (item: { id: string; type?: string; data?: Record<string, unknown> }): string | undefined => {
     const rawKind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
@@ -636,7 +600,7 @@ async function price(
             ...(item.type ? { nodeType: item.type } : {}),
             ...(upstreamText ? { prompt: upstreamText } : {}),
           };
-          const catalogEntry = catalogForNode(item);
+          const catalogEntry = catalogForNode(item, quoteCatalog);
           const prepared =
             typeof media.prepareEstimate === 'function'
               ? media.prepareEstimate(payload, catalogEntry)
@@ -655,26 +619,10 @@ async function price(
             ...(upstreamText ? { prompt: upstreamText } : {}),
             batchCount: 1,
           };
-          const callEstimate = (entry?: CloudCatalogModelEntry) =>
-            typeof media.estimateUnit === 'function'
-              ? media.estimateUnit(actor, unitPayload, entry)
-              : media.estimate(actor, unitPayload, entry);
-          const initialEntry = catalogForNode(item);
-          try {
-            return await callEstimate(initialEntry);
-          } catch (err) {
-            // If AMR rejected default resolution/profile (e.g. 480p-only or 2K-only dynamic model)
-            // and we haven't consulted live catalog capabilities yet, load once and retry with
-            // published model capabilities.
-            if (!initialEntry && typeof media.catalog === 'function' && err instanceof Denied && err.status !== 402 && err.status !== 403) {
-              await loadLiveCatalog();
-              const resolvedEntry = catalogForNode(item);
-              if (resolvedEntry?.capabilities) {
-                return await callEstimate(resolvedEntry);
-              }
-            }
-            throw err;
-          }
+          const entry = catalogForNode(item, quoteCatalog);
+          return typeof media.estimateUnit === 'function'
+            ? media.estimateUnit(actor, unitPayload, entry)
+            : media.estimate(actor, unitPayload, entry);
         },
       });
   const { costs, baseline } = pricing;
@@ -691,17 +639,17 @@ async function price(
       ];
   const activeJobNodeIds = await findActiveCanvasJobNodeIds(db, actor.workspaceId, project, input.canvasId);
   const overlap = classifyNodeOverlap(nodes, new Set(costs.keys()), activeJobNodeIds);
-  const inputFingerprint = fingerprint(
-    project,
-    {
-      canvasId: input.canvasId,
-      expectedRevision: input.expectedRevision,
-      batchId: input.batchId,
-      ...(nodeScope ? { nodeId: nodeScope } : {}),
-    },
-    canvas.graph,
-  );
-  const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
+  const binding = { ...input, nodeId: nodeScope };
+  let inputFingerprint = fingerprint(project, binding, canvas.graph);
+  if (confirmed && inputFingerprint !== confirmed.input_fingerprint) {
+    const stored = confirmed.video_resolutions;
+    if (!retakeTarget || !stored?.[videoPlanKey(retakeTarget)] || !stored['quote:inputs']
+      || stored['quote:inputs'] !== retakeFingerprint(project, binding, fullGraph, stored)) {
+      throw new Denied(409, 'QUOTE_CHANGED');
+    }
+    inputFingerprint = confirmed.input_fingerprint;
+  }
+  const signature = signQuoteCard(secret, actor, inputFingerprint, costs, resolutions);
   const scopedIds = parseQuoteNodeScope(nodeScope);
   const displayMeta = buildQuoteDisplayMetadata(nodes, pricedSelected);
   const card = {
@@ -720,7 +668,7 @@ async function price(
     ...(overlap.activeNodeIds.length > 0 ? { activeNodeIds: overlap.activeNodeIds } : {}),
     ...(overlap.completedNodeIds.length > 0 ? { completedNodeIds: overlap.completedNodeIds } : {}),
   };
-  return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
+  return { card, costs, resolutions, quoteCatalog, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -842,8 +790,22 @@ export function quotes(
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
-      if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
+      const retryRun = order ? digest(JSON.stringify(['retake', quote, order.requestId])) : undefined;
+      const { rows: [prior] } = await db.query(
+        `SELECT q.input_fingerprint, q.execution_id, q.video_resolutions,
+            EXISTS (SELECT 1 FROM tv_jobs j WHERE j.workspace_id=q.workspace_id
+              AND j.run_id=COALESCE($8, q.execution_id) AND ($9::text IS NULL OR j.node_id=$9)) AS replay
+         FROM tv_quote_confirmations q JOIN tv_dag_runs r ON r.workspace_id=q.workspace_id AND r.run_id=q.execution_id
+         WHERE q.workspace_id=$1 AND q.quote_id=$2 AND q.project_id=$3 AND q.member_id=$4
+           AND q.batch_id=$5 AND r.canvas_id=$6 AND r.revision=$7
+           AND q.revoked_at IS NULL AND q.expires_at>clock_timestamp()`,
+        [actor.workspaceId, quote, project, actor.memberId, input.batchId, input.canvasId, input.expectedRevision,
+          retryRun ?? null, order?.targetNodeId ?? null],
+      );
+      if (order && !prior) throw new Denied(409, 'QUOTE_EXPIRED');
+      const priced = prior?.replay ? undefined
+        : await price(db, media, secret, actor, project, input, order ? prior : undefined, order?.targetNodeId);
+      if (priced && !sameSecret(quote, priced.card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
         `SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1 AND app_user_id=$2 AND session_sha256=$3
@@ -852,19 +814,25 @@ export function quotes(
       );
       if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
       await verifyWriter(amr, session.rows[0].auth_user_id, actor);
+      if (!priced) {
+        if (!actor.writable || await checkTvProjectAccess(db, actor, project) !== 'writable') throw new Denied(403, 'FORBIDDEN');
+        return c.json({ executedRunId: retryRun ?? prior.execution_id });
+      }
+      const { card, costs, resolutions, quoteCatalog, extraEditorNodeIds, graphText, nodeScope } = priced;
       const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
       // Resolve dynamic catalog metadata (image output profiles, video capabilities, speech voices)
       // once per confirmation or retake, before taking any database locks.
-      const needsSpeech = parsedGraph.nodes.some(node =>
-        (order ? node.id === order.targetNodeId : costs.has(node.id)) && isSpeechNode(node));
-      const needsMediaCatalog = needsSpeech || parsedGraph.nodes.some(node => {
-        if (order ? node.id !== order.targetNodeId : !costs.has(node.id)) return false;
-        const kind = String(node.type ?? (node.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
-        return kind === 'image' || kind === 'video' || kind === 'audio';
-      });
-      const catalog = needsMediaCatalog && media.catalog
-        ? (needsSpeech ? await media.catalog(actor) : await media.catalog(actor).catch(() => []))
-        : [];
+      const catalog = quoteCatalog ?? [];
+      // The existing JSONB column stores the priced tier for both image and video nodes.
+      const quotedResolutions = Object.fromEntries(resolutions);
+      if (!order && parsedGraph.nodes.some(node => resolutions.has(videoPlanKey(node.id)))) {
+        quotedResolutions['quote:inputs'] = retakeFingerprint(project, { ...input, nodeId: nodeScope }, parsedGraph, quotedResolutions);
+      }
+      for (const node of parsedGraph.nodes) {
+        if (!resolutions.has(videoPlanKey(node.id))) continue;
+        const count = normalizeBatchCount((node.data as Record<string, unknown>).batchCount);
+        quotedResolutions['unit:' + node.id] = String(costs.get(node.id)! / BigInt(count));
+      }
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot and project write access after pricing.
@@ -884,9 +852,11 @@ export function quotes(
         if (order) {
           const cost = costs.get(order.targetNodeId);
           if (cost === undefined) throw new Denied(400, 'INVALID_RETAKE');
-          const runId = digest(JSON.stringify(['retake', quote, order.requestId]));
+          const runId = retryRun!;
           // Insert and reserve in one transaction. A replay never consumes budget twice.
           if (await queue(client, actor, project, input, runId, [order.targetNodeId])) {
+            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog, quotedResolutions);
+            await bindRetakeReferences(client, workspaceId, prior.execution_id, retakeSteps[0], graphSchema.parse(parsedGraph));
             const reserved = await client.query(
               `UPDATE tv_quote_confirmations SET reserved_cost=reserved_cost+$5
               WHERE workspace_id=$1 AND quote_id=$2 AND project_id=$3 AND member_id=$4
@@ -895,7 +865,6 @@ export function quotes(
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
-            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog);
             if (await stageOrders(client, actor, project, input, quote, runId, retakeSteps)) {
               dispatchRef.current = { runId, steps: retakeSteps };
             }
@@ -910,9 +879,9 @@ export function quotes(
         }
         const inserted = await client.query(
           `INSERT INTO tv_quote_confirmations
-          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256)
-          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash],
+          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256,video_resolutions)
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash, quotedResolutions],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1
@@ -936,7 +905,7 @@ export function quotes(
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog, quotedResolutions);
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }

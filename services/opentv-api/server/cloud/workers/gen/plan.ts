@@ -1,16 +1,17 @@
+import { mediaReferences } from './references.ts';
+import { Denied } from '../../pilot/access.ts';
 import type { Pool, PoolClient } from 'pg';
 import { isRenderableEditorNode } from '../../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
-import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
+import { catalogResolution, normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
 import {
   findCatalogModel,
   reconcileCloudVideoMediaInputs,
   resolveCloudImageOutput,
   resolveCloudVideoAudioParam,
   resolveCloudVideoDuration,
-  resolveCloudVideoResolution,
   type CloudModelCapabilities,
 } from '../../pilot/model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
@@ -25,10 +26,12 @@ export interface StepMediaInput {
 }
 
 export interface StepStaticAsset {
+  durationSec?: number;
   assetId: string;
   role: StepMediaRole;
   /** An explicitly quoted asset must still match at upload time. */
   expectedSha256?: string;
+  plannedSource?: string;
 }
 
 export interface StepSubtitleCue {
@@ -61,6 +64,9 @@ export interface Step {
   modality?: StepModality;
   mode?: string;
   maxInputImages?: number;
+  quotedImageResolution?: string;
+  quotedVideoResolution?: string;
+  quotedReferences?: StepStaticAsset[];
   batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
@@ -73,7 +79,11 @@ export interface Plan {
   steps: Step[];
 }
 
-export class InvalidGraph extends Error {}
+export class InvalidGraph extends Denied {
+  constructor(detail = 'Check the canvas connections and generation settings before requesting a quote.') {
+    super(422, 'INVALID_GRAPH', detail);
+  }
+}
 
 export async function transaction<T>(db: Pool, work: (cx: PoolClient) => Promise<T>) {
   const cx = await db.connect();
@@ -204,10 +214,7 @@ export function buildCloudVideoBody(
           ? canvasAspectRatio.trim()
           : undefined;
   const ratio = hasFrameInput || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
-  const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
-  const resolution = rawResolution !== undefined
-    ? resolveCloudVideoResolution(rawResolution, capabilities)
-    : undefined;
+  const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
   const requestedAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
   const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities, bareModel);
   const generateAudio = dynamicAudio.value;
@@ -294,12 +301,12 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
   if (targetKind !== 'image' && targetKind !== 'video') return [];
   const out: StepStaticAsset[] = [];
   const seen = new Set<string>();
-  const push = (assetId: string | null, role: StepMediaRole) => {
+  const push = (assetId: string | null, role: StepMediaRole, durationSec?: unknown) => {
     if (!assetId) return;
     const key = `${role}:${assetId}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push({ assetId, role });
+    out.push({ assetId, role, ...(typeof durationSec === 'number' ? { durationSec } : {}) });
   };
   if (Array.isArray(data.inputAssets)) {
     for (const item of data.inputAssets) {
@@ -309,7 +316,7 @@ function extractStaticAssets(targetKind: string, data: Record<string, unknown>):
       const assetId = extractStaticAssetId(rec);
       if (!assetId) continue;
       if (kind === 'video' && targetKind === 'video') {
-        push(assetId, 'video_ref');
+        push(assetId, 'video_ref', rec.durationSec);
         continue;
       }
       if (kind && kind !== 'image') continue;
@@ -500,11 +507,45 @@ function speechVoice(model: string, voiceId: unknown, catalog: readonly CloudCat
   throw new InvalidGraph('A supported speech voice is required for this model.');
 }
 
+// Persist the effective paid inputs alongside the tier in the existing confirmation map.
+// The colon separates these keys from canvas node IDs.
+export function videoPlanKey(id: string) {
+  return 'plan:' + id;
+}
+
+export function videoPlanDigest(step: Step, assets: StepStaticAsset[]) {
+  const { model, resolution, duration, ratio, generate_audio } = JSON.parse(step.body);
+  return digest(JSON.stringify([model, resolution, duration, ratio, generate_audio, step.batchCount ?? 1,
+    step.mode, assets.map(a => [a.role, a.assetId, a.plannedSource, a.role === 'video_ref' ? a.durationSec : null])]));
+}
+
+export function quoteReferences(
+  step: Step,
+  nodes: ReadonlyMap<string, Record<string, unknown>>,
+  planned: ReadonlySet<string>,
+  catalog: readonly CloudCatalogModelEntry[],
+) {
+  const refs = mediaReferences(step, nodes, planned);
+  for (const asset of refs.assets ?? []) {
+    if (asset.role !== 'video_ref' || !asset.plannedSource) continue;
+    // A scheduled clip will be written with its effective output duration, even if the
+    // canvas still carries a previous take or a duration outside the current catalog.
+    const data = sanitizePlanNodeData(nodes.get(asset.plannedSource)!);
+    const model = String(data.model);
+    const bare = resolveKnownLegacyTemplateModelSlug(model, catalog) ?? normalizeCloudMediaModel(model);
+    const caps = findCatalogModel(catalog, bare, 'video')?.capabilities;
+    asset.durationSec = resolveCloudVideoDuration(typeof data.durationSec === 'number' ? data.durationSec : 5, caps);
+  }
+  return refs;
+}
+
 // Freeze only provider inputs and dependency IDs. Never enqueue a cookie or arbitrary node metadata.
 export function planSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string },
   target?: string,
   catalog: readonly CloudCatalogModelEntry[] = [],
+  quotedResolutions?: Record<string, string>,
+  pricing = false,
 ): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
   const canvasAspectRatio =
@@ -718,7 +759,13 @@ export function planSteps(
           ? 0
           : catalogEntry?.capabilities?.maxInputImages;
       const hasInputImage = (mediaInputs.length > 0 || staticAssets.length > 0) && maxInputImages !== 0;
-      const output = resolveCloudImageOutput(requestedAspectRatio, requestedResolution, catalogEntry?.capabilities, hasInputImage);
+      const quotedImageResolution = quotedResolutions?.[id];
+      const output = resolveCloudImageOutput(
+        requestedAspectRatio, quotedImageResolution ?? requestedResolution, catalogEntry?.capabilities, hasInputImage,
+      );
+      if (quotedImageResolution && output.resolution.toUpperCase() !== quotedImageResolution.toUpperCase()) {
+        throw new Denied(400, 'INVALID_RESOLUTION', 'The confirmed image resolution is no longer available.');
+      }
       const body = JSON.stringify({
         model: bareModel,
         prompt: joinedPrompt,
@@ -729,6 +776,7 @@ export function planSteps(
         parents,
         body,
         modality: 'image',
+        ...(quotedImageResolution ? { quotedImageResolution } : {}),
         ...(maxInputImages !== undefined ? { maxInputImages } : {}),
         ...batchMeta,
         ...mediaMeta,
@@ -830,17 +878,22 @@ export function planSteps(
       ...(finalMediaInputs.length > 0 ? { mediaInputs: finalMediaInputs } : {}),
       ...(finalStaticAssets.length > 0 ? { staticAssets: finalStaticAssets } : {}),
     };
+    const quotedVideoResolution = quotedResolutions?.[id];
+    const expected = quotedResolutions?.[videoPlanKey(id)];
+    const resolution = catalogResolution(bareModel, quotedVideoResolution ?? data.resolution as string | undefined, catalog);
+    // Use the estimate's five-second fallback for new quotes only.
+    const durationSec = data.durationSec ?? (pricing || expected ? 5 : undefined);
     const body = JSON.stringify(
       buildCloudVideoBody(
         bareModel,
         joinedPrompt,
-        data,
+        { ...data, resolution, durationSec },
         reconciled.hasFrameInput,
         videoCatalogEntry?.capabilities,
         canvasAspectRatio,
       ),
     );
-    steps.push({
+    const step: Step = {
       nodeId: id,
       parents,
       body,
@@ -850,7 +903,18 @@ export function planSteps(
       ...batchMeta,
       ...finalMediaMeta,
       ...promptSourcesFor('prompt'),
-    });
+    };
+    if (quotedVideoResolution) {
+      const sources = new Map(finalMediaInputs.map(({ sourceNodeId }) =>
+        [sourceNodeId, nodes.get(sourceNodeId)!.data as Record<string, unknown>]));
+      const { assets, missing } = quoteReferences(step, sources, new Set(Object.keys(quotedResolutions!)), catalog);
+      if (missing || (expected && videoPlanDigest(step, assets) !== expected)) {
+        throw new Denied(409, 'QUOTE_CHANGED', 'Video inputs changed. Please request a new quote.');
+      }
+      step.quotedVideoResolution = quotedVideoResolution;
+      if (assets.length) step.quotedReferences = assets;
+    }
+    steps.push(step);
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

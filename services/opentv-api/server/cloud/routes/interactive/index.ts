@@ -14,7 +14,8 @@ import type { CloudEnv } from '../../auth/session.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
 import { checkTvProjectAccess, name, transaction } from '../projects/common.ts';
 import { findNode, importCanvas, link, sync } from './canvas.ts';
-import { jobs } from './jobs.ts';
+import { Denied } from '../../pilot/access.ts';
+import { jobs, type GenerationMedia } from './jobs.ts';
 import { fail } from './media.ts';
 import { releases, revoke } from './releases.ts';
 import { collection, create, input, item, list, read, save, view, workspace, type Request } from './stories.ts';
@@ -28,6 +29,7 @@ const node = z.strictObject({ nodeId: name });
 function createInteractiveBaseApp() {
   const app = new Hono<CloudEnv>();
   app.onError((error, c) => {
+    if (error instanceof Denied && !(error instanceof InvalidGraph)) return c.json({ error: error.message }, error.status);
     const detail = error as Error & { status?: number; code?: string };
     if (error instanceof z.ZodError || error instanceof SyntaxError || detail.status === 400)
       return c.json({ error: 'invalid_input' }, 400);
@@ -70,7 +72,7 @@ function createStoryAction(db: Pool) {
   };
 }
 
-function buildStoryItemsRouter(db: Pool, origin: string) {
+function buildStoryItemsRouter(db: Pool, origin: string, pricing?: GenerationMedia) {
   const items = new Hono<CloudEnv>();
   items.get(item, async c => c.json(await view(db, workspace(c), await read(db, c))));
   items.put(item, async c => {
@@ -119,7 +121,7 @@ function buildStoryItemsRouter(db: Pool, origin: string) {
     simulation: simulateInteractiveStory(await read(db, c), await input(c, simulationSchema.strict())),
   }));
   releases(items, db, origin);
-  jobs(items, db);
+  jobs(items, db, undefined, undefined, pricing);
   return items;
 }
 
@@ -128,7 +130,7 @@ function buildStoryItemsRouter(db: Pool, origin: string) {
  * Excludes global `/templates`, `/stories`, and top-level story wildcards so project routes
  * such as `GET/DELETE /projects/:project` and `/projects/templates` are never hijacked.
  */
-export function projectInteractive(db: Pool, origin: string) {
+export function projectInteractive(db: Pool, origin: string, pricing?: GenerationMedia) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
   app.use('*', async (c, next) => {
@@ -139,11 +141,11 @@ export function projectInteractive(db: Pool, origin: string) {
   app.post('/', c => createStory(c, 'create'));
   app.post('/import-canvas', c => createStory(c, 'canvas'));
   app.post('/import-manifest', c => createStory(c, 'manifest'));
-  app.route('/', buildStoryItemsRouter(db, origin));
+  app.route('/', buildStoryItemsRouter(db, origin, pricing));
   return app;
 }
 
-export function interactive(db: Pool, origin: string) {
+export function interactive(db: Pool, origin: string, pricing?: GenerationMedia) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
   app.get('/templates', c => c.json({ templates: INTERACTIVE_TEMPLATES }));
@@ -152,7 +154,7 @@ export function interactive(db: Pool, origin: string) {
   app.on('POST', ['/stories/import-canvas', collection + '/import-canvas'], c => createStory(c, 'canvas'));
   app.on('POST', ['/stories/import-manifest', collection + '/import-manifest'], c => createStory(c, 'manifest'));
 
-  const items = buildStoryItemsRouter(db, origin);
+  const items = buildStoryItemsRouter(db, origin, pricing);
   // The registry mounts this module at /interactive. Keep the original
   // /:story/releases route alongside the collection and scoped project URLs.
   app.route(collection, items);

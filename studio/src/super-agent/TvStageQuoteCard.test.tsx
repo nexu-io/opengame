@@ -55,6 +55,18 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     closeMonetizationGate();
   });
 
+  it('warns about repeat charges for overlapping nodes before confirmation', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status: 404 }));
+    const card = makeCard({ activeNodeIds: ['char_luli'], completedNodeIds: ['char_suyao'] });
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en"><TvStageQuoteCard card={card} isLatest /></I18nProvider>);
+    });
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('bill them again');
+    expect(alert?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
   it('confirms a TV stage quote against same-origin /confirm and focuses confirmed nodes on canvas', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();

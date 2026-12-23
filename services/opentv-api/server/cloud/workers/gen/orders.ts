@@ -1,3 +1,4 @@
+import { matchQuotedReferences, mediaReferences } from './references.ts';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
@@ -15,6 +16,7 @@ import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
+  requestedDurationSec?: number;
   job_id: string;
   run_id: string;
   project_id?: string;
@@ -268,6 +270,12 @@ function extractPayloadFailure(payload: Record<string, unknown>, state: string):
   };
 }
 
+function requestedDuration(step: Step) {
+  if ((step.modality ?? 'video') !== 'video') return undefined;
+  const { duration } = JSON.parse(step.body);
+  return typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : undefined;
+}
+
 async function loadOrderPlanSoft(order: Order, services?: Services): Promise<StoredPlan | null> {
   if (!services) return null;
   try {
@@ -372,6 +380,8 @@ function stripChatMultimodalParts(bodyStr: string): string | null {
 
 const hasQuotedPortraits = (step: Step) => step.staticAssets?.some(asset => asset.expectedSha256) ?? false;
 
+const quoteInvalid = { code: 'QUOTE_INVALID', message: 'Video settings or inputs changed. Please request a new quote.' };
+
 async function buildRuntimeMediaBody(
   db: Pool,
   api: Amr,
@@ -394,6 +404,7 @@ async function buildRuntimeMediaBody(
   const canReadAsset = Boolean(services.media.readAsset);
   const canUploadMedia = Boolean(canReadAsset && typeof api.uploadMedia === 'function');
   const needsMedia = (hasDynamicMedia || hasStaticMedia) && (isTextMultimodal ? canReadAsset : canUploadMedia);
+  if (step.quotedReferences && !canUploadMedia) return { failure: quoteInvalid };
   if (hasQuotedPortraits(step) && !canUploadMedia) {
     return { failure: { code: 'UPSTREAM_MEDIA_UPLOAD_FAILED', message: 'Cannot upload the quoted cast portraits.' } };
   }
@@ -403,6 +414,7 @@ async function buildRuntimeMediaBody(
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
+    if (step.quotedReferences) return { failure: quoteInvalid };
     if (hasQuotedPortraits(step) || (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia))) {
       return {
         failure: {
@@ -462,32 +474,19 @@ async function buildRuntimeMediaBody(
     return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
   }
 
-  const pendingAssets: Array<{ assetId: string; role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref'; slot: string }> = [];
-  const seenKey = new Set<string>();
-  const addRef = (assetId: string, role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref', slot: string) => {
-    const key = `${role}:${assetId}`;
-    if (seenKey.has(key)) return;
-    seenKey.add(key);
-    pendingAssets.push({ assetId, role, slot });
-  };
-
-  for (const [idx, input] of (step.mediaInputs ?? []).entries()) {
-    const srcData = canvas.nodes.get(input.sourceNodeId);
-    const resolved = resolveNodeOutputAssetId(srcData);
-    if (!resolved) {
-      return {
-        failure: {
-          code: 'MISSING_UPSTREAM_ASSET',
-          message: `Upstream node "${input.sourceNodeId}" has no generated media asset for "${input.role}".`,
-        },
-      };
-    }
-    addRef(resolved.assetId, input.role, `edge-${idx}-${input.role}`);
+  const { assets: pendingAssets, missing } = mediaReferences(step, canvas.nodes);
+  if (missing) {
+    return {
+      failure: {
+        code: 'MISSING_UPSTREAM_ASSET',
+        message: `Upstream node "${missing.sourceNodeId}" has no generated media asset for "${missing.role}".`,
+      },
+    };
   }
-  for (const [idx, item] of (step.staticAssets ?? []).entries()) {
-    addRef(item.assetId, item.role, `static-${idx}-${item.role}`);
+  const quoted = step.quotedReferences;
+  if (quoted && !await matchQuotedReferences(db, order.workspaceId, order.run_id, quoted, pendingAssets)) {
+    return { failure: quoteInvalid };
   }
-
   if (pendingAssets.length === 0) return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
 
   // Multimodal text/script nodes (e.g. image -> text "Image to Prompt" or video -> text)
@@ -537,13 +536,7 @@ async function buildRuntimeMediaBody(
   const uploadedVideoImages: Array<{ asset_id: string; role: CloudVideoImageRole; key: string }> = [];
   const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
 
-  // Respect dynamic catalog image edit limits before uploading unnecessary assets.
-  const effectivePending =
-    step.modality === 'image' && step.maxInputImages !== undefined
-      ? (step.maxInputImages <= 0 ? [] : pendingAssets.slice(0, step.maxInputImages))
-      : pendingAssets;
-
-  for (const ref of effectivePending) {
+  for (const ref of pendingAssets) {
     const assetData = await services.media.readAsset!(db, order.workspaceId, canvas.projectId, ref.assetId);
     if (!assetData) {
       return {
@@ -577,6 +570,11 @@ async function buildRuntimeMediaBody(
     parsed.images = step.maxInputImages !== undefined && step.maxInputImages > 0
       ? uploadedImageIds.slice(0, step.maxInputImages)
       : uploadedImageIds;
+    bodyMutated = true;
+  } else if (step.quotedVideoResolution) {
+    // The quoted plan already reconciled roles, input limits and frame-dependent ratio.
+    if (uploadedVideoImages.length) parsed.images = uploadedVideoImages.map(({ asset_id, role }) => ({ asset_id, role }));
+    if (uploadedVideos.length) parsed.videos = uploadedVideos;
     bodyMutated = true;
   } else if (step.modality === 'video') {
     const reconciled = reconcileCloudVideoMediaInputs(uploadedVideoImages, uploadedVideos, {
@@ -740,7 +738,7 @@ async function finish(
         updatedCanvas = await writeTextTake(cx, ws, job, seq, artifact.outputText);
       } else {
         const takeKind = modality === 'image' ? 'image' : modality === 'audio' ? 'audio' : 'video';
-        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
+        updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind, order.requestedDurationSec);
       }
     } else if (state === 'failed') {
       // Always persist concrete errorCode/errorMessage onto the canvas node so failed/timed-out
@@ -1117,13 +1115,13 @@ async function send(
   // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
   // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
   // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  // A consented cast portrait must not silently become a first frame or be
-  // removed by the fallback. A different input set requires a new quote.
-  if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
+  // For a confirmed video the adapter only detects incompatible inputs. Never send its result.
+  if (response.status === 400 && (modality === 'video' || (!preserveQuote && (modality === 'image' || modality === 'text')))) {
     let rawMessage = '';
     try {
       const parsed = await parseUpstreamErrorBody(response.clone());
-      rawMessage = parsed.rawMessage;
+      const code = typeof parsed.rawCode === 'string' ? parsed.rawCode : '';
+      if (!preserveQuote || !isContentPolicyCode(code)) rawMessage = parsed.rawMessage;
     } catch {
       // Ignore clone read issues and let normal persistResponse surface the original error.
     }
@@ -1134,7 +1132,12 @@ async function send(
           ? adaptImageBodyFromAmrProfileError(body, rawMessage)
           : adaptVideoBodyFromAmrError(body, rawMessage)
         : null;
-    if (adaptedBody) {
+    if (adaptedBody && preserveQuote && modality === 'video') {
+      await response.body?.cancel().catch(() => {});
+      await finish(db, order, 'failed', null, services, { modality }, quoteInvalid, 'submit');
+      return { jobId: order.job_id, submitted: false, rejected: 'quote_invalid' };
+    }
+    if (adaptedBody && !preserveQuote) {
       await response.body?.cancel().catch(() => {});
       const suffix = modality === 'image' ? 'profile-adapt' : modality === 'video' ? 'video-adapt' : 'text-fallback';
       const adaptedKey = `${order.idempotency_key}:${suffix}`;
@@ -1218,6 +1221,7 @@ async function send(
 export async function submitVideo(db: Pool, api: Amr, input: Submission): Promise<SubmitOutcome> {
   const { workspaceId: ws, jobId, orderSeq, body, batchId, quoteId, executionId, authUserId, retryReason } = input;
   const bodySha = digest(body);
+  let preserveQuote = false;
 
   if (executionId || quoteId) {
     const quoteRes = await db.query<{
@@ -1241,6 +1245,7 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
       );
       return { jobId, submitted: false, rejected: 'quote_invalid' };
     }
+    preserveQuote = quote.input_fingerprint === bodySha && Boolean(JSON.parse(body).resolution);
     const verifyUser = authUserId ?? quote.auth_user_id;
     if (verifyUser) {
       const liveActor = await api.membership(verifyUser, ws);
@@ -1287,7 +1292,7 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
     return rows[0];
   });
   if (!order) return { jobId, submitted: false, deduplicated: true };
-  const outcome = await send(db, api, order, body);
+  const outcome = await send(db, api, order, body, undefined, 'video', preserveQuote);
   return (outcome && typeof outcome === 'object') ? outcome : { jobId, submitted: true };
 }
 
@@ -1506,8 +1511,9 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
 
+  order.requestedDurationSec = requestedDuration(step);
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
-    hasQuotedPortraits(step));
+    hasQuotedPortraits(step) || Boolean(step.quotedImageResolution || step.quotedVideoResolution));
   return typeof delay === 'number' ? delay : undefined;
 }
 
@@ -1550,6 +1556,8 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       (extract(epoch from (now()-r.created_at))*1000)::float8 AS run_age_ms`);
   const results = await Promise.allSettled(rows.map(async order => {
     const { modality, plan } = await resolveOrderContext(order, services);
+    const step = plan?.steps.find(s => s.nodeId === order.node_id);
+    if (step) order.requestedDurationSec = requestedDuration(step);
     if (modality === 'editor') return;
     const inspectOrder = async () => {
       if (services) await services.bus.reserve(order.workspaceId, order.job_id);

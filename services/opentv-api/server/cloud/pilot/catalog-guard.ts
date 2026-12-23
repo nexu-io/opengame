@@ -1,3 +1,4 @@
+import { hasMediaModels } from '../auth/sessionCoalesce.ts';
 import type { CloudCatalogModelEntry } from './media.ts';
 import { normalizeCloudMediaModel } from './media.ts';
 
@@ -327,7 +328,7 @@ export function createCachedCatalogLoader(
     const task = (async (): Promise<readonly CloudCatalogModelEntry[] | undefined> => {
       try {
         const models = await fetchCatalog(actor);
-        if (Array.isArray(models) && models.length > 0) {
+        if (Array.isArray(models) && hasMediaModels(models)) {
           if (cache.size >= maxEntries) {
             const oldestKey = cache.keys().next().value;
             if (oldestKey !== undefined) cache.delete(oldestKey);

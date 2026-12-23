@@ -9,7 +9,7 @@ import type { InteractiveStoryDocument } from '../../../../../packages/opentv-sh
 import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
-import { media as pilotMedia } from '../pilot/media.ts';
+import { media as pilotMedia, normalizeCloudCatalogRow, resolveCloudTextModels } from '../pilot/media.ts';
 import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
@@ -447,6 +447,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       edges: [],
     });
     let persistedNodeId: string | null = null;
+    let storedQuote: Record<string, unknown> | undefined;
     const confirmedRuns = new Set<string>();
     const insertedJobNodeIds: string[] = [];
 
@@ -467,7 +468,11 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         }
         if (sql.includes('INSERT INTO tv_quote_confirmations')) {
           persistedNodeId = (params[9] as string | null) ?? null;
+          storedQuote = { input_fingerprint: params[6], execution_id: params[7], video_resolutions: params[11] };
           return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_quote_confirmations q')) {
+          return { rows: storedQuote ? [storedQuote] : [], rowCount: Number(Boolean(storedQuote)) };
         }
         if (sql.includes('SELECT 1 FROM tv_quote_confirmations')) {
           return { rows: [{ '?column?': 1 }], rowCount: 1 };
@@ -501,7 +506,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         return [];
       },
       async catalog() {
-        return [];
+        return pilotMedia({ AMR_API_INTERNAL_URL: 'https://media.invalid', AMR_INTERNAL_TOKEN: 'test' },
+          async () => Response.json({ models: [{ model: 'happywan', kind: 'video' }] })
+        ).catalog(TEST_ACTOR);
       },
       async estimate(_actor: WorkspaceActor, data: unknown) {
         const dur = Number((data as { durationSec?: number }).durationSec ?? 5);
@@ -619,7 +626,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     const tpl = BUILTIN_WORKFLOW_TEMPLATES.find((t) => t.id === 'tpl-short-drama-9x16');
     assert.ok(tpl, 'tpl-short-drama-9x16 must exist');
     const adapted = adaptWorkflowTemplateForCloud(tpl, []);
-    const graphText = JSON.stringify({ nodes: adapted.nodes, edges: adapted.edges });
+    let graphText = JSON.stringify({ nodes: adapted.nodes, edges: adapted.edges });
     const queuedNodes: string[] = [];
     const stagedNodes: string[] = [];
 
@@ -742,7 +749,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     };
     const firstVideoNode = adapted.nodes.find((n) => n.type === 'video' && typeof n.data.model === 'string')!;
     assert.ok(firstVideoNode, 'adapted template must contain a priced video node');
-    const scopedPreviewRes = await app.request('/projects/p1/quote-confirmations', {
+    const previewScope = () => app.request('/projects/p1/quote-confirmations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -752,6 +759,15 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         nodeIds: [firstVideoNode.id, 'n-editor'],
       }),
     });
+    // Only the video and editor will run. The keyframe must already have an output.
+    const missing = await previewScope();
+    assert.equal(missing.status, 400);
+    assert.match(await missing.text(), /MISSING_UPSTREAM_ASSET/);
+    assert.deepEqual(stagedNodes, []);
+    const graph = JSON.parse(graphText);
+    graph.nodes.find((n: { id: string }) => n.id === 'n-keyframe-1').data.outputAssets = [{ id: 'keyframe-image', kind: 'image' }];
+    graphText = JSON.stringify(graph);
+    const scopedPreviewRes = await previewScope();
     assert.equal(scopedPreviewRes.status, 200);
     const scopedCard = (await scopedPreviewRes.json()) as {
       quoteId: string;
@@ -945,8 +961,8 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       () => mediaTrunc.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
       (err: unknown) => err instanceof Denied && err.status === 422 && !String(err.detail ?? '').startsWith('{'),
     );
-    const media500 = pilotMedia(amrEnv, async () =>
-      new Response(
+    const media500 = pilotMedia(amrEnv, async (_, init) =>
+      !init?.body ? Response.json({ models: [] }) : new Response(
         JSON.stringify({ code: 'model_unpriced', message: 'No pricing rule for model at https://amr.internal/p' }),
         { status: 500, headers: { 'content-type': 'application/json' } },
       ),
@@ -955,9 +971,9 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       () => media500.estimate(TEST_ACTOR, { model: 'happywan-i2v' }),
       (err: unknown) =>
         err instanceof Denied
-        && err.status === 503
-        && err.message === 'MEDIA_UNAVAILABLE'
-        && String(err.detail ?? '').includes('MODEL_UNPRICED')
+        && err.status === 409
+        && err.message === 'MODEL_UNPRICED'
+        && String(err.detail ?? '').includes('Pricing is temporarily unavailable')
         && !String(err.detail ?? '').includes('amr.internal'),
     );
 
@@ -1087,3 +1103,93 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(projectTitleMutated, false, 'unknown canvasId must abort PATCH atomically before mutating project title');
   });
 });
+
+it('rejects a missing upstream image or malformed graph during preview before calling AMR', async () => {
+  const graph = {
+    nodes: [
+      { id: 'hero', type: 'image', data: { model: 'nano-banana-3' } },
+      { id: 'shot', type: 'image', data: { model: 'nano-banana-3' } },
+    ],
+    edges: [{ source: 'hero', target: 'shot' }],
+  };
+  const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
+  const pricing = pilotMedia({}, async () => { throw new Error('Unexpected AMR request'); });
+  const app = withActor(new Hono<CloudEnv>());
+  app.route('/', quotes(db, {} as Amr, { ...pricing, catalog: async () => [normalizeCloudCatalogRow({ model: 'nano-banana-3', kind: 'image' }, {})!] }, 'fixture'));
+  const preview = () => app.request('/projects/p1/quote-confirmations', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: 'shot' }),
+  });
+  const missing = await preview();
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json() as { message: string }).message, /Generate the upstream image/);
+  graph.edges[0].source = 'unknown';
+  const invalid = await preview();
+  assert.equal(invalid.status, 422);
+  assert.match((await invalid.json() as { message: string }).message, /canvas connections/);
+});
+
+it('returns the same actionable media errors for Studio preview and confirmation before any write', async () => {
+  for (const [code, status] of [
+    ['INVALID_GRAPH', 422], ['MISSING_UPSTREAM_ASSET', 400], ['INVALID_RESOLUTION', 400],
+    ['MODEL_UNPRICED', 409], ['INSUFFICIENT_BALANCE', 402], ['MEDIA_UNAVAILABLE', 503],
+  ] as const) {
+    const graph = {
+      nodes: [
+        { id: 'image', type: 'image', data: { model: 'nano-banana-3' } },
+        { id: 'shot', type: 'video', data: {
+          model: 'kling-4.5-preview', durationSec: 5, prompt: 'rain',
+          ...(code === 'INVALID_RESOLUTION' ? { resolution: '720p' } : {}),
+        } },
+      ],
+      edges: code === 'INVALID_GRAPH' ? [{ source: 'shot', target: 'image' }, { source: 'image', target: 'shot' }]
+        : code === 'MISSING_UPSTREAM_ASSET' ? [{ source: 'image', target: 'shot' }] : [],
+    };
+    const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
+    const pricing = pilotMedia({ AMR_API_INTERNAL_URL: 'https://media.invalid', AMR_INTERNAL_TOKEN: 'test' }, async (_, init) => {
+      if (code === 'MEDIA_UNAVAILABLE') return Response.json({}, { status: 503 });
+      if (!init?.body) return Response.json({ models: [
+        { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: ['1080p', '480p'] } },
+      ] });
+      return Response.json({ error: { code: code.toLowerCase(), message: 'Provider detail' } }, { status: status === 409 ? 500 : status });
+    });
+    const app = withActor(new Hono<CloudEnv>());
+    app.route('/', quotes(db, {} as Amr, pricing, 'fixture'));
+    for (const suffix of ['', '/previous/confirm']) {
+      const res = await app.request('/projects/p1/quote-confirmations' + suffix, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: 'shot' }),
+      });
+      assert.equal(res.status, status, code);
+      assert.equal((await res.json() as { error: string }).error, code);
+    }
+  }
+});
+
+for (const [type, model] of [['video', 'happywan'], ['image', 'libtv/image']] as const) {
+  for (const failure of ['empty', 'text-only', 'offline']) {
+    it(`stops Studio preview and confirmation for ${model} when the catalog is ${failure}`, async () => {
+      const graph = { nodes: [{ id: 'shot', type, data: { model, durationSec: 5, prompt: 'rain' } }], edges: [] };
+      const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
+      let estimates = 0;
+      const app = withActor(new Hono<CloudEnv>());
+      app.route('/', quotes(db, {} as Amr, {
+        async catalog() {
+          if (failure === 'offline') throw new Error('upstream unavailable');
+          return failure === 'empty' ? [] : resolveCloudTextModels({});
+        },
+        async estimate() { estimates++; return 10n; },
+      }, 'fixture'));
+      for (const suffix of ['', '/previous/confirm']) {
+        const res = await app.request('/projects/p1/quote-confirmations' + suffix, {
+          method: 'POST', body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch' }),
+        });
+        assert.equal(res.status, 503);
+        const body = await res.json() as { error: string; message: string };
+        assert.equal(body.error, 'MEDIA_UNAVAILABLE');
+        assert.match(body.message, /retry/i);
+      }
+      assert.equal(estimates, 0);
+    });
+  }
+}

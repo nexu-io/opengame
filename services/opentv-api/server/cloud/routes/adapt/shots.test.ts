@@ -88,6 +88,62 @@ it('keeps shared lighting and location across cuts without importing a different
   assert.doesNotMatch(prompts[2], /steel counter/);
 });
 
+it('prefers the lowest priced Kling tier when 720p is unavailable', () => {
+  const [kling] = videoOptions([{ ...model, model: 'kling-4.5-preview', capabilities: {
+    ...model.capabilities, resolutions: { values: ['1080p', '480p'] },
+  } }]);
+  assert.equal(kling.resolution, '480p');
+});
+
+it('retains normalized H3 and uppercase tiers and honors an explicit catalog default', () => {
+  const options = (id: string, values: string[], preferred?: string) =>
+    videoOptions([{ ...model, model: id, capabilities: {
+      ...model.capabilities, resolutions: { values, default: preferred },
+    } }])[0]?.resolution;
+  assert.equal(options('minimax-h3', ['720p', '1080p']), '768p');
+  assert.equal(options('minimax-h3', ['720P']), '768p');
+  assert.equal(options('other', ['720P', '1080p']), '720p');
+  assert.equal(options('other', ['4K', '2K'], '4K'), '4k');
+});
+
+it('accepts array resolution capabilities in Adapt without losing the catalog default', () => {
+  const options = videoOptions([
+    { ...model, model: 'kling-4.5-preview', capabilities: { ...model.capabilities, resolutions: ['1080p', '480p'] } },
+    { ...model, model: 'minimax-h3', capabilities: {
+      ...model.capabilities, resolutions: ['720p', '1080p'], defaultResolution: '1080p',
+    } },
+  ]);
+  assert.deepEqual(options.map(option => option.resolution), ['480p', '1080p']);
+});
+
+it('honors the snake_case catalog default for adaptation quotes and orders', () => {
+  const [choice] = videoOptions([{ ...model, capabilities: {
+    ...model.capabilities, resolutions: ['1080p', '480p'], default_resolution: '1080p',
+  } }]);
+  assert.equal(choice.resolution, '1080p');
+  assert.equal(JSON.parse(planMissing(orderedShots(script, { nodes }), choice, true)[0].body).resolution, '1080p');
+});
+
+it('prefers 1080p over 2K regardless of catalog order unless 2K is the declared default', () => {
+  const option = (resolutions: string[], defaultResolution?: string) =>
+    videoOptions([{ ...model, capabilities: { ...model.capabilities, resolutions, defaultResolution } }])[0];
+  assert.equal(option(['2K', '1080p']).resolution, '1080p');
+  assert.equal(option(['1080p', '2K']).resolution, '1080p');
+  assert.equal(option(['1080p', '2K'], '2K').resolution, '2k');
+});
+
+it('keeps video rows with null resolution defaults and honors the next available default', () => {
+  const [choice] = videoOptions([{ ...model, capabilities: {
+    ...model.capabilities, resolutions: { values: ['480p', '1080p'], default: null },
+    defaultResolution: null, default_resolution: null,
+  } }]);
+  assert.equal(choice?.resolution, '480p');
+  const [snake] = videoOptions([{ ...model, capabilities: {
+    ...model.capabilities, resolutions: ['480p', '1080p'], defaultResolution: null, default_resolution: '1080p',
+  } }]);
+  assert.equal(snake?.resolution, '1080p');
+});
+
 it('uses named portraits only for visible cast and opt-in multi-reference profiles', () => {
   const portraits = productionScript.parse({ ...script,
     characters: script.characters.map(c => ({ ...c, libraryItemId: 'cast-' + c.id })) });

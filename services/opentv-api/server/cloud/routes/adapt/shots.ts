@@ -1,3 +1,4 @@
+import { cloudVideoResolutions } from '../../../../../../packages/opentv-shared/video-resolutions.ts';
 import { z } from 'zod';
 import { Denied } from '../../pilot/access.ts';
 import type { Step } from '../../workers/gen/plan.ts';
@@ -29,7 +30,12 @@ const profile = z.object({
   model: z.string(), kind: z.string(), enabled: z.boolean().optional(), display_name: z.string().optional(),
   capabilities: z.object({
     durations: z.object({ values: z.array(z.number()) }),
-    resolutions: z.object({ values: z.array(z.string()) }),
+    resolutions: z.union([
+      z.array(z.string()),
+      z.object({ values: z.array(z.string()), default: z.string().nullish() }),
+    ]),
+    defaultResolution: z.string().nullish(),
+    default_resolution: z.string().nullish(),
     ratios: z.object({ values: z.array(z.string()) }),
     supports_audio_toggle: z.boolean().optional(),
     max_input_images: z.unknown().optional(),
@@ -44,7 +50,7 @@ export function videoOptions(raw: unknown) {
     const parsed = profile.safeParse(row);
     if (!parsed.success || parsed.data.kind !== 'video' || parsed.data.enabled === false) return [];
     const { model, display_name, capabilities: caps } = parsed.data;
-    const resolution = ['720p', '1080p', '480p'].find(r => caps.resolutions.values.includes(r));
+    const [resolution] = cloudVideoResolutions(model, caps.resolutions, caps.defaultResolution ?? caps.default_resolution);
     if (!resolution) return [];
     // A two-image limit may mean first/last frames only. Follow the canvas
     // multi-reference boundary and honor explicit role restrictions.

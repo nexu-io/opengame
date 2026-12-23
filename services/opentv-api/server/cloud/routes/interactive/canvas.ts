@@ -65,7 +65,7 @@ export function canvasNode(story: Story, node: StoryNode, type: 'video' | 'image
   const prompt = [story.production?.stylePrompt, style?.prompt, node.visualPrompt || node.summary || node.dialogue || node.title]
     .filter(Boolean).join('\n');
   return { id: randomUUID(), type, position: node.position, data: {
-    label: node.title, resolution: '720p', prompt, dialogueText: node.dialogue,
+    label: node.title, prompt, dialogueText: node.dialogue,
     model: type === 'video' ? story.production?.videoModel : story.production?.imageModel,
     durationSec: Math.max(1, Math.round(node.media.durationMs / 1000)), aspectRatio: story.aspectRatio,
     generateAudio: story.production?.generateAudio,

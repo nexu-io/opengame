@@ -76,7 +76,9 @@ it('binds quotes to a session, time, price and ordered missing shots before any 
   let priceFlags: Record<string, unknown> = { exact: false, is_estimate: true };
   let pricingError = '';
   t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    if (pricingError === 'catalog') return Response.json({}, { status: 503 });
     if (url.pathname.endsWith('/models')) return Response.json({ models });
+    if (pricingError === 'model_unpriced') return Response.json({ error: { code: pricingError } }, { status: 500 });
     if (pricingError) return Response.json({ error: { code: pricingError } }, { status: 402 });
     return Response.json({ credits, ...priceFlags });
   });
@@ -120,6 +122,18 @@ it('binds quotes to a session, time, price and ordered missing shots before any 
   assert.equal(count, 2);
   assert.equal(total, '100');
   const card = { quoteId, expiresAt, acceptEstimate: true };
+  for (const data of [{}, card]) {
+    for (const [failure, status, code] of [
+      ['catalog', 503, 'MEDIA_UNAVAILABLE'], ['model_unpriced', 409, 'MODEL_UNPRICED'],
+      ['insufficient_balance', 402, 'INSUFFICIENT_BALANCE'],
+    ] as const) {
+      pricingError = failure;
+      assert.equal((await quote(data, status)).error, code);
+    }
+    pricingError = '';
+    assert.equal((await quote({ ...data, model: 'missing' }, 409)).error, 'MODEL_UNAVAILABLE');
+    assert.equal(writes, 0);
+  }
   for (const edit of [{ acceptEstimate: false }, { expiresAt: 1 }, { expiresAt: expiresAt + 1 }, { preview: true }]) {
     assert.equal((await quote({ ...card, ...edit }, 409)).error, 'QUOTE_CHANGED');
   }

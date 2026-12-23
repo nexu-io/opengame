@@ -191,6 +191,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       referenceImages: steps.reduce((total, step) => total + (step.staticAssets?.length ?? 0), 0),
     });
     if (!sameSecret(input.quoteId, quoteId) || (estimated && !input.acceptEstimate)) throw new Denied(409, 'QUOTE_CHANGED');
+    for (const step of steps) step.quotedVideoResolution = option.resolution;
     const authUserId = await requireWriter(c, hash);
     if (!bus) {
       bus = transport(env);

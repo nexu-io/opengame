@@ -1,8 +1,12 @@
+import { planMissing } from '../../routes/adapt/shots.ts';
+import { getAllowedResolutions, reconcileNodeParamsForModel } from '../../../../../../packages/opentv-shared/model-capabilities.ts';
+import { estimateInputs, quoteInputs } from '../../pilot/estimate-inputs.ts';
+import { signQuoteCard } from '../../pilot/quotes.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import type { Pool } from 'pg';
-import { media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
+import { catalogResolution, media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
 import { normalizeGeneratedAssetId } from '../../routes/assets/media.ts';
 import { assets as createAssetsRoutes } from '../../routes/assets/index.ts';
 import { Hono } from 'hono';
@@ -118,7 +122,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       generateAudio: false,
     });
     assert.equal(vidCredits, 250n);
-    const vidEstimateBody = calls[1].body!;
+    const vidEstimateBody = calls.at(-1)!.body!;
     assert.equal(vidEstimateBody.model, 'happywan');
     assert.equal('operation' in vidEstimateBody, false, 'must NOT hardcode operation="generations" on video pricing');
     assert.equal(vidEstimateBody.duration, 5);
@@ -131,10 +135,10 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
       aspectRatio: '9:16',
     });
     assert.equal(imgCredits, 250n);
-    const imgEstimateBody = calls[2].body!;
+    const imgEstimateBody = calls.at(-1)!.body!;
     assert.equal(imgEstimateBody.size, '1K');
     assert.equal(imgEstimateBody.resolution, '1K');
-    assert.equal('operation' in imgEstimateBody, false);
+    assert.equal(imgEstimateBody.operation, 'generations');
   });
 
   it('dispatches sync image, sync audio bytes, and text chat completions to AMR and writes takes + canvas:updated SSE', async () => {
@@ -1211,6 +1215,18 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
+  it('keeps ambiguous video submissions recoverable and stops on definitive pricing or resolution rejections', async () => {
+    for (const [status, code, expected] of [
+      [500, 'model_unpriced', 'submitting'], [402, 'insufficient_balance', 'failed'], [400, 'invalid_resolution', 'failed'],
+    ] as const) {
+      const f = fixture('video');
+      await f.send(() => Response.json({ error: { code } }, { status }));
+      assert.equal(f.job.status, expected);
+      assert.equal(f.job.errorCode, code);
+      assert.equal(f.calls.length, 1);
+    }
+  });
+
   it('records sanitized rejection details on all modalities and handles invalid chat JSON, network and timeout errors', async () => {
     for (const modality of ['audio', 'image', 'text', 'video'] as const) {
       const f = fixture(modality);
@@ -1596,7 +1612,80 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(futureModelT2v.ratio, '9:16', 'T2V preserves explicit aspectRatio when no frame is attached');
   });
 
-  it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {
+  for (const message of ['supported resolutions: 1080p', 'generate_audio not supported', 'invalid ratio']) {
+    it('requires a new quote instead of rewriting a confirmed video on HTTP 400: ' + message, async () => {
+      const f = fixture('video');
+      const graph = { nodes: [{ id: 'node', type: 'video', data: {
+        model: 'happywan', resolution: '720p', durationSec: 6, aspectRatio: '16:9', generateAudio: true,
+      } }] };
+      const [step] = planSteps(graph as never, 'node', [], { node: '720p' });
+      f.plan.steps = [step];
+      f.order.request_body_sha256 = digest(step.body);
+      await f.send(() => Response.json({ error: { code: 'invalid_request', message } }, { status: 400 }));
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'QUOTE_INVALID');
+      assert.match(String(f.job.errorMessage), /new quote/i);
+    });
+  }
+
+  it('preserves a genuine policy rejection on a confirmed video even when the message mentions resolution', async () => {
+    const f = fixture('video');
+    const [step] = planSteps({ nodes: [{ id: 'node', type: 'video',
+      data: { model: 'happywan' } }] } as never, 'node', [], { node: '720p' });
+    f.plan.steps = [step];
+    f.order.request_body_sha256 = digest(step.body);
+    await f.send(() => Response.json({ error: {
+      code: 'InputAudioSensitiveContentDetected', message: 'supported resolutions: 1080p',
+    } }, { status: 400 }));
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.job.errorCode, 'InputAudioSensitiveContentDetected');
+  });
+
+  it('retains pre-billing resolution adaptation for old unbound video plans', async () => {
+    const f = fixture('video');
+    const [step] = planSteps({ nodes: [{ id: 'node', type: 'video',
+      data: { model: 'happywan', resolution: '720p' } }] } as never, 'node');
+    f.plan.steps = [step];
+    f.order.request_body_sha256 = digest(step.body);
+    await f.send(() => Response.json({ error: { message: 'supported resolutions: 1080p' } }, { status: 400 }));
+    assert.equal(f.calls.length, 2);
+  });
+
+  it('rejects a changed or missing quoted video input before submitting a paid request', async () => {
+    for (const scenario of ['changed', 'missing-uploader', 'missing-canvas', 'same', 'planned', 'planned-replaced']) {
+      const f = fixture('video');
+      const node = { id: 'node', type: 'video', data: { model: 'happywan', durationSec: 5 } };
+      const source = { id: 'still', type: 'image', data: { outputAssets: [{ id: 'old', kind: 'image' }] } };
+      const graph = { nodes: [node, source], edges: [{ source: 'still', target: 'node' }] };
+      const tiers: Record<string, string> = { node: '720p' };
+      if (scenario.startsWith('planned')) tiers.still = '2K';
+      const [step] = planSteps(graph as never, 'node', [], tiers);
+      f.plan.steps = [step];
+      Object.assign(f.order, { request_body_sha256: digest(step.body), project_id: 'p', canvas_id: 'c' });
+      if (scenario === 'changed' || scenario.startsWith('planned')) source.data.outputAssets[0].id = 'new';
+      const db = { ...f.db, query: async (sql: string, params: unknown[]) =>
+        sql.includes("status='succeeded'") && sql.includes('FROM tv_jobs')
+          ? { rows: [{ job_id: scenario === 'planned' ? 'new' : 'other', node_id: 'still' }] }
+          : sql.includes('SELECT graph FROM tv_canvases') ? { rows: scenario === 'missing-canvas' ? [] : [{ graph }] }
+          : f.db.query(sql, params) } as unknown as Pool;
+      const submitted: string[] = [];
+      const api = {
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+        uploadMedia: scenario === 'missing-uploader' ? undefined : async () => 'uploaded',
+        submit: async (_actor: unknown, _key: string, body: string) => {
+          submitted.push(body);
+          return Response.json({ error: { message: 'reference not supported' } }, { status: 400 });
+        },
+      } as unknown as Amr;
+      const media = { readAsset: async () => ({ bytes: new Uint8Array([1]), contentType: 'image/png' }) } as unknown as Services['media'];
+      await dispatch(db, api, { bus: f.bus, media }, f.ticket);
+      assert.equal(submitted.length, scenario === 'same' || scenario === 'planned' ? 1 : 0, scenario);
+      assert.equal(f.job.status, 'failed');
+    }
+  });
+
+  async function submitUnpublishedProfile(quoted: boolean) {
     const f = fixture('image');
     const stepBody = JSON.stringify({
       model: 'seedream-5.0',
@@ -1606,7 +1695,7 @@ describe('OPEND-8361 generation recovery', () => {
     f.order.request_body_sha256 = digest(stepBody);
     f.bus.load = async () => ({
       sessionHash: 'hash',
-      steps: [{ nodeId: 'node', body: stepBody, parents: [], modality: 'image' }],
+      steps: [{ nodeId: 'node', body: stepBody, parents: [], modality: 'image', ...(quoted ? { quotedImageResolution: '1K' } : {}) }],
     });
     const submitted: Array<{ key: string | null; body: Record<string, unknown> }> = [];
     const customApi = {
@@ -1671,12 +1760,24 @@ describe('OPEND-8361 generation recovery', () => {
       },
       { workspaceId: 'ws', jobId: 'job' },
     );
+    return { submitted, savedBlobs, job: f.job };
+  }
+
+  it('does not resubmit a confirmed image at a different tier on an unpublished profile error', async () => {
+    const { submitted, savedBlobs, job } = await submitUnpublishedProfile(true);
+    assert.equal(submitted.length, 1);
+    assert.equal(savedBlobs.length, 0);
+    assert.equal(job.status, 'failed');
+  });
+
+  it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {
+    const { submitted, savedBlobs, job } = await submitUnpublishedProfile(false);
     assert.equal(submitted.length, 2, 'must retry once pre-billing with adapted profile');
     assert.deepEqual(submitted[0].body.output, { aspect_ratio: '9:16', resolution: '1K' });
     assert.deepEqual(submitted[1].body.output, { aspect_ratio: '9:16', resolution: '2K' });
     assert.notEqual(submitted[1].key, submitted[0].key, 'must rotate idempotency key on adapted resubmit');
     assert.equal(savedBlobs.length, 1);
-    assert.equal(f.job.status, 'succeeded');
+    assert.equal(job.status, 'succeeded');
   });
 
   it('recovers task_id from HTTP 409 request_state_unknown, tracks submitted body SHA for receipts, and exits 404 video_submission_not_found cleanly', async () => {
@@ -2325,4 +2426,233 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(savedMime, 'video/mp4', 'video saveUrl fallback contentType must be video/mp4');
     assert.equal(fMime.job.status, 'succeeded');
   });
+});
+
+describe('Catalog pricing and generation parity', () => {
+  const actor = { workspaceId: 'ws', memberId: 'member', role: 'editor', appUserId: 'user', writable: true };
+  const kling = 'opendesign:kling-4.5-preview';
+
+  function setup() {
+    const requests: Record<string, unknown>[] = [];
+    let catalogs = 0;
+    const media = createPilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.invalid', AMR_INTERNAL_TOKEN: 'fixture' },
+      async (_, init) => {
+        if (!init?.body) {
+          catalogs++;
+          return Response.json({ models: [
+            { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: { values: ['1080p', '480p'] } } },
+            { model: 'other', kind: 'video', capabilities: { resolutions: ['1080p', '540p'] } },
+            { model: 'standard', kind: 'video', capabilities: { resolutions: ['480p', '720p'] } },
+          ] });
+        }
+        const request = JSON.parse(String(init.body));
+        requests.push(request);
+        return Response.json(request.operation === 'generations'
+          ? { exact: true, credits: 0 }
+          : { exact: false, range: false, credits: 504 });
+      });
+    return { media, requests, catalogCalls: () => catalogs };
+  }
+
+  it('shares a quote catalog, prefers 720p then the lowest tier, and binds the tier even at the same price', async () => {
+    const { media, requests, catalogCalls } = setup();
+    const context = { resolutions: new Map<string, string>() };
+    const nodes = [kling, 'other', 'standard', 'minimax-h3'].map(model => ({
+      id: model, type: 'video', data: { model },
+    }));
+    const { items, catalog } = await quoteInputs(nodes, { nodes, edges: [] }, context.resolutions, () => media.catalog(actor));
+    for (const item of items) {
+      await media.estimateUnit(actor, item.data, catalog?.find(entry => entry.id === item.id));
+    }
+    assert.equal(catalogCalls(), 1);
+    assert.deepEqual(requests.map(r => r.resolution), ['480p', '540p', '720p', '768p']);
+    const costs = new Map([['other', 504n]]);
+    const signature = signQuoteCard('fixture', actor, 'graph', costs, context.resolutions);
+    const graph = { nodes: [{ id: 'other', type: 'video', data: { model: 'other' } }] };
+    const [step] = planSteps(graph as never, 'other', [], Object.fromEntries(context.resolutions));
+    assert.equal(JSON.parse(step.body).resolution, requests[1].resolution);
+    context.resolutions.set('other', '1080p');
+    assert.notEqual(signQuoteCard('fixture', actor, 'graph', costs, context.resolutions), signature);
+  });
+
+  it('rejects explicit unsupported tiers before pricing and preserves a supported choice', async () => {
+    const { media, requests } = setup();
+    await assert.rejects(media.estimate(actor, { model: kling, resolution: '720p' }),
+      { status: 400, message: 'INVALID_RESOLUTION', detail: /480p, 1080p/ });
+    assert.equal(requests.length, 0);
+    await media.estimate(actor, { model: kling, resolution: '1080p' });
+    assert.equal(requests[0].resolution, '1080p');
+  });
+
+  it('offers only priced Kling tiers in the Studio dock even before capabilities arrive', () => {
+    const model = { id: kling, providerKind: 'opendesign-account', providerId: 'opendesign-account',
+      name: 'Kling', displayName: 'Kling', categories: [], costTier: 'standard', modality: 'video' } as const;
+    for (const resolutions of [undefined, ['1080p', '720p', '480p']]) {
+      const descriptor = { ...model, categories: [], capabilities: { resolutions } };
+      assert.deepEqual(getAllowedResolutions('video', descriptor), ['480p', '1080p']);
+      assert.equal(reconcileNodeParamsForModel('video', { resolution: '720p' }, descriptor).resolution, '480p');
+      assert.equal(reconcileNodeParamsForModel('video', { resolution: '1080p' }, descriptor).resolution, undefined);
+    }
+  });
+
+  it('quotes the same 2K image as a generation or an edit, counting planned character frames and unique attachments', async () => {
+    const { media, requests } = setup();
+    const target = { id: 'target', type: 'image', data: { model: 'nano-banana-3', resolution: '2K', inputImages: 99 } };
+    const hero = { id: 'hero', type: 'image', data: { model: 'nano-banana-3' } };
+    const edge = { source: hero.id, target: target.id, targetHandle: 'character' };
+    const nodes = [target, hero];
+    const quote = async () => media.estimate(actor, await estimateInputs(target, { nodes, edges: [] }));
+    assert.equal(await quote(), 0n);
+    const withCharacter = async () => media.estimate(actor, await estimateInputs(target,
+      { nodes, edges: [edge, edge] }, new Set(['hero', 'target'])));
+    assert.equal(await withCharacter(), 504n);
+    Object.assign(target.data, { inputAssets: [{ kind: 'image', id: 'still' }], referenceImages: ['still'] });
+    assert.equal(await quote(), 504n);
+    Object.assign(target.data, { model: 'seedream-5.5' });
+    await withCharacter();
+    assert.deepEqual(requests.map(r => [r.operation, r.input_images, r.has_video_input, r.size]), [
+      ['generations', 0, false, '2K'], ['edits', 1, false, '2K'], ['edits', 1, false, '2K'], ['edits', 2, false, '2K'],
+    ]);
+  });
+
+  it('prices frame roles and reference video metadata without substituting the output duration', async () => {
+    const { media, requests } = setup();
+    const video = { id: 'vid', type: 'video', data: { model: kling, durationSec: 10,
+      inputAssets: [{ kind: 'image', role: 'reference', id: 'still' }] } };
+    const clip = { id: 'clip', type: 'video', data: { durationSec: 30, outputAssets: [{ id: 'clip-input', kind: 'video', durationSec: 2.1 }] } };
+    const graph = { nodes: [video, clip, { id: 'frame', type: 'image', data: {} }], edges: [
+      { source: 'clip', target: video.id },
+      ...['first_frame', 'last_frame'].map(targetHandle => ({ source: 'frame', target: video.id, targetHandle })),
+    ] };
+    await media.estimate(actor, await estimateInputs(video, graph, new Set(['frame'])));
+    assert.equal(requests[0].input_images, 2, 'the planner reconciles the duplicate frame when a video is present');
+    assert.equal(requests[0].has_video_input, true);
+    assert.equal(requests[0].input_video_seconds, 3);
+    clip.data.outputAssets[0].durationSec = 0;
+    await media.estimate(actor, await estimateInputs(video, graph, new Set(['frame'])));
+    assert.equal(requests[1].has_video_input, true);
+    assert.equal('input_video_seconds' in requests[1], false);
+    await media.estimate(actor, { model: kling });
+    assert.equal(requests[2].has_video_input, false);
+    assert.equal('input_video_seconds' in requests[2], false);
+  });
+});
+
+describe('Reference video duration sources', () => {
+  const target = { id: 'next', type: 'video', data: { model: 'happywan', durationSec: 8 } };
+  const chain = (data: Record<string, unknown>) => ({
+    nodes: [target, { id: 'prior', type: 'video', data }],
+    edges: [{ source: 'prior', target: target.id }],
+  });
+
+  it('uses the scheduled upstream duration for a whole-canvas run instead of a stale take', async () => {
+    const graph = chain({ model: 'happywan', durationSec: 6, outputAssets: [{ id: 'old', durationSec: 10 }] });
+    const spec = await estimateInputs(target, graph, new Set(['prior', 'next']));
+    assert.equal(spec.inputVideoSeconds, 6);
+  });
+
+  it('prices the catalog-adjusted duration of a scheduled reference video', async () => {
+    const graph = chain({ model: 'happywan', durationSec: 6 });
+    const catalog = [{ id: 'opendesign:happywan', modality: 'video', capabilities: { durations: [8] } }];
+    const spec = await estimateInputs(target, graph, new Set(['prior', 'next']), catalog as never);
+    assert.equal(spec.inputVideoSeconds, 8);
+  });
+
+  it('keeps the prior shot duration for a new adaptation chain with no output yet', async () => {
+    const graph = chain({ model: 'happywan', durationSec: 4 });
+    const spec = await estimateInputs(target, graph, new Set(['prior', 'next']));
+    assert.equal(spec.inputVideoSeconds, 4);
+    assert.equal(spec.hasVideoInput, true);
+  });
+
+  it('rejects a missing unscheduled upstream video during pricing', async () => {
+    const graph = chain({ model: 'happywan', durationSec: 4 });
+    await assert.rejects(estimateInputs(target, graph), {
+      status: 400, message: 'MISSING_UPSTREAM_ASSET', detail: /video.*prior/,
+    });
+    const planned = await estimateInputs(target, graph, new Set(['prior']));
+    assert.equal(planned.inputVideoSeconds, 4);
+  });
+
+  it('persists the requested video duration on the take and reuses it for subsequent quotes', async () => {
+    const [step] = planSteps(chain({ model: 'happywan', durationSec: 7 }) as never, 'prior');
+    await verifyDuration(step);
+  });
+
+  it('persists the Adapt shot duration for subsequent reference quotes', async () => {
+    const [step] = planMissing([{
+      id: 'prior', portraits: [], asset: undefined, title: 'Shot', dialogue: '', prompt: 'Pan', aspectRatio: '9:16', durationSec: 7,
+    }], { model: 'happywan', label: 'Video', resolution: '720p', ratios: ['9:16'], durations: [7], audio: false }, false);
+    await verifyDuration(step);
+  });
+
+  async function verifyDuration(step: Plan['steps'][number]) {
+    const order = { workspaceId: 'ws', job_id: 'prior-job', node_id: 'prior', task_id: 'task', status: 'running', order_seq: '1' };
+    let take: { durationSec: number; outputAssets: { durationSec: number }[] } | undefined;
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes('WITH due')) return { rows: [order] };
+      if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'running' }] };
+      if (sql.includes('WITH target')) take = params[4] as typeof take;
+      return { rowCount: 1, rows: [{
+        project_id: 'project', canvas_id: 'canvas', node_id: 'prior', nodeId: 'prior', status: 'succeeded',
+      }] };
+    };
+    const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+    const api = { inspect: async () => Response.json({ status: 'succeeded' }) } as unknown as ReturnType<typeof createAmr>;
+    const services = {
+      bus: {
+        load: async () => ({ steps: [step] }), reserve: async () => true, release: async () => {},
+        client: { publish: async () => {} },
+      },
+      media: { save: async () => ({ sha: 'a'.repeat(64), size: 1 }) },
+    } as unknown as Services;
+    await inspectDue(db, api, services);
+    assert.equal(take?.durationSec, 7);
+    assert.equal(take?.outputAssets[0].durationSec, 7);
+    const spec = await estimateInputs(target, chain({ outputAssets: take?.outputAssets }));
+    assert.equal(spec.inputVideoSeconds, 7);
+  }
+
+  it('logs one fallback and omits unknown seconds without rejecting or inventing an input duration', async t => {
+    const warning = t.mock.method(console, 'warn', () => {});
+    const spec = await estimateInputs(target, chain({ durationSec: 15, outputAssets: [{ id: 'old-clip' }] }));
+    assert.equal(spec.hasVideoInput, true);
+    assert.equal(spec.inputVideoSeconds, 0);
+    assert.equal(warning.mock.callCount(), 1);
+  });
+});
+
+it('uses declared video defaults across the catalog, dock and pricing including 2K and 4K', async () => {
+  const resolutions: string[] = [];
+  const actor = { workspaceId: 'ws', memberId: 'm', role: 'editor', appUserId: 'user', writable: true };
+  const pricing = createPilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.invalid', AMR_INTERNAL_TOKEN: 'fixture' },
+    async (_, init) => {
+      if (!init?.body) return Response.json({ models: [
+        { model: 'wide', kind: 'video', capabilities: { resolutions: { values: ['480p', '2K', '4K'], default: '2K' } } },
+        { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: ['1080p', '480p'], defaultResolution: '1080p' } },
+      ] });
+      resolutions.push(JSON.parse(String(init.body)).resolution);
+      return Response.json({ exact: true, credits: 5 });
+    });
+  const wide = (await pricing.catalog(actor)).find(m => m.id === 'opendesign:wide')!;
+  const descriptor = { ...wide, costTier: 'standard' as const, capabilities: {
+    resolutions: wide.capabilities!.resolutions as string[], defaultResolution: wide.capabilities!.defaultResolution,
+  } };
+  assert.deepEqual(getAllowedResolutions('video', descriptor), ['2k', '480p', '4k']);
+  assert.equal(reconcileNodeParamsForModel('video', {}, descriptor).resolution, '2k');
+  await pricing.estimate(actor, { model: 'wide', nodeType: 'video' });
+  await pricing.estimate(actor, { model: 'wide', nodeType: 'video', resolution: '4K' });
+  await pricing.estimate(actor, { model: 'kling-4.5-preview' });
+  assert.deepEqual(resolutions, ['2k', '4k', '1080p']);
+});
+
+it('honors the declared H3 default while mapping explicit 720p to 768p', () => {
+  const catalog: Parameters<typeof catalogResolution>[2] = [{
+    id: 'opendesign:minimax-h3', name: 'H3', displayName: 'H3', modality: 'video', source: 'live',
+    providerId: 'opendesign-account', providerKind: 'opendesign-account', categories: [], description: '', supportedModes: [],
+    capabilities: { resolutions: ['720p', '1080p'], defaultResolution: '1080p' },
+  }];
+  assert.equal(catalogResolution('minimax-h3', undefined, catalog), '1080p');
+  assert.equal(catalogResolution('minimax-h3', '720P', catalog), '768p');
+  assert.equal(catalogResolution('minimax-h3', undefined, []), '768p');
 });

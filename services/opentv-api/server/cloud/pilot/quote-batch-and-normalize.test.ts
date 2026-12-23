@@ -7,7 +7,7 @@ import type { Amr } from '../auth/amr.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { Denied } from './access.ts';
 import { isNonBillableQuotedNode, isStaticMediaAnchorNode, quotes, resolveQuoteBatchSelection } from './quotes.ts';
-import { prepareMediaEstimateSpec } from './media.ts';
+import { prepareMediaEstimateSpec, normalizeCloudCatalogRow } from './media.ts';
 import { buildCloudVideoBody, planSteps } from '../workers/gen/plan.ts';
 import { ensureNodeLabel, preprocessAuthorRequestBody } from '../routes/internal-canvas-normalize.ts';
 
@@ -371,7 +371,7 @@ test('quotes resolves upstream text for empty TTS pricing and sets user_confirme
         estimatePayloads.push(payload as Record<string, unknown>);
         return 10n;
       },
-      catalog: async () => [],
+      catalog: async () => [normalizeCloudCatalogRow({ model: 'nano-banana-3', kind: 'image' }, {})!],
     },
     'test-secret-key',
     () => bus,

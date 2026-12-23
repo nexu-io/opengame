@@ -1,4 +1,4 @@
-h1:7OdKYXvH2F/71C6lDYfBtezMqlHV4xCc9AlH8LOZrx0=
+h1:CaowwdMzAx1ZzJPlrvJHxsAoil4ruCaAW3nPkn3MWbE=
 20261201000001_core.sql h1:dV52MPMoqSDbAgeziuOWih5/3GVUprPm1MAIXxqpNGM=
 20261201000002_assets.sql h1:E3SljAp4yknyF6ldF0IWpj6EMGOOHhDhljIuQqpg22o=
 20261201000003_jobs.sql h1:1KQg/CSexxzZIj3IkQ4hx4B396VkC8SEXB5q2BG4Yjs=
@@ -17,3 +17,4 @@ h1:7OdKYXvH2F/71C6lDYfBtezMqlHV4xCc9AlH8LOZrx0=
 20261201000016_project_metadata.sql h1:SkY8iOCXMAakyj/Q4/2MqxitmS2TSCJJXiysAtRhors=
 20261201000017_project_visibility.sql h1:kDKq0OzNdOEo3DsgO8CU8YulEgyndxR0ow2Rs4TqIaI=
 20261201000018_project_owner_profile.sql h1:QSbvQEKHV9EcoUg4eLsbzDd8zT9t4wSDVCN3M3fjqvE=
+20261223132816_quote_video_resolutions.sql h1:7kaW3NTk+yDUWbDKd/ukOTGcHS62skKYLc5XxoXpsEU=

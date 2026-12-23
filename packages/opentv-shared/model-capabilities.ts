@@ -1,3 +1,4 @@
+import { cloudVideoResolutions } from './video-resolutions.ts';
 import { KEY_REQUIRED_PRESETS } from './compatible-provider.ts';
 import { DEFAULT_MODEL_BY_MODALITY } from './model-defaults.ts';
 import { atlasUpscaler } from './atlas-upscaler.ts';
@@ -141,6 +142,10 @@ export function getAllowedResolutions(
     return [...DEFAULT_IMAGE_RESOLUTIONS];
   }
   if (nodeType === 'video') {
+    if (model?.id.startsWith('opendesign:')) {
+      const tiers = cloudVideoResolutions(model.id, model.capabilities?.resolutions, model.capabilities?.defaultResolution);
+      if (tiers.length) return tiers;
+    }
     if (model?.capabilities?.resolutions?.length) {
       return Array.from(new Set(model.capabilities.resolutions));
     }
@@ -286,7 +291,8 @@ export function reconcileNodeParamsForModel(
   }
 
   // Video node
-  if (caps?.resolutions?.length) {
+  const cloudTiers = model?.id.startsWith('opendesign:') ? cloudVideoResolutions(model.id, caps?.resolutions, caps?.defaultResolution) : [];
+  if (cloudTiers.length || caps?.resolutions?.length) {
     const allowedRes = getAllowedResolutions('video', model);
     const matchedRes = findResolutionMatch(allowedRes, current.resolution);
     if (matchedRes) {
@@ -294,7 +300,7 @@ export function reconcileNodeParamsForModel(
         patch.resolution = matchedRes;
       }
     } else {
-      const nextRes = findResolutionMatch(allowedRes, caps.defaultResolution) ?? allowedRes[0];
+      const nextRes = cloudTiers[0] ?? findResolutionMatch(allowedRes, caps?.defaultResolution) ?? allowedRes[0];
       if (nextRes && current.resolution !== nextRes) {
         patch.resolution = nextRes;
       }

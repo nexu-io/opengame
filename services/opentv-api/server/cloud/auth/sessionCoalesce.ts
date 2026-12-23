@@ -219,6 +219,11 @@ export function createSessionTouchThrottle(options: {
   };
 }
 
+// AMR may return no media rows while the catalog still includes locally configured text models.
+export function hasMediaModels(models: readonly CloudCatalogModelEntry[]) {
+  return models.some(model => model.modality !== 'text');
+}
+
 /**
  * Decorates a cloud `media` adapter's `catalog(actor)` method with short-TTL per-(workspaceId, memberId)
  * caching and in-flight deduplication while preserving error propagation (never caches failures).
@@ -256,7 +261,7 @@ export function wrapCachedCatalogMedia<
       const task = (async () => {
         try {
           const models = await inner.catalog(actor);
-          if (ttlMs > 0 && models.length > 0) {
+          if (ttlMs > 0 && hasMediaModels(models)) {
             setBounded(cache, key, { expiresAt: now() + ttlMs, models }, maxEntries);
           }
           return models;

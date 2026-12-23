@@ -25,8 +25,7 @@ import { registerOidc } from '../auth/oidc.ts';
 import { requireWorkspace, type CloudEnv } from '../auth/session.ts';
 import { mapStatusToFailureCode, metrics, type CloudMonitor, type OpenTvMcpCallerSource } from '../metrics.ts';
 import { pilot } from '../pilot/index.ts';
-import { media, normalizeCloudMediaModel } from '../pilot/media.ts';
-import { findCatalogModel } from '../pilot/model-capabilities.ts';
+import { media } from '../pilot/media.ts';
 import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
@@ -217,16 +216,8 @@ export function cloudApp(
         storage,
         ...(pricing
           ? {
-              estimateNodeCredits: async (node, actor) => {
-                const liveCatalog = cachedCatalogLoader
-                  ? await cachedCatalogLoader(actor).catch(() => undefined)
-                  : undefined;
-                const rawModel = typeof node.data?.model === 'string' ? node.data.model : '';
-                const mod = node.type === 'image' || node.type === 'video' || node.type === 'audio' ? node.type : undefined;
-                const catalogEntry = rawModel && liveCatalog?.length
-                  ? findCatalogModel(liveCatalog, normalizeCloudMediaModel(rawModel), mod)
-                  : undefined;
-                return pricing.estimate(
+              estimateNodeCredits: async (node, actor, catalogEntry) => {
+                return pricing.estimateUnit(
                   {
                     workspaceId: actor.workspaceId,
                     memberId: actor.memberId,
@@ -337,7 +328,7 @@ export function cloudApp(
   process.once('SIGTERM', () => presence.close());
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
-  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
@@ -348,7 +339,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/templates', customTemplates(db));
   app.route(cloudPrefix + '/prompt', promptRoutes(amr, env));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
-  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
   app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
   return app;

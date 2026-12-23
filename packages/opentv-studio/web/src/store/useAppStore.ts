@@ -1,3 +1,4 @@
+import { cloudVideoResolutions } from '@shared/video-resolutions';
 import { cloudEnabled, cloudScope, isCloud, subscribeWorkspace } from '../api/cloud';
 import { createConfirmationRequest, type ConfirmationState } from './appConfirmation';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
@@ -2728,6 +2729,11 @@ function createAppStore(
         nodeType,
       },
     };
+    if (nodeType === 'video' && opts?.data?.resolution === undefined && newNode.data.model?.startsWith('opendesign:')) {
+      const model = get().models.find(entry => entry.id === newNode.data.model);
+      const [preferred] = cloudVideoResolutions(newNode.data.model, model?.capabilities?.resolutions, model?.capabilities?.defaultResolution);
+      if (preferred) newNode.data.resolution = preferred;
+    }
     if (atlasUpscalerId(nodeType, newNode.data) && opts?.data?.resolution === undefined) {
       newNode.data.resolution = nodeType === 'video' ? '1080p' : undefined;
       if (nodeType === 'image') newNode.data.outscale ??= 2;

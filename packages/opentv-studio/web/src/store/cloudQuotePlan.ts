@@ -6,6 +6,7 @@ import {
 } from '../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasDocument, CanvasNode, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import type { WorkflowScope } from '../../../../../packages/opentv-shared/workflow-scope.ts';
+import { cloudEn, cloudZh } from '../i18n/cloud.ts';
 import { ApiError } from '../api/job-poll.ts';
 import type { CloudQuoteBatch, CloudQuoteCard } from '../api/cloudJobs.ts';
 
@@ -295,6 +296,10 @@ function extractBodyDetail(body: unknown): { code?: string; detail?: string } {
   return { code, detail };
 }
 
+function isRevisionConflict(code?: string) {
+  return code === 'REVISION_CONFLICT' || code === 'CANVAS_REVISION_CONFLICT' || code === 'QUOTE_CHANGED';
+}
+
 export function formatCloudQuoteError(
   error: unknown,
   locale: string,
@@ -303,6 +308,14 @@ export function formatCloudQuoteError(
   const isZh = locale === 'zh-CN';
   if (error instanceof ApiError) {
     const { code, detail } = extractBodyDetail(error.body);
+    const copy = isZh ? cloudZh : cloudEn;
+    switch (error.code) {
+      case 'MODEL_UNPRICED': return copy.film.unpriced;
+      case 'INVALID_RESOLUTION': return copy.invalidResolution;
+      case 'MISSING_UPSTREAM_ASSET': return copy.missingUpstreamAsset;
+      case 'INSUFFICIENT_BALANCE': return copy.insufficientBalance;
+      case 'INVALID_GRAPH': return copy.invalidGraph;
+    }
     if (error.status === 409) {
       if (code === 'BATCH_ALREADY_CONFIRMED') {
         return isZh ? '该批次已确认提交，请勿重复运行。' : 'This batch was already confirmed.';
@@ -310,7 +323,7 @@ export function formatCloudQuoteError(
       if (code === 'QUOTE_EXPIRED') {
         return isZh ? '报价已过期，请重新发起运行获取最新报价。' : 'The quote expired. Request a new quote.';
       }
-      return fallback.changed;
+      return isRevisionConflict(code) ? fallback.changed : fallback.failed;
     }
     if (error.status === 402) {
       return isZh
@@ -349,7 +362,6 @@ export function formatCloudQuoteError(
           ? `云端单节点生成数量仅支持 1–${TV_MAX_BATCH_COUNT}，请调整后重试。`
           : `Cloud quoting supports a batch count of 1–${TV_MAX_BATCH_COUNT} per node. Adjust and retry.`;
       }
-      return rawDetail.replace(/^INVALID_BATCH:\s*/i, '');
     }
   }
   if (error instanceof Error && error.name === 'TimeoutError') {
@@ -500,22 +512,22 @@ export async function executeCloudQuoteRun(
     }
     if (error instanceof ApiError && error.status === 409) {
       const { code } = extractBodyDetail(error.body);
-      if (code !== 'BATCH_ALREADY_CONFIRMED' && code !== 'QUOTE_EXPIRED') {
+      if (isRevisionConflict(code)) {
         deps.refreshRemoteCanvas?.(projectId, canvasId, true);
       }
       deps.pushToast(
         formatCloudQuoteError(error, deps.locale, {
           changed: deps.copy.changed,
-          failed: confirmDispatched ? deps.copy.confirmUncertain : deps.copy.failed,
+          failed: deps.copy.failed,
         }),
-        'warning',
+        isRevisionConflict(code) || code === 'BATCH_ALREADY_CONFIRMED' || code === 'QUOTE_EXPIRED' ? 'warning' : 'error',
       );
       return;
     }
     deps.pushToast(
       formatCloudQuoteError(error, deps.locale, {
         changed: deps.copy.changed,
-        failed: confirmDispatched ? deps.copy.confirmUncertain : deps.copy.failed,
+        failed: deps.copy.failed,
       }),
       'error',
     );

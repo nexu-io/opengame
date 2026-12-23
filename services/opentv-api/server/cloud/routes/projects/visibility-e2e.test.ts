@@ -9,6 +9,7 @@ import { migrate } from '../../../db/migrate.ts';
 import { digest, type Amr } from '../../auth/amr.ts';
 import { sessionCookie, type CloudEnv } from '../../auth/session.ts';
 import { Denied, fenceCredential, issue, subject } from '../../pilot/access.ts';
+import type { CloudCatalogModelEntry } from '../../pilot/media.ts';
 import { quotes } from '../../pilot/quotes.ts';
 import type { Storage } from '../../storage/index.ts';
 import { adapt } from '../adapt/index.ts';
@@ -554,7 +555,13 @@ test(
       } as unknown as Amr;
       const mediaStub = {
         async models() { return []; },
-        async catalog() { return []; },
+        async catalog(): Promise<CloudCatalogModelEntry[]> {
+          return [{
+            id: 'opendesign:happywan', modality: 'video', name: 'HappyWan', displayName: 'HappyWan',
+            providerId: 'opendesign-account', providerKind: 'opendesign-account', source: 'live',
+            categories: ['VIDEO'], description: '', supportedModes: ['text-to-video'],
+          }];
+        },
         async estimate() { return 20n; },
       };
 
@@ -578,6 +585,7 @@ test(
         '/api/internal/opentv',
         internalSuperAgentRoutes(pool, internalToken, {
           quoteSecret,
+          listCloudModels: mediaStub.catalog,
           estimateNodeCredits: defaultEstimateNodeCredits,
         }),
       );
