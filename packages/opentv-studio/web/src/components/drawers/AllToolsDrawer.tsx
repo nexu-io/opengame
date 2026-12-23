@@ -21,6 +21,7 @@ import { buildWorkspacePath } from '@/router/paths';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { markCanvasPendingTemplateLayout } from '../canvas/useTemplateAutoLayout';
+import { resolveMultiCanvasUiState } from '../chrome/multiCanvasPolicy';
 import { FloatingDrawerShell } from './FloatingDrawerShell';
 
 interface ToolItem {
@@ -74,6 +75,7 @@ export const AllToolsDrawer: React.FC = () => {
   const templates = useAppStore((s) => s.templates);
   const refreshTemplates = useAppStore((s) => s.refreshTemplates);
   const createCanvasFromTemplate = useAppStore((s) => s.createCanvasFromTemplate);
+  const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const deleteTemplate = useAppStore((s) => s.deleteTemplate);
   const addNode = useAppStore((s) => s.addNode);
   const connectNodes = useAppStore((s) => s.connectNodes);
@@ -622,15 +624,33 @@ export const AllToolsDrawer: React.FC = () => {
                               variant="primary"
                               size="xs"
                               onClick={async () => {
-                                const created = await createCanvasFromTemplate(tpl.id, tpl.name);
-                                if (created && activeProjectId) {
-                                  markCanvasPendingTemplateLayout(activeProjectId, created.id);
+                                const { applyTemplateMode } = resolveMultiCanvasUiState(cloudEnabled('MultiCanvas'), 1);
+                                const closeDrawerIfNeeded = () => {
                                   if (
                                     !drawerPinned ||
                                     (tpl.id === 'tpl-comic-changan-16x9' && viewMode === 'canvas')
                                   ) {
                                     setActiveDrawer(null);
                                   }
+                                };
+                                if (applyTemplateMode === 'new-project') {
+                                  const createdProject = await createProjectFromTemplate(tpl.id, tpl.name);
+                                  if (createdProject?.id) {
+                                    const targetCanvasId = createdProject.activeCanvasId ?? createdProject.canvases?.[0]?.id;
+                                    if (targetCanvasId) {
+                                      markCanvasPendingTemplateLayout(createdProject.id, targetCanvasId);
+                                    }
+                                    closeDrawerIfNeeded();
+                                    void navigate(buildWorkspacePath(createdProject.id, viewMode, targetCanvasId), {
+                                      state: { remixedTemplateId: tpl.id },
+                                    });
+                                  }
+                                  return;
+                                }
+                                const created = await createCanvasFromTemplate(tpl.id, tpl.name);
+                                if (created && activeProjectId) {
+                                  markCanvasPendingTemplateLayout(activeProjectId, created.id);
+                                  closeDrawerIfNeeded();
                                   void navigate(buildWorkspacePath(activeProjectId, viewMode, created.id), {
                                     state: { remixedTemplateId: tpl.id },
                                   });

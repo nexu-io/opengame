@@ -116,6 +116,13 @@ test('OPEND-8520: concurrent remake/page-load GET burst coalesces session resolv
   assert.equal(sessionUpserts, 1, '6 concurrent GETs must coalesce into 1 tv_auth_sessions upsert');
   assert.equal(catalogCalls, 1, 'concurrent /models and /projects/templates must share 1 AMR catalog fetch');
 
+  // Cloud feature flags endpoint exposes MultiCanvas: false alongside SingleMainShell: true
+  const featRes = await app.request('/api/opentv/features', { headers: burstHeaders });
+  assert.equal(featRes.status, 200);
+  const features = await featRes.json() as Record<string, unknown>;
+  assert.equal(features.SingleMainShell, true);
+  assert.equal(features.MultiCanvas, false);
+
   // A mutation request must still verify session live (never served from read cache)
   const postRes = await app.request('/api/opentv/remake/capabilities', {
     method: 'POST',

@@ -6,6 +6,7 @@ export const cloudFeatures = Object.freeze({
   InteractiveStudio: true,
   RemoteMcp: false,
   SingleMainShell: true,
+  MultiCanvas: false,
   YtDlpScrape: false,
   LocalH3: false,
   LocalFileSystem: false,

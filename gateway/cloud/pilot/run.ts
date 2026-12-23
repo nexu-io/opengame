@@ -30,12 +30,8 @@ import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
-import {
-  formatTvGuardNotice,
-  isTvGuardStopReason,
-  type TvGuardNoticeKind,
-  type TvGuardStopReason,
-} from './tv-policy.ts';
+import { formatTvGuardNotice, isTvGuardStopReason, type TvGuardNoticeKind, type TvGuardStopReason } from './tv-policy.ts';
+import { evaluateBlockedSocialVideoTurn, type BlockedSocialVideoTurnAttachment } from './social-url-guard.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
@@ -43,37 +39,15 @@ import { projectMountPath } from '../../../shared/agent-projects.ts';
 import { type AttachmentTarget, type PilotHandover } from './attachments.ts';
 import { designCatalog } from '../../../shared/design-catalog.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
-import {
-  createPilotEventTranslator,
-  pilotMessageId,
-  type PilotEventSink,
-  type PilotTranslatorContext,
-  type PilotTranslatorResume,
-} from './events.ts';
+import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorContext, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError, splitModelValue } from './models.ts';
+import { observePilotRequest, trackPilotSseStream, type PilotSseOutcome } from '../../../src/observability/gateway-metrics.ts';
 import {
-  observePilotRequest,
-  trackPilotSseStream,
-  type PilotSseOutcome,
-} from '../../../src/observability/gateway-metrics.ts';
-import {
-  buildPilotInput,
-  conversationEntryMode,
-  formatTurnContext,
-  hasTvCanvasProject,
-  isTvPilotConversation,
-  pilotDesignRuntimeGuidance,
-  pilotPublishInstructions,
-  publishTurnAttachment,
-  resolveCloudTurnClarification,
-  resolveTurnDesignScenario,
-  resolveTurnDesignSystemIds,
-  stripNul,
-  tightenMediaPolicyForTv,
-  turnOptions,
-  type PilotContextProject,
-  type PilotGame,
+  buildPilotInput, conversationEntryMode, formatTurnContext, hasTvCanvasProject, isTvPilotConversation,
+  pilotDesignRuntimeGuidance, pilotPublishInstructions, publishTurnAttachment, resolveCloudTurnClarification,
+  resolveTurnDesignScenario, resolveTurnDesignSystemIds, stripNul, tightenMediaPolicyForTv, turnOptions,
+  type PilotContextProject, type PilotGame,
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
 import { parseTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
@@ -217,6 +191,8 @@ export type PilotTurnDeps = {
 export type PilotTurnInput = {
   requestId: string;
   text: string;
+  mode?: string;
+  attachments?: ReadonlyArray<BlockedSocialVideoTurnAttachment>;
   mediaPolicy?: PilotMediaPolicy;
   failFastOnApproval?: boolean;
   approvalTimeoutMs?: number;
@@ -1162,6 +1138,26 @@ export async function runPilotTurn(
 
   try {
     if (!stripNul(input.text).trim()) return { state: 'failed', error: PILOT_MESSAGES.emptyMessage };
+    const turnAttachments = input.attachments ?? [...chat.messages].reverse().find(m => m.role === 'user')?.attachments;
+    const blockedSocial = evaluateBlockedSocialVideoTurn({
+      text: input.text,
+      attachments: turnAttachments,
+      mode: input.mode,
+      intent: chat.intent,
+      isTvConversation: isTvPilotConversation(chat),
+    });
+    if (blockedSocial) {
+      log('intercepted blocked social video link before Pilot dispatch', {
+        chatId: chat.id, requestId, platform: blockedSocial.platform, code: blockedSocial.code,
+      });
+      await deps.onEvent?.({
+        type: 'message.complete',
+        messageId: `tv-social-url-guard:${requestId}`,
+        text: blockedSocial.message,
+      });
+      await deps.persist();
+      return { state: 'idle' };
+    }
 
     let client: PilotInputClient;
     try {

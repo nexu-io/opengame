@@ -46,19 +46,18 @@ function createInMemoryTvDb() {
       return { rows: [], rowCount: 0 };
     }
     if (normalized.startsWith('INSERT INTO tv_projects(')) {
-      const [workspace_id, project_id, owner_member_id, title, visibility] = params as [
-        string,
-        string,
-        string,
-        string,
-        'private' | 'team',
-      ];
+      const colsMatch = /^INSERT INTO tv_projects\(([^)]+)\)/.exec(normalized);
+      const cols = colsMatch ? colsMatch[1].split(',').map(col => col.trim()) : [];
+      const colVal = (name: string, fallbackIndex: number) => {
+        const idx = cols.indexOf(name);
+        return params[idx >= 0 ? idx : fallbackIndex];
+      };
       const row: StoredProject = {
-        workspace_id,
-        project_id,
-        owner_member_id,
-        title,
-        visibility,
+        workspace_id: String(colVal('workspace_id', 0)),
+        project_id: String(colVal('project_id', 1)),
+        owner_member_id: String(colVal('owner_member_id', 2)),
+        title: String(colVal('title', 3)),
+        visibility: colVal('visibility', 7) as 'private' | 'team',
         created_at: new Date().toISOString(),
       };
       projectRows.push(row);
@@ -125,6 +124,9 @@ function createInMemoryTvDb() {
       if (!row) return { rows: [], rowCount: 0 };
       row.visibility = visibility;
       return { rows: [toProjectDto(row)], rowCount: 1 };
+    }
+    if (normalized.startsWith('UPDATE tv_projects SET active_canvas_id = $3')) {
+      return { rows: [], rowCount: 1 };
     }
     if (normalized.startsWith('UPDATE tv_projects SET title = $3')) {
       const [wsId, projectId, title, wsType, memberId] = params as [string, string, string, string, string];
