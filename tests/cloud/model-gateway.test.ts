@@ -2064,6 +2064,31 @@ describe('Hono Routes: /motion-api/models/* & /motion-api/account/*', () => {
     });
     assert.deepEqual([expired.plan, expired.mediaEntitlement], ['free', 'not-included']);
 
+    // 4b. Negative signed debt must not be clamped to 0.0000 by totalAvailableCreditsUsd (ODC-93).
+    const indebted = await summaryFor({
+      membershipTier: null,
+      subscriptionEntitlementStatus: null,
+      balanceUsd: '-0.0156',
+      totalAvailableCreditsUsd: '0.0000',
+    });
+    assert.deepEqual(
+      [indebted.plan, indebted.balanceUsd, indebted.walletBalanceUsd, indebted.hasBalance, indebted.hasWalletBalance],
+      ['free', '-0.0156', '-0.0156', false, false],
+    );
+
+    // 4c. $0.00 active paid plan preserves paid tier without downgrading to Free (ODC-93).
+    const zeroPaid = await summaryFor({
+      membershipTier: 'plus',
+      subscriptionEntitlementStatus: 'active',
+      subscriptionCurrentPeriodEnd: periodEnd,
+      balanceUsd: '0.0000',
+      totalAvailableCreditsUsd: '0.0000',
+    });
+    assert.deepEqual(
+      [zeroPaid.plan, zeroPaid.mediaEntitlement, zeroPaid.balanceUsd, zeroPaid.hasBalance],
+      ['plus', 'included', '0.0000', false],
+    );
+
     // An inactive entitlement never grants the tier it still carries.
     const inactive = await summaryFor({
       membershipTier: 'plus',

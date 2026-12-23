@@ -43,8 +43,6 @@ export function parseGatewayBillingSummary(
   const bodyBalanceStr = numericString(body.balanceUsd);
   const totalCreditsStr = numericString(body.totalAvailableCreditsUsd);
   const explicitWalletStr = explicitWalletObjStr ?? bodyBalanceStr;
-  const balanceStr = totalCreditsStr ?? explicitWalletStr;
-  const numericBalance = parseFiniteNumeric(balanceStr);
   const rawDebt =
     walletObj?.debtUsd ??
     body.debtUsd ??
@@ -56,6 +54,17 @@ export function parseGatewayBillingSummary(
   const postDebtWallet = Number.isFinite(numericExplicitWallet)
     ? numericExplicitWallet - positiveDebt
     : NaN;
+  const numericTotalCredits = parseFiniteNumeric(totalCreditsStr);
+  const hasPositiveTotalCredits = Number.isFinite(numericTotalCredits) && numericTotalCredits > 0;
+  // AMR clamps totalAvailableCreditsUsd to 0 when an account is in debt while balanceUsd
+  // preserves the signed negative balance (ODC-93). Keep signed debt instead of clamping to 0.00.
+  const balanceStr =
+    !hasPositiveTotalCredits && Number.isFinite(numericExplicitWallet) && numericExplicitWallet < 0
+      ? explicitWalletStr
+      : !hasPositiveTotalCredits && Number.isFinite(postDebtWallet) && postDebtWallet < 0
+        ? postDebtWallet.toFixed(4)
+        : (totalCreditsStr ?? explicitWalletStr);
+  const numericBalance = parseFiniteNumeric(balanceStr);
   const numericRechargeCredits = parseFiniteNumeric(balancesObj?.rechargeCredits);
   const postDebtRecharge = Number.isFinite(numericRechargeCredits)
     ? numericRechargeCredits - positiveDebt
