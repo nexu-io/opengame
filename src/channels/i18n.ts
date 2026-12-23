@@ -97,8 +97,15 @@ export type ChannelLocaleMessages = {
   pairingRequiredTitle: string;
   pairingRequiredSubtitle: string;
   pairingRequiredStatus: string;
+  pairingRequiredOwnerText: string;
+  pairingRequiredOwnerFooter: string;
+  pairingOpenChannelsBtn: string;
+  pairingRequiredCollabTitle: string;
+  pairingRequiredCollabSubtitle: string;
   pairingRequiredText: string;
   pairingRequiredFooter: string;
+  pairingApproveBtn: string;
+  pairingSetupOwnBtn: string;
   helpHeader: string;
   helpIntroLines: string[];
   helpTitle: string;

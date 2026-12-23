@@ -38,6 +38,19 @@ export type ChannelSettingsProps = {
 
 type ErrorMeta = { code?: string; httpStatus?: number };
 
+type PairingDeepLink = {
+  channelId: string | null;
+  pairingCode: string | null;
+};
+
+function readPairingDeepLink(): PairingDeepLink {
+  if (typeof window === 'undefined') return { channelId: null, pairingCode: null };
+  const params = new URLSearchParams(window.location.search);
+  const channelId = params.get('channelId')?.trim() || null;
+  const pairingCode = params.get('pairingCode')?.trim().toUpperCase() || null;
+  return { channelId, pairingCode };
+}
+
 function extractErrorMeta(err: unknown): ErrorMeta | null {
   if (!err || typeof err !== 'object') return null;
   const apiErr = err as CloudApiError;
@@ -78,6 +91,8 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
   const [decidingPairingId, setDecidingPairingId] = useState<string | null>(null);
   const [creatingInvite, setCreatingInvite] = useState(false);
   const [lastInviteCode, setLastInviteCode] = useState<string | null>(null);
+  const [pairingDeepLink, setPairingDeepLink] = useState<PairingDeepLink>(readPairingDeepLink);
+  const deepLinkHandledRef = useRef(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -150,6 +165,29 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       if (mountedRef.current) setPairingsLoading(false);
     }
   }, [t]);
+
+  const matchedDeepLinkChannel = useMemo(() => {
+    if (!pairingDeepLink.channelId && !pairingDeepLink.pairingCode) return null;
+    if (pairingDeepLink.channelId) {
+      return channels.find((item) => item.id === pairingDeepLink.channelId) ?? null;
+    }
+    return channels.length === 1 ? channels[0] ?? null : null;
+  }, [channels, pairingDeepLink.channelId, pairingDeepLink.pairingCode]);
+
+  useEffect(() => {
+    if (loading || loadError || view !== 'channels' || deepLinkHandledRef.current) return;
+    if (!pairingDeepLink.channelId && !pairingDeepLink.pairingCode) return;
+    deepLinkHandledRef.current = true;
+    if (matchedDeepLinkChannel) {
+      setPairingsChannelId(matchedDeepLinkChannel.id);
+      setLastInviteCode(null);
+      void loadPairings(matchedDeepLinkChannel.id);
+    }
+  }, [loading, loadError, view, pairingDeepLink, matchedDeepLinkChannel, loadPairings]);
+
+  const dismissPairingDeepLink = useCallback(() => {
+    setPairingDeepLink({ channelId: null, pairingCode: null });
+  }, []);
 
   const openCreateForm = useCallback((platform: ChannelPlatform) => {
     setForm(createEmptyForm(platform));
@@ -422,6 +460,14 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       );
       if (!mountedRef.current) return;
       toast.showToast(approved ? t('Pairing approved') : t('Pairing rejected'), 'info');
+      const decided = pairings.find((item) => item.id === pairingId);
+      if (
+        decided
+        && pairingDeepLink.pairingCode
+        && decided.code.toUpperCase() === pairingDeepLink.pairingCode
+      ) {
+        setPairingDeepLink({ channelId: null, pairingCode: null });
+      }
       await Promise.all([loadPairings(channelId), loadChannels({ silent: true })]);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -483,6 +529,46 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           </Button>
         </div>
       </header>
+
+      {!loading && !loadError && pairingDeepLink.pairingCode && (
+        <section
+          className="om-channels-pairing-handoff"
+          role="status"
+          data-matched={matchedDeepLinkChannel ? 'true' : 'false'}
+          aria-label={t('Pairing code guidance')}
+        >
+          <div className="om-channels-guide-item">
+            <span className="om-channels-guide-icon" aria-hidden="true">
+              <RemixIcon name={matchedDeepLinkChannel ? 'key-2-line' : 'information-line'} size={15} />
+            </span>
+            <div className="om-channels-guide-copy">
+              <strong>
+                {matchedDeepLinkChannel
+                  ? t('Ready to approve pairing code {code}', { code: pairingDeepLink.pairingCode })
+                  : t('Pairing code {code} belongs to another workspace', { code: pairingDeepLink.pairingCode })}
+              </strong>
+              <p>
+                {matchedDeepLinkChannel
+                  ? t('Opened Pairings for "{name}" below. Match code {code} and click Approve to unlock chat.', {
+                      name: matchedDeepLinkChannel.name,
+                      code: pairingDeepLink.pairingCode,
+                    })
+                  : t('Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.', {
+                      code: pairingDeepLink.pairingCode,
+                    })}
+              </p>
+            </div>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channels-tonal-btn om-channels-handoff-dismiss"
+              onClick={dismissPairingDeepLink}
+            >
+              {t('Dismiss')}
+            </Button>
+          </div>
+        </section>
+      )}
 
       <section className="om-channels-guide-banner" aria-label={t('Pairing & workspace binding')}>
         <div className="om-channels-guide-item">
@@ -591,6 +677,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                 busy={busyChannelId === channel.id}
                 savedTestError={savedTestErrors[channel.id] ?? null}
                 pairingsOpen={pairingsChannelId === channel.id}
+                highlightedPairingCode={
+                  pairingsChannelId === channel.id ? pairingDeepLink.pairingCode : null
+                }
                 confirmingDelete={confirmDeleteId === channel.id}
                 pairings={pairings}
                 pairingsLoading={pairingsLoading}

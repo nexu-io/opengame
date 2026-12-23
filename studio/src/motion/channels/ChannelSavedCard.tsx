@@ -16,6 +16,7 @@ export type ChannelSavedCardProps = {
   busy: boolean;
   savedTestError?: { message: string; code?: string; httpStatus?: number } | null;
   pairingsOpen: boolean;
+  highlightedPairingCode?: string | null;
   confirmingDelete: boolean;
   pairings: ChannelPairingRecord[];
   pairingsLoading: boolean;
@@ -40,6 +41,7 @@ export function ChannelSavedCard({
   busy,
   savedTestError,
   pairingsOpen,
+  highlightedPairingCode,
   confirmingDelete,
   pairings,
   pairingsLoading,
@@ -256,11 +258,25 @@ export function ChannelSavedCard({
             <div className="om-channel-pairings-list">
               {pairings.map((pairing) => {
                 const deciding = decidingPairingId === pairing.id;
+                const isHighlighted = Boolean(
+                  highlightedPairingCode
+                  && pairing.code.toUpperCase() === highlightedPairingCode,
+                );
                 return (
-                  <div key={pairing.id} className="om-channel-pairing-row" data-status={pairing.status}>
+                  <div
+                    key={pairing.id}
+                    className="om-channel-pairing-row"
+                    data-status={pairing.status}
+                    data-highlighted={isHighlighted ? 'true' : undefined}
+                  >
                     <div className="om-channel-pairing-copy">
                       <div className="om-channel-pairing-head">
                         <code>{pairing.code}</code>
+                        {isHighlighted && (
+                          <span className="om-channel-pairing-match-pill">
+                            {t('Matched code')}
+                          </span>
+                        )}
                         <span>{pairing.externalSenderName || pairing.externalSenderId || pairing.role}</span>
                         <span className="om-channel-pairing-status" data-status={pairing.status}>
                           {t(pairing.status)}
@@ -276,7 +292,7 @@ export function ChannelSavedCard({
                           disabled={deciding}
                           onClick={() => void onDecidePairing(channel.id, pairing.id, true)}
                         >
-                          {t('Approve')}
+                          {t('Approve pairing')}
                         </Button>
                         <Button
                           variant="plain"

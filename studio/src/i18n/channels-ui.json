@@ -541,7 +541,15 @@
     "Connecting": "连接中",
     "Attention needed": "需要处理",
     "Paused": "已暂停",
-    "Not connected": "未连接"
+    "Not connected": "未连接",
+    "Pairing code guidance": "配对码指引",
+    "Ready to approve pairing code {code}": "已定位待配对码 {code}",
+    "Pairing code {code} belongs to another workspace": "配对码 {code} 归属其他工作区管理员审批",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "已为你展开「{name}」的配对管理。核对配对码 {code} 后点击「批准配对」即可解锁对话。",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "请联系配置该机器人的管理员在渠道页批准 {code}，或直接在下方选择平台连接你自己的机器人来配置专属 Odi。",
+    "Matched code": "当前配对码",
+    "Dismiss": "知道了",
+    "Approve pairing": "批准配对"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1085,7 +1093,15 @@
     "Connecting": "接続中",
     "Attention needed": "対応が必要",
     "Paused": "一時停止",
-    "Not connected": "未接続"
+    "Not connected": "未接続",
+    "Pairing code guidance": "ペアリングコード案内",
+    "Ready to approve pairing code {code}": "ペアリングコード {code} を承認できます",
+    "Pairing code {code} belongs to another workspace": "ペアリングコード {code} は別のワークスペースに属しています",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "下で「{name}」のペアリングを開きました。コード {code} を確認し、「承認」をクリックするとチャットを開始できます。",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "このボットを設定した管理者に {code} の承認を依頼するか、下から自分のボットを接続して専用の Odi を設定してください。",
+    "Matched code": "該当コード",
+    "Dismiss": "閉じる",
+    "Approve pairing": "ペアリングを承認"
   },
   "ko": {
     "Channels": "채널",
@@ -1629,7 +1645,15 @@
     "Connecting": "연결 중",
     "Attention needed": "확인 필요",
     "Paused": "일시 중지됨",
-    "Not connected": "연결되지 않음"
+    "Not connected": "연결되지 않음",
+    "Pairing code guidance": "페어링 코드 안내",
+    "Ready to approve pairing code {code}": "페어링 코드 {code} 승인 준비 완료",
+    "Pairing code {code} belongs to another workspace": "페어링 코드 {code}는 다른 워크스페이스 소속입니다",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "아래에서 \"{name}\"의 페어링 관리를 열었습니다. 코드 {code}를 확인하고 승인을 클릭하면 대화가 열립니다.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "이 봇을 설정한 관리자에게 {code} 승인을 요청하거나, 아래에서 직접 봇을 연결해 나만의 Odi를 설정하세요.",
+    "Matched code": "일치 코드",
+    "Dismiss": "닫기",
+    "Approve pairing": "페어링 승인"
   },
   "de": {
     "Channels": "Kanäle",
@@ -2173,7 +2197,15 @@
     "Connecting": "Verbinden",
     "Attention needed": "Handlungsbedarf",
     "Paused": "Pausiert",
-    "Not connected": "Nicht verbunden"
+    "Not connected": "Nicht verbunden",
+    "Pairing code guidance": "Hinweis zum Pairing-Code",
+    "Ready to approve pairing code {code}": "Bereit zur Freigabe von Pairing-Code {code}",
+    "Pairing code {code} belongs to another workspace": "Pairing-Code {code} gehört zu einem anderen Workspace",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "Pairings für „{name}“ wurden unten geöffnet. Code {code} prüfen und auf Genehmigen klicken, um den Chat freizuschalten.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Bitte den Admin, der diesen Bot eingerichtet hat, {code} freizugeben, oder verbinde unten deinen eigenen Bot für deinen eigenen Odi.",
+    "Matched code": "Passender Code",
+    "Dismiss": "Schließen",
+    "Approve pairing": "Pairing genehmigen"
   },
   "fr": {
     "Channels": "Canaux",
@@ -2717,7 +2749,15 @@
     "Connecting": "Connexion",
     "Attention needed": "Action requise",
     "Paused": "En pause",
-    "Not connected": "Non connecté"
+    "Not connected": "Non connecté",
+    "Pairing code guidance": "Guide du code d’appairage",
+    "Ready to approve pairing code {code}": "Prêt à approuver le code d’appairage {code}",
+    "Pairing code {code} belongs to another workspace": "Le code d’appairage {code} appartient à un autre espace de travail",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "La section Appairages de « {name} » est ouverte ci-dessous. Vérifiez le code {code} puis cliquez sur Approuver pour débloquer la discussion.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Demandez à l’administrateur qui a configuré ce bot d’approuver {code}, ou connectez votre propre bot ci-dessous pour configurer votre Odi.",
+    "Matched code": "Code correspondant",
+    "Dismiss": "Fermer",
+    "Approve pairing": "Approuver l’appairage"
   },
   "ru": {
     "Channels": "Каналы",
@@ -3261,7 +3301,15 @@
     "Connecting": "Подключение",
     "Attention needed": "Требуется внимание",
     "Paused": "Приостановлено",
-    "Not connected": "Не подключено"
+    "Not connected": "Не подключено",
+    "Pairing code guidance": "Подсказка по коду сопряжения",
+    "Ready to approve pairing code {code}": "Код сопряжения {code} готов к подтверждению",
+    "Pairing code {code} belongs to another workspace": "Код сопряжения {code} относится к другому рабочему пространству",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "Ниже открыт раздел сопряжений для «{name}». Сверьте код {code} и нажмите «Одобрить», чтобы разблокировать чат.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Попросите администратора, настроившего этого бота, одобрить {code}, или подключите собственного бота ниже для настройки личного Odi.",
+    "Matched code": "Совпавший код",
+    "Dismiss": "Скрыть",
+    "Approve pairing": "Одобрить сопряжение"
   },
   "es": {
     "Channels": "Canales",
@@ -3805,7 +3853,15 @@
     "Connecting": "Conectando",
     "Attention needed": "Requiere atención",
     "Paused": "En pausa",
-    "Not connected": "No conectado"
+    "Not connected": "No conectado",
+    "Pairing code guidance": "Guía del código de emparejamiento",
+    "Ready to approve pairing code {code}": "Listo para aprobar el código {code}",
+    "Pairing code {code} belongs to another workspace": "El código de emparejamiento {code} pertenece a otro espacio de trabajo",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "Se abrió Emparejamientos de «{name}» abajo. Comprueba el código {code} y haz clic en Aprobar para desbloquear el chat.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Pide al administrador que configuró este bot que apruebe {code}, o conecta tu propio bot abajo para configurar tu propio Odi.",
+    "Matched code": "Código coincidente",
+    "Dismiss": "Cerrar",
+    "Approve pairing": "Aprobar emparejamiento"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -4349,7 +4405,15 @@
     "Connecting": "Conectando",
     "Attention needed": "Requer atenção",
     "Paused": "Pausado",
-    "Not connected": "Não conectado"
+    "Not connected": "Não conectado",
+    "Pairing code guidance": "Guia do código de pareamento",
+    "Ready to approve pairing code {code}": "Pronto para aprovar o código de pareamento {code}",
+    "Pairing code {code} belongs to another workspace": "O código de pareamento {code} pertence a outro workspace",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "Pareamentos de \"{name}\" abertos abaixo. Confira o código {code} e clique em Aprovar para liberar o chat.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Peça ao administrador que configurou este bot para aprovar {code}, ou conecte seu próprio bot abaixo para configurar seu Odi.",
+    "Matched code": "Código correspondente",
+    "Dismiss": "Dispensar",
+    "Approve pairing": "Aprovar pareamento"
   },
   "it": {
     "Channels": "Canali",
@@ -4893,7 +4957,15 @@
     "Connecting": "Connessione",
     "Attention needed": "Attenzione richiesta",
     "Paused": "In pausa",
-    "Not connected": "Non connesso"
+    "Not connected": "Non connesso",
+    "Pairing code guidance": "Guida al codice di abbinamento",
+    "Ready to approve pairing code {code}": "Pronto ad approvare il codice {code}",
+    "Pairing code {code} belongs to another workspace": "Il codice di abbinamento {code} appartiene a un altro workspace",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "Abbinamenti di \"{name}\" aperti qui sotto. Verifica il codice {code} e fai clic su Approva per sbloccare la chat.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Chiedi all’amministratore che ha configurato questo bot di approvare {code}, oppure collega il tuo bot qui sotto per configurare il tuo Odi.",
+    "Matched code": "Codice corrispondente",
+    "Dismiss": "Chiudi",
+    "Approve pairing": "Approva abbinamento"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -5437,6 +5509,14 @@
     "Connecting": "Bağlanıyor",
     "Attention needed": "Dikkat gerekiyor",
     "Paused": "Duraklatıldı",
-    "Not connected": "Bağlı değil"
+    "Not connected": "Bağlı değil",
+    "Pairing code guidance": "Eşleştirme kodu rehberi",
+    "Ready to approve pairing code {code}": "Eşleştirme kodu {code} onaylanmaya hazır",
+    "Pairing code {code} belongs to another workspace": "Eşleştirme kodu {code} başka bir çalışma alanına ait",
+    "Opened Pairings for \"{name}\" below. Match code {code} and click Approve to unlock chat.": "Aşağıda \"{name}\" için Eşleştirmeler açıldı. {code} kodunu doğrulayıp Onayla’ya tıklayarak sohbeti açın.",
+    "Ask the admin who configured this bot to approve {code}, or connect your own bot below to set up your own Odi.": "Bu botu kuran yöneticiden {code} kodunu onaylamasını isteyin veya kendi Odi’nizi kurmak için aşağıdan kendi botunuzu bağlayın.",
+    "Matched code": "Eşleşen kod",
+    "Dismiss": "Kapat",
+    "Approve pairing": "Eşleştirmeyi onayla"
   }
 }

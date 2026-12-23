@@ -181,16 +181,41 @@ export async function enforceChannelAccessPolicy(params: {
     }
     const isZh = isChinesePrompt(event.text);
     const copy = channelMessages(isZh);
+    const isOwnerPairing = pairing.role === 'owner';
+    const origin = deps.publicOrigin.replace(/\/+$/, '');
+    const hasSafeOrigin = /^https?:\/\//i.test(origin);
+    const pairingUrl = hasSafeOrigin
+      ? `${origin}/channels?channelId=${encodeURIComponent(channel.id)}&pairingCode=${encodeURIComponent(pairing.code)}`
+      : undefined;
+    const setupUrl = hasSafeOrigin ? `${origin}/channels` : undefined;
+    const channelName = channel.name || channel.botIdentity?.botName || channel.platform;
+    const links: OutboundLinkItem[] = [];
+    if (pairingUrl) {
+      links.push({
+        label: isOwnerPairing ? copy.pairingOpenChannelsBtn : copy.pairingApproveBtn,
+        url: pairingUrl,
+      });
+    }
+    if (!isOwnerPairing && setupUrl) {
+      links.push({
+        label: copy.pairingSetupOwnBtn,
+        url: setupUrl,
+      });
+    }
     const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
       chatId: event.chatId,
       threadId: event.threadId,
       replyToMessageId: event.messageId,
-      title: copy.pairingRequiredTitle,
-      subtitle: copy.pairingRequiredSubtitle,
+      title: isOwnerPairing ? copy.pairingRequiredTitle : copy.pairingRequiredCollabTitle,
+      subtitle: isOwnerPairing ? copy.pairingRequiredSubtitle : copy.pairingRequiredCollabSubtitle,
       statusLabel: copy.pairingRequiredStatus,
       cardTone: 'approval',
-      text: formatChannelTemplate(copy.pairingRequiredText, { code: pairing.code }),
-      footer: copy.pairingRequiredFooter,
+      text: formatChannelTemplate(
+        isOwnerPairing ? copy.pairingRequiredOwnerText : copy.pairingRequiredText,
+        { code: pairing.code, channelName },
+      ),
+      ...(links.length > 0 ? { links } : {}),
+      footer: isOwnerPairing ? copy.pairingRequiredOwnerFooter : copy.pairingRequiredFooter,
       contextMeta: event.contextMeta,
     }], dryRun, adapter);
     return { handled: false, ignoredReason: 'pairing_required', replies };

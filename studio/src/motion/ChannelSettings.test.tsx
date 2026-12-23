@@ -1079,4 +1079,102 @@ describe('ChannelSettings pure-cloud channel management', () => {
       expect(renderedImgs).toEqual(expectedDiscordImages);
     }
   });
+
+  it('auto-opens pairings and highlights the matched code when opened from a pairing deep link', async () => {
+    const existing = makeChannel({ id: 'ch_feishu_1', name: 'Odi QA' });
+    let pairingList: ChannelPairingRecord[] = [
+      makePairing({ id: 'pair_match', code: 'MML3EW89', externalSenderName: 'Alice' }),
+      makePairing({ id: 'pair_other', code: 'OTHER999', externalSenderName: 'Bob' }),
+    ];
+
+    window.history.replaceState({}, '', '/channels?channelId=ch_feishu_1&pairingCode=mml3ew89');
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            return jsonResponse({ channels: [existing] });
+          }
+          if (url.endsWith(apiUrl('channels/ch_feishu_1/pairings')) && method === 'GET') {
+            return jsonResponse({ pairings: pairingList });
+          }
+          if (url.endsWith(apiUrl('channels/ch_feishu_1/pairings/pair_match/decide')) && method === 'POST') {
+            pairingList = pairingList.map((p) => (p.id === 'pair_match' ? { ...p, status: 'approved' } : p));
+            return jsonResponse({ ok: true });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      const handoff = container.querySelector('.om-channels-pairing-handoff');
+      expect(handoff).not.toBeNull();
+      expect(handoff!.getAttribute('data-matched')).toBe('true');
+      expect(handoff!.textContent).toContain('MML3EW89');
+      expect(handoff!.textContent).toContain('Odi QA');
+
+      const highlighted = container.querySelector('.om-channel-pairing-row[data-highlighted="true"]');
+      expect(highlighted).not.toBeNull();
+      expect(highlighted!.textContent).toContain('MML3EW89');
+      expect(highlighted!.textContent).toContain('当前配对码');
+
+      const approveBtn = Array.from(highlighted!.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.includes('批准'),
+      );
+      expect(approveBtn).toBeDefined();
+      await act(async () => {
+        approveBtn!.click();
+      });
+      await flushMicrotasks();
+
+      expect(container.querySelector('.om-channels-pairing-handoff')).toBeNull();
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('shows self-setup guidance when a pairing deep link points to another workspace channel', async () => {
+    window.history.replaceState({}, '', '/channels?channelId=ch_other_ws&pairingCode=MML3EW89');
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            return jsonResponse({ channels: [] });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+
+      const handoff = container.querySelector('.om-channels-pairing-handoff');
+      expect(handoff).not.toBeNull();
+      expect(handoff!.getAttribute('data-matched')).toBe('false');
+      expect(handoff!.textContent).toContain('MML3EW89');
+      expect(handoff!.textContent).toContain('其他工作区管理员审批');
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

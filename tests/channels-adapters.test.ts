@@ -1118,6 +1118,14 @@ test('first DM pairing_request assigns owner role and routes approved owner to O
   assert.equal(pairingsAfterFirst[0]!.kind, 'pairing_request');
   assert.equal(pairingsAfterFirst[0]!.status, 'pending');
   assert.equal(pairingsAfterFirst[0]!.role, 'owner');
+  assert.equal(firstDm.replies.length, 1);
+  assert.match(firstDm.replies[0]!.text, /Complete pairing in 3 quick steps/);
+  assert.equal(firstDm.replies[0]!.links?.length, 1);
+  assert.equal(firstDm.replies[0]!.links?.[0]?.label, 'Open Channels to Pair');
+  assert.equal(
+    firstDm.replies[0]!.links?.[0]?.url,
+    `https://cloud.example.test/channels?channelId=${encodeURIComponent(channel.id)}&pairingCode=${encodeURIComponent(pairingsAfterFirst[0]!.code)}`,
+  );
 
   // 2. Owner explicitly approves pairing -> added to allowedSenders ONLY (not collaboratorSenders)
   const ownerDecision = await service.decidePairing(owner, channel.id, pairingsAfterFirst[0]!.id, true);
@@ -1161,6 +1169,47 @@ test('first DM pairing_request assigns owner role and routes approved owner to O
   assert.ok(collabPairing);
   assert.equal(collabPairing.kind, 'pairing_request');
   assert.equal(collabPairing.role, 'collaborator');
+  assert.equal(collabFirstDm.replies.length, 1);
+  assert.match(collabFirstDm.replies[0]!.text, /Set up your own Odi/);
+  assert.deepEqual(collabFirstDm.replies[0]!.links, [
+    {
+      label: 'Approve in Channels',
+      url: `https://cloud.example.test/channels?channelId=${encodeURIComponent(channel.id)}&pairingCode=${encodeURIComponent(collabPairing.code)}`,
+    },
+    {
+      label: 'Configure My Odi',
+      url: 'https://cloud.example.test/channels',
+    },
+  ]);
+
+  // Chinese collaborator prompt receives localized pairing guidance with approve & self-setup links
+  const zhCollabGroup = await router.handleInbound(afterApproveChannel, {
+    channelId: channel.id,
+    platform: 'feishu',
+    eventId: 'ev-collab-zh-1',
+    chatId: 'oc-group-1',
+    threadKey: 'oc-group-1',
+    senderId: 'ou_collab_zh',
+    chatType: 'group',
+    isMentioned: true,
+    text: '做一个新年红包封面',
+  }, { dryRun: false });
+  assert.equal(zhCollabGroup.handled, false);
+  assert.equal(zhCollabGroup.ignoredReason, 'pairing_required');
+  const zhCollabPairing = (await store.listPairings(channel.id)).find((p) => p.externalSenderId === 'ou_collab_zh');
+  assert.ok(zhCollabPairing);
+  assert.match(zhCollabGroup.replies[0]!.text, /单人审批放行模式/);
+  assert.match(zhCollabGroup.replies[0]!.text, /自己配置专属 Odi/);
+  assert.deepEqual(zhCollabGroup.replies[0]!.links, [
+    {
+      label: '前往审批配对',
+      url: `https://cloud.example.test/channels?channelId=${encodeURIComponent(channel.id)}&pairingCode=${encodeURIComponent(zhCollabPairing.code)}`,
+    },
+    {
+      label: '去配置我的 Odi',
+      url: 'https://cloud.example.test/channels',
+    },
+  ]);
 
   const collabDecision = await service.decidePairing(owner, channel.id, collabPairing.id, true);
   assert.deepEqual(collabDecision.channel.config.allowedSenders, ['ou_owner', 'ou_collab']);
