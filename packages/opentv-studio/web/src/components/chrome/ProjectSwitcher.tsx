@@ -4,7 +4,7 @@ import RiAddLine from 'open-design-ui/icons/add-line';
 import RiFolderAddLine from 'open-design-ui/icons/folder-add-line';
 import RiKanbanView from 'open-design-ui/icons/kanban-view';
 import { PortalContainer } from '../../productRoot';
-import { useAppStore } from '../../store/useAppStore';
+import { isCloudWorkspaceReadOnly, useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { trackUiClick } from '../../tracking/tracert';
 import {
@@ -28,6 +28,7 @@ export interface SwitcherProps {
 export function ProjectSwitcher({ trigger, creating, handleQuickNew, navigateToProject, defaultOpen }: SwitcherProps) {
   const t = useI18n();
   const projects = useAppStore(s => s.projects);
+  const workspaceReadOnly = useAppStore(s => isCloudWorkspaceReadOnly(s.accountStatus));
   const openModal = useAppStore(s => s.openModal);
   return (
     <Dropdown
@@ -45,7 +46,7 @@ export function ProjectSwitcher({ trigger, creating, handleQuickNew, navigateToP
       >
         <DropdownItem
           data-testid="tab-add-project-btn"
-          disabled={creating}
+          disabled={creating || workspaceReadOnly}
           icon={<RiAddLine size={14} aria-hidden="true" />}
           onClick={() => {
             trackUiClick('project_create', 'create_blank', { trigger: 'project_switcher' });

@@ -319,6 +319,10 @@ export function cloudApp(
       signedIn: true,
       workspaceId: actor.workspaceId,
       accountScope: actor.workspaceId,
+      workspaceType: actor.workspaceType,
+      workspaceRole: actor.role,
+      writable: actor.writable,
+      effectiveWriteAccess: actor.writable ? 'writable' : 'read_only',
     });
   });
 

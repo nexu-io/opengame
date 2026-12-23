@@ -53,6 +53,7 @@ if (studioEmbed) {
       theme?: unknown;
       locale?: unknown;
       workspaceId?: unknown;
+      effectiveWriteAccess?: unknown;
       projectId?: unknown;
       canvasId?: unknown;
       nodeIds?: unknown;
@@ -83,6 +84,45 @@ if (studioEmbed) {
       if (cloudScope()?.id !== data.workspaceId) {
         switchWorkspace(data.workspaceId);
       }
+    }
+    if (
+      data.effectiveWriteAccess === 'writable' ||
+      data.effectiveWriteAccess === 'read_only' ||
+      data.effectiveWriteAccess === 'unknown'
+    ) {
+      const effectiveWriteAccess = data.effectiveWriteAccess;
+      const writable = effectiveWriteAccess === 'writable';
+      useAppStore.setState((state) => {
+        const current = state.accountStatus;
+        if (!current) {
+          const wsId =
+            typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)
+              ? data.workspaceId
+              : cloudScope()?.id;
+          return {
+            accountStatus: {
+              mode: 'opendesign',
+              signedIn: true,
+              connectorInstalled: false,
+              workspaceId: wsId,
+              accountScope: wsId,
+              writable,
+              effectiveWriteAccess,
+              checkedAt: new Date().toISOString(),
+            },
+          };
+        }
+        if (current.effectiveWriteAccess === effectiveWriteAccess && current.writable === writable) {
+          return state;
+        }
+        return {
+          accountStatus: {
+            ...current,
+            writable,
+            effectiveWriteAccess,
+          },
+        };
+      });
     }
   });
 } else {

@@ -339,3 +339,138 @@ test('M1: unified resource-visibility helper enforces personal/team visibility, 
   assert.equal(canReadWorkspaceResource(ownerA, privateProject), true);
   assert.equal(canManageWorkspaceResourceVisibility(ownerA, privateProject), true);
 });
+
+test('OPEND-8676: locked/frozen workspace lifecycle overrides effectiveWriteAccess to read_only and refreshes immediately on /account/summary?refresh=true', async () => {
+  const store = new InMemoryAuthStore();
+  const config = makeOidcConfig();
+
+  const lockedTeam = await store.projectAmrUserAndWorkspace({
+    oidcSub: 'sub_locked_1',
+    appUserId: 'app_locked_1',
+    email: 'locked@example.test',
+    displayName: 'Locked Tester',
+    externalWorkspaceId: 'ws_team_locked',
+    workspaceName: 'Team Basic',
+    workspaceType: 'team',
+    role: 'owner',
+  });
+
+  const session = await createBrowserSession(store, {
+    userId: lockedTeam.user.id,
+    workspaceId: lockedTeam.workspace.id,
+    ttlSec: 3600,
+  });
+
+  const cacheMap = new Map<string, string>();
+  const cache = {
+    async get(key: string) {
+      return cacheMap.get(key) ?? null;
+    },
+    async set(key: string, value: string) {
+      cacheMap.set(key, value);
+    },
+    async del(key: string) {
+      cacheMap.delete(key);
+    },
+  };
+
+  let teamLifecycleState: 'active' | 'locked' | 'frozen' = 'active';
+  const amrIdentity = new AmrIdentityClient({
+    apiUrl: 'https://amr.example.test',
+    internalToken: 'internal-tok',
+    cache,
+    cacheTtlSec: 60,
+    fetcher: async () =>
+      new Response(
+        JSON.stringify({
+          active: true,
+          status: 'active',
+          authUserId: 'sub_locked_1',
+          appUserId: 'app_locked_1',
+          email: 'locked@example.test',
+          name: 'Locked Tester',
+          image: null,
+          workspace: {
+            workspaceId: 'ws_team_locked',
+            workspaceName: 'Team Basic',
+            workspaceType: 'team',
+            workspaceMemberId: 'mem_locked_1',
+            role: 'owner',
+            lifecycleState: teamLifecycleState,
+            // Even if upstream mistakenly leaves effectiveWriteAccess as writable,
+            // locked/frozen lifecycleState must fail closed to read_only.
+            effectiveWriteAccess: 'writable',
+          },
+          workspaces: [
+            {
+              workspaceId: 'ws_team_locked',
+              workspaceName: 'Team Basic',
+              workspaceType: 'team',
+              role: 'owner',
+              lifecycleState: teamLifecycleState,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+
+  const app = new Hono<AuthEnv>();
+  app.use('/motion-api/*', createAuthMiddleware({ config, store, amrIdentity, cache }));
+  app.route(
+    '/motion-api/account',
+    createAccountRoutes({
+      config,
+      authStore: store,
+      gateway: makeStubGateway(),
+      amrIdentity,
+      cache,
+    }),
+  );
+
+  // 1. Seed the 60s AMR identity cache while active.
+  const activeRes = await app.request('/motion-api/account/summary', {
+    headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` },
+  });
+  assert.equal(activeRes.status, 200);
+  const activeBody = (await activeRes.json()) as {
+    activeWorkspace: { lifecycleState?: string; effectiveWriteAccess: string };
+  };
+  assert.equal(activeBody.activeWorkspace.lifecycleState, 'active');
+  assert.equal(activeBody.activeWorkspace.effectiveWriteAccess, 'writable');
+
+  // 2. Lock the workspace in AMR; /summary?refresh=true must immediately return read_only + locked
+  // without waiting for the 60s middleware cache TTL.
+  teamLifecycleState = 'locked';
+  const lockedRes = await app.request('/motion-api/account/summary?refresh=true', {
+    headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` },
+  });
+  assert.equal(lockedRes.status, 200);
+  const lockedBody = (await lockedRes.json()) as {
+    activeWorkspace: { lifecycleState?: string; effectiveWriteAccess: string };
+  };
+  assert.equal(lockedBody.activeWorkspace.lifecycleState, 'locked');
+  assert.equal(lockedBody.activeWorkspace.effectiveWriteAccess, 'read_only');
+
+  // 3. Frozen workspace also fails closed and strips write scopes in verifyAndEnrichAuthContext.
+  teamLifecycleState = 'frozen';
+  const enriched = await amrIdentity.verifyAndEnrichAuthContext(
+    store,
+    {
+      workspaceId: lockedTeam.workspace.id,
+      userId: lockedTeam.user.id,
+      role: 'owner',
+      scopes: ['projects:read', 'projects:write'],
+      authMode: 'oidc',
+      authMethod: 'session_cookie',
+      authUserId: 'sub_locked_1',
+      appUserId: 'app_locked_1',
+      externalWorkspaceId: 'ws_team_locked',
+    },
+    { bypassCache: true },
+  );
+  assert.equal(enriched.amrWorkspaceLifecycleState, 'frozen');
+  assert.equal(enriched.effectiveWriteAccess, 'read_only');
+  assert.equal(enriched.writeAccessBlockedReason, 'workspace_read_only');
+  assert.equal(enriched.scopes.includes('projects:write'), false);
+});

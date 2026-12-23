@@ -1134,6 +1134,14 @@ interface StoreHost {
 export const canOpenExport = (state: AppState) => Boolean(state.getActiveCanvas()?.nodes.length);
 export const showPricing = (state: AppState) => !isCloud() && (state.standalone
   ? state.runtimeConfig.featureFlags.pricingPageEnabled : state.billing.available);
+export function isCloudWorkspaceReadOnly(accountStatus: AccountStatus | null | undefined): boolean {
+  if (!isCloud()) return false;
+  if (accountStatus?.writable === false) return true;
+  if (accountStatus?.effectiveWriteAccess === 'read_only') return true;
+  if ((accountStatus?.workspaceRole ?? '').trim().toLowerCase() === 'viewer') return true;
+  return false;
+}
+
 export const showAccountAction = (state: AppState) => state.accountStatus?.signedIn ? state.canLogout : state.canLogin;
 export const planLabel = (state: AppState) =>
   state.standalone ? state.accountStatus?.plan ?? state.accountStatus?.billing?.planTier
@@ -1844,8 +1852,56 @@ function createAppStore(
         } else {
           // The features request has already verified the OIDC cookie and membership.
           const wsId = cloudScope()?.id;
-          set({ accountStatus: { mode: 'opendesign', signedIn: true, connectorInstalled: false,
-            workspaceId: wsId, accountScope: wsId, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
+          set((state) => ({
+            accountStatus: {
+              mode: 'opendesign',
+              signedIn: true,
+              connectorInstalled: false,
+              workspaceId: wsId,
+              accountScope: wsId,
+              ...(state.accountStatus?.workspaceId === wsId && state.accountStatus?.effectiveWriteAccess
+                ? {
+                    effectiveWriteAccess: state.accountStatus.effectiveWriteAccess,
+                    writable: state.accountStatus.writable,
+                  }
+                : {}),
+              checkedAt: new Date().toISOString(),
+            },
+            canLogin: false,
+            canLogout: false,
+          }));
+          void api.getAccountStatus().then((live) => {
+            if (signal.aborted || !live) return;
+            set((state) => {
+              const prev = state.accountStatus;
+              const nextWritable =
+                typeof live.writable === 'boolean'
+                  ? live.writable
+                  : live.effectiveWriteAccess
+                    ? live.effectiveWriteAccess === 'writable'
+                    : prev?.writable;
+              const nextEffectiveWriteAccess =
+                live.effectiveWriteAccess ??
+                (typeof nextWritable === 'boolean' ? (nextWritable ? 'writable' : 'read_only') : prev?.effectiveWriteAccess);
+              return {
+                accountStatus: {
+                  ...prev,
+                  ...live,
+                  mode: live.mode ?? prev?.mode ?? 'opendesign',
+                  signedIn: live.signedIn ?? true,
+                  connectorInstalled: live.connectorInstalled ?? prev?.connectorInstalled ?? false,
+                  workspaceId: live.workspaceId ?? prev?.workspaceId ?? wsId,
+                  accountScope: live.accountScope ?? live.workspaceId ?? prev?.accountScope ?? wsId,
+                  ...(nextWritable !== undefined ? { writable: nextWritable } : {}),
+                  ...(nextEffectiveWriteAccess ? { effectiveWriteAccess: nextEffectiveWriteAccess } : {}),
+                  checkedAt: new Date().toISOString(),
+                },
+              };
+            });
+          }).catch((error) => {
+            // fail-open for status hydration: server write routes still enforce 403 read_only
+            console.warn('[opentv] Failed to hydrate cloud account write access', error);
+          });
         }
         if (!mountedBuild) {
           void initWebTracking({

@@ -52,7 +52,16 @@ export function requireWorkspace(
           throw error;
         }
         if (!resolved) continue;
-        if (!resolved.actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
+        if (!resolved.actor.writable && !['HEAD', 'GET'].includes(c.req.method)) {
+          return c.json(
+            {
+              error: 'read_only',
+              code: 'WORKSPACE_READ_ONLY',
+              message: 'Workspace is read-only and does not permit write operations.',
+            },
+            403,
+          );
+        }
         c.set('actor', resolved.actor);
         c.get('monitor')?.identify(resolved.actor.appUserId, resolved.actor.workspaceId);
         if (resolved.sessionSecret && (resolved.actor.writable || !resolved.sessionSecret.startsWith('om-pat:'))) {
@@ -99,7 +108,16 @@ export function requireWorkspace(
     if (mcp) {
       c.set('projectId', session.project_id);
       actor.writable = actor.writable && session.can_write;
-    } else if (!actor.writable && !['HEAD', 'GET'].includes(c.req.method)) return c.body(null, 403);
+    } else if (!actor.writable && !['HEAD', 'GET'].includes(c.req.method)) {
+      return c.json(
+        {
+          error: 'read_only',
+          code: 'WORKSPACE_READ_ONLY',
+          message: 'Workspace is read-only and does not permit write operations.',
+        },
+        403,
+      );
+    }
     c.set('actor', actor);
     c.get('monitor')?.identify(actor.appUserId, actor.workspaceId);
     await next();

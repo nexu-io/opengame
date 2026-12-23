@@ -1,6 +1,7 @@
 import { isUuid } from '../../shared/project-validation.ts';
 import {
-  normalizeEffectiveWriteAccess,
+  isWorkspaceLifecycleWritable,
+  resolveEffectiveWriteAccess,
   type AuthContext,
   type AuthMode,
   type EffectiveWriteAccess,
@@ -34,6 +35,7 @@ interface LiveAmrWorkspaceMeta {
   readonly workspaceName: string;
   readonly workspaceType: 'personal' | 'team';
   readonly role: WorkspaceRole;
+  readonly lifecycleState?: string;
   readonly effectiveWriteAccess?: EffectiveWriteAccess;
 }
 
@@ -50,6 +52,10 @@ function collectLiveAmrWorkspaces(
         workspaceName: entry.workspaceName,
         workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
         role: mapAmrRoleToMotionRole(entry.role),
+        lifecycleState: entry.lifecycleState,
+        ...(!isWorkspaceLifecycleWritable(entry.lifecycleState)
+          ? { effectiveWriteAccess: 'read_only' as const }
+          : {}),
       });
     }
   }
@@ -59,7 +65,11 @@ function collectLiveAmrWorkspaces(
       workspaceName: active.workspaceName,
       workspaceType: active.workspaceType === 'team' ? 'team' : 'personal',
       role: mapAmrRoleToMotionRole(active.role),
-      effectiveWriteAccess: normalizeEffectiveWriteAccess(active.effectiveWriteAccess),
+      lifecycleState: active.lifecycleState,
+      effectiveWriteAccess: resolveEffectiveWriteAccess(
+        active.effectiveWriteAccess,
+        active.lifecycleState,
+      ),
     });
   }
   return live;
@@ -159,10 +169,20 @@ export async function syncAmrWorkspacesForUser(
   }
 
   const refreshed = projectedAny ? await deps.store.listUserWorkspaces(auth.userId) : localBefore;
-  // Filter out stale local projections that no longer exist in the user's live AMR directory.
-  return refreshed.filter(
-    (ws) => Boolean(ws.externalWorkspaceId && liveByExternalId.has(ws.externalWorkspaceId)),
-  );
+  // Filter out stale local projections that no longer exist in the user's live AMR directory,
+  // and attach fresh AMR lifecycle/write-access metadata so callers (like GET /account/summary?refresh=true)
+  // immediately observe workspace locks without waiting for middleware cache TTL expiry.
+  return refreshed
+    .filter((ws) => Boolean(ws.externalWorkspaceId && liveByExternalId.has(ws.externalWorkspaceId)))
+    .map((ws) => {
+      const live = liveByExternalId.get(ws.externalWorkspaceId!);
+      if (!live) return ws;
+      return {
+        ...ws,
+        ...(live.lifecycleState ? { lifecycleState: live.lifecycleState } : {}),
+        ...(live.effectiveWriteAccess ? { effectiveWriteAccess: live.effectiveWriteAccess } : {}),
+      };
+    });
 }
 
 /**
@@ -177,6 +197,7 @@ export async function resolveWorkspaceSwitchTarget(
 ): Promise<{
   membership: MembershipResolution;
   effectiveWriteAccess?: EffectiveWriteAccess;
+  lifecycleState?: string;
 }> {
   const target = requestedWorkspaceId.trim();
   if (!target || target.length > 128) {
@@ -239,6 +260,7 @@ export async function resolveWorkspaceSwitchTarget(
     return {
       membership: { ...membership, role: verified.role },
       effectiveWriteAccess: verified.effectiveWriteAccess,
+      ...(verified.amrWorkspaceLifecycleState ? { lifecycleState: verified.amrWorkspaceLifecycleState } : {}),
     };
   } catch (error) {
     if (isCloudError(error) && (error.code === 'PROJECT_NOT_FOUND' || error.code === 'WORKSPACE_FORBIDDEN')) {

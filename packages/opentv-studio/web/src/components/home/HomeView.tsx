@@ -90,7 +90,9 @@ export function HomeView() {
   const locale = useAppStore((s) => s.locale);
   const isZh = locale === 'zh-CN';
   const defaultAspectRatio = useAppStore((s) => s.defaultAspectRatio);
-  const { projects, busy, setCreating, openingCaseId, setOpeningCaseId, handleQuickNew } = useProjectActions();
+  const { projects, busy, readOnly, setCreating, openingCaseId, setOpeningCaseId, handleQuickNew } = useProjectActions();
+  const writeDisabled = busy || readOnly;
+  const readOnlyTitle = isZh ? '当前工作区为只读状态，暂不支持新建或编辑' : 'This workspace is read-only';
   const allLocalAgents = useAppStore((s) => s.allLocalAgents);
   const localAgents = useAppStore((s) => s.localAgents);
   const accountStatus = useAppStore((s) => s.accountStatus);
@@ -556,7 +558,7 @@ export function HomeView() {
   const handleComposerLaunch = async () => {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
-    if (busy || (!trimmedPrompt && filesToUpload.length === 0)) return;
+    if (writeDisabled || (!trimmedPrompt && filesToUpload.length === 0)) return;
     const safeModel = normalizeTrackingModelId(selectedModelId);
     const draftId = draftTracking.id(scope);
     trackUiClick('home_composer', 'launch_prompt', {
@@ -792,7 +794,8 @@ export function HomeView() {
           type="button"
           variant="plain"
           className="otv-hero-card otv-hero-card--canvas"
-          disabled={busy}
+          disabled={writeDisabled}
+          title={readOnly ? readOnlyTitle : undefined}
           onClick={() => {
             trackUiClick('project_create', 'create_blank', { trigger: 'home_quick_new' });
             void handleQuickNew();
@@ -835,12 +838,12 @@ export function HomeView() {
             type="button"
             variant="plain"
             className="otv-hero-card otv-hero-card--import"
-            disabled={busy}
+            disabled={writeDisabled}
             onClick={() => {
               trackUiClick('home_composer', 'import_files_to_canvas', { trigger: 'hero_card' });
               filesInputRef.current?.click();
             }}
-            title={cloudEnabled('Sculta3D') ? t.home.importFilesHint : t.home.uploadFilesHint}
+            title={readOnly ? readOnlyTitle : (cloudEnabled('Sculta3D') ? t.home.importFilesHint : t.home.uploadFilesHint)}
             data-testid="import-files-card"
           >
             <span className="otv-hero-folder-icon" aria-hidden="true">
@@ -987,8 +990,9 @@ export function HomeView() {
             <textarea
               ref={composerInputRef}
               rows={1}
+              disabled={readOnly}
               aria-label={t.home.composerPlaceholder}
-              placeholder={t.home.composerPlaceholder}
+              placeholder={readOnly ? readOnlyTitle : t.home.composerPlaceholder}
               value={setupPrompt ?? prompt}
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -1053,8 +1057,8 @@ export function HomeView() {
                         variant="ghost"
                         size="sm"
                         className="rounded-full"
-                        disabled={busy}
-                        title={cloudEnabled('LocalFileSystem') ? t.home.importLocalTitle : t.home.uploadLocalTitle}
+                        disabled={writeDisabled}
+                        title={readOnly ? readOnlyTitle : (cloudEnabled('LocalFileSystem') ? t.home.importLocalTitle : t.home.uploadLocalTitle)}
                         aria-label={cloudEnabled('LocalFileSystem') ? t.home.importLocalTitle : t.home.uploadLocalTitle}
                         data-testid="home-import-menu"
                         icon={<RiAddLine size={20} aria-hidden="true" />}
@@ -1229,10 +1233,10 @@ export function HomeView() {
                   variant="primary"
                   size="sm"
                   className="rounded-full"
-                  disabled={busy || (!prompt.trim() && stagedFiles.length === 0)}
+                  disabled={writeDisabled || (!prompt.trim() && stagedFiles.length === 0)}
                   aria-busy={busy || undefined}
                   onClick={() => void handleComposerLaunch()}
-                  title={t.home.composerLaunch}
+                  title={readOnly ? readOnlyTitle : t.home.composerLaunch}
                   aria-label={t.home.composerLaunch}
                   icon={<RiArrowUpLine size={17} aria-hidden="true" />}
                   data-testid="home-composer-launch"

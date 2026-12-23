@@ -10,7 +10,7 @@ import { markCanvasPendingTemplateLayout } from '@/components/canvas/useTemplate
 import { TemplatePreviewCanvas } from '@/components/templates/TemplatePreviewCanvas';
 import templatePreviewCss from '@/components/templates/template-preview.css?inline';
 import { buildWorkspacePath } from '@/router/paths';
-import { useAppStore } from '@/store/useAppStore';
+import { isCloudWorkspaceReadOnly, useAppStore } from '@/store/useAppStore';
 
 export function TemplatePreviewPage() {
   const { templateId } = useParams<{ templateId: string }>();
@@ -70,7 +70,9 @@ export function TemplatePreviewPage() {
     }
   }, [navigate]);
 
-  const canFork = (accountStatus?.workspaceRole ?? '').toLowerCase() !== 'viewer';
+  const canFork =
+    (accountStatus?.workspaceRole ?? '').toLowerCase() !== 'viewer' &&
+    !isCloudWorkspaceReadOnly(accountStatus);
 
   const handleFork = useCallback(async () => {
     if (!preview || forking || !canFork) return;

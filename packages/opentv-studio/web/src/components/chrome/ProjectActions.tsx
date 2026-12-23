@@ -3,7 +3,7 @@ import { projectShortcut } from '../../utils/projectShortcuts';
 import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { buildWorkspacePath } from '../../router/paths';
-import { confirmCanvasLeave, useAppStore } from '../../store/useAppStore';
+import { confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore } from '../../store/useAppStore';
 
 function useProjectActionState() {
   const navigate = useNavigate();
@@ -11,6 +11,7 @@ function useProjectActionState() {
   const projects = useAppStore((s) => s.projects);
   const createProject = useAppStore((s) => s.createProject);
   const projectsLoaded = useAppStore((s) => s.projectsLoaded);
+  const workspaceReadOnly = useAppStore((s) => isCloudWorkspaceReadOnly(s.accountStatus));
   const pushToast = useAppStore((s) => s.pushToast);
   const [creating, setCreating] = useState(false);
   const [openingCaseId, setOpeningCaseId] = useState<string | null>(null);
@@ -23,6 +24,15 @@ function useProjectActionState() {
   };
 
   const handleQuickNew = async () => {
+    if (workspaceReadOnly) {
+      pushToast(
+        locale === 'zh-CN'
+          ? '当前工作区为只读状态，暂不支持新建项目'
+          : 'This workspace is read-only. Creating new projects is disabled.',
+        'warning',
+      );
+      return;
+    }
     if (busy || !await confirmCanvasLeave()) return;
     setCreating(true);
     try {
@@ -41,7 +51,7 @@ function useProjectActionState() {
     }
   };
 
-  return { projects, busy, setCreating, openingCaseId, setOpeningCaseId, handleQuickNew, navigateToProject };
+  return { projects, busy, readOnly: workspaceReadOnly, setCreating, openingCaseId, setOpeningCaseId, handleQuickNew, navigateToProject };
 }
 
 const ProjectActions = createContext<ReturnType<typeof useProjectActionState> | null>(null);

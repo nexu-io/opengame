@@ -27,7 +27,7 @@ import {
   type AuthStore,
   type UserWorkspaceSummary,
 } from '../auth/store.ts';
-import { hasScope, type AuthContext } from '../contracts/auth.ts';
+import { hasScope, resolveEffectiveWriteAccess, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
 import { authSessions } from '../db/schema/auth.ts';
@@ -48,16 +48,20 @@ function mapRoleToOpenDesign(role: string): OpenGameWorkspaceRole {
 }
 
 function mapLifecycleState(raw: string | undefined): OpenGameWorkspaceLifecycleState {
-  switch (raw) {
+  if (typeof raw !== 'string') return 'active';
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return 'active';
+  switch (normalized) {
     case 'active':
     case 'billing_past_due':
     case 'locked':
     case 'frozen':
     case 'archived':
     case 'deleted':
-      return raw;
+      return normalized;
     default:
-      return 'active';
+      // Fail closed on unrecognized or transitional states (e.g. `deleting`, `suspended`).
+      return 'locked';
   }
 }
 
@@ -466,13 +470,19 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
           data = target.data;
         }
         const addSnapshot = (ws: NonNullable<AmrIdentityLookupResponse['workspace']>) => {
+          const lifecycleState = mapLifecycleState(ws.lifecycleState);
+          const effectiveWriteAccess: 'writable' | 'read_only' =
+            resolveEffectiveWriteAccess(ws.effectiveWriteAccess, ws.lifecycleState) === 'writable' &&
+            (lifecycleState === 'active' || lifecycleState === 'billing_past_due')
+              ? 'writable'
+              : 'read_only';
           amrWorkspacesById.set(ws.workspaceId, {
             workspaceMemberId: ws.workspaceMemberId,
             role: mapRoleToOpenDesign(ws.role),
             workspaceType: ws.workspaceType === 'team' ? 'team' : 'personal',
             workspaceName: ws.workspaceName,
-            lifecycleState: mapLifecycleState(ws.lifecycleState),
-            effectiveWriteAccess: ws.effectiveWriteAccess === 'writable' ? 'writable' : 'read_only',
+            lifecycleState,
+            effectiveWriteAccess,
           });
         };
         if (data.workspace) {

@@ -1550,3 +1550,137 @@ it('passes live team expectedExternalWorkspaceId when clicking Manage subscripti
     popup.mockRestore();
   }
 });
+
+it('disables upgrade and top-up actions with an owner-only notice for team non-owner members on /settings/subscription (OPEND-8677)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  const popup = vi.spyOn(window, 'open').mockReturnValue({ opener: window } as unknown as Window);
+  try {
+    hooks.request.mockResolvedValue({
+      authenticated: true,
+      authMode: 'oidc',
+      user: { id: 'u1', appUserId: 'app-u1', email: 'member@example.test' },
+      activeWorkspace: {
+        id: 'ws-team-local',
+        slug: 'team-plus',
+        name: 'Team plus',
+        role: 'editor',
+        externalWorkspaceId: 'ws_team_plus',
+        workspaceType: 'team',
+      },
+      workspaces: [
+        { id: 'ws-personal-local', slug: 'personal', name: 'Personal', role: 'owner', externalWorkspaceId: 'ws_personal', workspaceType: 'personal' },
+        { id: 'ws-team-local', slug: 'team-plus', name: 'Team plus', role: 'editor', externalWorkspaceId: 'ws_team_plus', workspaceType: 'team' },
+      ],
+      billing: {
+        plan: 'free',
+        balanceUsd: '0.00',
+        signupGrantUsage: {
+          enabled: true,
+          status: 'active',
+          balanceUsd: '0.00',
+          expiresAt: null,
+          defaultImageModelId: null,
+          models: [],
+        },
+      },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} /></I18nProvider>));
+
+    const notice = container.querySelector('[data-testid="subscription-billing-permission-notice"]');
+    expect(notice?.textContent).toContain('Only the workspace owner can top up credits or update billing.');
+
+    const upgradeBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.includes('Go to upgrade'));
+    const topUpBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.includes('Go to top up'));
+    const manageBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.includes('Manage subscription'));
+    expect(upgradeBtn?.disabled).toBe(true);
+    expect(topUpBtn?.disabled).toBe(true);
+    expect(manageBtn).toBeUndefined();
+
+    await act(async () => {
+      upgradeBtn?.click();
+      topUpBtn?.click();
+    });
+    expect(popup).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    popup.mockRestore();
+  }
+});
+
+it('auto-refreshes subscription plan and balance when switching workspaces on /settings/subscription (OPEND-8677)', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  try {
+    let active: 'team' | 'personal' = 'team';
+    hooks.request.mockImplementation(async (path: string) => {
+      if (path.startsWith('account/summary')) {
+        return active === 'team'
+          ? {
+              authenticated: true,
+              authMode: 'oidc',
+              user: { id: 'u1', appUserId: 'app-u1', email: 'member@example.test' },
+              activeWorkspace: {
+                id: 'ws-team-local',
+                slug: 'team-plus',
+                name: 'Team plus',
+                role: 'editor',
+                externalWorkspaceId: 'ws_team_plus',
+                workspaceType: 'team',
+              },
+              billing: { plan: 'free', balanceUsd: '0.00' },
+            }
+          : {
+              authenticated: true,
+              authMode: 'oidc',
+              user: { id: 'u1', appUserId: 'app-u1', email: 'member@example.test' },
+              activeWorkspace: {
+                id: 'ws-personal-local',
+                slug: 'personal',
+                name: 'Personal',
+                role: 'owner',
+                externalWorkspaceId: 'ws_personal',
+                workspaceType: 'personal',
+              },
+              billing: { plan: 'ultra_400', balanceUsd: '1997.11' },
+            };
+      }
+      return {};
+    });
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><AccountSettings subscription openProviders={() => {}} /></I18nProvider>));
+
+    expect(container.querySelector('[data-testid="subscription-current-plan"]')?.textContent).toContain('Free plan');
+    expect(container.querySelector('[data-testid="subscription-available-balance"]')?.textContent).toContain('$0.00');
+
+    active = 'personal';
+    await act(async () => {
+      syncHostedActiveWorkspace({
+        id: 'ws-personal-local',
+        slug: 'personal',
+        name: 'Personal',
+        role: 'owner',
+        externalWorkspaceId: 'ws_personal',
+        workspaceType: 'personal',
+      });
+    });
+
+    expect(container.querySelector('[data-testid="subscription-current-plan"]')?.textContent).toContain('Ultra');
+    expect(container.querySelector('[data-testid="subscription-available-balance"]')?.textContent).toContain('$1,997.11');
+    expect(container.querySelector('[data-testid="subscription-billing-permission-notice"]')).toBeNull();
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+  }
+});

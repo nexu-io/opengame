@@ -14,6 +14,7 @@ import {
   syncSessionCachesAfterWorkspaceSwitch,
 } from '../auth/workspace-sync.ts';
 import type { Logger } from '../infra/logger.ts';
+import { resolveEffectiveWriteAccess, type EffectiveWriteAccess } from '../contracts/auth.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
@@ -72,9 +73,6 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           : Promise.resolve(null),
         deps.gateway.listMediaModels(gatewayCtx, { refresh }).catch(() => null),
       ]);
-      const effectiveWriteAccess =
-        auth.effectiveWriteAccess ?? (auth.role === 'viewer' ? 'read_only' : 'writable');
-
       let resolvedActiveWorkspace = activeWorkspace;
       let resolvedRole = auth.role;
       if (
@@ -96,6 +94,25 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         resolvedActiveWorkspace = (await deps.authStore.findWorkspaceById(fallbackWs.id)) ?? activeWorkspace;
         resolvedRole = fallbackWs.role;
       }
+
+      const activeWorkspaceIdForMatch = resolvedActiveWorkspace?.id ?? auth.workspaceId;
+      const activeExternalIdForMatch = resolvedActiveWorkspace?.externalWorkspaceId ?? auth.externalWorkspaceId ?? null;
+      const liveActiveMeta = workspaces.find(
+        (ws) =>
+          ws.id === activeWorkspaceIdForMatch ||
+          (activeExternalIdForMatch !== null && ws.externalWorkspaceId === activeExternalIdForMatch),
+      );
+      const activeLifecycleState =
+        liveActiveMeta?.lifecycleState ??
+        (activeWorkspaceIdForMatch === auth.workspaceId ? auth.amrWorkspaceLifecycleState ?? undefined : undefined);
+      const fallbackWriteAccess: EffectiveWriteAccess =
+        resolvedRole === 'viewer' ? 'read_only' : 'writable';
+      const effectiveWriteAccess = resolveEffectiveWriteAccess(
+        liveActiveMeta?.effectiveWriteAccess ??
+          (activeWorkspaceIdForMatch === auth.workspaceId ? auth.effectiveWriteAccess : undefined) ??
+          fallbackWriteAccess,
+        activeLifecycleState,
+      );
 
       if (hasSpendableWalletBalance(billing)) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
@@ -124,12 +141,8 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               role: resolvedRole,
               externalWorkspaceId: resolvedActiveWorkspace.externalWorkspaceId,
               workspaceType: resolvedActiveWorkspace.workspaceType === 'team' ? 'team' : 'personal',
-              effectiveWriteAccess:
-                resolvedActiveWorkspace.id === auth.workspaceId
-                  ? effectiveWriteAccess
-                  : resolvedRole === 'viewer'
-                    ? 'read_only'
-                    : 'writable',
+              ...(activeLifecycleState ? { lifecycleState: activeLifecycleState } : {}),
+              effectiveWriteAccess,
             }
           : {
               id: auth.workspaceId,
@@ -138,6 +151,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               role: resolvedRole,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
               workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
+              ...(activeLifecycleState ? { lifecycleState: activeLifecycleState } : {}),
               effectiveWriteAccess,
             },
         workspaces,
@@ -228,7 +242,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     }
 
     try {
-      const { membership, effectiveWriteAccess } = await resolveWorkspaceSwitchTarget(
+      const { membership, effectiveWriteAccess, lifecycleState } = await resolveWorkspaceSwitchTarget(
         {
           authMode: deps.config.AUTH_MODE,
           store: deps.authStore,
@@ -315,6 +329,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           role: membership.role,
           externalWorkspaceId: membership.workspace.externalWorkspaceId ?? null,
           workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
+          ...(lifecycleState ? { lifecycleState } : {}),
           effectiveWriteAccess:
             effectiveWriteAccess ?? (membership.role === 'viewer' ? 'read_only' : 'writable'),
         },

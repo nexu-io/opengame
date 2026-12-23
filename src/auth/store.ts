@@ -4,6 +4,7 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists, notInArra
 import {
   DEFAULT_PAT_SCOPES,
   PAT_SCOPES,
+  type EffectiveWriteAccess,
   type PatScope,
   type WorkspaceRole,
 } from '../contracts/auth.ts';
@@ -115,6 +116,8 @@ export interface UserWorkspaceSummary {
   role: WorkspaceRole;
   externalWorkspaceId: string | null;
   workspaceType?: 'personal' | 'team';
+  lifecycleState?: string;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 }
 
 export interface MembershipResolution {

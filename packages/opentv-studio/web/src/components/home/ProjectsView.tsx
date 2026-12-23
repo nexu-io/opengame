@@ -29,7 +29,7 @@ export function ProjectsView() {
   const t = useI18n();
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
-  const { projects, busy, handleQuickNew } = useProjectActions();
+  const { projects, busy, readOnly, handleQuickNew } = useProjectActions();
   const projectsLoaded = useAppStore((s) => s.projectsLoaded);
   const updateProject = useAppStore((s) => s.updateProject);
   const deleteProject = useAppStore((s) => s.deleteProject);
@@ -140,6 +140,7 @@ export function ProjectsView() {
         const files = Array.from(e.dataTransfer?.files ?? []);
         dragDepthRef.current = 0;
         setIsDragOver(false);
+        if (readOnly) return;
         if (files.length === 1 && isZipArchiveFile(files[0].name)) {
           e.preventDefault();
           e.stopPropagation();
@@ -207,7 +208,8 @@ export function ProjectsView() {
             data-testid="projects-new-btn"
             aria-description={t.app.newProject}
             icon={<RiAddLine size={14} aria-hidden="true" />}
-            disabled={busy}
+            disabled={busy || readOnly}
+            title={readOnly ? (isZh ? '当前工作区为只读状态，暂不支持新建项目' : 'This workspace is read-only') : undefined}
             onClick={() => {
               trackUiClick('project_create', 'create_blank', { page: 'projects', trigger: 'projects_new_btn' });
               void handleQuickNew();
@@ -326,11 +328,12 @@ export function ProjectsView() {
                     variant="ghost"
                     size="sm"
                     data-testid={`rename-project-btn-${p.id}`}
+                    disabled={readOnly}
                     onClick={() => {
                       setRenameTarget(p);
                       setRenameDraft(p.name);
                     }}
-                    title={isZh ? '重命名项目' : 'Rename project'}
+                    title={readOnly ? (isZh ? '当前工作区为只读状态' : 'This workspace is read-only') : (isZh ? '重命名项目' : 'Rename project')}
                     aria-label={`${isZh ? '重命名' : 'Rename'} ${label}`}
                     icon={<RiPencilLine size={13} aria-hidden="true" />}
                   />
@@ -339,8 +342,9 @@ export function ProjectsView() {
                     variant="ghost"
                     size="sm"
                     data-testid={`delete-project-btn-${p.id}`}
+                    disabled={readOnly}
                     onClick={() => setDeleteTarget(p)}
-                    title={t.app.delete}
+                    title={readOnly ? (isZh ? '当前工作区为只读状态' : 'This workspace is read-only') : t.app.delete}
                     aria-label={`${t.app.delete} ${label}`}
                     icon={<RiDeleteBinLine size={13} aria-hidden="true" />}
                   />

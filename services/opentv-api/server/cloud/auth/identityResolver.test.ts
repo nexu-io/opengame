@@ -635,6 +635,7 @@ test('read-only browser om_session GET preserves sessionSecret binding for cooki
     ),
   );
   app.get('/session-bound', c => c.json({ secret: resolveSessionSecret(c), writable: c.get('actor').writable }));
+  app.post('/projects', c => c.json({ ok: true }, 201));
 
   const res = await app.request('https://apps.example.test/session-bound', {
     method: 'GET',
@@ -643,4 +644,16 @@ test('read-only browser om_session GET preserves sessionSecret binding for cooki
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { secret: 'om-session:sess-ro-1', writable: false });
   assert.equal(insertedSessions.length, 1);
+
+  const writeRes = await app.request('https://apps.example.test/projects', {
+    method: 'POST',
+    headers: {
+      cookie: 'om_session=browser-ro-cookie',
+      origin: 'https://apps.example.test',
+    },
+  });
+  assert.equal(writeRes.status, 403);
+  const writeBody = (await writeRes.json()) as { error?: string; code?: string };
+  assert.equal(writeBody.error, 'read_only');
+  assert.equal(writeBody.code, 'WORKSPACE_READ_ONLY');
 });

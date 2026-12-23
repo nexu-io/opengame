@@ -40,6 +40,7 @@ export function TvStudioPage({
   const activeWorkspaceId = readValidTvWorkspaceId(
     account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
+  const activeWriteAccess = account?.activeWorkspace?.effectiveWriteAccess ?? null;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const activeRef = useRef(active);
   const wasActiveRef = useRef(active);
@@ -66,8 +67,8 @@ export function TvStudioPage({
   }, []);
 
   useEffect(
-    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId),
-    [locale, activeWorkspaceId],
+    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId, activeWriteAccess),
+    [locale, activeWorkspaceId, activeWriteAccess],
   );
 
   // Exit any open project/canvas from the old workspace when the host switches workspaces.

@@ -34,7 +34,7 @@ import { buildWorkspacePath, homeTabToPath, pathToHomeTab } from '../router/path
 import { useDocumentMeta } from '../seo/useDocumentMeta';
 import { BillingNotice } from '../components/common/BillingNotice';
 import { markCanvasPendingTemplateLayout } from '../components/canvas/useTemplateAutoLayout';
-import { ACCOUNT_CHANGE_KEY, confirmCanvasLeave, isCanvasDraftChecking, useAppStore, type HomeTab } from '../store/useAppStore';
+import { ACCOUNT_CHANGE_KEY, confirmCanvasLeave, isCanvasDraftChecking, isCloudWorkspaceReadOnly, useAppStore, type HomeTab } from '../store/useAppStore';
 import { useRuntimeConfig } from '../store/useRuntimeConfig';
 import { useI18n } from '../store/useI18n';
 import { templateMediaMessage } from '../i18n/template-media';
@@ -82,6 +82,7 @@ function StudioLayout() {
   const canLogin = useAppStore(s => s.canLogin);
   const t = useI18n();
   const sessionExpired = useAppStore((s) => s.sessionExpired && s.accountStatus?.signedIn);
+  const workspaceReadOnly = useAppStore((s) => isCloudWorkspaceReadOnly(s.accountStatus));
   const loginOpenDesign = useAppStore((s) => s.loginOpenDesign);
   const clearSessionExpired = useAppStore((s) => s.clearSessionExpired);
   const [expiredEntryId, setExpiredEntryId] = useState<string | null>(null);
@@ -461,6 +462,30 @@ function StudioLayout() {
       <ProjectActionsProvider>
         <BillingProvider>
           {!cloud && !hostChrome && <ProjectTabBar />}
+
+          {workspaceReadOnly && (
+            <div
+              role="status"
+              data-testid="workspace-readonly-banner"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 'var(--od-space-8)',
+                padding: 'var(--od-space-8) var(--od-space-16)',
+                background: 'var(--otv-surface-2)',
+                borderBottom: '1px solid var(--otv-border-subtle)',
+                fontSize: 'var(--od-text-xs)',
+                color: 'var(--otv-text-secondary)',
+              }}
+            >
+              <RiAlertLine size={14} style={{ color: 'var(--otv-gold)', flexShrink: 0 }} aria-hidden="true" />
+              <span>
+                {locale === 'zh-CN'
+                  ? '当前工作区已锁定为只读状态，暂不支持新建项目或编辑画布，请联系空间管理员处理。'
+                  : 'This workspace is locked (read-only). Creating projects and editing canvases are disabled. Please contact your workspace administrator.'}
+              </span>
+            </div>
+          )}
 
           {sessionExpired && (
             <div

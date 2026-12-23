@@ -28,6 +28,7 @@ export function bindTvHostSync(
   getFrame: () => HTMLIFrameElement | null,
   locale: string,
   workspaceId?: string | null,
+  effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown' | null,
 ): () => void {
   const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
   const pushSync = () => {
@@ -39,6 +40,7 @@ export function bindTvHostSync(
         theme: readTvHostTheme(),
         locale: toTvLocale(locale),
         ...(validWorkspaceId ? { workspaceId: validWorkspaceId } : {}),
+        ...(effectiveWriteAccess ? { effectiveWriteAccess } : {}),
       },
       window.location.origin,
     );
