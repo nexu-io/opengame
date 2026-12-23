@@ -6,7 +6,14 @@ import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  RiDownload2Line,
+  RiFilePdfLine,
+  RiFilePptLine,
+  RiGlobalLine,
+  RiPrinterLine,
+} from 'open-design-ui/icons';
 import {
   DESIGN_PREVIEW_TOKEN_PREFIX,
   designPreviewHref,
@@ -17,6 +24,7 @@ import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
 import { isPlayableAdArtifact, type SuperAgentArtifact } from '../../../shared/super-agent';
 import type { WebPublishTargetKind } from '../../../shared/web-publish';
 import { Menu, MenuItem } from '../components/ui/Menu';
+import { Tooltip } from '../components/ui/Tooltip';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
 import { designClient } from '../design/designClient';
@@ -36,6 +44,11 @@ import {
   createDesignCloudClient,
   resolveDesignCloudRuntime,
 } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import {
+  cloudExportMenuItems,
+  type CloudExportFormat,
+  type CloudExportItem,
+} from '../../../packages/opendesign-studio/src/runtime/cloud-export-menu';
 import {
   formatAudioClock,
   isInlineAudioArtifact,
@@ -396,8 +409,32 @@ const WEB_EXPORT_OPTIONS: { format: DesignExportFormat; label: string; icon: str
   { format: 'open-design', label: 'OpenDesign ZIP', icon: 'layout-line' },
 ];
 
-// PDF, PNG and PPTX render via a local headless browser and return HTTP 501 in cloud mode (design-projects.ts).
+// PDF, PNG and PPTX render via a local headless browser and return HTTP 501 in legacy cloud mode (design-projects.ts).
+// OpenDesign Cloud (`opendesignCloudEnabled`) uses the pure-browser export pipeline from `packages/opendesign-studio`.
 const CLOUD_SUPPORTED_DESIGN_EXPORT_FORMATS = new Set<DesignExportFormat>(['html', 'zip', 'open-design']);
+
+const CLOUD_DESIGN_EXPORT_ICONS: Record<CloudExportFormat, typeof RiGlobalLine> = {
+  html: RiGlobalLine,
+  zip: RiDownload2Line,
+  pdf: RiFilePdfLine,
+  'print-pdf': RiPrinterLine,
+  pptx: RiFilePptLine,
+};
+
+const CLOUD_DESIGN_EXPORT_LABELS: Record<CloudExportFormat, string> = {
+  html: 'Export HTML',
+  zip: 'Export ZIP',
+  pdf: 'Export PDF',
+  'print-pdf': 'Print / Vector PDF',
+  pptx: 'Export PPTX',
+};
+
+function cloudDesignExportItemHint(item: CloudExportItem): string | undefined {
+  if (item.disabledReason === 'deck-only') return 'Available for slide decks only';
+  if (item.disabledReason === 'html-only') return 'Available for HTML and Markdown files only';
+  if (item.format === 'print-pdf') return 'Selectable text, external fonts & full CSS';
+  return undefined;
+}
 
 export type ArtifactDeliverableCardProps = {
   artifact: SuperAgentArtifact;
@@ -577,6 +614,10 @@ export function ArtifactDeliverableCard({
 }: ArtifactDeliverableCardProps) {
   const { t } = useI18n();
   const [exportBusy, setExportBusy] = useState(false);
+  const [cloudExportProgress, setCloudExportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [cloudDeckDetected, setCloudDeckDetected] = useState<boolean | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const deckDetectAbortRef = useRef<AbortController | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const [coverIdx, setCoverIdx] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -584,6 +625,19 @@ export function ArtifactDeliverableCard({
   useEffect(() => {
     setCoverIdx(0);
   }, [artifact.id, artifact.revision, artifact.previewUrl, artifact.url, generating]);
+
+  useEffect(() => {
+    setCloudDeckDetected(null);
+    deckDetectAbortRef.current?.abort();
+    deckDetectAbortRef.current = null;
+  }, [artifact.projectId, artifact.entry, artifact.revision]);
+
+  useEffect(() => () => {
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    deckDetectAbortRef.current?.abort();
+    deckDetectAbortRef.current = null;
+  }, []);
 
   const meta = artifactDeliverableMeta(artifact);
   const isHero = layout === 'hero';
@@ -678,6 +732,69 @@ export function ArtifactDeliverableCard({
     ? baseDesignExportOptions.filter(option => CLOUD_SUPPORTED_DESIGN_EXPORT_FORMATS.has(option.format))
     : baseDesignExportOptions;
 
+  const designEntryPath = artifact.entry || 'index.html';
+  const designEntryIsHtml = /\.html?$/i.test(designEntryPath);
+  const designEntryIsMarkdown = /\.(?:md|markdown)$/i.test(designEntryPath);
+  const cloudDesignIsDeck = cloudDeckDetected ?? (artifact.scenario === 'deck');
+  const cloudDesignExportItems = opendesignCloudEnabled && artifact.kind === 'design-project'
+    ? cloudExportMenuItems(
+        { canExport: true },
+        {
+          isHtml: designEntryIsHtml,
+          isMarkdown: designEntryIsMarkdown,
+          isDeck: cloudDesignIsDeck,
+        },
+      ).filter(item => item.visible)
+    : null;
+
+  const handleDesignExportMenuOpenChange = useCallback((open: boolean) => {
+    if (!open) {
+      deckDetectAbortRef.current?.abort();
+      deckDetectAbortRef.current = null;
+      return;
+    }
+    if (
+      !opendesignCloudEnabled
+      || artifact.kind !== 'design-project'
+      || !artifact.projectId
+      || !designEntryIsHtml
+      || artifact.scenario === 'deck'
+      || cloudDeckDetected !== null
+    ) {
+      return;
+    }
+    deckDetectAbortRef.current?.abort();
+    const abort = new AbortController();
+    deckDetectAbortRef.current = abort;
+    const projectId = artifact.projectId;
+    void (async () => {
+      try {
+        const runtime = await resolveDesignCloudRuntime();
+        if (abort.signal.aborted || !runtime?.workspaceId) return;
+        const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+        const [html, { sourceLooksLikeExportableDeck }] = await Promise.all([
+          client.readProjectFileText(projectId, designEntryPath, { signal: abort.signal }),
+          import('../../../packages/opendesign-studio/src/runtime/speaker-notes'),
+        ]);
+        if (!abort.signal.aborted) {
+          setCloudDeckDetected(sourceLooksLikeExportableDeck(html));
+        }
+      } catch {
+        if (!abort.signal.aborted) {
+          setCloudDeckDetected(false);
+        }
+      }
+    })();
+  }, [
+    artifact.kind,
+    artifact.projectId,
+    artifact.scenario,
+    cloudDeckDetected,
+    designEntryIsHtml,
+    designEntryPath,
+    opendesignCloudEnabled,
+  ]);
+
   const handleToggleGamePublish = () => {
     if (!publishGameId) return;
     if (publishPanelOpen) {
@@ -709,24 +826,32 @@ export function ArtifactDeliverableCard({
     }
   };
 
-  const handleDesignExport = async (format: DesignExportFormat) => {
+  const handleCloudDesignExport = async (format: CloudExportFormat) => {
     if (!artifact.projectId || exportBusy) return;
+    // Open the print window synchronously inside the click gesture so browsers do not block it across awaits.
+    let printWindow: Window | null = null;
+    if (format === 'print-pdf') {
+      printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        onNotify?.(t('Popup blocked by browser. Allow pop-ups for this site and try again.'), 'error');
+        return;
+      }
+    }
+    let printWindowHandedOff = false;
     setExportBusy(true);
     try {
-      if (opendesignCloudEnabled) {
-        const runtime = await resolveDesignCloudRuntime();
-        if (!runtime?.workspaceId) {
-          throw new Error(t('Sign in to export this project'));
-        }
-        const cloudFormat = format === 'html' ? 'html' : 'zip';
+      const runtime = await resolveDesignCloudRuntime();
+      if (!runtime?.workspaceId) {
+        throw new Error(t('Sign in to export this project'));
+      }
+      if (format === 'html' || format === 'zip') {
         const params = new URLSearchParams({
-          format: cloudFormat,
+          format,
           workspaceId: runtime.workspaceId,
           ...(runtime.workspaceMemberId ? { workspaceMemberId: runtime.workspaceMemberId } : {}),
           ...(artifact.entry ? { filePath: artifact.entry } : {}),
         });
-        const ext = cloudFormat === 'html' ? 'html' : 'zip';
-        const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${ext}`;
+        const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${format}`;
         const filename = await triggerFetchDownload(
           `/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`,
           fallback,
@@ -734,6 +859,71 @@ export function ArtifactDeliverableCard({
         onNotify?.(t('Exported {name}', { name: filename }), 'info');
         return;
       }
+      const client = createDesignCloudClient(runtime.workspaceId, undefined, runtime.workspaceMemberId);
+      const cloudExport = await import('../../../packages/opendesign-studio/src/runtime/cloud-export');
+      if (format === 'print-pdf') {
+        printWindowHandedOff = true;
+        const result = await cloudExport.exportProjectAsPrintPdf({
+          client,
+          projectId: artifact.projectId,
+          filePath: designEntryPath,
+          fallbackTitle: artifact.title,
+          targetWindow: printWindow,
+        });
+        if (!result.ok) {
+          onNotify?.(t('Popup blocked by browser. Allow pop-ups for this site and try again.'), 'error');
+        }
+        return;
+      }
+      exportAbortRef.current?.abort();
+      const abortController = new AbortController();
+      exportAbortRef.current = abortController;
+      setCloudExportProgress({ done: 0, total: 1 });
+      try {
+        const exportOpts = {
+          client,
+          projectId: artifact.projectId,
+          filePath: designEntryPath,
+          fallbackTitle: artifact.title,
+          signal: abortController.signal,
+          onProgress: ({ done, total }: { done: number; total: number }) => {
+            setCloudExportProgress({ done, total });
+          },
+        };
+        const filename = format === 'pdf'
+          ? await cloudExport.exportProjectAsBrowserPdf(exportOpts)
+          : await cloudExport.exportProjectAsBrowserPptx(exportOpts);
+        onNotify?.(t('Exported {name}', { name: filename }), 'info');
+      } finally {
+        if (exportAbortRef.current === abortController) {
+          exportAbortRef.current = null;
+        }
+        setCloudExportProgress(null);
+      }
+    } catch (error) {
+      if (printWindow && !printWindowHandedOff) {
+        try {
+          printWindow.close();
+        } catch {
+          // Ignore close failure.
+        }
+      }
+      if (error instanceof Error && error.name === 'AbortError') return;
+      onNotify?.(error instanceof Error ? error.message : t('Export failed'), 'error');
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  const handleDesignExport = async (format: DesignExportFormat) => {
+    if (!artifact.projectId || exportBusy) return;
+    if (opendesignCloudEnabled) {
+      const cloudFormat: CloudExportFormat = format === 'html' || format === 'pdf' || format === 'pptx' ? format : 'zip';
+      await handleCloudDesignExport(cloudFormat);
+      return;
+    }
+    setExportBusy(true);
+    try {
       const filename = await designClient.downloadExport(artifact.projectId, {
         format,
         filePath: artifact.entry ?? null,
@@ -847,6 +1037,10 @@ export function ArtifactDeliverableCard({
     </div>
   ) : null;
 
+  const exportTriggerLabel = exportBusy && cloudExportProgress && cloudExportProgress.total > 1
+    ? `${Math.min(cloudExportProgress.done + 1, cloudExportProgress.total)}/${cloudExportProgress.total}`
+    : t('Export');
+
   const designExportMenu = embeddedEditors && artifact.kind === 'design-project' && artifact.projectId ? (
     <Menu
       presentation="panel"
@@ -854,6 +1048,7 @@ export function ArtifactDeliverableCard({
       side={hasDesignStageOverlayActions ? 'bottom' : 'top'}
       align="end"
       aria-label={t('Export formats')}
+      onOpenChange={handleDesignExportMenuOpenChange}
       trigger={
         <Button
           variant="plain"
@@ -862,12 +1057,32 @@ export function ArtifactDeliverableCard({
           disabled={exportBusy || generating}
         >
           <RemixIcon name={exportBusy ? 'loader-4-line' : 'download-2-line'} size={13} className={exportBusy ? 'om-sa-deliverable-spin' : undefined} />
-          <span>{t('Export')}</span>
+          <span>{exportTriggerLabel}</span>
           <RemixIcon name="arrow-down-s-line" size={12} />
         </Button>
       }
     >
-      {designExportOptions.map(option => (
+      {cloudDesignExportItems ? cloudDesignExportItems.map(item => {
+        const Icon = CLOUD_DESIGN_EXPORT_ICONS[item.format];
+        const hint = cloudDesignExportItemHint(item);
+        const menuItem = (
+          <MenuItem
+            key={item.format}
+            icon={<Icon size={14} />}
+            data-testid={`card-cloud-export-${item.format}`}
+            disabled={!item.enabled || exportBusy}
+            className={hint ? 'data-[disabled]:pointer-events-auto' : undefined}
+            onClick={() => void handleCloudDesignExport(item.format)}
+          >
+            {t(CLOUD_DESIGN_EXPORT_LABELS[item.format])}
+          </MenuItem>
+        );
+        return hint ? (
+          <Tooltip key={item.format} label={t(hint)} side="left" wrap>
+            {menuItem}
+          </Tooltip>
+        ) : menuItem;
+      }) : designExportOptions.map(option => (
         <MenuItem
           key={option.format}
           icon={<RemixIcon name={option.icon} size={14} />}

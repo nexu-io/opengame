@@ -1607,5 +1607,10 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Подтверждено {count} узлов этого этапа ({credits} кредитов). Остальные узлы холста ещё не запущены; если результат устраивает, продолжите ниже.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Оценка {credits} кредитов только для этого этапа ({count}/{total} узлов; включая до {retakeCapPercent}% запаса на пересъёмку). Остальные узлы подождут, пока вы не продолжите.",
   "Continue remaining nodes": "Продолжить остальные узлы",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Текущий этап TV-холста запущен. Проверьте прогресс и подготовьте расчёт/генерацию для оставшихся незавершённых узлов этого сценария."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Текущий этап TV-холста запущен. Проверьте прогресс и подготовьте расчёт/генерацию для оставшихся незавершённых узлов этого сценария.",
+  "Print / Vector PDF": "Печать / векторный PDF",
+  "Available for slide decks only": "Доступно только для презентаций",
+  "Available for HTML and Markdown files only": "Доступно только для файлов HTML и Markdown",
+  "Selectable text, external fonts & full CSS": "Выделяемый текст, внешние шрифты и полный CSS",
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Всплывающее окно заблокировано браузером. Разрешите всплывающие окна для этого сайта и повторите попытку."
 }

@@ -1602,5 +1602,10 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "已确认本阶段 {count} 个节点（{credits} 积分），画布其余工作流节点尚未启动；效果满意后可点击下方继续生成。",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "本阶段预计消耗 {credits} 积分（仅运行 {count}/{total} 个节点，含最高 {retakeCapPercent}% 重拍缓冲）；其余节点将在你继续后生成。",
   "Continue remaining nodes": "继续生成剩余节点",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "当前 TV 画布阶段已确认启动。请检查画布进度，并为剩余未生成的节点发起下一阶段（或剩余全部节点）的报价与生成。"
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "当前 TV 画布阶段已确认启动。请检查画布进度，并为剩余未生成的节点发起下一阶段（或剩余全部节点）的报价与生成。",
+  "Print / Vector PDF": "打印 / 矢量 PDF",
+  "Available for slide decks only": "仅演示文稿 (PPT) 支持导出 PPTX",
+  "Available for HTML and Markdown files only": "仅 HTML / Markdown 页面支持导出 PDF",
+  "Selectable text, external fonts & full CSS": "文字可选中，支持外链字体与复杂样式",
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。"
 }

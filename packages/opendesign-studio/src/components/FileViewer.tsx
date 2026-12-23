@@ -59,47 +59,12 @@ export interface CloudEditorProps {
   onSendBatchToAi?: CloudCommentBatchSendHandler;
 }
 
-export type CloudExportFormat = 'html' | 'zip' | 'pdf' | 'print-pdf' | 'pptx';
-
-export interface CloudExportItem {
-  format: CloudExportFormat;
-  visible: boolean;
-  enabled: boolean;
-  disabledReason?: 'deck-only' | 'html-only' | 'forbidden';
-}
-
-export function cloudExportMenuItems(
-  capabilities: DesignProjectCapabilities,
-  opts: { isHtml?: boolean; isMarkdown?: boolean; isDeck?: boolean } = {},
-): CloudExportItem[] {
-  const canExport = capabilities.canExport;
-  const isHtml = opts.isHtml ?? true;
-  const isMarkdown = opts.isMarkdown ?? false;
-  const isDeck = opts.isDeck ?? false;
-  const canRenderPdf = isHtml || isMarkdown;
-  return [
-    { format: 'html', visible: true, enabled: canExport, disabledReason: canExport ? undefined : 'forbidden' },
-    { format: 'zip', visible: true, enabled: canExport, disabledReason: canExport ? undefined : 'forbidden' },
-    {
-      format: 'pdf',
-      visible: true,
-      enabled: canExport && canRenderPdf,
-      disabledReason: !canExport ? 'forbidden' : !canRenderPdf ? 'html-only' : undefined,
-    },
-    {
-      format: 'print-pdf',
-      visible: canRenderPdf,
-      enabled: canExport && canRenderPdf,
-      disabledReason: !canExport ? 'forbidden' : !canRenderPdf ? 'html-only' : undefined,
-    },
-    {
-      format: 'pptx',
-      visible: true,
-      enabled: canExport && isHtml && isDeck,
-      disabledReason: !canExport ? 'forbidden' : !(isHtml && isDeck) ? 'deck-only' : undefined,
-    },
-  ];
-}
+import {
+  cloudExportMenuItems,
+  type CloudExportFormat,
+  type CloudExportItem,
+} from '../runtime/cloud-export-menu';
+export { cloudExportMenuItems, type CloudExportFormat, type CloudExportItem };
 
 async function triggerCloudDownload(
   client: DesignCloudClient,
@@ -110,6 +75,7 @@ async function triggerCloudDownload(
   const host = workbenchHost();
   const baseUrl = host?.apiPrefix ? `${host.apiPrefix}/api/design` : '/api/design';
   const params = new URLSearchParams({ format, workspaceId: client.workspaceId });
+  if (client.workspaceMemberId) params.set('workspaceMemberId', client.workspaceMemberId);
   if (opts.versionId) params.set('versionId', opts.versionId);
   if (opts.filePath) params.set('filePath', opts.filePath);
   const url = `${baseUrl}/projects/${encodeURIComponent(projectId)}/export?${params.toString()}`;

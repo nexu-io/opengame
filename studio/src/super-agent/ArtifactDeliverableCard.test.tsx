@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
+import * as designCloudClientModule from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
+import * as cloudExportModule from '../../../packages/opendesign-studio/src/runtime/cloud-export';
 import { I18nProvider } from '../i18n/I18n';
 import { designClient } from '../design/designClient';
 import { persistGameCopy, resetGameSkinsForTest } from '../motion/game/gameSkins';
@@ -23,6 +26,7 @@ async function flush() {
 
 afterEach(() => {
   setCachedCloudDisklessMode(null);
+  setCloudFeatureOverridesForTest(null);
   resetGamePublishStore();
   resetGameSkinsForTest();
   document.body.innerHTML = '';
@@ -1219,6 +1223,185 @@ describe('ArtifactDeliverableCard', () => {
     const { container, root } = renderCard(workspaceFile);
     await flush();
     expect(container.querySelector('.om-sa-deliverable-btn[data-primary]')?.textContent).toContain('Download');
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('aligns OpenDesign Cloud card export menu with top-right CloudExportMenu (HTML, ZIP, PDF, Print/Vector PDF, PPTX)', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudFeatureOverridesForTest({ opendesignCloud: true });
+
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-od-deck',
+      kind: 'design-project',
+      title: 'AURA 01 新品发布会',
+      scenario: 'deck',
+      projectId: 'd-od-deck',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container: deckContainer, root: deckRoot } = renderCard(deckArtifact);
+    const deckMenu = await openDesignExportMenu(deckContainer);
+    expect(deckMenu.items.map(item => item.textContent?.trim())).toEqual([
+      'Export HTML',
+      'Export ZIP',
+      'Export PDF',
+      'Print / Vector PDF',
+      'Export PPTX',
+    ]);
+    const deckPptx = deckMenu.items.find(item => item.dataset.testid === 'card-cloud-export-pptx')!;
+    expect(deckPptx.getAttribute('aria-disabled')).not.toBe('true');
+    act(() => deckRoot.unmount());
+    deckContainer.remove();
+
+    // Non-deck HTML project disables PPTX unless HTML deck detection discovers slide markup.
+    vi.spyOn(designCloudClientModule, 'resolveDesignCloudRuntime').mockResolvedValue({
+      workspaceId: 'ws-1',
+      workspaceMemberId: 'mem-1',
+    });
+    const readProjectFileText = vi.fn().mockResolvedValue('<html><body><main><h1>Landing</h1></main></body></html>');
+    vi.spyOn(designCloudClientModule, 'createDesignCloudClient').mockReturnValue({
+      workspaceId: 'ws-1',
+      workspaceMemberId: 'mem-1',
+      readProjectFileText,
+    } as unknown as ReturnType<typeof designCloudClientModule.createDesignCloudClient>);
+
+    const webArtifact: SuperAgentArtifact = {
+      id: 'design:d-od-web',
+      kind: 'design-project',
+      title: 'Landing Page',
+      scenario: 'prototype',
+      projectId: 'd-od-web',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container: webContainer, root: webRoot } = renderCard(webArtifact);
+    const webMenu = await openDesignExportMenu(webContainer);
+    await flush();
+    expect(webMenu.items.map(item => item.textContent?.trim())).toEqual([
+      'Export HTML',
+      'Export ZIP',
+      'Export PDF',
+      'Print / Vector PDF',
+      'Export PPTX',
+    ]);
+    const webPptx = webMenu.items.find(item => item.dataset.testid === 'card-cloud-export-pptx')!;
+    expect(webPptx.getAttribute('aria-disabled')).toBe('true');
+    expect(readProjectFileText).toHaveBeenCalledWith('d-od-web', 'index.html', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    act(() => webRoot.unmount());
+    webContainer.remove();
+
+    // Unlabelled project whose HTML contains <deck-stage> slides enables PPTX after lazy deck probe.
+    readProjectFileText.mockResolvedValueOnce(
+      '<html><body><deck-stage><section data-screen-label="01">One</section><section data-screen-label="02">Two</section></deck-stage></body></html>',
+    );
+    const inferredDeckArtifact: SuperAgentArtifact = {
+      id: 'design:d-od-inferred-deck',
+      kind: 'design-project',
+      title: 'Unlabelled Slides',
+      scenario: 'prototype',
+      projectId: 'd-od-inferred-deck',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container: inferredContainer, root: inferredRoot } = renderCard(inferredDeckArtifact);
+    await openDesignExportMenu(inferredContainer);
+    await flush();
+    await flush();
+    const inferredPptx = document.querySelector<HTMLElement>('[data-testid="card-cloud-export-pptx"]')!;
+    expect(inferredPptx.getAttribute('aria-disabled')).not.toBe('true');
+    act(() => inferredRoot.unmount());
+    inferredContainer.remove();
+  });
+
+  it('executes OpenDesign Cloud PPTX, PDF, and synchronous-window Print/Vector PDF exports from the chat card', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudFeatureOverridesForTest({ opendesignCloud: true });
+
+    vi.spyOn(designCloudClientModule, 'resolveDesignCloudRuntime').mockResolvedValue({
+      workspaceId: 'ws-42',
+      workspaceMemberId: 'mem-7',
+    });
+    const fakeClient = {
+      workspaceId: 'ws-42',
+      workspaceMemberId: 'mem-7',
+    } as unknown as ReturnType<typeof designCloudClientModule.createDesignCloudClient>;
+    vi.spyOn(designCloudClientModule, 'createDesignCloudClient').mockReturnValue(fakeClient);
+    const pptxSpy = vi.spyOn(cloudExportModule, 'exportProjectAsBrowserPptx').mockResolvedValue('AURA_Deck.pptx');
+    const pdfSpy = vi.spyOn(cloudExportModule, 'exportProjectAsBrowserPdf').mockResolvedValue('AURA_Deck.pdf');
+    const printSpy = vi.spyOn(cloudExportModule, 'exportProjectAsPrintPdf').mockResolvedValue({ ok: true });
+    const fakeWin = { close: vi.fn() } as unknown as Window;
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin);
+
+    const deckArtifact: SuperAgentArtifact = {
+      id: 'design:d-od-run',
+      kind: 'design-project',
+      title: 'AURA Deck',
+      scenario: 'deck',
+      projectId: 'd-od-run',
+      entry: 'index.html',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const { container, root, onNotify } = renderCard(deckArtifact);
+
+    // 1. Export PPTX
+    let menu = await openDesignExportMenu(container);
+    const pptxItem = menu.items.find(item => item.dataset.testid === 'card-cloud-export-pptx')!;
+    await act(async () => pptxItem.click());
+    await flush();
+    expect(pptxSpy).toHaveBeenCalledWith(expect.objectContaining({
+      client: fakeClient,
+      projectId: 'd-od-run',
+      filePath: 'index.html',
+      fallbackTitle: 'AURA Deck',
+      signal: expect.any(AbortSignal),
+    }));
+    expect(onNotify).toHaveBeenCalledWith('Exported AURA_Deck.pptx', 'info');
+
+    // 2. Export PDF
+    menu = await openDesignExportMenu(container);
+    const pdfItem = menu.items.find(item => item.dataset.testid === 'card-cloud-export-pdf')!;
+    await act(async () => pdfItem.click());
+    await flush();
+    expect(pdfSpy).toHaveBeenCalledWith(expect.objectContaining({
+      client: fakeClient,
+      projectId: 'd-od-run',
+      filePath: 'index.html',
+      fallbackTitle: 'AURA Deck',
+    }));
+    expect(onNotify).toHaveBeenCalledWith('Exported AURA_Deck.pdf', 'info');
+
+    // 3. Print / Vector PDF opens popup synchronously inside click handler and hands window to exportProjectAsPrintPdf
+    menu = await openDesignExportMenu(container);
+    const printItem = menu.items.find(item => item.dataset.testid === 'card-cloud-export-print-pdf')!;
+    await act(async () => printItem.click());
+    await flush();
+    expect(openSpy).toHaveBeenCalledWith('', '_blank');
+    expect(printSpy).toHaveBeenCalledWith(expect.objectContaining({
+      client: fakeClient,
+      projectId: 'd-od-run',
+      filePath: 'index.html',
+      fallbackTitle: 'AURA Deck',
+      targetWindow: fakeWin,
+    }));
+
+    // 4. Popup-blocked path notifies clearly without calling exportProjectAsPrintPdf
+    openSpy.mockReturnValueOnce(null);
+    printSpy.mockClear();
+    menu = await openDesignExportMenu(container);
+    const printItemBlocked = menu.items.find(item => item.dataset.testid === 'card-cloud-export-print-pdf')!;
+    await act(async () => printItemBlocked.click());
+    await flush();
+    expect(printSpy).not.toHaveBeenCalled();
+    expect(onNotify).toHaveBeenCalledWith(
+      'Popup blocked by browser. Allow pop-ups for this site and try again.',
+      'error',
+    );
+
     act(() => root.unmount());
     container.remove();
   });

@@ -1608,5 +1608,10 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "{count} nós confirmados nesta etapa ({credits} créditos). Os demais nós do fluxo no canvas ainda não começaram; quando estiver satisfeito, continue abaixo.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Estimativa de {credits} créditos apenas para esta etapa ({count}/{total} nós; inclui até {retakeCapPercent}% de margem para regravações). Os nós restantes aguardarão até você continuar.",
   "Continue remaining nodes": "Continuar nós restantes",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "A etapa atual do canvas de TV foi iniciada. Verifique o progresso e faça o orçamento/gere os nós restantes ainda não concluídos neste fluxo."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "A etapa atual do canvas de TV foi iniciada. Verifique o progresso e faça o orçamento/gere os nós restantes ainda não concluídos neste fluxo.",
+  "Print / Vector PDF": "Imprimir / PDF vetorial",
+  "Available for slide decks only": "Disponível apenas para apresentações",
+  "Available for HTML and Markdown files only": "Disponível apenas para arquivos HTML e Markdown",
+  "Selectable text, external fonts & full CSS": "Texto selecionável, fontes externas e CSS completo",
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Pop-up bloqueado pelo navegador. Permita pop-ups para este site e tente novamente."
 }
