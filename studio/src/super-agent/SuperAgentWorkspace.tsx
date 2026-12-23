@@ -689,6 +689,25 @@ function applyResolvedTvCanvasUrls(
   return changed ? next : artifacts;
 }
 
+type RequestedTvTarget = {
+  kind?: 'canvas' | 'interactive';
+  projectId: string;
+  canvasId?: string;
+  storyId?: string;
+  mode?: TvInteractiveMode;
+  workspaceId?: string;
+};
+
+function tvTargetKey(target: RequestedTvTarget): string {
+  const projectId = target.projectId.trim();
+  const canvasId = target.canvasId?.trim() ?? '';
+  if (target.kind === 'interactive') {
+    const storyId = target.storyId?.trim() ?? '';
+    return `interactive:${projectId}:${storyId}:${canvasId}:${target.mode ?? ''}`;
+  }
+  return `${projectId}:${canvasId}`;
+}
+
 export function SuperAgentWorkspace({
   active,
   chatId,
@@ -3019,9 +3038,7 @@ export function SuperAgentWorkspace({
     const requestedCanvasId = target.canvasId?.trim() || undefined;
     const requestedStoryId = target.storyId?.trim() || undefined;
     const requestedMode = target.mode;
-    const targetKey = isInteractive
-      ? `interactive:${projectId}:${requestedStoryId ?? ''}:${requestedCanvasId ?? ''}:${requestedMode ?? ''}`
-      : `${projectId}:${requestedCanvasId ?? ''}`;
+    const targetKey = tvTargetKey(target);
     if (openingTvCanvasRef.current === targetKey) return;
     openingTvCanvasRef.current = targetKey;
     setFailedTvCanvasKey(null);
@@ -3248,10 +3265,8 @@ export function SuperAgentWorkspace({
 
   useEffect(() => {
     const prev = openedTvCanvasRef.current;
-    const nextKey = requestedTvCanvas
-      ? (requestedTvCanvas.kind === 'interactive'
-          ? `interactive:${requestedTvCanvas.projectId}:${requestedTvCanvas.storyId ?? ''}:${requestedTvCanvas.canvasId ?? ''}:${requestedTvCanvas.mode ?? ''}`
-          : `${requestedTvCanvas.projectId}:${requestedTvCanvas.canvasId ?? ''}`)
+    const nextKey = requestedTvCanvas && requestedTvCanvas.projectId.trim()
+      ? tvTargetKey(requestedTvCanvas)
       : null;
     if (!active || !requestedTvCanvas || !nextKey) {
       const handedOff = handedOffTvCanvasRef.current;
@@ -5048,7 +5063,7 @@ export function SuperAgentWorkspace({
                   || Boolean(
                     requestedTvCanvas
                     && !effectiveActiveChat
-                    && failedTvCanvasKey !== `${requestedTvCanvas.projectId}:${requestedTvCanvas.canvasId ?? ''}`,
+                    && failedTvCanvasKey !== tvTargetKey(requestedTvCanvas),
                   )
                 )
               )

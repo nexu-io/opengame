@@ -362,6 +362,7 @@ export interface TvInternalInteractiveScene {
     branches?: Array<{
       id?: string;
       targetNodeId: string | null;
+      isFallback?: boolean;
       condition?: { mode?: string; clauses?: unknown[] } | null;
     }>;
     hotspot?: {

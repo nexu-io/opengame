@@ -1448,7 +1448,7 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
           checkPct(zone.xPct, 'branchInteraction.zone.xPct');
           checkPct(zone.yPct, 'branchInteraction.zone.yPct');
           checkRadius(zone.radiusPct, 'branchInteraction.zone.radiusPct');
-          if (zone.choiceId && choiceIds.size > 0 && !choiceIds.has(zone.choiceId)) {
+          if (zone.choiceId && !choiceIds.has(zone.choiceId)) {
             issues.push({
               code: 'invalid_interaction',
               severity: 'error',
@@ -1508,16 +1508,25 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
           }
         }
         if (ev.kind === 'condition_route' && Array.isArray(ev.branches) && ev.branches.length > 0) {
-          const hasFallback = ev.branches.some(
-            branch => branch && (!branch.condition || !Array.isArray(branch.condition.clauses) || branch.condition.clauses.length === 0),
-          );
+          // Match interactive-engine.ts: isFallback wins unconditionally, and evaluateCondition
+          // returns true for missing conditions or empty 'all' clauses, but false for empty 'any' clauses.
+          const hasFallback = ev.branches.some((branch) => {
+            if (!branch) return false;
+            if (branch.isFallback) return true;
+            if (!branch.condition) return true;
+            return (
+              branch.condition.mode !== 'any'
+              && Array.isArray(branch.condition.clauses)
+              && branch.condition.clauses.length === 0
+            );
+          });
           if (!hasFallback) {
             issues.push({
               code: 'missing_condition_fallback',
               severity: 'warning',
               nodeId: scene.id,
               message: `Scene "${scene.id}" condition_route event "${ev.id ?? 'condition_route'}" has no unguarded fallback branch.`,
-              fixHint: `Add a fallback branch without condition clauses on scene "${scene.id}" so playback never stalls.`,
+              fixHint: `Add a fallback branch (isFallback: true or unguarded) on scene "${scene.id}" so playback never stalls.`,
             });
           }
         }

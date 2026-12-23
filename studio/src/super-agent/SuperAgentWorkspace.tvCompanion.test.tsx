@@ -804,4 +804,56 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     expect(createdRequests.length).toBe(1);
     expect((createdRequests[0].initialArtifact as { id?: string })?.id).toBe('tv-interactive:tv-proj-ig:story-1');
   });
+
+  it('clears the interactive TV companion loading state when chat creation fails so fallback preview stays usable', async () => {
+    const onChatIdChange = vi.fn();
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-ig-err') {
+        return Response.json({ project: { id: 'tv-proj-ig-err', name: 'Offline Interactive Story' } });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && (!init?.method || init.method === 'GET')) {
+        return Response.json({ conversations: [], externalTasks: [] });
+      }
+      if (url.pathname.endsWith('/super-agent/chats') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ error: 'temporary failure' }), { status: 500 });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId={null}
+            requestedMode="tv"
+            requestedTvCanvas={{
+              kind: 'interactive',
+              projectId: 'tv-proj-ig-err',
+              storyId: 'story-err',
+              mode: 'play',
+              workspaceId: 'ws-1',
+            }}
+            onChatIdChange={onChatIdChange}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.om-sa-loading')).toBeNull();
+      const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
+      expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-ig-err/interactive?');
+      expect(iframe?.src).toContain('story=story-err');
+      expect(iframe?.src).toContain('mode=play');
+    });
+    expect(onChatIdChange).not.toHaveBeenCalled();
+  });
 });

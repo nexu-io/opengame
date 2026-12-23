@@ -697,5 +697,98 @@ describe('TV Studio Deterministic Read-Only Verifiers', () => {
     const clean = runTvInteractiveAudit(cleanStory);
     assert.equal(clean.passed, true, JSON.stringify(clean.issues));
     assert.equal(clean.issues.length, 0);
+
+    // Zone referencing a missing choiceId must still fail even when scene.choices is empty
+    const emptyChoicesZoneReport = runTvInteractiveAudit({
+      id: 'story-empty-choices-zone',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          nextNodeId: 'e1',
+          choices: [],
+          branchInteraction: {
+            mode: 'scene_hotspots',
+            zones: [{ choiceId: 'c1', xPct: 35, yPct: 60, radiusPct: 18 }],
+          },
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    });
+    assert.equal(emptyChoicesZoneReport.passed, false);
+    assert.ok(
+      emptyChoicesZoneReport.issues.some(i => i.code === 'invalid_interaction' && i.nodeId === 's1' && i.choiceId === 'c1'),
+      `expected invalid_interaction for dangling zone choiceId when scene has no choices, got ${JSON.stringify(emptyChoicesZoneReport.issues)}`,
+    );
+
+    // condition_route fallback semantics: isFallback:true with stale clauses is valid; empty 'any' clauses is NOT a fallback; empty 'all' clauses IS valid
+    const staleFallbackStoryReport = runTvInteractiveAudit({
+      id: 'story-stale-fallback',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          media: { durationMs: 5000 },
+          events: [
+            {
+              id: 'ev-cond-fallback',
+              kind: 'condition_route',
+              triggerAtMs: 2000,
+              branches: [
+                { id: 'b1', targetNodeId: 'e1', condition: { mode: 'all', clauses: [{ variableId: 'trust', op: 'gte', value: 5 }] } },
+                { id: 'b-fb', targetNodeId: 'e1', isFallback: true, condition: { mode: 'all', clauses: [{ variableId: 'stale', op: 'eq', value: 1 }] } },
+              ],
+            },
+            {
+              id: 'ev-cond-empty-all',
+              kind: 'condition_route',
+              triggerAtMs: 3000,
+              branches: [
+                { id: 'b2', targetNodeId: 'e1', condition: { mode: 'all', clauses: [] } },
+              ],
+            },
+          ],
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    });
+    assert.equal(staleFallbackStoryReport.passed, true, JSON.stringify(staleFallbackStoryReport.issues));
+    assert.equal(
+      staleFallbackStoryReport.issues.some(i => i.code === 'missing_condition_fallback'),
+      false,
+      `isFallback:true (even with stale clauses) and empty 'all' condition must not warn: ${JSON.stringify(staleFallbackStoryReport.issues)}`,
+    );
+
+    const emptyAnyConditionReport = runTvInteractiveAudit({
+      id: 'story-empty-any',
+      projectId: 'tv-1',
+      startNodeId: 's1',
+      nodes: [
+        {
+          id: 's1',
+          role: 'branch',
+          media: { durationMs: 5000 },
+          events: [
+            {
+              id: 'ev-cond-empty-any',
+              kind: 'condition_route',
+              triggerAtMs: 2000,
+              branches: [
+                { id: 'b1', targetNodeId: 'e1', condition: { mode: 'any', clauses: [] } },
+              ],
+            },
+          ],
+        },
+        { id: 'e1', role: 'ending', ending: { id: 'end-1', title: 'Resolved', kind: 'good' } },
+      ],
+    });
+    assert.ok(
+      emptyAnyConditionReport.issues.some(i => i.code === 'missing_condition_fallback' && i.nodeId === 's1'),
+      `empty 'any' condition evaluates to false and must warn missing_condition_fallback: ${JSON.stringify(emptyAnyConditionReport.issues)}`,
+    );
   });
 });
