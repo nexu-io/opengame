@@ -10,6 +10,7 @@ import type { CloudMonitor, OpenTvCallerSource, OpenTvFailureCode } from '../met
 export type CloudEnv = {
   Variables: {
     actor: WorkspaceActor;
+    publicPagePrefix?: string;
     projectId?: string;
     sessionSecret?: string;
     monitor?: CloudMonitor;

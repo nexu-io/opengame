@@ -4,8 +4,6 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { copyTextWithMethod } from '../utils/clipboard';
-import { MotionIcon } from './icons';
-import { RemixIcon } from '../icons/RemixIcons';
 import { assetMediaUrl, type AssetReference } from '../../../shared/asset-library';
 import { uploadLibraryAsset } from './assetClient';
 import { AssetUploadError } from './assetUploadError';
@@ -14,6 +12,7 @@ import * as tracking from './templateLibraryTracking';
 import type { ListContext } from './templateLibraryTracking';
 import { copyTextToClipboard } from '../utils/clipboard';
 import styles from './TemplateLibraryDialog.module.css';
+import { RiArrowRightLine, RiArrowRightUpLine, RiCloseLine, RiFileCopyLine, RiFilmLine, RiFolderOpenLine, RiSearchLine } from 'open-design-ui/icons';
 
 type Mode = 'reference' | 'describe';
 type RequestCallbacks = {
@@ -156,7 +155,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
     <div className={styles.recoveryHeading}>
       <div><h3 id={formTitleId} className="om-media-detail-title">{t(mode === 'reference' ? 'Add your reference' : 'Describe your video')}</h3>
         <p className={styles.description}>{t('Copy the request, then paste it into the chat where you use OpenMotion and send it to start.')}</p></div>
-      {props.home ? <IconButton variant="plain" type="button" className={`${styles.iconButton} ${styles.recoveryDismiss}`} onClick={back} aria-label={t('Close')} icon={<MotionIcon name="close" size={20} />} />
+      {props.home ? <IconButton variant="plain" type="button" className={`${styles.iconButton} ${styles.recoveryDismiss}`} onClick={back} aria-label={t('Close')} icon={<RiCloseLine size={20} className="motion-icon" />} />
         : <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={back} disabled={copying}>{t('Back')}</Button>}
     </div>
     {mode === 'reference' && <>
@@ -176,7 +175,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
               tracking.reportRecoveryAction('choose_local_video', onActivity(), entry, 'local');
               filePicker.current?.click();
             }}>
-            <RemixIcon name="folder-open-line" size={16} />
+            <RiFolderOpenLine size={16} />
             {localVideo ? <>
               <span id={fileNameId} className={styles.referenceFilename} role="status" title={localVideo.name}>{localVideo.name}</span>
               <span className={styles.referenceFileAction}>{pickerLabel}</span>
@@ -196,12 +195,12 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
     {manual?.query === query && <label className="om-label">{t('Creation instruction')}<span className={`om-field ${styles.recoveryField}`}><textarea readOnly value={manual.brief} rows={5} onFocus={event => event.target.select()} /></span></label>}
     <div className={styles.recoveryFooter}>
       <div className={styles.recoveryPrimary}>
-        <Button size="sm" variant="ghost" type="submit" className="om-button h-auto" data-primary disabled={copying || !valid}>{t('Copy request')}<MotionIcon name="copy" size={16} /></Button>
+        <Button size="sm" variant="ghost" type="submit" className="om-button h-auto" data-primary disabled={copying || !valid}>{t('Copy request')}<RiFileCopyLine size={16} className="motion-icon" /></Button>
       </div>
       <div className={styles.resourceLinks}>
         <Button variant="plain" type="button" className={`om-text-link ${styles.repositoryLink}`} data-quiet disabled={copying} onClick={() => choose(mode === 'reference' ? 'describe' : 'reference')}>
           {t(mode === 'reference' ? 'Describe your video' : 'Add your reference')}</Button>
-        {externalAgentSetup && <a className={`om-text-link ${styles.repositoryLink}`} data-quiet href="/mcp-setup" target="_blank" rel="noopener noreferrer">{t('Connect an Agent')}<MotionIcon name="arrow-up-right" size={14} /></a>}
+        {externalAgentSetup && <a className={`om-text-link ${styles.repositoryLink}`} data-quiet href="/mcp-setup" target="_blank" rel="noopener noreferrer">{t('Connect an Agent')}<RiArrowRightUpLine size={14} className="motion-icon" /></a>}
       </div>
     </div>
   </form>;
@@ -211,7 +210,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
   const title = t(reason === 'no_results' ? 'No templates match the current conditions.' : reason === 'catalog_empty' ? 'No templates available yet.' : 'Nothing suitable?');
   return <section ref={section} className={styles.searchRecovery} data-form={mode ? 'open' : undefined} aria-label={t('Find another starting point')}>
     <div className={styles.recoveryStatus}>
-      <span className={styles.recoveryMark} aria-hidden="true"><MotionIcon name="search" size={20} /></span>
+      <span className={styles.recoveryMark} aria-hidden="true"><RiSearchLine size={20} className="motion-icon" /></span>
       <div className={styles.recoveryStatusCopy}>
         <h2 className="om-media-detail-title">{title}</h2>
         <p className="om-muted">{t(reason === 'catalog_empty' ? 'You can still make a video from a reference.' : 'Keep looking, or make the video you had in mind.')}</p>
@@ -241,21 +240,21 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
                   <strong>{t(skill.title)}</strong>
                   <small>{t(skill.useWhen)}</small>
                 </span>
-                <MotionIcon name="arrow-right" size={16} />
+                <RiArrowRightLine size={16} className="motion-icon" />
               </Button>
             ))}
           </div>
         </div>
       )}
       {form || <div className={styles.recoveryIntro}>
-        <span aria-hidden="true" className="om-avatar"><MotionIcon name="film" size={18} /></span>
+        <span aria-hidden="true" className="om-avatar"><RiFilmLine size={18} className="motion-icon" /></span>
         <div>
           <h3 className="om-title">{t('Start with a reference')}</h3>
           <p className="om-muted">{t('Use a video link or local video to create an editable project.')}</p>
         </div>
         <div className={styles.recoveryPrimary}>
           <Button size="sm" variant="ghost" ref={start} className="om-button h-auto" data-primary onClick={() => choose('reference')}>
-            {t('Make a video from a reference')}<MotionIcon name="arrow-right" size={16} />
+            {t('Make a video from a reference')}<RiArrowRightLine size={16} className="motion-icon" />
           </Button>
         </div>
       </div>}

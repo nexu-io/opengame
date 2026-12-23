@@ -2,7 +2,6 @@ import { IconButton } from "open-design-ui/icon-button";
 import { MediaDurationBadge } from "./MediaDurationBadge";
 import { AssetQuickAdd } from "./AssetQuickAdd";
 import { useMvpEditor } from "../../motion/StudioHost";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 /**
  * AssetCard and FontRow — visual asset tile / row components for the Assets panel.
@@ -34,6 +33,7 @@ import { basename, ext, type CopyFeedback } from "./assetHelpers";
 import { resolveMediaPreviewUrl } from "../../player/components/thumbnailUtils";
 import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import { clearLocalUploadPreview, useLocalUploadPreview } from "../../utils/localUploadPreviewStore";
+import { RiMoreLine } from "open-design-ui/icons";
 
 /** Drag payload writer shared by the asset tile and the font row: copy effect
  *  plus the timeline-asset MIME and a plain-text path fallback. */
@@ -469,7 +469,7 @@ export function AssetCard({
             </span>
           </Tooltip>}
           <CopyChip feedback={copyFeedback} asset={asset} />
-          <Tooltip label={t("Actions for {value0}", { value0: fullName })} wrap><IconButton variant="plain" type="button" className="motion-asset-menu-button" aria-label={t("Actions for {value0}", { value0: fullName })} aria-haspopup="menu" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setContextMenu({ x: rect.left, y: rect.bottom }); }} icon={<RemixIcon name="more-line" size={16} />} /></Tooltip>
+          <Tooltip label={t("Actions for {value0}", { value0: fullName })} wrap><IconButton variant="plain" type="button" className="motion-asset-menu-button" aria-label={t("Actions for {value0}", { value0: fullName })} aria-haspopup="menu" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setContextMenu({ x: rect.left, y: rect.bottom }); }} icon={<RiMoreLine size={16} />} /></Tooltip>
         </div>
       </div>
 

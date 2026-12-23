@@ -13,6 +13,7 @@ import {
   formatParamDisplayValue,
   resolveSubmittedMediaParameters,
 } from './modelParams';
+import { RiArrowDownSLine, RiArrowRightSLine, RiEqualizerLine, RiFullscreenLine, RiImageLine, RiLayoutLine, RiVolumeUpLine } from 'open-design-ui/icons';
 
 export type ModelParamMenuKey = 'param-geometry' | 'param-duration' | 'param-all';
 
@@ -184,7 +185,7 @@ export function ModelParameterPills({
                       aria-hidden="true"
                     />
                   ) : inline && isRatioTiles ? (
-                    <RemixIcon name={isSmart ? 'fullscreen-line' : 'layout-line'} size={16} />
+                    (isSmart ? <RiFullscreenLine size={16} /> : <RiLayoutLine size={16} />)
                   ) : null}
                   <span>
                     {inline && field.standardKey === 'resolution' ? formatResolutionLabel(displayLabel) : displayLabel}
@@ -357,7 +358,7 @@ export function ModelParameterPills({
           >
             <RemixIcon name={icon} size={13} />
             <span className="om-sa-composer-top-pill-label">{displayText}</span>
-            <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+            <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
           </Button>
         }
       >
@@ -388,7 +389,7 @@ export function ModelParameterPills({
 
       {schema.alwaysOnAudio && (
         <div className="om-sa-param-note-row">
-          <RemixIcon name="volume-up-line" size={14} />
+          <RiVolumeUpLine size={14} />
           <span>{t('Native audio · On')}</span>
         </div>
       )}
@@ -408,7 +409,7 @@ export function ModelParameterPills({
         >
           <summary className="om-sa-adv-summary">
             <span className="om-sa-adv-summary-title">
-              <RemixIcon name="arrow-right-s-line" size={14} className="om-sa-adv-chevron" />
+              <RiArrowRightSLine size={14} className="om-sa-adv-chevron" />
               <span>{t('Advanced parameters')}</span>
             </span>
             <span className="om-sa-mode-menu-count">
@@ -434,7 +435,7 @@ export function ModelParameterPills({
           data-active
           title={t('First-frame video follows the input image ratio')}
         >
-          <RemixIcon name="image-line" size={13} />
+          <RiImageLine size={13} />
           <span className="om-sa-composer-top-pill-label">{t('Follows first frame')}</span>
         </span>
       ) : (
@@ -478,12 +479,12 @@ export function ModelParameterPills({
               data-open={openMenu === 'param-all' || undefined}
               disabled={disabled}
             >
-              <RemixIcon name="equalizer-line" size={13} />
+              <RiEqualizerLine size={13} />
               <span className="om-sa-composer-top-pill-label">{allPillLabel}</span>
               {activeAdvancedCount > 0 && (
                 <span className="om-sa-param-badge">+{activeAdvancedCount}</span>
               )}
-              <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+              <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
             </Button>
           }
         >

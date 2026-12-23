@@ -658,6 +658,16 @@ it.each([
   expect(parsed.studio).toBeNull();
 });
 
+it('opens the short drama preview from Create and clears it on studio navigation', () => {
+  const source = 'http://localhost/agent?mode=motion';
+  const preview = new URL(workspacePageHref(source, { shortDrama: true, templates: false }), source);
+  expect(preview.pathname).toBe('/short-drama');
+  expect(readWorkspacePage(preview.search, '', preview.pathname)).toMatchObject({
+    shortDrama: true, superAgent: false, templates: false, notFound: false,
+  });
+  expect(workspacePageHref(preview.href, { motion: true })).toBe('/motion');
+});
+
 it('redirects legacy cloud model links to English for an unsupported browser locale', () => {
   setCachedCloudDisklessMode(true);
   vi.stubGlobal('navigator', { languages: ['nl-NL'] });

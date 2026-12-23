@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { RemixIcon } from '../../../../../studio/src/icons/RemixIcons';
 import { getGameHost } from '../binding.ts';
 import { planMediaEntitlement } from '../../../../../shared/account-plan.ts';
 import { gameAccount } from '../account/index.ts';
 import { useAccountSummary } from '../account/runtime.ts';
 import { newCampaignEntryId } from './campaignAttribution.ts';
 import { openBalanceGate } from './gates.ts';
+import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
 
 // Dismissal survives panel remounts without retaining a user identifier or writing browser storage.
 const dismissed = new WeakSet<AbortSignal>();
@@ -36,11 +36,11 @@ export function FirstExportUpsellBar({ studioId, className }: { studioId: 'game'
         <Button type="button" size="xs" variant="primary" onClick={() => openBalanceGate({
           reason: 'plan_not_included', hookId: 'export_done_upsell', studioId, entryId,
         })}>
-          <RemixIcon name="sparkling-line" size={13} />
+          <RiSparklingLine size={13} />
           {t('Upgrade to Plus')}
         </Button>
         <IconButton type="button" size="sm" variant="plain" aria-label={t('Dismiss')}
-          icon={<RemixIcon name="close-line" size={14} />} onClick={dismiss} />
+          icon={<RiCloseLine size={14} />} onClick={dismiss} />
       </div>
     </div>
   );

@@ -8,7 +8,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { RiGitForkLine, RiLockLine } from 'open-design-ui/icons';
+import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrowRightUpLine, RiArrowUpLine, RiCheckboxBlankFill, RiClapperboardLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiErrorWarningLine, RiEyeLine, RiFileCopyLine, RiFolderLine, RiGitForkLine, RiLayoutColumnLine, RiLayoutLine, RiLoader4Line, RiLockLine, RiMovieLine, RiPlugLine, RiRefreshLine, RiRobotLine, RiShieldCheckLine, RiSideBarLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
@@ -377,7 +377,7 @@ function ComposerAttachmentChip({
         className="om-sa-chip-remove"
         aria-label={removeLabel}
         onClick={onRemove}
-        icon={<RemixIcon name="close-line" size={12} />}
+        icon={<RiCloseLine size={12} />}
       />
     </span>
   );
@@ -3172,7 +3172,7 @@ export function ConversationStream({
       variant="plain" className="om-sa-send-btn"
       aria-label={t('Retry')} title={t('Could not update account')}
       disabled={sessionRetry.pending} onClick={sessionRetry.retry}
-      icon={<RemixIcon name={sessionRetry.pending ? 'loader-4-line' : 'refresh-line'} size={18} />}
+      icon={(sessionRetry.pending ? <RiLoader4Line size={18} /> : <RiRefreshLine size={18} />)}
     />
   ) : (
     <IconButton
@@ -3264,7 +3264,7 @@ export function ConversationStream({
       disabled={loading || sending || scaffoldingGame || hasPendingApproval}
       onClick={handlePickRandomStarter}
     >
-      <RemixIcon name="sparkling-line" size={14} />
+      <RiSparklingLine size={14} />
       <span>{t('Random inspiration')}</span>
     </Button>
   );
@@ -3343,7 +3343,7 @@ export function ConversationStream({
     >
       {dragging && (
         <div className="om-sa-drop-overlay" aria-hidden="true">
-          <RemixIcon name="upload-2-line" size={28} />
+          <RiUpload2Line size={28} />
           <strong>{t('Drop files or folders to attach to this conversation')}</strong>
         </div>
       )}
@@ -3360,7 +3360,7 @@ export function ConversationStream({
                 className="motion-icon-button"
                 aria-label={t('Open sidebar')}
                 onClick={onOpenSidebar}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
+                icon={<RiSideBarLine size={16} />}
               />
             </Tooltip>
           )}
@@ -3412,7 +3412,7 @@ export function ConversationStream({
             >
               {headerIntentIcon}
               <span>{chat.title}</span>
-              {!isGameHeader && <RemixIcon name="edit-line" size={12} />}
+              {!isGameHeader && <RiEditLine size={12} />}
             </Button>
           ) : effectivePendingSubmission ? (
             <span className="om-sa-stream-title" data-pending="true">
@@ -3433,7 +3433,7 @@ export function ConversationStream({
                 aria-label={t('Copy project directory')}
                 onClick={() => onCopyText(chat.projectDir!)}
               >
-                <RemixIcon name="folder-line" size={13} />
+                <RiFolderLine size={13} />
                 <span>{compactDirLabel(chat.projectDir)}</span>
               </Button>
             </Tooltip>
@@ -3448,7 +3448,7 @@ export function ConversationStream({
               >
                 {headerState === 'waiting' && (
                   <span className="om-sa-head-status-icon" aria-hidden="true">
-                    <RemixIcon name="shield-check-line" size={12} />
+                    <RiShieldCheckLine size={12} />
                   </span>
                 )}
                 <span>{t(headerState === 'waiting' ? 'Approval needed' : headerState === 'failed' ? 'Stopped' : 'Cancelled')}</span>
@@ -3466,7 +3466,7 @@ export function ConversationStream({
                 aria-label={t('Artifact Viewer')}
                 aria-pressed={viewerOpen}
                 onClick={onToggleViewer}
-                icon={<RemixIcon name="layout-column-line" size={16} />}
+                icon={<RiLayoutColumnLine size={16} />}
               />
             </Tooltip>
           </div>
@@ -3491,7 +3491,7 @@ export function ConversationStream({
           </div>
         ) : loadFailed ? (
           <div className="om-empty om-sa-empty-state" role="alert">
-            <RemixIcon name="error-warning-line" size={28} />
+            <RiErrorWarningLine size={28} />
             <h2>{t('Could not load conversation')}</h2>
             {(loadFailureStatus === 403 || loadFailureStatus === 404) && (
               <p className="om-muted">{t('This conversation is unavailable or belongs to another workspace.')}</p>
@@ -3499,17 +3499,17 @@ export function ConversationStream({
             <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
               {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
                 <Button size="sm" variant="primary" className="om-button h-auto" onClick={onBackHome}>
-                  <RemixIcon name="arrow-left-line" size={15} />
+                  <RiArrowLeftLine size={15} />
                   <span>{t('Back to home')}</span>
                 </Button>
               )}
               <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
-                <RemixIcon name="refresh-line" size={15} />
+                <RiRefreshLine size={15} />
                 <span>{t('Retry')}</span>
               </Button>
               {onBackHome && loadFailureStatus !== 403 && loadFailureStatus !== 404 && (
                 <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onBackHome}>
-                  <RemixIcon name="arrow-left-line" size={15} />
+                  <RiArrowLeftLine size={15} />
                   <span>{t('Back to home')}</span>
                 </Button>
               )}
@@ -3551,7 +3551,7 @@ export function ConversationStream({
                 />
               ) : isMotionProjectReady && activeMotionArtifact ? (
                 <div className="om-empty om-sa-viewer-empty">
-                  <RemixIcon name="movie-line" size={24} />
+                  <RiMovieLine size={24} />
                   <strong>{activeMotionArtifact.title}</strong>
                   <p>{t('Describe what you want Super Agent to change…')}</p>
                   {!viewerOpen && (
@@ -3561,14 +3561,14 @@ export function ConversationStream({
                       type="button"
                       onClick={() => onOpenArtifactId(activeMotionArtifact.id)}
                     >
-                      <RemixIcon name="movie-line" size={14} />
+                      <RiMovieLine size={14} />
                       <span>{t('Open Motion Editor')}</span>
                     </Button>
                   )}
                 </div>
               ) : isDesignProjectReady && activeDesignArtifact ? (
                 <div className="om-empty om-sa-viewer-empty">
-                  <RemixIcon name="layout-line" size={24} />
+                  <RiLayoutLine size={24} />
                   <strong>{activeDesignArtifact.title}</strong>
                   <p>{t('Describe what you want Super Agent to change…')}</p>
                   {!viewerOpen && (
@@ -3578,14 +3578,14 @@ export function ConversationStream({
                       type="button"
                       onClick={() => onOpenArtifactId(activeDesignArtifact.id)}
                     >
-                      <RemixIcon name="layout-line" size={14} />
+                      <RiLayoutLine size={14} />
                       <span>{t('Design Studio')}</span>
                     </Button>
                   )}
                 </div>
               ) : isTvProjectReady && activeTvArtifact ? (
                 <div className="om-empty om-sa-viewer-empty">
-                  <RemixIcon name="clapperboard-line" size={24} />
+                  <RiClapperboardLine size={24} />
                   <strong>{activeTvArtifact.title}</strong>
                   <p>{t('Describe what you want Super Agent to change…')}</p>
                   {!viewerOpen && (
@@ -3595,7 +3595,7 @@ export function ConversationStream({
                       type="button"
                       onClick={() => onOpenArtifactId(activeTvArtifact.id)}
                     >
-                      <RemixIcon name="clapperboard-line" size={14} />
+                      <RiClapperboardLine size={14} />
                       <span>{t('TV Studio')}</span>
                     </Button>
                   )}
@@ -3872,7 +3872,7 @@ export function ConversationStream({
                 {t(isRunning ? 'Sends after agent finishes working' : 'Waiting to send')}
               </span>
               <span className="om-sa-queue-chevron" data-collapsed={queueCollapsed || undefined} aria-hidden="true">
-                <RemixIcon name="arrow-down-s-line" size={16} />
+                <RiArrowDownSLine size={16} />
               </span>
             </Button>
             {!queueCollapsed && (
@@ -3888,7 +3888,7 @@ export function ConversationStream({
                           <div className="om-sa-queue-meta">
                             {isEditingThis && (
                               <span className="om-sa-queue-tag" data-tone="editing">
-                                <RemixIcon name="edit-line" size={11} />
+                                <RiEditLine size={11} />
                                 <span>{t('Editing')}</span>
                               </span>
                             )}
@@ -3924,7 +3924,7 @@ export function ConversationStream({
                               if (isEditingThis) setEditingQueuedId(null);
                               void onSendQueuedNow?.(item.id);
                             }}
-                            icon={<RemixIcon name="arrow-right-line" size={15} />}
+                            icon={<RiArrowRightLine size={15} />}
                           />
                         </Tooltip>
                         <Tooltip label={t('Edit')}>
@@ -3934,7 +3934,7 @@ export function ConversationStream({
                             aria-label={t('Edit')}
                             disabled={sending || stopping || hasPendingApproval}
                             onClick={() => handleStartEditQueued(item)}
-                            icon={<RemixIcon name="edit-line" size={15} />}
+                            icon={<RiEditLine size={15} />}
                           />
                         </Tooltip>
                         <Tooltip label={t('Delete')}>
@@ -3948,7 +3948,7 @@ export function ConversationStream({
                               if (isEditingThis) handleCancelEditQueued();
                               void onDeleteQueued?.(item.id);
                             }}
-                            icon={<RemixIcon name="delete-bin-line" size={15} />}
+                            icon={<RiDeleteBinLine size={15} />}
                           />
                         </Tooltip>
                       </div>
@@ -3969,7 +3969,7 @@ export function ConversationStream({
         )}
         {!cloud && agentsLoaded && !runnableEngines.length && !showHostHandoff && (
           <div className="om-sa-agent-banner">
-            <RemixIcon name="plug-line" size={15} />
+            <RiPlugLine size={15} />
             <span>
               {t(
                 !localDirectAvailable || (activeRuntime && activeRuntime.kind !== 'local-direct')
@@ -4023,7 +4023,7 @@ export function ConversationStream({
           {hasPendingApproval && (
             <div className="om-sa-composer-approval-notice" role="status" aria-live="polite">
               <span className="om-sa-composer-approval-icon" aria-hidden="true">
-                <RemixIcon name="error-warning-line" size={15} />
+                <RiErrorWarningLine size={15} />
               </span>
               <span className="om-sa-composer-approval-text">
                 {pendingApprovals.length === 1
@@ -4035,7 +4035,7 @@ export function ConversationStream({
           {editingQueuedId && !hasPendingApproval && (
             <div className="om-sa-composer-edit-banner" role="status">
               <span className="om-sa-composer-edit-info">
-                <RemixIcon name="edit-line" size={14} />
+                <RiEditLine size={14} />
                 <span>{t('Editing queued message')}</span>
               </span>
               <Button
@@ -4064,7 +4064,7 @@ export function ConversationStream({
                 aria-live="polite"
               >
                 <span className="om-sa-composer-edit-info">
-                  <RemixIcon name="file-copy-line" size={14} />
+                  <RiFileCopyLine size={14} />
                   <span>{summary}</span>
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -4207,7 +4207,7 @@ export function ConversationStream({
                                 onPreviewAttachment(att);
                               }}
                             >
-                              <RemixIcon name="eye-line" size={13} />
+                              <RiEyeLine size={13} />
                               <span>{t('Preview')}</span>
                             </Button>
                           </div>
@@ -4221,7 +4221,7 @@ export function ConversationStream({
                           if (previewingChipKey === key) setPreviewingChipKey(null);
                           onAttachmentsChange(attachments.filter(item => resourceKey(item) !== key));
                         }}
-                        icon={<RemixIcon name="close-line" size={12} />}
+                        icon={<RiCloseLine size={12} />}
                       />
                     </span>
                   );
@@ -4331,7 +4331,7 @@ export function ConversationStream({
                         disabled={uploading}
                         onClick={() => void handleRetryFailedUploads()}
                       >
-                        <RemixIcon name="refresh-line" size={12} />
+                        <RiRefreshLine size={12} />
                         <span>{t('Retry failed')}</span>
                       </Button>
                     )}
@@ -4340,7 +4340,7 @@ export function ConversationStream({
                       className="om-sa-upload-status-dismiss"
                       aria-label={t('Dismiss')}
                       onClick={() => setUploadBatchItems([])}
-                      icon={<RemixIcon name="close-line" size={12} />}
+                      icon={<RiCloseLine size={12} />}
                     />
                   </div>
                 </div>
@@ -4559,7 +4559,7 @@ export function ConversationStream({
                     setMentionMenuOpen(true);
                   }
                 }}
-                icon={<RemixIcon name={uploading ? 'loader-4-line' : 'add-line'} size={18} />}
+                icon={(uploading ? <RiLoader4Line size={18} /> : <RiAddLine size={18} />)}
               />
 
               {!integratedComposer && randomInspiration}
@@ -4587,7 +4587,7 @@ export function ConversationStream({
                     className="om-sa-chip-remove"
                     aria-label={t('Clear mode')}
                     onClick={exitActiveMode}
-                    icon={<RemixIcon name="close-line" size={12} />}
+                    icon={<RiCloseLine size={12} />}
                   />
                 </span>
               )}
@@ -4624,7 +4624,7 @@ export function ConversationStream({
                     data-active={permissionMode === 'auto' || undefined}
                     aria-label={t('Agent settings')}
                     disabled={sending || hasPendingApproval}
-                    icon={<RemixIcon name="shield-check-line" size={17} />}
+                    icon={<RiShieldCheckLine size={17} />}
                   />
                 }
               >
@@ -4640,7 +4640,7 @@ export function ConversationStream({
                         data-active={permissionMode === 'on-request' || undefined}
                         onClick={() => onChangePermissionMode('on-request')}
                       >
-                        <RemixIcon name="shield-check-line" size={14} />
+                        <RiShieldCheckLine size={14} />
                         <span>{t('Ask before paid/shell actions')}</span>
                       </Button>
                       <Button
@@ -4651,7 +4651,7 @@ export function ConversationStream({
                         data-active={permissionMode === 'auto' || undefined}
                         onClick={() => onChangePermissionMode('auto')}
                       >
-                        <RemixIcon name="sparkling-line" size={14} />
+                        <RiSparklingLine size={14} />
                         <span>{t('Auto-approve tool runs')}</span>
                       </Button>
                     </div>
@@ -4667,10 +4667,10 @@ export function ConversationStream({
                       }}
                     >
                       <span className="om-sa-tone-icon" data-tone="agent" aria-hidden="true">
-                        <RemixIcon name="robot-line" size={15} />
+                        <RiRobotLine size={15} />
                       </span>
                       <span>{t('Manage Local Agents')}</span>
-                      <RemixIcon name="arrow-right-up-line" size={14} />
+                      <RiArrowRightUpLine size={14} />
                     </Button>
                     <Button
                       variant="plain"
@@ -4682,10 +4682,10 @@ export function ConversationStream({
                       }}
                     >
                       <span className="om-sa-tone-icon" data-tone="video" aria-hidden="true">
-                        <RemixIcon name="plug-line" size={15} />
+                        <RiPlugLine size={15} />
                       </span>
                       <span>{t('MCP guide')}</span>
-                      <RemixIcon name="arrow-right-up-line" size={14} />
+                      <RiArrowRightUpLine size={14} />
                     </Button>
                   </div>}
                 </div>
@@ -4700,7 +4700,7 @@ export function ConversationStream({
                   aria-busy={stopping || undefined}
                   disabled={sending || stopping}
                   onClick={onStop}
-                  icon={<RemixIcon name="checkbox-blank-fill" size={14} />}
+                  icon={<RiCheckboxBlankFill size={14} />}
                 />
               ) : sendAction}
             </div>
@@ -4745,7 +4745,7 @@ export function ConversationStream({
                     }}
                   >
                     {isStarterActive && <span>{t('Run')}</span>}
-                    <RemixIcon name="arrow-up-line" size={13} />
+                    <RiArrowUpLine size={13} />
                   </span>
                   {index === 0 && !starterHandDismissed && (
                     <span className="om-sa-starter-guide-hand" aria-hidden="true">

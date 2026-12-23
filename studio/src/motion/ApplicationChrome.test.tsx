@@ -947,8 +947,8 @@ it('switches workspaces through a single CAS /api/account/workspaces/switch call
     await settle();
     await click(document.querySelector('[aria-label="Account menu"]'));
     const menu = document.querySelector('[role="menu"]')!;
-    expect(menu.querySelector('[data-remix-icon="building-line"]')).toBeNull();
-    expect(menu.querySelector('[data-remix-icon="stack-line"]')).not.toBeNull();
+    expect(menu.querySelector('[data-odui-icon="building-line"]')).toBeNull();
+    expect(menu.querySelector('[data-odui-icon="stack-line"]')).not.toBeNull();
     expect(document.body.textContent).toContain('Invite members');
     const wsTrigger = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
       el => el.textContent?.includes('Workspace'),
@@ -1183,7 +1183,7 @@ it('exits workspace-scoped entity routes before broadcasting motion:account-chan
     mountHost(<I18nProvider initialLocale="zh-CN"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
     await settle();
     await click(document.querySelector('[aria-label="账户菜单"]') ?? document.querySelector('[aria-label="Account menu"]'));
-    const wsTrigger = document.querySelector('[data-remix-icon="stack-line"]')!.closest<HTMLElement>('[role="menuitem"], button')!;
+    const wsTrigger = document.querySelector('[data-odui-icon="stack-line"]')!.closest<HTMLElement>('[role="menuitem"], button')!;
     await click(wsTrigger);
     const secondWs = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent?.includes("Amy's workspace"))!;
     await click(secondWs);

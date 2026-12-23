@@ -143,9 +143,9 @@
 
   /* Home Seedance 2.6 dynamic showcase banner (royal-cobalt optical prism stage) */
   --otv-sd26-font-display: var(--od-font-display), 'Songti SC', 'Noto Serif CJK SC', serif;
-  --otv-sd26-height: 238px;
-  --otv-sd26-height-narrow: 218px;
-  --otv-sd26-height-mobile: 204px;
+  --otv-sd26-height: 164px;
+  --otv-sd26-height-narrow: 148px;
+  --otv-sd26-height-mobile: 144px;
   --otv-sd26-radius: 16px;
   --otv-sd26-pad-x: 42px;
   --otv-sd26-pad-x-narrow: 28px;
@@ -154,11 +154,8 @@
   --otv-sd26-ref-offset-right: 16px;
   --otv-sd26-ref-size: 10.5px;
   --otv-sd26-ref-bg: rgba(8, 10, 16, 0.48);
-  --otv-sd26-ref-bg-hover: rgba(8, 10, 16, 0.72);
   --otv-sd26-ref-ink: rgba(255, 255, 255, 0.88);
   --otv-sd26-ref-border: rgba(255, 255, 255, 0.16);
-  --otv-sd26-ref-border-hover: rgba(255, 255, 255, 0.34);
-  --otv-sd26-toggle-size: 28px;
   --otv-sd26-cta-size: 13.5px;
   --otv-sd26-cta-pad-y: 10px;
   --otv-sd26-cta-pad-left: 22px;
@@ -210,7 +207,6 @@
   --otv-sd26-cta-ink: #061436;
   --otv-sd26-cta-shadow: 0 8px 28px rgba(56, 189, 248, 0.34);
   --otv-sd26-cta-shadow-hover: 0 10px 32px rgba(125, 211, 252, 0.52);
-  --otv-sd26-spec-ink: rgba(186, 230, 253, 0.74);
   --otv-viz-1: var(--od-gold);
   --otv-viz-2: var(--otv-text-2);
   --otv-viz-3: var(--otv-text-3);

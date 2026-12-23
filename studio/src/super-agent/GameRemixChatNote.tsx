@@ -2,12 +2,12 @@
 // it has been, then what changed and what to do next. The side panel shows none of this.
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { claimAgentEdit, clearAgentEdit, finishAgentEdit, persistAgentHero, startAgentEdit, useRemixState } from '../motion/game/gameSkins';
 import { reportGameRemixClick } from '../motion/game/gameTracking';
 import { AGENT_EDIT_MINUTES, clock, remixSuggestions } from './GameRemixPanel';
 import './gameRemixPanel.css';
+import { RiArrowRightUpLine, RiPlayFill, RiShareForwardLine, RiSparklingFill, RiTimeLine } from 'open-design-ui/icons';
 
 export function GameRemixChatNote({ gameId, chatId, busy, failed, wasSent, wasQueued, onSend, onSendBindsChat, onShare, onReplay, onNotify }: {
   /** This conversation. A hand-off is settled only by the conversation that holds its request. */
@@ -91,7 +91,7 @@ export function GameRemixChatNote({ gameId, chatId, busy, failed, wasSent, wasQu
   if (running) {
     return (
       <div className="om-remix-chat-note" data-state="running" data-testid="remix-agent-running" role="status">
-        <RemixIcon name="time-line" size={14} />
+        <RiTimeLine size={14} />
         <span>{t('Waited {time} · usually about {minutes} minutes · you can keep playing', { time: clock(now - edit.startedAt), minutes: AGENT_EDIT_MINUTES })}</span>
       </div>
     );
@@ -99,7 +99,7 @@ export function GameRemixChatNote({ gameId, chatId, busy, failed, wasSent, wasQu
 
   return (
     <div className="om-remix-chat-note om-remix-edit" data-state="done" data-testid="remix-agent-done" role="status">
-      <strong><RemixIcon name="sparkling-fill" size={15} />{t('Done. Your new version is ready to play')}</strong>
+      <strong><RiSparklingFill size={15} />{t('Done. Your new version is ready to play')}</strong>
       <dl>
         <dt>{t('What changed')}</dt>
         <dd>{edit.prompt}</dd>
@@ -108,10 +108,10 @@ export function GameRemixChatNote({ gameId, chatId, busy, failed, wasSent, wasQu
       </dl>
       <div className="om-remix-row">
         <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameRemixClick('play_new_version', gameId); onReplay?.(); }}>
-          <RemixIcon name="play-fill" size={14} /><span>{t('Play the new version')}</span>
+          <RiPlayFill size={14} /><span>{t('Play the new version')}</span>
         </Button>
         <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { reportGameRemixClick('share_copy', gameId, 'result'); onShare?.(); }}>
-          <RemixIcon name="share-forward-line" size={14} /><span>{t('Send to a friend')}</span>
+          <RiShareForwardLine size={14} /><span>{t('Send to a friend')}</span>
         </Button>
       </div>
       <p className="om-remix-eyebrow">{t('Change it again')}</p>
@@ -131,7 +131,7 @@ export function GameRemixChatNote({ gameId, chatId, busy, failed, wasSent, wasQu
             }}
           >
             <span>{t(item)}</span>
-            <RemixIcon name="arrow-right-up-line" size={14} />
+            <RiArrowRightUpLine size={14} />
           </Button>
         ))}
       </div>

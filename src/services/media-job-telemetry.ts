@@ -67,6 +67,16 @@ export function emitUnclaimedMediaJobTelemetry(params: {
   if (!modality) return;
 
   const { caller, clientApp, attemptNo } = parseStoredJobCallerAttribution(payload);
+  const isSynthetic =
+    payload.isSynthetic === true ||
+    payload.is_synthetic === true ||
+    payload.is_synthetic === 1 ||
+    payload.is_synthetic === '1';
+  const isInternal =
+    payload.isInternal === true ||
+    payload.is_internal === true ||
+    payload.is_internal === 1 ||
+    payload.is_internal === '1';
   const attemptQueuedAtMs =
     typeof payload.__attemptQueuedAtMs === 'number' && Number.isFinite(payload.__attemptQueuedAtMs)
       ? payload.__attemptQueuedAtMs
@@ -124,6 +134,8 @@ export function emitUnclaimedMediaJobTelemetry(params: {
       surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
       traceId:
         (typeof payload.traceId === 'string' && payload.traceId.trim()) || row.requestId || row.id,
+      ...(isSynthetic ? { isSynthetic: true } : {}),
+      ...(isInternal ? { isInternal: true } : {}),
     },
     {
       generation_id: row.id,

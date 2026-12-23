@@ -26,6 +26,7 @@ import {
   testAgentService,
   updateAgentService,
 } from './useAgentRuntimes';
+import { RiAddLine, RiCheckLine, RiCloseLine, RiCodeSSlashLine, RiComputerLine, RiDeleteBinLine, RiExternalLinkLine, RiRefreshLine, RiTerminalBoxLine } from 'open-design-ui/icons';
 
 type ScriptTab = 'curl' | 'powershell' | 'node' | 'local';
 
@@ -274,7 +275,7 @@ export function AgentRuntimeSettings({
       <header className="om-runtime-head">
         <div className="om-provider-heading om-runtime-head-copy">
           <span className="om-creation-icon" data-tone="agent" aria-hidden="true">
-            <RemixIcon name="computer-line" size={18} />
+            <RiComputerLine size={18} />
           </span>
           <div className="om-runtime-head-text">
             <h1 className="om-title">{t('Connected Computers')}</h1>
@@ -285,7 +286,7 @@ export function AgentRuntimeSettings({
             {t(modeBadgeLabel)}
           </span>
           <Button size="sm" variant="ghost" className="om-button" onClick={onRefresh}>
-            <RemixIcon name="refresh-line" size={14} />
+            <RiRefreshLine size={14} />
             {t('Refresh')}
           </Button>
         </div>
@@ -367,7 +368,7 @@ export function AgentRuntimeSettings({
                         disabled={busyId === runtime.id}
                         onClick={() => void handleRescanBridge(runtime)}
                       >
-                        <RemixIcon name="refresh-line" size={14} />
+                        <RiRefreshLine size={14} />
                         {t('Refresh')}
                       </Button>
                     )}
@@ -378,7 +379,7 @@ export function AgentRuntimeSettings({
                         disabled={busyId === runtime.tokenId}
                         onClick={() => void handleRevokeToken(runtime.tokenId!)}
                       >
-                        <RemixIcon name="delete-bin-line" size={14} />
+                        <RiDeleteBinLine size={14} />
                         {t('Disconnect')}
                       </Button>
                     )}
@@ -390,7 +391,7 @@ export function AgentRuntimeSettings({
                           disabled={busyId === runtime.id}
                           onClick={() => void handleTestSavedService(runtime)}
                         >
-                          <RemixIcon name="refresh-line" size={14} />
+                          <RiRefreshLine size={14} />
                           {t('Test')}
                         </Button>
                         <Button size="sm"
@@ -407,7 +408,7 @@ export function AgentRuntimeSettings({
                           disabled={busyId === runtime.id}
                           onClick={() => void handleRemoveService(runtime)}
                         >
-                          <RemixIcon name="delete-bin-line" size={14} />
+                          <RiDeleteBinLine size={14} />
                           {t('Remove')}
                         </Button>
                       </>
@@ -428,7 +429,7 @@ export function AgentRuntimeSettings({
 
         <div className="om-control-row om-runtime-generate-row">
           <label className="om-field om-runtime-label-input">
-            <RemixIcon name="computer-line" size={15} />
+            <RiComputerLine size={15} />
             <input
               type="text"
               maxLength={80}
@@ -445,7 +446,7 @@ export function AgentRuntimeSettings({
             disabled={generating}
             onClick={() => void handleGenerateBundle()}
           >
-            <RemixIcon name="terminal-box-line" size={15} />
+            <RiTerminalBoxLine size={15} />
             {t(generating ? 'Creating…' : 'Get connect command')}
           </Button>
         </div>
@@ -488,7 +489,7 @@ export function AgentRuntimeSettings({
                   href={bundle.scriptUrl}
                   download="openmotion-agent-bridge.mjs"
                 >
-                  <RemixIcon name="external-link-line" size={14} />
+                  <RiExternalLinkLine size={14} />
                   {t('Download .mjs')}
                 </a>
               </div>
@@ -504,7 +505,7 @@ export function AgentRuntimeSettings({
               <div key={token.id} className="om-runtime-row">
                 <div className="om-runtime-row-lead">
                   <span className="om-runtime-row-icon" aria-hidden="true">
-                    <RemixIcon name="terminal-box-line" size={15} />
+                    <RiTerminalBoxLine size={15} />
                   </span>
                   <div className="om-runtime-row-main">
                     <div className="om-runtime-row-title">
@@ -521,7 +522,7 @@ export function AgentRuntimeSettings({
                     disabled={busyId === token.id}
                     onClick={() => void handleRevokeToken(token.id)}
                   >
-                    <RemixIcon name="delete-bin-line" size={14} />
+                    <RiDeleteBinLine size={14} />
                     {t('Cancel')}
                   </Button>
                 </div>
@@ -555,7 +556,7 @@ export function AgentRuntimeSettings({
               setProbePreview(null);
             }}
           >
-            <RemixIcon name={addingService ? 'close-line' : 'add-line'} size={14} />
+            {addingService ? <RiCloseLine size={14} /> : <RiAddLine size={14} />}
             {t(addingService ? 'Cancel' : 'Connect server')}
           </Button>
         </div>
@@ -641,7 +642,7 @@ export function AgentRuntimeSettings({
 
             {probePreview && (
               <div className="om-runtime-probe-result" data-ok={probePreview.ok || undefined}>
-                <RemixIcon name={probePreview.ok ? 'check-line' : 'close-line'} size={15} />
+                {probePreview.ok ? <RiCheckLine size={15} /> : <RiCloseLine size={15} />}
                 <span>
                   {probePreview.ok
                     ? t('Connected · {count} Agent(s) available', {
@@ -660,7 +661,7 @@ export function AgentRuntimeSettings({
                 disabled={testingDraft || !svcEndpoint.trim()}
                 onClick={() => void handleTestDraft()}
               >
-                <RemixIcon name="refresh-line" size={14} />
+                <RiRefreshLine size={14} />
                 {t(testingDraft ? 'Testing…' : 'Test connection')}
               </Button>
               <Button size="sm"
@@ -670,7 +671,7 @@ export function AgentRuntimeSettings({
                 data-primary
                 disabled={savingService || !svcEndpoint.trim()}
               >
-                <RemixIcon name="check-line" size={14} />
+                <RiCheckLine size={14} />
                 {t(savingService ? 'Saving…' : 'Save server')}
               </Button>
             </div>
@@ -679,7 +680,7 @@ export function AgentRuntimeSettings({
 
         <details className="om-runtime-protocol-doc">
           <summary className="om-muted">
-            <RemixIcon name="code-s-slash-line" size={14} />{' '}
+            <RiCodeSSlashLine size={14} />{' '}
             {t('API protocol ({protocol})', { protocol: AGENT_SERVICE_PROTOCOL })}
           </summary>
           <pre className="om-code-block">{`GET  /health                     -> { ok: true, protocol: "${AGENT_SERVICE_PROTOCOL}", version }

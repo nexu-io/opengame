@@ -2,7 +2,6 @@ import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
 import type { CatalogModel } from '../../../../shared/model-catalog';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useI18n } from '../../i18n/I18n';
@@ -13,6 +12,7 @@ import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
 import { isReportableGameSearchQuery } from './gameTracking';
 import './gameAssets3D.css';
 import { ChipRail } from './ChipRail';
+import { RiSearchLine } from 'open-design-ui/icons';
 
 /** Built-in 3D props from the model catalog (`opengame-kits:<category>/<name>`), with their category. */
 export interface GameAsset { id: string; title: string; thumbnailUrl: string; category: string }
@@ -129,7 +129,7 @@ export function GameAssets3D({ onUse, selectedIds, load = loadGameAssets }: Game
         type="search"
         data-panel-search-input="true"
         className="om-search-field"
-        prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+        prefix={<RiSearchLine size={15} className="text-text-muted" />}
         value={query}
         onValueChange={setQuery}
         aria-label={t('Search assets')}

@@ -1,11 +1,11 @@
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { CloudAccountSummary } from '../motion/cloudAccountTypes';
 import { openTeamInvitePage, shouldShowSoloTeamInvitePrompt } from '../motion/teamInvite';
 import type { V2ClientEventContext } from '../motion/trackingV2';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import './webPublishCollabRow.css';
+import { RiUserAddLine } from 'open-design-ui/icons';
 
 export function WebPublishCollabRow({
   account,
@@ -40,7 +40,7 @@ export function WebPublishCollabRow({
           });
         }}
       >
-        <RemixIcon name="user-add-line" size={13} />
+        <RiUserAddLine size={13} />
         <span>{t('Invite teammates', undefined, 'publish popover')}</span>
       </Button>
     </div>

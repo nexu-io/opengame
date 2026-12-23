@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useI18n } from "../../i18n/I18n";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { acquireAudioPreviewAnalyser, AUDIO_PREVIEW_BARS } from "./audioPreviewAnalyser";
+import { RiMusic2Line } from "open-design-ui/icons";
 
 /** Mirrored live spectrum from the preview's media, with no duplicate download or playback clock. */
 export function AudioPreviewWaveform({ media, playing }: {
@@ -63,7 +63,7 @@ export function AudioPreviewWaveform({ media, playing }: {
 
   return <div className="motion-audio-preview-waveform">
     {failed ? <div role="status" className="flex flex-col items-center gap-2 text-step-12">
-      <RemixIcon name="music-2-line" size={28} /><span>{t("waveform unavailable")}</span>
+      <RiMusic2Line size={28} /><span>{t("waveform unavailable")}</span>
     </div> : <div className="motion-audio-preview-track">
       <svg viewBox="0 0 800 120" preserveAspectRatio="none" role="img" aria-label={t("Waveform")}>
         {Array.from({ length: AUDIO_PREVIEW_BARS }, (_, index) =>

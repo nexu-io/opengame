@@ -9,11 +9,11 @@ import type { GameCard } from '../../../shared/game-contract';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
-import { RemixIcon } from '../icons/RemixIcons';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import { reportGameClick } from '../motion/game/gameTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import './gameShareGuide.css';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 /** The tip leaves by itself after this long, so it never lingers over the toolbar. */
 export const SHARE_GUIDE_DURATION_MS = 8000;
@@ -268,7 +268,7 @@ export function GameShareGuide({ gameId, eligible, children }: {
                 }
                 setActiveId(null);
               }}
-              icon={<RemixIcon name="close-line" size={12} />}
+              icon={<RiCloseLine size={12} />}
             />
           </span>
         </span>,

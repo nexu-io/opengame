@@ -7,6 +7,12 @@ import { resolveV2PageArrival } from './routeRegistry';
 const ROUTE_SAMPLES: ReadonlyArray<readonly [search: string, pathname: string]> = [
   ...SPA_ROUTE_PREFIXES.filter(prefix => prefix !== '/404').map(prefix => ['', prefix] as const),
   ['', '/explore/community'],
+  ['', '/plugins'],
+  ['?mode=game', '/agent'],
+  ['?mode=game&view=news', '/agent'],
+  ['?mode=game&view=templates', '/agent'],
+  ['?mode=motion', '/agent'],
+  ['?mode=design', '/agent'],
   ['?settings=account', '/settings'],
   ['?settings=subscription', '/settings'],
   ['?settings=models', '/settings'],

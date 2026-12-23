@@ -2,9 +2,10 @@ import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../i18n/I18n";
 import { useRef, useState } from "react";
-import { XIcon, WarningIcon, CheckCircleIcon, CaretRightIcon } from "../icons/RemixIcons";
+import { WarningIcon } from "../icons/RemixIcons";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { useDialogBehavior } from "./ui/useDialogBehavior";
+import { RiArrowRightSLine, RiCheckboxCircleFill, RiCloseLine } from "open-design-ui/icons";
 
 export interface LintFinding {
   severity: "error" | "warning";
@@ -84,7 +85,7 @@ export function LintModal({
               </div>
             ) : (
               <div className="w-8 h-8 rounded-full bg-studio-accent/10 flex items-center justify-center">
-                <CheckCircleIcon size={18} className="text-accent-ink" weight="fill" />
+                <RiCheckboxCircleFill size={18} className="text-accent-ink" />
               </div>
             )}
             <div>
@@ -100,7 +101,7 @@ export function LintModal({
             onClick={onClose}
             aria-label={t("Close")}
             className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800 transition-colors active:scale-[0.98]"
-            icon={<XIcon size={16} />}
+            icon={<RiCloseLine size={16} />}
           />
         </div>
 
@@ -156,7 +157,7 @@ function LintFindingRow({ finding, tone }: { finding: LintFinding; tone: "error"
           )}
           {finding.fixHint && (
             <div className="flex items-start gap-1 mt-1.5">
-              <CaretRightIcon size={10} className="text-accent-ink shrink-0 mt-0.5" />
+              <RiArrowRightSLine size={10} className="text-accent-ink shrink-0 mt-0.5" />
               <p className="text-xs text-accent-ink">{finding.fixHint}</p>
             </div>
           )}

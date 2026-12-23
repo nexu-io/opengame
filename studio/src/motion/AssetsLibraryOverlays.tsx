@@ -6,12 +6,12 @@ import { resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { SettingsDialog } from './settingsPrimitives';
 import type { useAssetBrowser } from './AssetBrowser';
 import type { useAssetsLibraryActions } from './useAssetsLibraryActions';
+import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiGroupLine, RiLink, RiSearchLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type LibraryActions = ReturnType<typeof useAssetsLibraryActions>;
 
@@ -149,7 +149,7 @@ export function AssetsLibraryHeader({
           <h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1>
           {isTeamWorkspace && activeWorkspaceName && (
             <span className="om-asset-workspace-pill">
-              <RemixIcon name="group-line" size={13} />
+              <RiGroupLine size={13} />
               {activeWorkspaceName}
             </span>
           )}
@@ -159,7 +159,7 @@ export function AssetsLibraryHeader({
       <div className="om-asset-actions">
         {!signedOutLibrary && !localGuestEntry && (
           <label className="om-field om-asset-search om-asset-header-search">
-            <RemixIcon name="search-line" size={16} />
+            <RiSearchLine size={16} />
             <input
               type="search"
               aria-label={searchLabel}
@@ -182,7 +182,7 @@ export function AssetsLibraryHeader({
             <IconButton size="xs"
               variant="ghost"
               aria-label={t('Trash')}
-              icon={<RemixIcon name="delete-bin-line" size={16} />}
+              icon={<RiDeleteBinLine size={16} />}
               onClick={onOpenTrash}
             />
           </Tooltip>
@@ -190,7 +190,7 @@ export function AssetsLibraryHeader({
         {taskControls}
         {!workspaceReadOnly && (hostedGuest ? (
           <Button size="sm" variant="ghost" className="om-button h-auto" disabled={uploading} onClick={onGuestUpload}>
-            <RemixIcon name="upload-2-line" size={16} />
+            <RiUpload2Line size={16} />
             {t(uploading ? 'Uploading…' : 'Upload')}
           </Button>
         ) : (
@@ -199,21 +199,21 @@ export function AssetsLibraryHeader({
             aria-label={t('Upload')}
             trigger={
               <Button size="sm" variant="ghost" className="om-button h-auto" disabled={uploading}>
-                <RemixIcon name="upload-2-line" size={16} />
+                <RiUpload2Line size={16} />
                 {t(uploading ? 'Uploading…' : 'Upload')}
-                <RemixIcon name="arrow-down-s-line" size={14} />
+                <RiArrowDownSLine size={14} />
               </Button>
             }
           >
             <MenuItem onClick={onUploadLocal}>
               <span className="om-menu-label">
-                <RemixIcon name="upload-2-line" size={14} />
+                <RiUpload2Line size={14} />
                 {t('Upload local files')}
               </span>
             </MenuItem>
             <MenuItem onClick={onOpenImportUrl}>
               <span className="om-menu-label">
-                <RemixIcon name="link" size={14} />
+                <RiLink size={14} />
                 {t('Import from URL')}
               </span>
             </MenuItem>
@@ -235,7 +235,7 @@ export function AssetsInviteBanner({
   return (
     <div className="om-asset-invite-pill" role="region" aria-label={t('Invite teammates')}>
       <span className="om-asset-invite-pill-copy">
-        <RemixIcon name="group-line" size={14} />
+        <RiGroupLine size={14} />
         {t('Invite teammates for free to review designs & brainstorm')}
       </span>
       <Button variant="plain" className="om-asset-invite-pill-action" onClick={onInvite}>
@@ -246,7 +246,7 @@ export function AssetsInviteBanner({
         variant="plain"
         className="om-asset-invite-pill-close"
         aria-label={t('Close')}
-        icon={<RemixIcon name="close-line" size={14} />}
+        icon={<RiCloseLine size={14} />}
         onClick={onDismiss}
       />
     </div>
@@ -280,13 +280,13 @@ export function AssetsBulkActionBar({
       <div className="om-asset-trash-bulkbar-group">
         {kind === 'trash' && (
           <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onExitTrash}>
-            <RemixIcon name="arrow-left-line" size={15} />
+            <RiArrowLeftLine size={15} />
             {t('Back to assets')}
           </Button>
         )}
         {!workspaceReadOnly && visibleAssets.length > 0 && (!bulkSelecting ? (
           <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => actions.setBulkSelecting(true)}>
-            <RemixIcon name="checkbox-circle-line" size={15} />
+            <RiCheckboxCircleLine size={15} />
             {t('Select')}
           </Button>
         ) : (
@@ -315,7 +315,7 @@ export function AssetsBulkActionBar({
               disabled={bulkSelectedIds.length === 0}
               onClick={() => actions.setTrashingBulk(true)}
             >
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Move to trash ({count})', { count: bulkSelectedIds.length })}
             </Button>
           )}
@@ -328,7 +328,7 @@ export function AssetsBulkActionBar({
                 disabled={bulkSelectedIds.length === 0}
                 onClick={() => void actions.runBulkTrashOrRestore(false)}
               >
-                <RemixIcon name="arrow-go-back-line" size={15} />
+                <RiArrowGoBackLine size={15} />
                 {t('Restore ({count})', { count: bulkSelectedIds.length })}
               </Button>
               <Button size="sm"
@@ -337,14 +337,14 @@ export function AssetsBulkActionBar({
                 disabled={bulkSelectedIds.length === 0}
                 onClick={() => actions.setBulkDeleteMode('selected')}
               >
-                <RemixIcon name="delete-bin-line" size={15} />
+                <RiDeleteBinLine size={15} />
                 {t('Delete selected ({count})', { count: bulkSelectedIds.length })}
               </Button>
             </>
           )}
           {kind === 'trash' && visibleAssets.length > 0 && (
             <Button size="sm" variant="danger" className="om-button h-auto" onClick={() => actions.setBulkDeleteMode('all')}>
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Empty trash')}
             </Button>
           )}

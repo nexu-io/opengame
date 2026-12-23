@@ -3,11 +3,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { usePreviewOverlayContext } from '../components/editor/PreviewOverlayProvider';
 import { IconButton } from '../components/ui';
 import { useStudioShellContext } from '../contexts/StudioContext';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { reviewFrameMatches } from './reviewMarkupStore';
 import { useReviewPresentationStore } from './reviewPresentationStore';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 /** Canvas-relative UI only. The absolute host cannot participate in player layout. */
 export function ReviewComposerOverlay() {
@@ -59,7 +59,7 @@ export function ReviewComposerOverlay() {
     {drafting && !composerOpen && <div className="motion-review-hint absolute inset-x-0 top-2 mx-auto flex w-fit max-w-full items-center gap-2 rounded-xl px-3 py-1 text-step-11" role="status">
       {atFrame ? <span className="min-w-0 whitespace-normal text-center text-balance wrap-anywhere">{t(mode === 'annotate' ? 'Draw on the frame. Release to comment.' : 'Click the frame to comment')}</span>
         : <Button variant="plain" className="pointer-events-auto min-w-0 whitespace-normal" onClick={() => { if (!frame) return; usePlayerStore.getState().requestPlayback(false); setActiveCompPath(frame.compositionPath); usePlayerStore.getState().requestSeek(frame.time ?? 0); }}>{t('Return to annotated frame')}</Button>}
-      <IconButton className="pointer-events-auto shrink-0 size-ctl-sm" size="xs" aria-label={t('Cancel')} disabled={busy} icon={<RemixIcon name="close-line" size={14} />} onClick={cancel} />
+      <IconButton className="pointer-events-auto shrink-0 size-ctl-sm" size="xs" aria-label={t('Cancel')} disabled={busy} icon={<RiCloseLine size={14} />} onClick={cancel} />
     </div>}
     {drafting && composerOpen && atFrame && <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
       <path className="om-review-annotation-outline" strokeWidth={3} fill="none" d={`M${x},${y} L${Math.max(left + 12, Math.min(x, left + size.cardWidth - 12))},${top > y ? top : top + size.cardHeight}`} />

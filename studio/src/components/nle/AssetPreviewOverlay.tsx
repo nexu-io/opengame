@@ -1,7 +1,6 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import { useFileManagerContextOptional } from '../../contexts/FileManagerContext';
 import { AssetPreviewDialog } from "./AssetPreviewDialog";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 /**
  * Shared asset/catalog preview in an independent MVP dialog.
@@ -15,6 +14,7 @@ import { useAssetPreviewStore } from "../../utils/assetPreviewStore";
 import { usePlayerStore } from "../../player/store/playerStore";
 import { shouldDismissAssetPreview } from "../../utils/assetPreviewDismiss";
 import { resolveMediaPreviewUrl } from "../../player/components/thumbnailUtils";
+import { RiCloseLine, RiMusic2Line } from "open-design-ui/icons";
 
 function basename(path: string): string {
   return path.split("/").pop() ?? path;
@@ -62,7 +62,7 @@ function AssetPreviewMedia({
   }
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-4">
-      <RemixIcon name="music-2-line" size={40} />
+      <RiMusic2Line size={40} />
       <audio src={serveUrl} controls className="w-64" />
     </div>
   );
@@ -153,7 +153,7 @@ export function AssetPreviewOverlay({ modal = false, onOpen }: { modal?: boolean
             clearPreviewAsset();
           }}
           aria-label={t("Close preview")}
-          icon={<RemixIcon name="close-line" size={14} />}
+          icon={<RiCloseLine size={14} />}
         />
 
         <AssetPreviewMedia kind={resolveAssetKind(previewAsset)} serveUrl={serveUrl} name={name} />

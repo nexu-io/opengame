@@ -5,9 +5,9 @@ import { useI18n } from '../i18n/I18n';
 import { browserDiagnostics, nextDiagnosticRequest, recordBrowserDiagnostic } from './diagnostics';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { RemixIcon } from '../icons/RemixIcons';
 import { exportDesktopDiagnosticBundle, isDesktopApp } from '../utils/platformHost';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { RiDownload2Line } from 'open-design-ui/icons';
 
 export function useDiagnosticExportAvailable() {
   const cloud = useCloudDisklessMode();
@@ -66,7 +66,7 @@ export function DiagnosticExport({ action, note }: { action?: ReactNode; note?: 
       ? error.message : 'Could not export diagnostics. Use the command line if Studio cannot connect.', 'error', 'feedback'); }
     finally { pending.current = false; setBusy(false); }
   }
-  const exportButton = <Button size="sm" variant="ghost" className="om-button h-auto" type="button" onClick={() => { tracking.reportSettingsClick('diagnostics', 'export_diagnostics'); void download(); }} disabled={busy}><RemixIcon name="download-2-line" size={15} />{t(busy ? 'Preparing diagnostics…' : 'Export diagnostic ZIP')}</Button>;
+  const exportButton = <Button size="sm" variant="ghost" className="om-button h-auto" type="button" onClick={() => { tracking.reportSettingsClick('diagnostics', 'export_diagnostics'); void download(); }} disabled={busy}><RiDownload2Line size={15} />{t(busy ? 'Preparing diagnostics…' : 'Export diagnostic ZIP')}</Button>;
   return <div className="om-card-stack">
     {action ? <div className="om-recovery-actions">{exportButton}{action}</div> : exportButton}
     <p className="om-muted">{note ?? t('Saves logs on your device with sensitive values redacted. No upload. Review the ZIP before sharing.')}</p>

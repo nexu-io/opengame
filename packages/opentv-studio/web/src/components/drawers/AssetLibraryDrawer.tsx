@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../../shared/public-base.ts';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
@@ -651,7 +652,7 @@ export const AssetLibraryDrawer: React.FC = () => {
             {filtered.map((asset) => {
               const crossStudio = isCrossStudioAsset(asset) ? asset.crossStudio : undefined;
               const src = api.getAssetFileUrl(asset.projectId, asset);
-              const lightboxUrl = crossStudio ? crossStudio.fileUrl : src;
+              const lightboxUrl = crossStudio ? apiPath(crossStudio.fileUrl) : src;
               const kind = asset.kind;
               const previewable = kind === 'image' || kind === 'video';
               const tileKey = `${asset.projectId}:${asset.relativePath}`;

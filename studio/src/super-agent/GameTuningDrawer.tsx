@@ -8,10 +8,10 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useMemo } from 'react';
 import type { GameTuningParam } from '../../../shared/game-tuning';
 import { useI18n } from '../i18n/I18n';
-import { ArrowCounterClockwise, SlidersHorizontal, X } from '../icons/RemixIcons';
 import { TuningParamRow } from './InlineTuningCard';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
 import './gameTuning.css';
+import { RiAnticlockwiseLine, RiCloseLine, RiEqualizerLine } from 'open-design-ui/icons';
 
 export interface GameTuningDrawerProps {
   gameId: string;
@@ -67,7 +67,7 @@ export function GameTuningDrawer({
     <aside className="om-sa-tune-drawer" aria-label={t('All tuning parameters')} data-tuning-drawer="true">
       <div className="om-sa-tune-drawer-head">
         <div className="om-sa-tune-drawer-title">
-          <SlidersHorizontal size={14} />
+          <RiEqualizerLine size={14} />
           <span>{t('Tuning')}</span>
           <span className="om-sa-tune-count-pill">{state.values.length}</span>
         </div>
@@ -76,7 +76,7 @@ export function GameTuningDrawer({
           className="motion-icon-button"
           aria-label={t('Close tuning drawer')}
           onClick={onClose}
-          icon={<X size={14} />}
+          icon={<RiCloseLine size={14} />}
         />
       </div>
 
@@ -135,7 +135,7 @@ export function GameTuningDrawer({
             disabled={dirtyCount === 0}
             onClick={() => void handleReset()}
           >
-            <ArrowCounterClockwise size={12} />
+            <RiAnticlockwiseLine size={12} />
             <span>{t('Reset')}</span>
           </Button>
         </div>

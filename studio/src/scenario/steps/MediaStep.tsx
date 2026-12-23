@@ -37,6 +37,7 @@ import {
   selectScenarioModels,
   triggerUrlDownload,
 } from './stepUtils';
+import { RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFolderOpenLine, RiLoader4Line, RiMovieLine, RiPlugLine, RiSparklingLine, RiStopFill, RiUpload2Line } from 'open-design-ui/icons';
 
 function AudioPreviewCard({ src }: { src: string }) {
   const { t } = useI18n();
@@ -525,13 +526,13 @@ export function MediaStep(props: StepProps) {
     activeDownloadableAssets.length > 0 || state.links.motionProjectId ? (
       <>
         {activeDownloadableAssets.length > 0 && (
-          <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={handleDownloadActiveFiles}>
+          <MenuItem icon={<RiDownload2Line size={14} />} onClick={handleDownloadActiveFiles}>
             {t('Download active files')}
           </MenuItem>
         )}
         {state.links.motionProjectId && (
           <MenuItem
-            icon={<RemixIcon name="movie-line" size={14} />}
+            icon={<RiMovieLine size={14} />}
             onClick={() => void nav.openMotionProject(state.links.motionProjectId!)}
           >
             {t('Open in Motion Editor')}
@@ -571,7 +572,7 @@ export function MediaStep(props: StepProps) {
             <Button
               variant="ghost"
               size="xs"
-              icon={<RemixIcon name="external-link-line" size={14} />}
+              icon={<RiExternalLinkLine size={14} />}
               onClick={() => nav.openStudioScene(sceneDestination(currentScene), prompt)}
             >
               {t('Open full generator')}
@@ -699,7 +700,7 @@ export function MediaStep(props: StepProps) {
           <div className="om-step-provider-card" data-provider-setup="true" data-tone={modality}>
             <div className="om-step-provider-head">
               <span className="om-brief-composer-icon" data-tone={modality} aria-hidden="true">
-                <RemixIcon name="plug-line" size={16} />
+                <RiPlugLine size={16} />
               </span>
               <div>
                 <strong>{noModelMessage}</strong>
@@ -712,7 +713,7 @@ export function MediaStep(props: StepProps) {
               <Button
                 variant="primary"
                 size="xs"
-                icon={<RemixIcon name="plug-line" size={14} />}
+                icon={<RiPlugLine size={14} />}
                 onClick={() => nav.openProviders()}
               >
                 {t('Set up a provider')}
@@ -720,7 +721,7 @@ export function MediaStep(props: StepProps) {
               <Button
                 variant="secondary"
                 size="xs"
-                icon={<RemixIcon name="upload-2-line" size={14} />}
+                icon={<RiUpload2Line size={14} />}
                 loading={uploading}
                 aria-describedby={uploadHintId}
                 onClick={() => fileInputRef.current?.click()}
@@ -730,7 +731,7 @@ export function MediaStep(props: StepProps) {
               <Button
                 variant="secondary"
                 size="xs"
-                icon={<RemixIcon name="folder-open-line" size={14} />}
+                icon={<RiFolderOpenLine size={14} />}
                 onClick={() => setPickerOpen(true)}
               >
                 {t('Choose from workspace')}
@@ -823,7 +824,7 @@ export function MediaStep(props: StepProps) {
                 <Button
                   variant="ghost"
                   size="xs"
-                  icon={<RemixIcon name="upload-2-line" size={14} />}
+                  icon={<RiUpload2Line size={14} />}
                   loading={uploading}
                   aria-describedby={uploadHintId}
                   onClick={() => fileInputRef.current?.click()}
@@ -833,7 +834,7 @@ export function MediaStep(props: StepProps) {
                 <Button
                   variant="ghost"
                   size="xs"
-                  icon={<RemixIcon name="folder-open-line" size={14} />}
+                  icon={<RiFolderOpenLine size={14} />}
                   onClick={() => setPickerOpen(true)}
                 >
                   {t('Choose from workspace')}
@@ -841,7 +842,7 @@ export function MediaStep(props: StepProps) {
                 <Button
                   variant="ghost"
                   size="xs"
-                  icon={<RemixIcon name="plug-line" size={14} />}
+                  icon={<RiPlugLine size={14} />}
                   onClick={() => nav.openProviders()}
                 >
                   {t('Model providers')}
@@ -849,7 +850,7 @@ export function MediaStep(props: StepProps) {
               </div>
               <Button size="sm"
                 variant="primary"
-                icon={<RemixIcon name="sparkling-line" size={14} />}
+                icon={<RiSparklingLine size={14} />}
                 loading={generating}
                 disabled={!selectedModel || !prompt.trim() || (requiresReference && !hasInputImage)}
                 onClick={() => void handleGenerate()}
@@ -889,7 +890,7 @@ export function MediaStep(props: StepProps) {
               />
               <div className="om-step-job-stage" data-modality={modality} data-state={activeIteration.job.state}>
                 <div className="om-step-job-stage-icon" aria-hidden="true">
-                  <RemixIcon name="loader-4-line" size={22} className="om-scenario-spin" />
+                  <RiLoader4Line size={22} className="om-scenario-spin" />
                 </div>
                 <div className="om-step-job-stage-body">
                   <strong className="om-step-job-stage-title">{activeJobPhaseTitle}</strong>
@@ -912,7 +913,7 @@ export function MediaStep(props: StepProps) {
                 <Button
                   variant="ghost"
                   size="xs"
-                  icon={<RemixIcon name="stop-fill" size={12} />}
+                  icon={<RiStopFill size={12} />}
                   disabled={activeIteration.job.state === 'cancelling'}
                   loading={cancellingId === activeIteration.id || activeIteration.job.state === 'cancelling'}
                   onClick={() => void handleCancelJob(activeIteration.id)}
@@ -925,7 +926,7 @@ export function MediaStep(props: StepProps) {
             <div className="om-step-inline-error" role="alert">
               <div className="om-step-inline-error-copy">
                 <div className="om-step-inline-error-head">
-                  <RemixIcon name="error-warning-line" size={15} aria-hidden="true" />
+                  <RiErrorWarningLine size={15} aria-hidden="true" />
                   <strong>
                     {activeIteration.job.state === 'cancelled'
                       ? t('Generation was cancelled.')
@@ -972,7 +973,7 @@ export function MediaStep(props: StepProps) {
                     <Button
                       variant={showLimitHint && !switchedModel ? 'secondary' : 'ghost'}
                       size="xs"
-                      icon={<RemixIcon name="plug-line" size={14} />}
+                      icon={<RiPlugLine size={14} />}
                       onClick={() => nav.openProviders()}
                     >
                       {t('Set up a provider')}
@@ -980,7 +981,7 @@ export function MediaStep(props: StepProps) {
                     <Button
                       variant="ghost"
                       size="xs"
-                      icon={<RemixIcon name="upload-2-line" size={14} />}
+                      icon={<RiUpload2Line size={14} />}
                       loading={uploading}
                       onClick={() => fileInputRef.current?.click()}
                     >
@@ -1001,7 +1002,7 @@ export function MediaStep(props: StepProps) {
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
                         <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
-                          <RemixIcon name="download-2-line" size={14} />
+                          <RiDownload2Line size={14} />
                         </a>
                       </figcaption>
                     </figure>
@@ -1015,7 +1016,7 @@ export function MediaStep(props: StepProps) {
                       <figcaption className="om-step-media-caption">
                         <span>{item.label}</span>
                         <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
-                          <RemixIcon name="download-2-line" size={14} />
+                          <RiDownload2Line size={14} />
                         </a>
                       </figcaption>
                     </figure>
@@ -1029,7 +1030,7 @@ export function MediaStep(props: StepProps) {
                       <div className="om-step-media-caption">
                         <span>{item.label}</span>
                         <a href={assetDownloadUrl(item.ref.assetId, item.ref.versionId, item.label)} download className="om-step-link-icon" aria-label={t('Download {label}', { label: item.label })}>
-                          <RemixIcon name="download-2-line" size={14} />
+                          <RiDownload2Line size={14} />
                         </a>
                       </div>
                     </div>
@@ -1039,7 +1040,7 @@ export function MediaStep(props: StepProps) {
                   const projectId = item.ref.projectId;
                   return (
                     <div key={item.id} className="om-step-motion-summary">
-                      <RemixIcon name="movie-line" size={16} />
+                      <RiMovieLine size={16} />
                       <span>{item.label}</span>
                       <Button variant="secondary" size="xs" onClick={() => void nav.openMotionProject(projectId)}>
                         {t('Open in Motion Editor')}
@@ -1079,11 +1080,11 @@ export function MediaStep(props: StepProps) {
         <Tabs value={videoTab} onValueChange={next => setVideoTab(next === 'motion' ? 'motion' : 'generate')}>
           <TabsList aria-label={t('Video creation mode')}>
             <Tab value="generate" className="om-step-mode-tab" data-tone="video">
-              <RemixIcon name="sparkling-line" size={14} />
+              <RiSparklingLine size={14} />
               <span>{t('Generate clip')}</span>
             </Tab>
             <Tab value="motion" className="om-step-mode-tab" data-tone="video">
-              <RemixIcon name="movie-line" size={14} />
+              <RiMovieLine size={14} />
               <span>{t('Motion project')}</span>
             </Tab>
           </TabsList>

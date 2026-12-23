@@ -1,3 +1,4 @@
+import { projectSessionRequest, verifyProjectSessionSwitch } from './session-recovery-api-cases.ts';
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
 import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
@@ -1391,18 +1392,14 @@ describe('Cloud read ownership', () => {
       assert.equal(foreign.status, 404);
     });
 
+    const fixture = { app, authStore, config };
+    const request = projectSessionRequest(fixture);
     const writeSelection = async (owner: typeof a, method: string, pathname: string, elementIds: string[]) => {
       const session = await createBrowserSession(authStore, owner.auth);
-      return app.request(new URL(pathname, config.APP_PUBLIC_ORIGIN), {
-        method,
-        headers: {
-          Cookie: `${SESSION_COOKIE_NAME}=${session.token}`,
-          Origin: config.APP_PUBLIC_ORIGIN,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ elementIds }),
-      });
+      return request(session, pathname, method, elementIds);
     };
+
+    await verifyProjectSessionSwitch(t, fixture, createOwner);
 
     await t.test('GET /api/projects/:id/selection rejects a project in another workspace', async () => {
       const pathname = `/api/projects/${b.project.projectId}/selection`;

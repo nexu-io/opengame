@@ -3,12 +3,12 @@ import { DockSideActions } from "./DockSideActions";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type MouseEvent } from "react";
-import { CornersIn, CornersOut, DotsThree, X } from "../../icons/RemixIcons";
 import type { IDockviewHeaderActionsProps } from "dockview-react";
 import { IconButton, Menu, MenuCheckboxItem, MenuItem, MenuSeparator, Tooltip } from "../ui";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { PANEL_DEFINITIONS, isPanelId, panelsInZone } from "./panelRegistry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
+import { RiCloseLine, RiFullscreenExitLine, RiFullscreenLine, RiMoreLine } from "open-design-ui/icons";
 
 /** Preview controls stay mounted. Group actions follow the active group. */
 export function DockStripActions({
@@ -91,7 +91,7 @@ export function DockStripActions({
       <Menu
         align="end"
         aria-label={t("Panel menu")}
-        trigger={<IconButton size="xs" className="size-ctl-sm" aria-label={t("Panel menu")} icon={<DotsThree size={16} />} />}
+        trigger={<IconButton size="xs" className="size-ctl-sm" aria-label={t("Panel menu")} icon={<RiMoreLine size={16} />} />}
       >
         {menuPanels.map((id) => (
           <MenuCheckboxItem
@@ -109,7 +109,7 @@ export function DockStripActions({
         <IconButton
           size="xs" className="size-ctl-sm"
           aria-label={maximized ? t("Restore panel") : t("Maximize panel")}
-          icon={maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
+          icon={maximized ? <RiFullscreenExitLine size={16} /> : <RiFullscreenLine size={16} />}
           onClick={() => (maximized ? api.exitMaximized() : api.maximize())}
         />
       </Tooltip>
@@ -117,7 +117,7 @@ export function DockStripActions({
         <IconButton
           size="xs" className="size-ctl-sm"
           aria-label={t("Close group")}
-          icon={<X size={16} />}
+          icon={<RiCloseLine size={16} />}
           onClick={() => api.close()}
         />
       </Tooltip>

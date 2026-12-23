@@ -42,6 +42,7 @@ import type { SuperAgentFollowUpMode } from '../../../shared/super-agent';
 import type { SettingsSection } from './workspacePageRouting';
 export type { SettingsSection } from './workspacePageRouting';
 import { visibleSettingsCenterSections, settingsSectionLabel } from './settingsMeta';
+import { RiArrowLeftLine, RiArrowRightLine, RiDownload2Line, RiExternalLinkLine, RiFolderOpenLine, RiPlugLine, RiRefreshLine, RiSearchLine } from 'open-design-ui/icons';
 
 const cloudModelKinds = ['image', 'video', 'audio'] as const;
 
@@ -66,14 +67,14 @@ export function SettingsCenter({ openFreeImages, section: requestedSection, onSe
     <div className="om-settings-navigation-slot"><div className="om-settings-navigation-clip"><aside className="om-settings-navigation">
       <div className="om-settings-heading">
         {onBack
-          ? <Button variant="plain" type="button" className="om-nav-item" onClick={onBack}><RemixIcon name="arrow-left-line" size={16} />{t('Go back')}</Button>
+          ? <Button variant="plain" type="button" className="om-nav-item" onClick={onBack}><RiArrowLeftLine size={16} />{t('Go back')}</Button>
           : <h1 className="om-navigation-title">{t('Settings')}</h1>}
         <div className="om-settings-mobile-navigation"><Select label={t('Settings')} value={section} onCommit={value => onSection(value as SettingsSection)} options={sections.map(item => ({ value: item.id, label: t(item.label), icon: <RemixIcon name={item.icon} size={16} /> }))} /></div>
       </div>
       <Input
         size="default"
         type="search"
-        prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+        prefix={<RiSearchLine size={15} className="text-text-muted" />}
         value={search}
         onValueChange={setSearch}
         placeholder={t('Search settings…')}
@@ -331,27 +332,27 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
           <div className="om-runtime-row-actions">
             {updater.state?.status === 'available' && (
               <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={updater.busy} onClick={() => void updater.downloadUpdate()}>
-                <RemixIcon name="download-2-line" size={14} />{t('Download update')}
+                <RiDownload2Line size={14} />{t('Download update')}
               </Button>
             )}
             {updater.state?.status === 'downloaded' && (
               <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={updater.busy} onClick={() => void updater.installUpdateNow()}>
-                <RemixIcon name="refresh-line" size={14} />{t('Restart to update')}
+                <RiRefreshLine size={14} />{t('Restart to update')}
               </Button>
             )}
             <Button size="sm" variant="ghost" className="om-button h-auto" disabled={updater.busy} onClick={() => void updater.checkForUpdates()}>
-              <RemixIcon name="refresh-line" size={14} />{t('Check for updates')}
+              <RiRefreshLine size={14} />{t('Check for updates')}
             </Button>
           </div>
         </div>
         <p className="om-muted">{updateStatusLabel}</p>
       </section>
     )}
-    <div className="om-card om-resource-links">{links.map((link, index) => <a className="om-nav-item om-resource-link" key={link.href} href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => tracking.reportSettingsClick('help_resources', 'open_resource', { position: index + 1 })}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}</span><RemixIcon name="external-link-line" size={16} /></a>)}{openConnections && <Button variant="plain" className="om-nav-item om-resource-link" onClick={openConnections}><span className="om-menu-label"><RemixIcon name="plug-line" size={16} />{t('Connect Agent')}</span><RemixIcon name="arrow-right-line" size={16} /></Button>}</div>
+    <div className="om-card om-resource-links">{links.map((link, index) => <a className="om-nav-item om-resource-link" key={link.href} href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => tracking.reportSettingsClick('help_resources', 'open_resource', { position: index + 1 })}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}</span><RiExternalLinkLine size={16} /></a>)}{openConnections && <Button variant="plain" className="om-nav-item om-resource-link" onClick={openConnections}><span className="om-menu-label"><RiPlugLine size={16} />{t('Connect Agent')}</span><RiArrowRightLine size={16} /></Button>}</div>
     {!about && <section className="om-card om-resource-links" aria-labelledby="om-community-heading">
       <h2 id="om-community-heading" className="om-subtitle">{t('Community')}</h2>
       {communityLinks.map((link, index) => <a key={link.href} className="om-nav-item om-resource-link" href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => tracking.reportSettingsClick('help_resources', 'community', { position: index + 1 })}>
-        <span>{link === feishu ? t('Feishu group') : link.platform}</span><RemixIcon name="external-link-line" size={16} />
+        <span>{link === feishu ? t('Feishu group') : link.platform}</span><RiExternalLinkLine size={16} />
       </a>)}
     </section>}
     {!about && (
@@ -360,7 +361,7 @@ function ResourceSettings({ about, openConnections }: { about: boolean; openConn
           <h2 className="om-subtitle">{t('Diagnostics & logs')}</h2>
           {desktopApp && (
             <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => void getDesktopBridge()?.openLogsFolder()}>
-              <RemixIcon name="folder-open-line" size={15} />
+              <RiFolderOpenLine size={15} />
               {t('Open logs folder')}
             </Button>
           )}

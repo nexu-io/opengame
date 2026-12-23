@@ -29,7 +29,8 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       await a.place({ id: gameId, title: 'Mine' }, '/unused');
       await theirs.place({ id: gameId, title: 'Theirs' }, '/unused');
       await assert.rejects(b.place({ id: gameId, title: 'Again' }, '/unused'), 'a game is placed once');
-      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Mine' });
+      const ownerFields = { visibility: 'private', ownerName: owner.userId, ownerAvatarUrl: null, isOwner: true };
+      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Mine', ...ownerFields });
       assert.deepEqual(await b.ids(), [gameId]);
       assert.deepEqual(await createPgGameStores(handle.db).ownersOf(gameId),
         [owner, other].sort((x, y) => x.userId.localeCompare(y.userId)));
@@ -39,9 +40,9 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       await a.save({ ...readByA, status: 'ready' }, readByA);
       await assert.rejects(b.save({ ...readByB, title: 'Stale' }, readByB), { code: GAME_SAVE_CONFLICT });
       await a.save({ ...readByA, status: 'ready', title: 'Again' }, readByA);
-      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Again', status: 'ready' }, 'a save counts as a read of what it saved');
+      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Again', status: 'ready', ...ownerFields }, 'a save counts as a read of what it saved');
       await b.save({ id: gameId, title: 'Renamed', unicode: 'a\u0000b' });
-      assert.deepEqual(await a.read(gameId), { id: gameId, title: 'Renamed', unicode: 'ab' }, 'text jsonb refuses is cleaned');
+      assert.deepEqual(await a.read(gameId), { id: gameId, title: 'Renamed', unicode: 'ab', ...ownerFields }, 'text jsonb refuses is cleaned');
       assert.equal((await theirs.read(gameId))?.title, 'Theirs');
       await a.remove(gameId);
       assert.equal(await b.read(gameId), null);

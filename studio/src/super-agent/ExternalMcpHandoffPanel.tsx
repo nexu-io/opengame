@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { localizedGameDescription, localizedGameTitle } from '../motion/game/gameSuperAgent';
 import { ExternalMcpBadge } from './ExternalMcpBadge';
+import { RiGamepadLine, RiInformationLine, RiLoader4Line, RiSparklingLine } from 'open-design-ui/icons';
 
 const GAME_STATUS_LABELS: Record<GameCard['status'], string> = {
   draft: 'Draft',
@@ -72,7 +73,7 @@ export function ExternalMcpHandoffPanel({
           <span className="om-sa-external-status-chip" data-status={game.status}>
             {game.status === 'building' && (
               <span className="om-sa-external-status-spin" aria-hidden="true">
-                <RemixIcon name="loader-4-line" size={12} />
+                <RiLoader4Line size={12} />
               </span>
             )}
             <span>{t(GAME_STATUS_LABELS[game.status])}</span>
@@ -103,7 +104,7 @@ export function ExternalMcpHandoffPanel({
         )}
 
         <p className="om-sa-external-handoff-note">
-          <RemixIcon name="information-line" size={14} />
+          <RiInformationLine size={14} />
           <span>
             {t('Original chat history stays in the external client. Taking over starts a local Super Agent thread here—avoid editing from both sides at once.')}
           </span>
@@ -117,7 +118,7 @@ export function ExternalMcpHandoffPanel({
             disabled={takingOver}
             onClick={() => onTakeOver(game)}
           >
-            <RemixIcon name={takingOver ? 'loader-4-line' : 'sparkling-line'} size={15} />
+            {takingOver ? <RiLoader4Line size={15} /> : <RiSparklingLine size={15} />}
             <span>{t(takingOver ? 'Starting local thread…' : 'Take over in OpenDesign')}</span>
           </Button>
           {!viewerOpen && (
@@ -127,7 +128,7 @@ export function ExternalMcpHandoffPanel({
               className="om-sa-external-handoff-secondary"
               onClick={onOpenPreview}
             >
-              <RemixIcon name="gamepad-line" size={15} />
+              <RiGamepadLine size={15} />
               <span>{t('Open preview')}</span>
             </Button>
           )}

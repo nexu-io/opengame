@@ -335,7 +335,8 @@ test('CI uses the locked Studio and Game installs for the Game contract tests', 
 test('drafts run the tracked source scan and ready events replay the normal PR checks', async () => {
   for (const file of ['ci', 'connector-windows', 'device-identity-check']) {
     const workflow = await readFile(new URL(`../.github/workflows/${file}.yml`, import.meta.url), 'utf8');
-    assert(workflow.includes('pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]'));
+    const events = 'opened, synchronize, reopened, ready_for_review' + (file === 'ci' ? ', edited' : '');
+    assert(workflow.includes('pull_request:\n    types: [' + events + ']'));
     assert(workflow.includes('github.event.pull_request.number'));
     if (file === 'connector-windows') {
       assert(workflow.includes('cancel-in-progress: true'));
@@ -366,6 +367,21 @@ test('drafts run the tracked source scan and ready events replay the normal PR c
   assert.equal(condition(stepBody(gate, 'Check internal SDK policy')), nonDraft);
 });
 
+test('daily routing uses full history and read-only access, with staged enforcement on main', async () => {
+  const policy = jobBody(await readFile(ciPath, 'utf8'), 'policy');
+  const select = stepBody(policy, 'Select daily history checks');
+  assert.match(policy, /permissions:\n      contents: read\n      pull-requests: read\n/);
+  assert(select.includes("github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame'"));
+  assert(select.includes("startsWith(github.base_ref, 'daily/') ||"));
+  assert(select.includes("github.base_ref == 'main' && (startsWith(github.head_ref, 'daily/') ||"));
+  assert(select.includes("vars.OPENGAME_DAILY_ROUTING == 'enforce'"));
+  assert(policy.indexOf('id: routing') < policy.indexOf('uses: actions/checkout'));
+  const verify = stepBody(policy, 'Verify daily intake or release history');
+  assert(verify.includes("if: steps.routing.outputs.enabled == 'true'"));
+  assert(verify.includes('run: node .github/scripts/daily-policy.mjs "$GITHUB_EVENT_PATH" "$GITHUB_STEP_SUMMARY"'));
+  assert(policy.includes('tests/daily-policy.test.mjs'));
+});
+
 test('CI computes scope once without credentials and gates each full job before environment selection', async () => {
   const ci = await readFile(ciPath, 'utf8');
   const policy = jobBody(ci, 'policy');
@@ -373,7 +389,7 @@ test('CI computes scope once without credentials and gates each full job before 
   assert(policy.includes('run: node .github/scripts/ci-scope.mjs\n'));
   assert(policy.includes('full: ${{ steps.scope.outputs.full }}'));
   assert(policy.includes('fetch-depth: 0') && policy.includes('persist-credentials: false'));
-  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && 5 || 0 }}"));
+  assert(policy.includes("fetch-depth: ${{ github.event_name == 'pull_request' && steps.routing.outputs.enabled != 'true' && 5 || 0 }}"));
   assert(policy.includes("if: steps.history.outputs.missing == 'true'"));
   assert.doesNotMatch(policy, /^    needs:|environment:|secrets\.|warp-tarballs|ci-install|Install locked dependencies/m);
 

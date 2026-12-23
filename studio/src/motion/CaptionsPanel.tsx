@@ -8,7 +8,6 @@ import { Checkbox } from '../components/ui/Checkbox';
 import { AutoCaptionsPanel } from './AutoCaptionsPanel';
 import { ManualTextPanel } from './ManualTextPanel';
 import { CaptionAppearance } from './CaptionAppearance';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useStudioShellContext, useStudioPlaybackContext } from '../contexts/StudioContext';
 import { useFileManagerContext } from '../contexts/FileManagerContext';
@@ -21,6 +20,7 @@ import { useCaptionSurfaceActive } from './useCaptionSurfaceActive';
 import { transcriptRequest, type TranscriptList } from './transcriptClient';
 import { useTranscriptServiceAvailable } from './useTranscriptServiceAvailable';
 import { gatewayRequest } from './gatewayClient';
+import { RiClosedCaptioningLine, RiFileTextLine, RiText } from 'open-design-ui/icons';
 
 export function CaptionsPanel() {
   const { projectId, activeCompPath } = useStudioShellContext();
@@ -146,7 +146,7 @@ function CaptionControls() {
       {loading ? <div className="flex flex-col gap-3" role="status" aria-label={t('Loading caption tracks')}><Skeleton className="h-8 w-full" /><Skeleton className="h-32 w-full" /></div>
         : failed ? <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center" role="alert"><p>{t('Could not load caption tracks')}</p><Button size="sm" onClick={() => void refresh()}>{t('Retry')}</Button></div>
         : !(current || doc) ? <div className="m-auto flex max-w-sm flex-col items-center gap-3 py-6 text-center">
-          <span className="flex size-10 items-center justify-center rounded-full bg-bg-2 text-text-3"><RemixIcon name="closed-captioning-line" size={24} /></span>
+          <span className="flex size-10 items-center justify-center rounded-full bg-bg-2 text-text-3"><RiClosedCaptioningLine size={24} /></span>
           <h2 className="text-step-13 font-semibold">{t(listFailed ? 'Could not load transcripts' : 'No caption tracks yet')}</h2>
           <p className="text-step-11 text-text-3">{t('Generate or add captions, then choose their style here.')}</p>
           <div className="flex flex-wrap justify-center gap-2">
@@ -169,8 +169,8 @@ function CaptionControls() {
         {replacing && <Button size="sm" variant="ghost" disabled={blocked} onClick={() => setTarget(source)}>{t('Cancel')}</Button>}
         <Button size="sm" className="min-w-0 flex-1" variant="primary" disabled={blocked || !doc || tracks.some(track => track.id === source && track.locked)} onClick={() => void apply()}>{t(working ? 'Adding captions…' : replacing ? 'Recreate captions' : 'Add captions to video')}</Button>
       </div>}
-      {current && <Button size="xs" variant="ghost" disabled={!editableClip} onClick={editText}><RemixIcon name="text" size={14} />{t('Edit text')}</Button>}
-      {doc && transcriptServiceAvailable && <Button size="xs" variant="ghost" onClick={goTranscript}><RemixIcon name="file-text-line" size={14} />{t('Edit transcript')}</Button>}
+      {current && <Button size="xs" variant="ghost" disabled={!editableClip} onClick={editText}><RiText size={14} />{t('Edit text')}</Button>}
+      {doc && transcriptServiceAvailable && <Button size="xs" variant="ghost" onClick={goTranscript}><RiFileTextLine size={14} />{t('Edit transcript')}</Button>}
     </div>}
     </> : null}
   </section>;

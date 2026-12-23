@@ -1,7 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { GalleryIntro } from './GalleryIntro';
 import { brandKitContributionUrl } from './templateContribution';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -12,6 +11,7 @@ import { brandKitShowcase, brandRequest } from './brandKitClient';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { useTemplatePlayback } from './useTemplatePlayback';
 import { GalleryFilterPopover, GallerySortMenu, matchesGalleryFilters, toggleGalleryFilter, type GalleryFilters } from './GalleryFilters';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 const sortOptions = [['catalog', 'Collection order'], ['name', 'Name A–Z'], ['reverse', 'Name Z–A']] as const;
 const PAGE_SIZE = 48;
@@ -89,7 +89,7 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
       <div className="om-gallery-categories" role="group" aria-label={t('Categories')}><Button variant="plain" aria-pressed={!filters.category?.length} onClick={() => setFilters(previous => ({ ...previous, category: [] }))}>{t('All')}</Button>{groups[0].values.map(category => <Button variant="plain" key={category} aria-pressed={filters.category?.includes(category) || false} onClick={() => setFilters(previous => ({ ...previous, category: [category] }))}>{t(category)}</Button>)}</div>
       <div className="om-gallery-controls"><GalleryFilterPopover groups={groups} open={open} onOpenChange={next => { if (next) { setDraft(filters); setFacetQuery(''); } setOpen(next); }} draft={draft} onChange={setDraft} tab={tab} onTabChange={setTab} query={facetQuery} onQueryChange={setFacetQuery} active={hasFilters} countLabel={t('{count} brand kits', { count: draftCount })} hasDraft={hasDraft} onClear={() => setDraft({})} onApply={() => { setFilters(draft); setOpen(false); }} /><GallerySortMenu value={sort} options={sortOptions} onChange={setSort} /></div>
     </div>
-    {(hasFilters || query) && <div className="om-gallery-chips">{query && <Button variant="plain" onClick={() => onQueryChange('')} aria-label={t('Remove filter {value}', { value: query })}>{query}<RemixIcon name="close-line" size={14} /></Button>}{Object.entries(filters).flatMap(([key, values]) => values?.map(value => <Button variant="plain" key={key + value} onClick={() => setFilters(previous => toggleGalleryFilter(previous, key, value))} aria-label={t('Remove filter {value}', { value: t(value) })}>{t(value)}<RemixIcon name="close-line" size={14} /></Button>))}<Button variant="plain" onClick={reset}>{t('Clear filters')}</Button></div>}
+    {(hasFilters || query) && <div className="om-gallery-chips">{query && <Button variant="plain" onClick={() => onQueryChange('')} aria-label={t('Remove filter {value}', { value: query })}>{query}<RiCloseLine size={14} /></Button>}{Object.entries(filters).flatMap(([key, values]) => values?.map(value => <Button variant="plain" key={key + value} onClick={() => setFilters(previous => toggleGalleryFilter(previous, key, value))} aria-label={t('Remove filter {value}', { value: t(value) })}>{t(value)}<RiCloseLine size={14} /></Button>))}<Button variant="plain" onClick={reset}>{t('Clear filters')}</Button></div>}
     <div className="om-gallery-results">
       <div className="om-gallery-masonry" aria-busy={busy || (!catalog && !error)} aria-label={!catalog && !error ? t('Loading Brand Kits') : undefined}>
         <GalleryIntro eyebrow={t('Official collection')} title={t('Find your next brand.')} count={t('{count} brand kits', { count: visible.length })} disabled={busy || !visible.length} onSurprise={surprise} submitLabel={t('Submit Brand Kit')} submitUrl={brandKitContributionUrl} createAction={{ label: t('New Brand Kit'), onClick: onCreate }} />

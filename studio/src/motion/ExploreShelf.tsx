@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from 'react';
 import { Button } from 'open-design-ui/button';
 import { CategoryStrip } from './CategoryStrip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 export function ExploreShelf<T extends string>({ title, categoriesLabel, categories, selected, onCategory, action, onOpen, renderCategory, filters, extraAction, plainCategoryArrows, animateSelection, sectionRef, children }: {
   title: string; categoriesLabel: string; categories: readonly (readonly [T, string])[]; selected: T;
@@ -14,7 +14,7 @@ export function ExploreShelf<T extends string>({ title, categoriesLabel, categor
     <header className="om-discovery-heading">
       <h2>{t(title)}</h2>
       {(action && onOpen || extraAction) && <div className="om-control-row">
-        {action && onOpen && <Button size="sm" type="button" variant="secondary" className="om-button" onClick={event => onOpen(event.currentTarget)}>{t(action)}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+        {action && onOpen && <Button size="sm" type="button" variant="secondary" className="om-button" onClick={event => onOpen(event.currentTarget)}>{t(action)}<RiArrowRightLine size={16} /></Button>}
         {extraAction}
       </div>}
     </header>

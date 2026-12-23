@@ -9,6 +9,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { resolveModelOptions, toGatewayModel } from './modelMediaCapabilities';
 import { SettingsDialog } from './settingsPrimitives';
 import { defaultParameters, modelIdError } from './settingsValidation';
+import { RiArrowDownSLine, RiArrowUpLine } from 'open-design-ui/icons';
 
 export const kindLabels: Record<ModelKind, string> = { text: 'Text', image: 'Image', video: 'Video', audio: 'Audio', transcription: 'Transcription', embedding: 'Embedding', reranker: 'Reranker' };
 /** Model modality label: distinguishes Chinese "文本" (text modality) from editor "文字" (text layers). */
@@ -302,7 +303,7 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       <div className="om-default-param-grid">{structuredFields.map(renderStructuredField)}</div>
       <p className="om-muted">{t('Per-request choices in creation panels override these defaults.')}</p>
     </div>}
-    <Button variant="plain" className="om-button om-disclosure" type="button" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>{t('More settings')}<RemixIcon name={advanced ? 'arrow-up-line' : 'arrow-down-s-line'} size={15} /></Button>
+    <Button variant="plain" className="om-button om-disclosure" type="button" aria-expanded={advanced} onClick={() => setAdvanced(value => !value)}>{t('More settings')}{advanced ? <RiArrowUpLine size={15} /> : <RiArrowDownSLine size={15} />}</Button>
     {advanced && <div className="om-card-stack">
       <label className="om-label">{t('Default request parameters (JSON)')}<span className="om-field om-code-field"><textarea ref={defaultsRef} aria-label={t('Default request parameters (JSON)')} aria-invalid={defaultsInvalid || undefined} aria-describedby={`${defaultsId}-help${defaultsInvalid ? ` ${defaultsId}-error` : ''}`} rows={5} spellCheck={false} value={defaults} onChange={event => {
         setNumberDrafts({});

@@ -1,5 +1,4 @@
 import { useStudioPortalContainer } from "./PortalContainer";
-import { Check, RemixIcon } from "../../icons/RemixIcons";
 /**
  * Select: Base UI select in Input's box. The trigger keeps `role="combobox"`, which both hotkey selector
  * lists match. Options are data, not children, so typeahead and the value display can read labels.
@@ -14,6 +13,7 @@ import { MenuPanel } from "./MenuPanel";
 import { SelectArrow } from "./SelectArrow";
 import { floatingMotion, POPUP_LAYER } from "./Menu";
 import type { PreviewState } from "open-design-ui/button";
+import { RiArrowDownSLine, RiCheckLine } from "open-design-ui/icons";
 
 const SELECT_TRIGGER_BASE = cn(
   fieldBase,
@@ -122,7 +122,7 @@ export function Select({
         {selected?.icon && <span className="om-select-icon" aria-hidden="true">{selected.icon}</span>}
         <BaseSelect.Value className="min-w-0 flex-1 truncate" />
         <BaseSelect.Icon className="shrink-0 text-text-4" aria-hidden="true">
-          {appearance === "boxed" ? <SelectArrow /> : <RemixIcon name="arrow-down-s-line" size={14} />}
+          {appearance === "boxed" ? <SelectArrow /> : <RiArrowDownSLine size={14} />}
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
 
@@ -148,7 +148,7 @@ export function Select({
                     {option.icon && <span className="om-select-icon" aria-hidden="true">{option.icon}</span>}
                     <span className="om-select-option-copy"><BaseSelect.ItemText className="block truncate">{option.label}</BaseSelect.ItemText>{option.description && <span className="om-select-description">{option.description}</span>}</span>
                     <span className="flex size-3 shrink-0 items-center justify-center text-accent-ink">
-                      <BaseSelect.ItemIndicator className="flex"><Check size={12} /></BaseSelect.ItemIndicator>
+                      <BaseSelect.ItemIndicator className="flex"><RiCheckLine size={12} /></BaseSelect.ItemIndicator>
                     </span>
                   </BaseSelect.Item>
                 ))}

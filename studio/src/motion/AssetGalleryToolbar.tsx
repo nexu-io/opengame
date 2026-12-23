@@ -3,10 +3,10 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Input } from 'open-design-ui/input';
 import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { assetKinds, useAssetSourceOptions, type AssetKind, type useAssetBrowser } from './AssetBrowser';
 import { DESIGN_SCENARIO_FILTERS, type AssetLibraryViewMode, type AssetVisibilityFilter } from './StudioProjectsSection';
+import { RiArrowDownSLine, RiCheckboxCircleLine, RiDeleteBinLine, RiLayoutGridLine, RiMenuLine, RiMore2Line, RiSearchLine } from 'open-design-ui/icons';
 
 /**
  * Library toolbar (3 strictly orthogonal dimensions):
@@ -178,7 +178,7 @@ export function AssetGalleryToolbar({
           size="default"
           type="search"
           className="om-asset-search"
-          prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+          prefix={<RiSearchLine size={15} className="text-text-muted" />}
           aria-label={searchPlaceholder}
           placeholder={searchPlaceholder}
           value={query}
@@ -201,7 +201,7 @@ export function AssetGalleryToolbar({
           trigger={
             <Button variant="secondary" size="sm" className="om-asset-type-filter-btn">
               {activeDesignSubLabel}
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </Button>
           }
         >
@@ -226,7 +226,7 @@ export function AssetGalleryToolbar({
           trigger={
             <Button variant="secondary" size="sm" className="om-asset-type-filter-btn" aria-label={t('Source')}>
               {sources.find(item => item.value === source)?.label ?? sources[0]?.label}
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </Button>
           }
         >
@@ -247,7 +247,7 @@ export function AssetGalleryToolbar({
                 : visibilityFilter === 'private'
                   ? t('Private')
                   : t('All scope')}
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </Button>
           }
         >
@@ -264,7 +264,7 @@ export function AssetGalleryToolbar({
           variant={selecting ? 'secondary' : 'ghost'}
           className="om-asset-toolbar-select-btn"
           aria-pressed={selecting}
-          icon={<RemixIcon name="checkbox-circle-line" size={15} />}
+          icon={<RiCheckboxCircleLine size={15} />}
           onClick={onToggleSelecting}
         >
           {t('Select')}
@@ -281,7 +281,7 @@ export function AssetGalleryToolbar({
               size="xs"
               variant="ghost"
               aria-label={t('Sort')}
-              icon={<RemixIcon name="more-2-line" size={16} />}
+              icon={<RiMore2Line size={16} />}
             />
           }
         >
@@ -302,10 +302,10 @@ export function AssetGalleryToolbar({
                 <MenuGroupLabel>{t('View')}</MenuGroupLabel>
                 <MenuRadioGroup value={viewMode} onValueChange={value => onViewModeChange(value as AssetLibraryViewMode)}>
                   <MenuRadioItem value="grid" closeOnClick>
-                    <span className="om-menu-label"><RemixIcon name="layout-grid-line" size={15} />{t('Grid view')}</span>
+                    <span className="om-menu-label"><RiLayoutGridLine size={15} />{t('Grid view')}</span>
                   </MenuRadioItem>
                   <MenuRadioItem value="list" closeOnClick>
-                    <span className="om-menu-label"><RemixIcon name="menu-line" size={15} />{t('List view')}</span>
+                    <span className="om-menu-label"><RiMenuLine size={15} />{t('List view')}</span>
                   </MenuRadioItem>
                 </MenuRadioGroup>
               </MenuGroup>
@@ -319,7 +319,7 @@ export function AssetGalleryToolbar({
         className="om-asset-trash-btn"
         aria-label={t('Trash')}
         aria-pressed={kind === 'trash' && !inExternalSection}
-        icon={<RemixIcon name="delete-bin-line" size={15} />}
+        icon={<RiDeleteBinLine size={15} />}
         onClick={() => onKindChange('trash')}
       >
         {t('Trash')}

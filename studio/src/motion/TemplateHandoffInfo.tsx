@@ -5,9 +5,9 @@ import type { PreparedTemplateProject } from './templateHandoff';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { cloudInstallGuideUrl } from '../../../shared/integration';
 import { newCampaignEntryId } from './campaignAttribution';
-import { MotionIcon } from './icons';
 import { useI18n } from '../i18n/I18n';
 import styles from './TemplateLibraryDialog.module.css';
+import { RiArrowRightUpLine, RiCheckLine, RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const HANDOFF_DISMISSED_KEY = 'openmotion.local-agent-handoff.dismissed';
 
@@ -53,21 +53,21 @@ export function TemplateCopiedHandoffCard({
       : t('Paste into Codex, Claude Code, DeepSeek, or Cursor, attach your materials, and send.');
   return <section className={`${styles.handoffSteps} ${styles.copiedHandoff}${className ? ` ${className}` : ''}`} role="status" aria-label={title}>
     <div className={styles.copiedHandoffHeader}>
-      <strong><MotionIcon name="check" size={14} />{title}</strong>
-      <IconButton variant="plain" className={styles.copiedHandoffClose} onClick={handleDismiss} aria-label={t('Dismiss')} icon={<MotionIcon name="close" size={14} />} />
+      <strong><RiCheckLine size={14} className="motion-icon" />{title}</strong>
+      <IconButton variant="plain" className={styles.copiedHandoffClose} onClick={handleDismiss} aria-label={t('Dismiss')} icon={<RiCloseLine size={14} className="motion-icon" />} />
     </div>
     <p>{body}</p>
     <div className={styles.copiedHandoffFooter}>
       {isCloud ? <>
         <span>{t('No OpenMotion plugin yet?')}</span>
-        <a className="om-text-link" data-quiet href={installUrl} target="_blank" rel="noreferrer">{t('30s plugin install guide')}<MotionIcon name="arrow-up-right" size={13} /></a>
+        <a className="om-text-link" data-quiet href={installUrl} target="_blank" rel="noreferrer">{t('30s plugin install guide')}<RiArrowRightUpLine size={13} className="motion-icon" /></a>
         <span className={styles.copiedHandoffDivider} aria-hidden="true">·</span>
         <Button variant="plain" className="om-text-link" data-quiet onClick={handleDismiss}>{t("Already installed, don't show again")}</Button>
       </> : <>
         <span>{t('Not connected yet?')}</span>
         {onOpenConnections
-          ? <Button variant="plain" className="om-text-link" data-quiet onClick={onOpenConnections}>{t('Connect Agent (30s)')}<MotionIcon name="arrow-up-right" size={13} /></Button>
-          : <a className="om-text-link" data-quiet href={installUrl} target="_blank" rel="noreferrer">{t('30s plugin install guide')}<MotionIcon name="arrow-up-right" size={13} /></a>}
+          ? <Button variant="plain" className="om-text-link" data-quiet onClick={onOpenConnections}>{t('Connect Agent (30s)')}<RiArrowRightUpLine size={13} className="motion-icon" /></Button>
+          : <a className="om-text-link" data-quiet href={installUrl} target="_blank" rel="noreferrer">{t('30s plugin install guide')}<RiArrowRightUpLine size={13} className="motion-icon" /></a>}
         <span className={styles.copiedHandoffDivider} aria-hidden="true">·</span>
         <Button variant="plain" className="om-text-link" data-quiet onClick={handleDismiss}>{t("Already connected, don't show again")}</Button>
       </>}
@@ -120,7 +120,7 @@ export function TemplateAiMediaPrepStrip({
   };
   return <div className={`${styles.aiPrepStrip}${className ? ` ${className}` : ''}`}>
     <span>{t('Need images, clips, or voiceover?')}</span>
-    <Button variant="plain" className="om-text-link" onClick={handleClick}><MotionIcon name="sparkles" size={14} />{t('Generate with AI')}</Button>
+    <Button variant="plain" className="om-text-link" onClick={handleClick}><RiSparklingLine size={14} className="motion-icon" />{t('Generate with AI')}</Button>
   </div>;
 }
 
@@ -152,6 +152,6 @@ export function TemplateOpenRecovery({ progress, onRetry, onCheck, onOpen }: {
     {progress.error && <p>{progress.error}</p>}
     {progress.state === 'failed' && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRetry}>{t('Retry creation')}</Button>}
     {progress.state === 'unknown' && <><p>{t('Check the original request before creating another project.')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={onCheck}>{t('Check creation result')}</Button></>}
-    {(progress.state === 'ready' || progress.state === 'open_failed') && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onOpen}>{t(progress.state === 'open_failed' ? 'Retry opening this project' : 'Open this project')}<MotionIcon name="arrow-up-right" size={16} /></Button>}
+    {(progress.state === 'ready' || progress.state === 'open_failed') && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onOpen}>{t(progress.state === 'open_failed' ? 'Retry opening this project' : 'Open this project')}<RiArrowRightUpLine size={16} className="motion-icon" /></Button>}
   </section>;
 }

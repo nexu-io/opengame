@@ -51,7 +51,7 @@ export async function recordScopedTrailer(
     if (svg) {
       try {
         const games = await import(new URL('../../game-projects.ts', import.meta.url).href);
-        const png = await games.rasterizeTrailerSvg(svg, metadata.orientation === 'portrait' ? 'portrait' : 'landscape', options.runtimeRoot);
+        const png = await games.rasterizeTrailerSvg(svg, metadata.orientation === 'portrait' ? 'portrait' : 'landscape', options.runtimeRoot, options.tmpDir);
         if (Buffer.isBuffer(png) && png.length && png.length <= MAX_TRAILER_FILE) {
           cover.bytes = png;
           cover.extension = '.png';

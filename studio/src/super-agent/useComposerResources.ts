@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gameFetch } from '../gameHostBoundary/api';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -40,7 +41,7 @@ export async function fetchTvProjectOverview(
   try {
     const validWs = readValidTvWorkspaceId(workspaceId);
     const headers = validWs ? { [OPENTV_WORKSPACE_HEADER]: validWs } : undefined;
-    const res = await gameFetch(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}`, {
+    const res = await gameFetch(apiPath(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}`), {
       credentials: 'include',
       ...(headers ? { headers } : {}),
     });
@@ -61,7 +62,7 @@ export async function fetchTvProjectOverview(
     const title = (proj?.name ?? proj?.title ?? '').trim() || undefined;
     let canvasId = (proj?.activeCanvasId ?? proj?.canvases?.[0]?.id ?? '').trim() || undefined;
     if (!canvasId && options?.needCanvasId) {
-      const canvasesRes = await gameFetch(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}/canvases`, {
+      const canvasesRes = await gameFetch(apiPath(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}/canvases`), {
         credentials: 'include',
         ...(headers ? { headers } : {}),
       });
@@ -102,7 +103,7 @@ export async function fetchTvReferenceProjects(
         return hit.items;
       }
     }
-    const res = await gameFetch(`${OPENTV_API_PREFIX}/projects`, {
+    const res = await gameFetch(apiPath(`${OPENTV_API_PREFIX}/projects`), {
       credentials: 'include',
       ...(options?.signal ? { signal: options.signal } : {}),
       ...(validWs ? { headers: { [OPENTV_WORKSPACE_HEADER]: validWs } } : {}),

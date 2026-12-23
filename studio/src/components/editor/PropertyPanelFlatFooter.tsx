@@ -1,6 +1,5 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { getSuperAgentMotionEmbedConfig } from "../../motion/superAgentMotionBridge";
 import { useI18n } from "../../i18n/I18n";
@@ -8,6 +7,7 @@ import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
+import { RiCheckboxBlankCircleFill, RiSparklingLine, RiStopFill } from "open-design-ui/icons";
 
 export function PropertyPanelFlatFooter({
   onAskAgent,
@@ -52,7 +52,7 @@ export function PropertyPanelFlatFooter({
         disabled={!onAskAgent}
         className="flex items-center gap-[7px] text-[11px] font-medium text-panel-text-2 disabled:cursor-not-allowed"
       >
-        <RemixIcon name="sparkling-line" size={14} className="text-accent-ink" />
+        <RiSparklingLine size={14} className="text-accent-ink" />
         {t("Ask agent about this element")}</Button>
       {!mvp && onToggleRecording && (
         <IconButton variant="plain"
@@ -66,7 +66,7 @@ export function PropertyPanelFlatFooter({
             onToggleRecording();
           }}
           className={recording ? "text-danger-ink animate-pulse" : "text-danger-ink"}
-          icon={<RemixIcon name={recording ? "stop-fill" : "checkbox-blank-circle-fill"} size={14} />}
+          icon={(recording ? <RiStopFill size={14} /> : <RiCheckboxBlankCircleFill size={14} />)}
         />
       )}
     </div>

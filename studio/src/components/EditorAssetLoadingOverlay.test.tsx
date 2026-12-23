@@ -331,4 +331,245 @@ describe("useEditorAssetReadiness", () => {
     expect(showToast).not.toHaveBeenCalled();
   });
 
+  it("suppresses failure banners during agent updates and silently auto-retries once when the update finishes", async () => {
+    let nextToastId = 20;
+    const showToast = vi.fn(() => ++nextToastId);
+    const dismissToast = vi.fn();
+
+    function Harness({ agentUpdating }: { agentUpdating: boolean }) {
+      useEditorAssetReadiness({
+        projectId: "proj-agent-heal",
+        fileTreeLoaded: true,
+        unreachableProject: false,
+        compositionMissing: false,
+        agentUpdating,
+        showToast,
+        dismissToast,
+      });
+      return null;
+    }
+
+    usePlayerStore.getState().beginTimelineSession("proj-agent-heal");
+    const gen = usePlayerStore.getState().beginAssetReadinessLoad();
+    const retrySpy = vi.fn(async () => {
+      usePlayerStore.getState().updateAssetReadiness(
+        { status: "ready", completed: 1, total: 1, failed: [] },
+        gen,
+      );
+      return [];
+    });
+    registerRetryFailedAssetsHandler(gen, retrySpy);
+
+    act(() => root!.render(<Harness agentUpdating={true} />));
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(true);
+
+    // Asset fails mid-agent turn (e.g. code references audio file not yet written to disk).
+    act(() => {
+      usePlayerStore.getState().updateAssetReadiness(
+        {
+          status: "ready",
+          completed: 1,
+          total: 1,
+          failed: [{ id: "audio-1", label: "beat-150bpm.mp3", kind: "audio", reason: "error" }],
+        },
+        gen,
+      );
+    });
+    expect(showToast).not.toHaveBeenCalled();
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(true);
+    expect(usePlayerStore.getState().assetFailureToastVisible).toBe(false);
+
+    // Agent finishes: triggers a single silent retry that self-heals without any toast.
+    await act(async () => {
+      root!.render(<Harness agentUpdating={false} />);
+      await Promise.resolve();
+    });
+    expect(retrySpy).toHaveBeenCalledTimes(1);
+    expect(showToast).not.toHaveBeenCalled();
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(false);
+    expect(usePlayerStore.getState().assetFailureToastVisible).toBe(false);
+    registerRetryFailedAssetsHandler(gen, null);
+  });
+
+  it("surfaces a single failure toast (and hides the PlayerControls pill) when post-agent silent retry still fails, then releases pill on dismiss", async () => {
+    let nextToastId = 30;
+    const showToast = vi.fn(() => ++nextToastId);
+    const dismissToast = vi.fn();
+
+    function Harness({
+      agentUpdating,
+      toasts,
+    }: {
+      agentUpdating: boolean;
+      toasts: Array<{ id: number; leaving?: boolean }>;
+    }) {
+      useEditorAssetReadiness({
+        projectId: "proj-agent-real-fail",
+        fileTreeLoaded: true,
+        unreachableProject: false,
+        compositionMissing: false,
+        agentUpdating,
+        toasts,
+        showToast,
+        dismissToast,
+      });
+      return null;
+    }
+
+    usePlayerStore.getState().beginTimelineSession("proj-agent-real-fail");
+    const gen = usePlayerStore.getState().beginAssetReadinessLoad();
+    const persistentFailure = [
+      { id: "audio-1", label: "missing.mp3", kind: "audio", reason: "error" as const },
+    ];
+    const retrySpy = vi.fn(async () => persistentFailure);
+    registerRetryFailedAssetsHandler(gen, retrySpy);
+
+    act(() => root!.render(<Harness agentUpdating={true} toasts={[]} />));
+    act(() => {
+      usePlayerStore.getState().updateAssetReadiness(
+        { status: "ready", completed: 1, total: 1, failed: persistentFailure },
+        gen,
+      );
+    });
+    expect(showToast).not.toHaveBeenCalled();
+
+    // Agent finishes -> silent retry runs once -> still fails -> single failure toast shown.
+    await act(async () => {
+      root!.render(<Harness agentUpdating={false} toasts={[]} />);
+      await Promise.resolve();
+    });
+    expect(retrySpy).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith(
+      "1 asset failed to load (missing.mp3)",
+      "error",
+      "feedback",
+      expect.objectContaining({ label: "Retry" }),
+    );
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(false);
+    expect(usePlayerStore.getState().assetFailureToastVisible).toBe(true);
+
+    // While the toast is present in `toasts`, the duplicate PlayerControls pill stays suppressed.
+    act(() => root!.render(<Harness agentUpdating={false} toasts={[{ id: 31 }]} />));
+    expect(usePlayerStore.getState().assetFailureToastVisible).toBe(true);
+
+    // Once the user dismisses the toast, `assetFailureToastVisible` clears cleanly.
+    act(() => root!.render(<Harness agentUpdating={false} toasts={[{ id: 31, leaving: true }]} />));
+    expect(usePlayerStore.getState().assetFailureToastVisible).toBe(false);
+    registerRetryFailedAssetsHandler(gen, null);
+  });
+
+  it("keeps failure UI suppressed while the post-agent reload is still loading, then silently retries once it settles", async () => {
+    let nextToastId = 40;
+    const showToast = vi.fn(() => ++nextToastId);
+    const dismissToast = vi.fn();
+
+    function Harness({ agentUpdating }: { agentUpdating: boolean }) {
+      useEditorAssetReadiness({
+        projectId: "proj-agent-loading",
+        fileTreeLoaded: true,
+        unreachableProject: false,
+        compositionMissing: false,
+        agentUpdating,
+        showToast,
+        dismissToast,
+      });
+      return null;
+    }
+
+    usePlayerStore.getState().beginTimelineSession("proj-agent-loading");
+    const gen = usePlayerStore.getState().beginAssetReadinessLoad();
+    const retrySpy = vi.fn(async () => {
+      usePlayerStore.getState().updateAssetReadiness(
+        { status: "ready", completed: 1, total: 1, failed: [] },
+        gen,
+      );
+      return [];
+    });
+    registerRetryFailedAssetsHandler(gen, retrySpy);
+
+    act(() => root!.render(<Harness agentUpdating={true} />));
+    act(() => {
+      usePlayerStore.getState().updateAssetReadiness(
+        {
+          status: "loading",
+          completed: 0,
+          total: 1,
+          failed: [{ id: "audio-1", label: "beat-150bpm.mp3", kind: "audio", reason: "error" }],
+        },
+        gen,
+      );
+    });
+
+    // The turn ends before the reloaded preview settles: stale failures stay hidden.
+    act(() => root!.render(<Harness agentUpdating={false} />));
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(true);
+    expect(showToast).not.toHaveBeenCalled();
+
+    // Once the reload settles, a single silent retry runs and clears suppression.
+    await act(async () => {
+      usePlayerStore.getState().updateAssetReadiness(
+        {
+          status: "ready",
+          completed: 1,
+          total: 1,
+          failed: [{ id: "audio-1", label: "beat-150bpm.mp3", kind: "audio", reason: "error" }],
+        },
+        gen,
+      );
+      await Promise.resolve();
+    });
+    expect(retrySpy).toHaveBeenCalledTimes(1);
+    expect(showToast).not.toHaveBeenCalled();
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(false);
+    registerRetryFailedAssetsHandler(gen, null);
+  });
+
+  it("clears failure suppression when a retry is already in flight as the agent update ends", () => {
+    let nextToastId = 50;
+    const showToast = vi.fn(() => ++nextToastId);
+    const dismissToast = vi.fn();
+
+    function Harness({ agentUpdating }: { agentUpdating: boolean }) {
+      useEditorAssetReadiness({
+        projectId: "proj-agent-retrying",
+        fileTreeLoaded: true,
+        unreachableProject: false,
+        compositionMissing: false,
+        agentUpdating,
+        showToast,
+        dismissToast,
+      });
+      return null;
+    }
+
+    usePlayerStore.getState().beginTimelineSession("proj-agent-retrying");
+    const gen = usePlayerStore.getState().beginAssetReadinessLoad();
+    const retrySpy = vi.fn(async () => []);
+    registerRetryFailedAssetsHandler(gen, retrySpy);
+
+    act(() => root!.render(<Harness agentUpdating={true} />));
+    act(() => {
+      usePlayerStore.getState().updateAssetReadiness(
+        {
+          status: "ready",
+          completed: 1,
+          total: 1,
+          failed: [{ id: "audio-1", label: "missing.mp3", kind: "audio", reason: "error" }],
+        },
+        gen,
+      );
+    });
+    act(() => {
+      usePlayerStore.getState().setAssetReadinessRetrying(true);
+    });
+
+    // The post-agent silent retry is skipped because an explicit retry is already running.
+    act(() => root!.render(<Harness agentUpdating={false} />));
+    expect(retrySpy).not.toHaveBeenCalled();
+    expect(usePlayerStore.getState().assetFailureSuppressed).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
+    registerRetryFailedAssetsHandler(gen, null);
+  });
+
 });

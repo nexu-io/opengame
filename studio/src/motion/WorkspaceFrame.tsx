@@ -30,11 +30,11 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
+import { OptionalModalErrorBoundary } from './OptionalModalErrorBoundary';
+import { Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
-import { RemixIcon } from '../icons/RemixIcons';
 import { navigateWorkspace, useWorkspace } from './useWorkspace';
 import { Tooltip } from '../components/ui/Tooltip';
 import { Dialog } from '@base-ui/react/dialog';
@@ -97,6 +97,7 @@ import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
 import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent } from './WorkspaceChromeContext';
+import { RiCloseLine, RiFolderOpenLine, RiInformationLine, RiMovieLine, RiSearchLine, RiSideBarLine, RiUpload2Line } from "open-design-ui/icons";
 export { WorkspaceGoogleOneTap };
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
@@ -106,19 +107,6 @@ const LazyHomeTopNav = lazyWithChunkReload(() => import('./HomeTopNav').then(m =
 const LazyMagi2LaunchModal = lazyWithChunkReload(() =>
   import('./Magi2LaunchModal').then(m => ({ default: m.Magi2LaunchModal })),
 );
-
-class OptionalModalErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    return this.state.hasError ? null : this.props.children;
-  }
-}
 
 export { preloadWorkspaceSurface, preloadAllWorkspaceSurfaces } from './workspacePreload';
 export { useWorkspaceChrome, useOptionalWorkspaceChrome, type EditorGuard } from './WorkspaceChromeContext';
@@ -399,7 +387,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                     ? 'model_hub'
                     : page.designScene
                       ? 'design_scene'
-                      : page.studio
+                      : page.studio || page.shortDrama
                         ? 'creative_studio'
                         : 'editor';
     setObservabilityContext({
@@ -407,7 +395,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       sessionId: sessionId ?? null,
       page: activePage,
     });
-  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio]);
+  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio, page.shortDrama]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
@@ -1219,6 +1207,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (navPage.specialty) return t(navPage.specialty.title);
     if (navPage.motion || navEditorActive) return t('Motion Studio');
     if (navPage.designScene) return t('Design Studio');
+    if (navPage.shortDrama) return t('Short Drama Studio');
     if (navPage.cinemaLanding) return t('Cinema Studio');
     if (navPage.studio) {
       const modality = navPage.studio.scene.modality;
@@ -1341,6 +1330,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     specialty: navPage.specialty,
     motionActive: !navTemplatesPage && (navPage.motion || navEditorActive || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'motion')),
     designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
+    shortDramaActive: !navTemplatesPage && navPage.shortDrama,
+    onOpenShortDrama: () => navigatePage({ shortDrama: true, templates: false }),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))
@@ -1383,7 +1374,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
-      stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.shortDrama || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}
@@ -1494,11 +1485,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         {visibleNotice && (agentLockNotice ? (
           <div key={noticeKey} className="motion-agent-lock-notice">
             <div className="motion-agent-lock-status" role="status">
-              <RemixIcon name="information-line" size={16} />
+              <RiInformationLine size={16} />
               <span title={t(notice)}>{t(notice)}</span>
             </div>
             <IconButton type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Dismiss notice')}
-              onClick={dismissNotice} icon={<RemixIcon name="close-line" size={14} />} />
+              onClick={dismissNotice} icon={<RiCloseLine size={14} />} />
           </div>
         ) : <ErrorNotice key={noticeKey} message={notice} onDismiss={dismissNotice} />)}
         <ArtifactViewActive.Provider value={desktopEditorVisible}>
@@ -1605,13 +1596,13 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
     <div className="motion-sidebar-brand">
       <strong className="om-subtitle">{t('Workspace')}</strong>
       {/* Collapsing the docked navigation toggles it back with the workspace menu button, so this icon-only control keeps a state-aware tooltip in both states. */}
-      <Tooltip label={t(expand ? 'Open project list' : 'Close project list')} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" onClick={expand ?? close} aria-expanded={!expand} aria-controls="om-project-navigation" aria-label={t(expand ? 'Open project list' : 'Close project list')} icon={<MotionIcon name="sidebar" size={16} />} /></Tooltip>
+      <Tooltip label={t(expand ? 'Open project list' : 'Close project list')} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" onClick={expand ?? close} aria-expanded={!expand} aria-controls="om-project-navigation" aria-label={t(expand ? 'Open project list' : 'Close project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>
     </div>
     <div className="motion-session-heading">
       <span>{t('Projects')}</span>
       <div className="motion-session-heading-actions">
         <Tooltip label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')}>
-          <IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" disabled={archives.locked} onClick={archives.chooseImport} aria-label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')} icon={<RemixIcon name="upload-2-line" size={16} />} />
+          <IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" disabled={archives.locked} onClick={archives.chooseImport} aria-label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')} icon={<RiUpload2Line size={16} />} />
         </Tooltip>
         <Tooltip label={t('New project')}>
           <IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('New project')} disabled={switchingDisabled} onClick={event => {
@@ -1626,7 +1617,7 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
         </Tooltip>
       </div>
     </div>
-    <label data-form-field="regular" className="motion-session-search"><MotionIcon name="search" /><FieldInput appearance="embedded" type="search" value={query} onChange={event => { if (searchStarted(query, event.target.value)) trackStudioClick('project_drawer', 'project_search', currentId); setQuery(event.target.value); }} placeholder={t('Search projects…')} aria-label={t('Search projects')} /></label>
+    <label data-form-field="regular" className="motion-session-search"><RiSearchLine className="motion-icon" /><FieldInput appearance="embedded" type="search" value={query} onChange={event => { if (searchStarted(query, event.target.value)) trackStudioClick('project_drawer', 'project_search', currentId); setQuery(event.target.value); }} placeholder={t('Search projects…')} aria-label={t('Search projects')} /></label>
     <nav className="motion-session-list" aria-label={t('Project list')} aria-busy={loadingProjects}>
       {loadingProjects && ['75%', '55%', '65%'].map(width => <div key={width} className="motion-session pointer-events-none" data-testid="project-list-skeleton" aria-hidden="true">
         <Skeleton style={{ width, height: 'var(--motion-space-16)' }} />
@@ -1651,8 +1642,8 @@ function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery,
     </nav>
     <div className="motion-sidebar-footer">
       <div className="motion-sidebar-footer-actions">
-        <Button variant="plain" type="button" className="om-nav-item" onClick={event => { openTemplates(event.currentTarget); onNavigate?.(); }}><RemixIcon name="movie-line" size={18} />{t('Motion templates')}</Button>
-        <Button variant="plain" className="om-nav-item" type="button" aria-expanded={archives.open} data-active={archives.open || undefined} onClick={archives.showManager}><RemixIcon name="folder-open-line" size={18} />{t('All projects')}</Button>
+        <Button variant="plain" type="button" className="om-nav-item" onClick={event => { openTemplates(event.currentTarget); onNavigate?.(); }}><RiMovieLine size={18} />{t('Motion templates')}</Button>
+        <Button variant="plain" className="om-nav-item" type="button" aria-expanded={archives.open} data-active={archives.open || undefined} onClick={archives.showManager}><RiFolderOpenLine size={18} />{t('All projects')}</Button>
       </div>
       <WorkspaceUtilityActions openSettings={section => { close(); openSettings(section); }} />
     </div>
@@ -1665,5 +1656,5 @@ export function WorkspaceMenuButton() {
   const visible = sidebarOpen && !navigationCollapsed;
   // Collapsing the docked navigation is a toggle, not a dismiss, so the icon-only
   // control keeps its tooltip in both states like the app-sidebar toggle.
-  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><IconButton variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')} icon={<MotionIcon name="sidebar" size={16} />} /></Tooltip>;
+  return <Tooltip label={t(visible ? 'Collapse project list' : 'Open project list')} wrap><IconButton variant="plain" className="motion-icon-button motion-workspace-menu" onClick={event => { if (!visible) trackStudioClick('header', 'open_project_drawer', workspace.status?.projectId, clickMethod(event)); toggleSidebar(); }} aria-expanded={visible} aria-label={t(visible ? 'Collapse project list' : 'Open project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>;
 }

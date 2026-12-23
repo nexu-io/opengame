@@ -2,7 +2,7 @@ import { isDeferredP2Error } from '../motion/p2Deferred';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../icons/RemixIcons';
 import {
   designPreviewHref, designPreviewRenewAfterMs, designScenarios, findDesignScenario,
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
@@ -22,7 +22,11 @@ import {
 } from '../hooks/useVirtualGridRows';
 import { designClient } from './designClient';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import './design.css';
+import { RiAddLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileCopyLine, RiMoreLine, RiTimeLine, RiUpload2Line } from 'open-design-ui/icons';
 
 const DESIGN_GRID_MIN_COL = 276;
 const DESIGN_GRID_GAP = 16;
@@ -149,7 +153,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
                     <IconButton size="xs"
                       aria-label={t('Project actions')}
                       data-project-id={project.id}
-                      icon={<RemixIcon name="more-line" size={16} />}
+                      icon={<RiMoreLine size={16} />}
                     />
                   }
                 />
@@ -418,6 +422,18 @@ export function DesignProjectList({
   };
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
+    const workId = sanitizeV2EntityId(project.id);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'export',
+        option_value: sanitizeSnakeEnum(format),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'design', workType: designScenarioToV2WorkType(project.scenario) },
+    );
     try {
       const filename = await designClient.downloadExport(project.id, { format });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
@@ -494,16 +510,16 @@ export function DesignProjectList({
           </div>
 
           <div className="om-design-header-group">
-            <Button type="button" size="xs" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RemixIcon name="delete-bin-line" size={14} />} onClick={() => setTrashed(v => !v)}>
+            <Button type="button" size="xs" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RiDeleteBinLine size={14} />} onClick={() => setTrashed(v => !v)}>
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
-            <Button type="button" size="xs" variant="secondary" loading={importing} disabled={deferred} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
+            <Button type="button" size="xs" variant="secondary" loading={importing} disabled={deferred} icon={<RiUpload2Line size={14} />} onClick={() => fileInputRef.current?.click()}>
               {t('Import ZIP')}
             </Button>
             <Popover.Root modal={false} open={!deferred && newMenuOpen} onOpenChange={open => { if (!deferred) setNewMenuOpen(open); }}>
               <Popover.Trigger render={
-                <Button type="button" size="xs" variant="primary" disabled={deferred} icon={<RemixIcon name="add-line" size={14} />}>
+                <Button type="button" size="xs" variant="primary" disabled={deferred} icon={<RiAddLine size={14} />}>
                   {t('New project')}
                 </Button>
               } />
@@ -525,7 +541,7 @@ export function DesignProjectList({
 
       {deferred ? (
         <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 10 }}>
-          <RemixIcon name="time-line" size={24} />
+          <RiTimeLine size={24} />
           <strong>{t('Design Studio is coming in Phase 2')}</strong>
           <p className="om-design-muted" style={{ margin: 0, maxWidth: 460 }}>
             {t('Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.')}
@@ -568,7 +584,7 @@ export function DesignProjectList({
                       size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="edit-line" size={14} />}
+                      icon={<RiEditLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         setRenaming({ id: project.id, original: project.title, draft: project.title });
@@ -581,7 +597,7 @@ export function DesignProjectList({
                       size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="file-copy-line" size={14} />}
+                      icon={<RiFileCopyLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleDuplicate(project);
@@ -594,7 +610,7 @@ export function DesignProjectList({
                       size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleExport(project, 'open-design');
@@ -607,7 +623,7 @@ export function DesignProjectList({
                       size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleExport(project, 'zip');
@@ -636,7 +652,7 @@ export function DesignProjectList({
                       size="xs"
                       variant="danger"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="delete-bin-line" size={14} />}
+                      icon={<RiDeleteBinLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         setConfirmProjectAction({ kind: 'trash', project });

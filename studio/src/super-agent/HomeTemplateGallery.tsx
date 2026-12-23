@@ -10,7 +10,6 @@ import { SearchInput } from '../components/ui/SearchInput';
 import { Skeleton } from '../components/ui/Skeleton';
 import { HomeDesignCards } from '../design/scenes/HomeDesignShelf';
 import { useNearViewport } from '../hooks/useNearViewport';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
@@ -37,6 +36,7 @@ import eclipsePoster from './art/home-hw-v097.webp';
 import dragonPoster from './art/home-hw-v107.webp';
 import '../motion/sceneDiscovery.css';
 import './homeTemplateGallery.css';
+import { RiArrowRightSLine } from 'open-design-ui/icons';
 
 const categories = [
   { id: 'game', label: 'Game' },
@@ -593,7 +593,7 @@ export function HomeTemplateGallery(props: GalleryProps) {
                     );
                     choose(id);
                   }}>
-                    {t('More')}<RemixIcon name="arrow-right-s-line" size={16} />
+                    {t('More')}<RiArrowRightSLine size={16} />
                   </Button>
                 </div>
               )}

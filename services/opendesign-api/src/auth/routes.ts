@@ -1,3 +1,4 @@
+import { mergedSiteOrigins } from './browser-origins.js';
 import { createBilling } from './billing.js';
 import { isMemberRoute, handleMemberRoute, type MemberOptions } from './members.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -12,10 +13,10 @@ function cookie(req: IncomingMessage, name: string) {
     .find(part => part.startsWith(name + '='))?.slice(name.length + 1);
 }
 
-function checkOrigin(req: IncomingMessage, origin: string) {
+function checkOrigin(req: IncomingMessage, origins: readonly string[]) {
   const { origin: source, referer } = req.headers;
-  if ((source !== undefined && source !== origin) ||
-      (referer !== undefined && (!URL.canParse(referer) || new URL(referer).origin !== origin))) {
+  if ((source !== undefined && !origins.includes(source)) ||
+      (referer !== undefined && (!URL.canParse(referer) || !(source ? [source] : origins).includes(new URL(referer).origin)))) {
     throw new AuthError(403, 'INVALID_ORIGIN');
   }
 }
@@ -52,6 +53,7 @@ export function authRoutes(env: NodeJS.ProcessEnv, sessions = postgresSessions(e
     resolveUserAuthorization?: (session: Readonly<Session>) => Promise<string | undefined>;
   } = {}) {
   const origin = httpUrl(required(env.APP_PUBLIC_ORIGIN, 'APP_PUBLIC_ORIGIN')).origin;
+  const origins = [origin, ...mergedSiteOrigins(env)];
   const consoleBase = env.OPENDESIGN_CONSOLE_URL ? httpUrl(env.OPENDESIGN_CONSOLE_URL) : undefined;
   const consoleOrigin = consoleBase?.origin;
   function browserContext(current: Identity, active: string | null) {
@@ -77,7 +79,7 @@ export function authRoutes(env: NodeJS.ProcessEnv, sessions = postgresSessions(e
   async function browserWorkspace(req: IncomingMessage): Promise<BrowserWorkspaceLookup | undefined> {
     const token = cookie(req, 'od_session');
     if (token === undefined) return undefined;
-    if (req.method !== 'GET' && req.method !== 'HEAD') checkOrigin(req, origin);
+    if (req.method !== 'GET' && req.method !== 'HEAD') checkOrigin(req, origins);
     const session = await readSession(token);
     if (!session) throw new AuthError(401, 'UNAUTHORIZED');
     let resolved = false;
@@ -139,7 +141,7 @@ export function authRoutes(env: NodeJS.ProcessEnv, sessions = postgresSessions(e
       return send(result.status, result.body);
     }
     if (isMemberRoute(req.method, path)) {
-      if (!get) checkOrigin(req, origin);
+      if (!get) checkOrigin(req, origins);
       const session = await readSession(cookie(req, 'od_session'));
       if (!session) throw new AuthError(401, 'UNAUTHORIZED');
       const userAuthorization = path === '/api/workspace/members/console' ? undefined
@@ -157,7 +159,7 @@ export function authRoutes(env: NodeJS.ProcessEnv, sessions = postgresSessions(e
     const logout = ((get || post) && path === '/auth/logout') || (post && path === vela + '/logout');
     const select = req.method === 'PUT' && path === '/api/workspace/active';
     if (!logout && !select && !(get && reads.has(path))) return send(404, { error: 'NOT_FOUND' });
-    if (select || (logout && post)) checkOrigin(req, origin);
+    if (select || (logout && post)) checkOrigin(req, origins);
     const session = await readSession(cookie(req, 'od_session'));
     if (logout) {
       const web = path === vela + '/logout';
@@ -237,7 +239,7 @@ export function authRoutes(env: NodeJS.ProcessEnv, sessions = postgresSessions(e
     handle,
     browserWorkspace,
     async requireSession(req: IncomingMessage) {
-      checkOrigin(req, origin);
+      checkOrigin(req, origins);
       const session = await readSession(cookie(req, 'od_session'));
       if (!session) throw new AuthError(401, 'UNAUTHORIZED');
       return session;

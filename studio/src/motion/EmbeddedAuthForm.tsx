@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Eye, EyeSlash, RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
 import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import { useI18n } from '../i18n/I18n';
+import { RiEyeLine, RiEyeOffLine, RiLoginBoxLine } from 'open-design-ui/icons';
 
 export type AuthProvider = 'email' | 'google' | 'github' | 'apple';
 export type AuthProviders = { providers: AuthProvider[]; forgotPasswordUrl?: string; turnstile: { enabled: boolean; siteKey?: string } };
@@ -209,7 +209,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
             required minLength={profile ? 8 : 1} maxLength={128} disabled={locked} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
             value={password} onChange={event => { setErrorCode(''); setPassword(event.target.value); }} />
           <IconButton size="xs" type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
-            icon={visible ? <EyeSlash size={16} /> : <Eye size={16} />} onClick={() => setVisible(!visible)} />
+            icon={visible ? <RiEyeOffLine size={16} /> : <RiEyeLine size={16} />} onClick={() => setVisible(!visible)} />
         </div>
       </>}
       {turnstile.enabled && turnstile.siteKey && !profile && !busy && !restart &&
@@ -226,7 +226,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       {restart && <Button size="sm" type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
       <Button size="sm" className="om-auth-control" type="submit" variant="primary" loading={busy}
         disabled={locked || ((!verifying && !profile) && missingToken)}>
-        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}
+        {!busy && <RiLoginBoxLine size={16} />}{t(action)}
       </Button>
     </form>}
     <div className="om-auth-footer">

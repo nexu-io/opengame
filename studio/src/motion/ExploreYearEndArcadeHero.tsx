@@ -15,7 +15,6 @@ import {
 } from 'react';
 import { currentProductId, type ProductId } from '../../../shared/product-identity';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import styles from './ExploreYearEndArcadeHero.module.css';
 import arcadeCleanPlate from './scene-art/yearend-arcade-clean-plate.webp';
 import arcadeLeftRig from './scene-art/yearend-arcade-left-rig.webp';
@@ -43,6 +42,7 @@ import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { clearAuthPendingDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft } from './authRecoveryStore';
 import { homeBriefHandoff } from './superAgentHandoff';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 const FLOATING_PROMPT_DISMISSED_KEY = 'opengame.explore.floating-prompt.dismissed';
 
@@ -1635,7 +1635,7 @@ export function ExploreYearEndArcadeHero({
             aria-label={t('Dismiss floating game prompt')}
             onClick={handleDismissFloatingDock}
           >
-            <RemixIcon name="close-line" size={14} />
+            <RiCloseLine size={14} />
           </Button>
         </div>
       </div>

@@ -7,7 +7,7 @@
  */
 
 import { VISUAL_OUTLINE_ATTR } from '../edit-mode/cloud-visual-engine';
-import { workbenchHost } from '../platform/hosted-runtime';
+import { designApiPrefix } from '../platform/hosted-runtime';
 import type {
   DesignCloudClient,
   DesignCommentRecord,
@@ -216,7 +216,7 @@ export function resolveCloudCommentPreviewUrl(
   row: Pick<DesignCommentRecord, 'projectId' | 'commentId' | 'previewUrl'>,
   client?: Pick<DesignCloudClient, 'buildCommentPreviewUrl'>,
 ): string | undefined {
-  const rawPrefix = (workbenchHost()?.apiPrefix ?? '').trim().replace(/\/+$/, '');
+  const rawPrefix = designApiPrefix().trim().replace(/\/+$/, '');
   const prefix = rawPrefix && !UNSAFE_URL_CHARS_RE.test(rawPrefix) && rawPrefix.startsWith('/') && !rawPrefix.startsWith('//')
     ? rawPrefix
     : '';

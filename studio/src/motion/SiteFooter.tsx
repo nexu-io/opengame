@@ -7,7 +7,6 @@ import { openDesignVideoModels } from '../../../shared/video-features';
 import { scenarioDefinitions, type ScenarioId } from '../../../shared/scenarios';
 import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { Select } from '../components/ui/Select';
-import { RemixIcon } from '../icons/RemixIcons';
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { clickOption, trackStudioClick } from './editorTracking';
@@ -26,6 +25,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './siteFooter.css';
 import { studioPathname } from '../utils/publicBase';
+import { RiGlobalLine } from 'open-design-ui/icons';
 
 const OPEN_DESIGN_SITE = 'https://open-design.ai';
 const openDesignSiteLocalePrefix: Partial<Record<Locale, string>> = {
@@ -269,7 +269,7 @@ export const SiteFooter = memo(function SiteFooter({
             options={languages.map(item => ({
               value: item.locale,
               label: item.label,
-              icon: <RemixIcon name="global-line" size={16} />,
+              icon: <RiGlobalLine size={16} />,
             }))}
           />
         </div>

@@ -1,6 +1,6 @@
 import { describeExternalMcpOrigin, type ExternalMcpOrigin } from '../../../shared/external-mcp-origin';
-import { RemixIcon } from '../icons/RemixIcons';
 import { ProviderAvatar } from '../motion/settingsPrimitives';
+import { RiPlugLine } from 'open-design-ui/icons';
 
 export function ExternalMcpBadge({
   origin,
@@ -25,7 +25,7 @@ export function ExternalMcpBadge({
       {brandId ? (
         <ProviderAvatar name={label} provider={{ id: brandId, custom: false }} preferMark />
       ) : (
-        <RemixIcon name="plug-line" size={iconSize} />
+        <RiPlugLine size={iconSize} />
       )}
     </span>
   );

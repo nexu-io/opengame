@@ -3,10 +3,10 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { McpCopyFallback } from './McpCopyFallback';
 import { McpTiltCard } from './McpTiltCard';
 import { formatMcpAgentPrompt, localizedMcpExample, mcpHeroBeats } from './mcpShowcaseData';
+import { RiCheckLine, RiFileCopyLine } from 'open-design-ui/icons';
 
 function nextBeat(index: number) {
   return (index + 1) % mcpHeroBeats.length;
@@ -150,7 +150,7 @@ export function McpHeroShowcaseStage({
                 type="button"
                 className="om-mcp-stage-prompt-copy"
                 aria-label={t('Copy prompt')}
-                icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={16} />}
+                icon={(copied ? <RiCheckLine size={16} /> : <RiFileCopyLine size={16} />)}
                 onClick={() => void handleCopy()}
               />
             </Tooltip>

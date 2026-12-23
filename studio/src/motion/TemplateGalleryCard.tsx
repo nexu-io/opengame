@@ -4,7 +4,6 @@ import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalo
 import { useI18n } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
-import { MotionIcon } from './icons';
 import { BrandArtworkImage } from './BrandArtworkImage';
 import { templateAspect } from './templateDiscovery';
 import figmaLogo from './template-brands/figma.png';
@@ -15,6 +14,7 @@ import kimiLogo from './template-brands/kimi.png';
 import pondLogo from './template-brands/pond.svg';
 import notionLogo from './template-brands/notion.png';
 import higgsfieldLogo from './template-brands/higgsfield.png';
+import { RiArrowRightUpLine, RiFilmLine } from 'open-design-ui/icons';
 
 const brandLogos: Record<string, string> = { Notion: notionLogo, Higgsfield: higgsfieldLogo, Figma: figmaLogo, Lovable: lovableLogo, Linear: linearLogo, Firecrawl: firecrawlLogo, Kimi: kimiLogo, Pond: pondLogo };
 
@@ -46,7 +46,7 @@ export function TemplateSourceLink({ template, className }: { template: GalleryT
   return <a className={className} href={template.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={`${t('Source')}: ${template.title} · ${domain}`} title={template.sourceUrl}>
     <TemplateIdentity template={template} brand favicon />
     <span className="om-gallery-source-caption"><strong>{template.title}</strong><small>{domain}</small></span>
-    <MotionIcon name="arrow-up-right" size={16} />
+    <RiArrowRightUpLine size={16} className="motion-icon" />
   </a>;
 }
 
@@ -59,14 +59,14 @@ export function TemplatePoster({ template, eager = false, coverUrl, brandedFallb
   return <div className="om-gallery-poster" data-loaded={posterReady}>
     {brandedFallback && !posterReady && <CoverPlaceholder fill />}
     {!brandedFallback && (usingCover ? (!coverLoaded && <Skeleton className="om-gallery-poster-skeleton" />) : (!loaded && !failed && template.posterUrl && <Skeleton className="om-gallery-poster-skeleton" />))}
-    {!brandedFallback && !usingCover && (!template.posterUrl || failed) && <div className="om-gallery-poster-fallback"><MotionIcon name="film" size={26} /><span>{template.title}</span></div>}
+    {!brandedFallback && !usingCover && (!template.posterUrl || failed) && <div className="om-gallery-poster-fallback"><RiFilmLine size={26} className="motion-icon" /><span>{template.title}</span></div>}
     {!usingCover && template.posterUrl && !failed && <img src={template.posterUrl} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" onLoad={() => setLoaded(true)} onError={() => setFailed(true)} style={{ opacity: loaded ? 1 : 0 }} />}
     {usingCover && coverUrl && <BrandArtworkImage className="om-gallery-poster-cover" channel="cover" src={coverUrl} alt="" onLoad={() => setLoadedCover(coverUrl)} onError={() => setFailedCover(coverUrl)} style={{ opacity: coverLoaded ? 1 : 0 }} />}
   </div>;
 }
 
 export function TemplateCoverArrow() {
-  return <span className="om-gallery-card-arrow" aria-hidden="true"><MotionIcon name="arrow-up-right" size={18} /></span>;
+  return <span className="om-gallery-card-arrow" aria-hidden="true"><RiArrowRightUpLine size={18} className="motion-icon" /></span>;
 }
 
 export const TemplateGalleryCard = memo(function TemplateGalleryCard({

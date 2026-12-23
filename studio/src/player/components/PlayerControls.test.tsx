@@ -32,6 +32,8 @@ beforeEach(async () => {
     assetReadinessPhase: "ready",
     assetReadinessFailed: [],
     assetReadinessRetrying: false,
+    assetFailureSuppressed: false,
+    assetFailureToastVisible: false,
     mediaBuffering: false,
     previewLoadError: false,
   });
@@ -182,5 +184,35 @@ describe("PlayerControls buffering and asset-failure recovery", () => {
     expect(retrySpy).toHaveBeenCalledTimes(1);
     expect(host.querySelector('[data-testid="player-asset-retry-pill"]')).toBeNull();
     registerRetryFailedAssetsHandler(gen, null);
+  });
+
+  it("hides the retry pill while agent updates suppress failure UI or while the failure toast is already visible", async () => {
+    const gen = usePlayerStore.getState().beginAssetReadinessLoad();
+    await act(async () => {
+      usePlayerStore.getState().updateAssetReadiness(
+        {
+          status: "ready",
+          completed: 1,
+          total: 1,
+          failed: [{ id: "audio-0", label: "beat-150bpm.mp3", kind: "audio", reason: "error" }],
+        },
+        gen,
+      );
+    });
+    expect(host.querySelector('[data-testid="player-asset-retry-pill"]')).not.toBeNull();
+
+    // Suppressed during an active Agent update.
+    await act(async () => usePlayerStore.setState({ assetFailureSuppressed: true }));
+    expect(host.querySelector('[data-testid="player-asset-retry-pill"]')).toBeNull();
+
+    // Hidden while the floating failure toast is visible so the error is never duplicated.
+    await act(async () =>
+      usePlayerStore.setState({ assetFailureSuppressed: false, assetFailureToastVisible: true }),
+    );
+    expect(host.querySelector('[data-testid="player-asset-retry-pill"]')).toBeNull();
+
+    // Visible again only if the toast is dismissed while failures remain.
+    await act(async () => usePlayerStore.setState({ assetFailureToastVisible: false }));
+    expect(host.querySelector('[data-testid="player-asset-retry-pill"]')).not.toBeNull();
   });
 });

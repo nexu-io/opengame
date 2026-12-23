@@ -1,9 +1,10 @@
+import { apiPath } from '../../../../../shared/public-base.ts';
 import { hostedApiPrefix } from '@shared/api-prefix';
 
 export const streamPreviews = true;
 
 function preview(id: string) {
-  const base = `${hostedApiPrefix}/examples/${id}`;
+  const base = apiPath(`${hostedApiPrefix}/examples/${id}`);
   return { poster: `${base}/poster.png`, video: `${base}/preview.mp4` };
 }
 

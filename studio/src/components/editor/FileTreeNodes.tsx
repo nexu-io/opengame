@@ -1,14 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useMemo, useRef, useEffect } from "react";
-import {
-  PencilSimple,
-  Copy,
-  Trash,
-  FilePlus,
-  FolderSimplePlus,
-  FolderSimple,
-} from "../../icons/RemixIcons";
 import { ChevronDown, ChevronRight } from "../../icons/SystemIcons";
 import {
   FileIcon,
@@ -21,6 +13,7 @@ import {
   DIM,
 } from "./FileTreeIcons";
 import { menuClasses } from "../ui/menuStyle";
+import { RiDeleteBinLine, RiEditLine, RiFileAddLine, RiFileCopyLine, RiFolderAddLine, RiFolderLine } from "open-design-ui/icons";
 
 export type { ContextMenuState, InlineInputState };
 export { buildTree, sortChildren, isActiveInSubtree } from "./FileTreeIcons";
@@ -119,7 +112,7 @@ export function ContextMenu({
               onClose();
             }}
           >
-            <FilePlus size={12} weight="duotone" className="text-neutral-500" />
+            <RiFileAddLine size={12} className="text-neutral-500" />
             {t("New File")}</button>
           <button
             role="menuitem"
@@ -129,7 +122,7 @@ export function ContextMenu({
               onClose();
             }}
           >
-            <FolderSimplePlus size={12} weight="duotone" className="text-neutral-500" />
+            <RiFolderAddLine size={12} className="text-neutral-500" />
             {t("New Folder")}</button>
           <div className={menuClasses.divider} />
         </>
@@ -144,7 +137,7 @@ export function ContextMenu({
               onClose();
             }}
           >
-            <FilePlus size={12} weight="duotone" className="text-neutral-500" />
+            <RiFileAddLine size={12} className="text-neutral-500" />
             {t("New File")}</button>
           <div className={menuClasses.divider} />
         </>
@@ -157,7 +150,7 @@ export function ContextMenu({
           onClose();
         }}
       >
-        <PencilSimple size={12} weight="duotone" className="text-neutral-500" />
+        <RiEditLine size={12} className="text-neutral-500" />
         {t("Rename")}</button>
       {!state.targetIsFolder && (
         <button
@@ -168,7 +161,7 @@ export function ContextMenu({
             onClose();
           }}
         >
-          <Copy size={12} weight="duotone" className="text-neutral-500" />
+          <RiFileCopyLine size={12} className="text-neutral-500" />
           {t("Duplicate")}</button>
       )}
       <div className={menuClasses.divider} />
@@ -180,7 +173,7 @@ export function ContextMenu({
           onClose();
         }}
       >
-        <Trash size={12} weight="duotone" />
+        <RiDeleteBinLine size={12} />
         {t("Delete")}</button>
     </div>
   );
@@ -262,7 +255,7 @@ export function InlineInput({
       style={{ paddingLeft: `${8 + depth * 12 + (isFolder ? 0 : 14)}px` }}
     >
       {isFolder ? (
-        <FolderSimple size={SZ_ICON} weight="duotone" className={`shrink-0 ${DIM}`} />
+        <RiFolderLine size={SZ_ICON} className={`shrink-0 ${DIM}`} />
       ) : (
         <FileIcon path={value} />
       )}

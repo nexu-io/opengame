@@ -1,9 +1,10 @@
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../../icons/RemixIcons';
 import { designScenarios, type DesignScenarioId } from '../../../../shared/design-project';
 import { useI18n } from '../../i18n/I18n';
 import { prefetchDesignScene } from '../designClient';
 import '../design.css';
+import { RiFolderOpenLine } from 'open-design-ui/icons';
 
 export type DesignTabId = DesignScenarioId | 'projects';
 
@@ -25,7 +26,7 @@ export function DesignSceneTabs({
         size="sm"
         variant="plain"
         className="om-nav-item"
-        icon={<RemixIcon name="folder-open-line" size={14} />}
+        icon={<RiFolderOpenLine size={14} />}
         aria-current={activeTab === 'projects' ? 'page' : undefined}
         onClick={() => onSelectDesignScene('projects')}
       >

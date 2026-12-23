@@ -401,7 +401,7 @@ it('disables image generation and keeps setup actions in the provider picker', a
   }} />));
   expect(container.textContent).toContain('{provider} needs setup before generating.');
   const setup = container.querySelector('.om-provider-setup[role="status"]')!;
-  expect(setup.querySelector('[data-remix-icon="information-line"]')).not.toBeNull();
+  expect(setup.querySelector('[data-odui-icon="information-line"]')).not.toBeNull();
   expect(submit().textContent).toBe('Generate image');
   expect(submit().disabled).toBe(true);
   await act(async () => submit().click());
@@ -416,7 +416,7 @@ it('disables image generation and keeps setup actions in the provider picker', a
     destination: studioDestination(findMediaStudio('design')!, 'text-to-image', accountModel.id),
   }} />));
   expect(submit().disabled).toBe(true);
-  expect(container.querySelector('.om-provider-setup [data-remix-icon="information-line"]')).not.toBeNull();
+  expect(container.querySelector('.om-provider-setup [data-odui-icon="information-line"]')).not.toBeNull();
   await openSetup('OpenDesign');
   expect(chrome.openAccountSettings).toHaveBeenCalledTimes(1);
   expect(generate).not.toHaveBeenCalled();
@@ -439,7 +439,7 @@ it('disables video generation when the provider needs setup and keeps the provid
   expect(submit.classList.contains('hf-od-primary')).toBe(true);
   expect(submit.classList.contains('om-emerald-cta')).toBe(false);
   expect(submit.disabled).toBe(true);
-  expect(submit.querySelector('[data-remix-icon="sparkling-fill"]')).not.toBeNull();
+  expect(submit.querySelector('[data-odui-icon="sparkling-fill"]')).not.toBeNull();
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
   expect(chrome.openProviderSettings).not.toHaveBeenCalled();

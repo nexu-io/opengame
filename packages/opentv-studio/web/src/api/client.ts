@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../shared/public-base.ts';
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-session-utils';
 import type { Locale } from '../i18n/locale';
 import type { McpConfigResponse, McpCheckResponse, McpSetupResponse, McpUninstallResponse, McpSyncResponse } from './mcpTypes';
@@ -630,7 +631,7 @@ export const api = {
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
     if (typeof asset === 'object' && asset && 'crossStudio' in asset && isCrossStudioAsset(asset as AssetItem)) {
       const origin = (asset as AssetItem).crossStudio!;
-      return origin.thumbnailUrl || origin.fileUrl;
+      return apiPath(origin.thumbnailUrl || origin.fileUrl);
     }
     if (isCloud()) {
       const ref = typeof asset === 'string' ? { relativePath: asset } : asset;

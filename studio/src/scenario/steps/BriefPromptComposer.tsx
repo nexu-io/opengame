@@ -4,7 +4,6 @@ import type { ScenarioBriefField, ScenarioDefinition } from '../../../../shared/
 import { Select } from '../../components/ui';
 import { FilterChip } from '../../components/ui/FilterChip';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import {
   BRIEF_SENTENCE_TEMPLATES,
   briefPresetsFor,
@@ -12,6 +11,7 @@ import {
   type BriefPreset,
 } from './briefPresets';
 import { SocialPlatformGlyph } from './SocialPlatformGlyph';
+import { RiEqualizerLine, RiSaveLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const OFFER_HIGHLIGHT_FIELDS = new Set(['originalPrice', 'salePrice', 'discountPercent', 'promoCode']);
 
@@ -76,7 +76,7 @@ export function BriefPromptComposer({
       <div className="om-brief-composer-head">
         <div className="om-brief-composer-lead">
           <span className="om-brief-composer-icon" data-tone="brief" aria-hidden="true">
-            <RemixIcon name="sparkling-line" size={16} />
+            <RiSparklingLine size={16} />
           </span>
           <p className="om-step-muted">
             {t('Fill in the highlighted blanks, or pick an example.')}
@@ -93,7 +93,7 @@ export function BriefPromptComposer({
               variant="secondary"
               size="xs"
               aria-pressed={true}
-              icon={<RemixIcon name="sparkling-line" size={13} />}
+              icon={<RiSparklingLine size={13} />}
               onClick={() => {}}
             >
               {t('Fill in the blanks')}
@@ -102,7 +102,7 @@ export function BriefPromptComposer({
               variant="ghost"
               size="xs"
               aria-pressed={false}
-              icon={<RemixIcon name="equalizer-line" size={13} />}
+              icon={<RiEqualizerLine size={13} />}
               onClick={onSwitchToForm}
             >
               {t('All fields')}
@@ -230,7 +230,7 @@ export function BriefPromptComposer({
           <Button
             variant="ghost"
             size="xs"
-            icon={<RemixIcon name="save-line" size={14} />}
+            icon={<RiSaveLine size={14} />}
             loading={savingRevision}
             onClick={onSaveRevision}
           >

@@ -1,7 +1,6 @@
 import { isolatedPreviewOrigin } from "../../player/lib/previewLease";
 import { IsolatedHoverPlayer } from "../../player/components/IsolatedHoverPlayer";
 import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
@@ -52,6 +51,7 @@ import { useDockPanelVisible } from "../dock/Dock";
 import { ItemLoadErrorBadge } from "../ui/ItemLoadErrorBadge";
 import { Tooltip } from "../ui/Tooltip";
 import { OverflowText } from "../ui/OverflowText";
+import { RiDownload2Line } from "open-design-ui/icons";
 
 interface CompositionsTabProps {
   projectId: string;
@@ -1066,7 +1066,7 @@ function CompCard({
                 ? "text-neutral-600 cursor-not-allowed"
                 : "text-neutral-600 hover:text-accent-ink hover:bg-neutral-800"
             }`}
-            icon={<RemixIcon name="download-2-line" size={14} />}
+            icon={<RiDownload2Line size={14} />}
           />
         </Tooltip>
       )}

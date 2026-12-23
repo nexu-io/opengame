@@ -19,6 +19,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { ExternalMcpBadge } from './ExternalMcpBadge';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import { RiCloseLine, RiDeleteBinLine, RiEditLine, RiEyeOffLine, RiGamepadLine, RiLoader4Line, RiMore2Line, RiPokerDiamondsFill, RiPokerDiamondsLine, RiSearchLine, RiSettings3Line, RiSideBarLine, RiSparklingFill } from 'open-design-ui/icons';
 
 export const TASK_STATUS_LABELS = {
   running: 'Working…',
@@ -89,7 +90,7 @@ export function ConversationRowContent({ item, resultRead }: { item: SuperAgentC
           {labelledStatus ? (
             <span>{statusLabel}</span>
           ) : state === 'running' ? (
-            <RemixIcon name="loader-4-line" size={14} />
+            <RiLoader4Line size={14} />
           ) : (
             <span className="om-sa-chat-dot" aria-hidden="true" />
           )}
@@ -117,7 +118,7 @@ export function ExternalTaskRowContent({ item }: { item: SuperAgentExternalTaskS
           role="img"
           aria-label={t('Working…')}
         >
-          <RemixIcon name="loader-4-line" size={14} />
+          <RiLoader4Line size={14} />
         </span>
       ) : (
         <span className="om-badge om-sa-chat-status-badge om-sa-external-mcp-pill" aria-hidden="true">
@@ -244,20 +245,20 @@ export function ConversationSidebar({
                 size="sm"
                 className="om-sa-chat-more"
                 aria-label={t('External game actions')}
-                icon={<RemixIcon name="more-2-line" size={14} />}
+                icon={<RiMore2Line size={14} />}
               />
             }
           >
             <MenuItem onClick={() => onSelectExternalGame?.(item.projectId)}>
               <span className="om-menu-label">
-                <RemixIcon name="gamepad-line" size={15} />
+                <RiGamepadLine size={15} />
                 {t('Open preview')}
               </span>
             </MenuItem>
             <MenuSeparator />
             <MenuItem onClick={() => void onDismissExternalTask(item.studio, item.projectId)}>
               <span className="om-menu-label">
-                <RemixIcon name="eye-off-line" size={15} />
+                <RiEyeOffLine size={15} />
                 {t('Hide from Tasks')}
               </span>
             </MenuItem>
@@ -358,13 +359,13 @@ export function ConversationSidebar({
               size="sm"
               className="om-sa-chat-more"
               aria-label={t('Conversation actions')}
-              icon={<RemixIcon name="more-2-line" size={14} />}
+              icon={<RiMore2Line size={14} />}
             />
           }
         >
           <MenuItem onClick={() => onTogglePin(item.id, !item.pinned)}>
             <span className="om-menu-label">
-              <RemixIcon name={item.pinned ? 'poker-diamonds-fill' : 'poker-diamonds-line'} size={15} />
+              {item.pinned ? <RiPokerDiamondsFill size={15} /> : <RiPokerDiamondsLine size={15} />}
               {t(item.pinned ? 'Unpin conversation' : 'Pin conversation')}
             </span>
           </MenuItem>
@@ -375,14 +376,14 @@ export function ConversationSidebar({
             }}
           >
             <span className="om-menu-label">
-              <RemixIcon name="edit-line" size={15} />
+              <RiEditLine size={15} />
               {t('Rename')}
             </span>
           </MenuItem>
           <MenuSeparator />
           <MenuItem onClick={() => setPendingDeleteItem(item)}>
             <span className="om-menu-label om-sa-danger-label">
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Delete conversation')}
             </span>
           </MenuItem>
@@ -406,7 +407,7 @@ export function ConversationSidebar({
             }}
           >
             <span className="om-creation-icon om-sa-brand-badge" data-tone="agent" aria-hidden="true">
-              <RemixIcon name="sparkling-fill" size={14} />
+              <RiSparklingFill size={14} />
             </span>
             <strong>{t('Super Agent')}</strong>
           </Button>
@@ -421,7 +422,7 @@ export function ConversationSidebar({
                 setQuery('');
                 setSearchOpen(true);
               }}
-              icon={<RemixIcon name="search-line" size={16} />}
+              icon={<RiSearchLine size={16} />}
             />
           </Tooltip>
           <Tooltip label={t('Collapse sidebar')}>
@@ -430,7 +431,7 @@ export function ConversationSidebar({
               className="motion-icon-button"
               aria-label={t('Collapse sidebar')}
               onClick={onCollapse}
-              icon={<RemixIcon name="side-bar-line" size={16} />}
+              icon={<RiSideBarLine size={16} />}
             />
           </Tooltip>
         </div>
@@ -447,7 +448,7 @@ export function ConversationSidebar({
           }}
         >
           <span className="om-sa-chat-icon-wrap" aria-hidden="true">
-            <RemixIcon name="edit-line" size={14} />
+            <RiEditLine size={14} />
           </span>
           <span>{t('New task')}</span>
         </Button>
@@ -496,7 +497,7 @@ export function ConversationSidebar({
           >
             <Dialog.Title className="sr-only">{t('Search conversations')}</Dialog.Title>
             <div className="om-sa-search-modal-head">
-              <RemixIcon name="search-line" size={16} />
+              <RiSearchLine size={16} />
               <input
                 autoFocus
                 type="search"
@@ -511,7 +512,7 @@ export function ConversationSidebar({
                   className="motion-icon-button"
                   aria-label={t('Clear')}
                   onClick={() => setQuery('')}
-                  icon={<RemixIcon name="close-line" size={14} />}
+                  icon={<RiCloseLine size={14} />}
                 />
               )}
               <IconButton size="xs"
@@ -519,7 +520,7 @@ export function ConversationSidebar({
                 className="motion-icon-button"
                 aria-label={t('Close')}
                 onClick={() => setSearchOpen(false)}
-                icon={<RemixIcon name="close-line" size={16} />}
+                icon={<RiCloseLine size={16} />}
               />
             </div>
 
@@ -581,7 +582,7 @@ export function ConversationSidebar({
               </>
             )}
           </span>
-          <RemixIcon name="settings-3-line" size={14} />
+          <RiSettings3Line size={14} />
         </Button>
       </div>
       {pendingDeleteItem && (

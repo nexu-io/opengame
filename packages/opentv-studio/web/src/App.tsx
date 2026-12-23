@@ -1,3 +1,4 @@
+import { toPublic } from '../../../../shared/public-base.ts';
 import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
 import { IconTooltips } from './components/common/IconTooltips';
@@ -10,7 +11,7 @@ import { isStudioEmbed, isStudioPaneEmbed } from './utils/studioEmbed';
 registerTrackingLoader(() => import('./tracking/tracert-client'));
 
 let appRouter: ReturnType<typeof createAppRouter> | null = null;
-const EMBED_BASE = '/opentv-app';
+const EMBED_BASE = toPublic('/opentv-app');
 
 function getAppRouter() {
   if (!appRouter) {

@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { usePreviewExpansion } from "../dock/DockHeaderSlots";
-import { CaretDown, CornersIn, CornersOut } from "../../icons/RemixIcons";
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../ui/Menu";
 import {
   isFitZoom,
@@ -12,6 +11,7 @@ import {
   toDomPrecision,
   type PreviewZoomState,
 } from "./previewZoom";
+import { RiArrowDownSLine, RiFullscreenExitLine, RiFullscreenLine } from "open-design-ui/icons";
 
 const NAVIGATOR_PX = 112;
 const ZOOM_PRESETS = [50, 75, 100, 150, 200] as const;
@@ -103,7 +103,7 @@ export function PreviewZoomOverlay({
             className="flex items-center gap-1 rounded px-2 py-1 tabular-nums text-[11px] hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-studio-accent"
             data-testid="preview-zoom-menu"
           >
-            {Math.round(zoom.zoomPercent)}%<CaretDown size={12} />
+            {Math.round(zoom.zoomPercent)}%<RiArrowDownSLine size={12} />
           </Button>}
         >
           <MenuRadioGroup value={zoom.zoomPercent} onValueChange={(value) => onZoomPercent(Number(value))}>
@@ -112,7 +112,7 @@ export function PreviewZoomOverlay({
           {expansion && <>
             <MenuSeparator />
             <MenuItem
-              icon={expansion.maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
+              icon={expansion.maximized ? <RiFullscreenExitLine size={16} /> : <RiFullscreenLine size={16} />}
               shortcut={expansion.maximized ? "Esc" : undefined}
               onClick={expansion.toggle}
             >

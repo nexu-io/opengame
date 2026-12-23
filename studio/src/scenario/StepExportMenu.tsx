@@ -4,7 +4,7 @@ import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared
 import type { ScenarioRun, ScenarioStepState } from '../../../shared/scenario-runs';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiArrowDownSLine, RiDownload2Line, RiFileCopyLine, RiPlugLine } from 'open-design-ui/icons';
 
 export type StepExportMenuProps = {
   scenario: ScenarioDefinition;
@@ -62,15 +62,15 @@ export function StepExportMenu({
           type="button"
           loading={busy}
           data-step-export-menu={step.id}
-          icon={<RemixIcon name="download-2-line" size={14} />}
+          icon={<RiDownload2Line size={14} />}
         >
           <span>{t('Export step')}</span>
-          <RemixIcon name="arrow-down-s-line" size={14} />
+          <RiArrowDownSLine size={14} />
         </Button>
       }
     >
       <MenuItem
-        icon={<RemixIcon name="download-2-line" size={14} />}
+        icon={<RiDownload2Line size={14} />}
         disabled={!run || busy}
         onClick={() => void onExportStepPackage()}
       >
@@ -86,14 +86,14 @@ export function StepExportMenu({
 
       <MenuSeparator />
       <MenuItem
-        icon={<RemixIcon name="file-copy-line" size={14} />}
+        icon={<RiFileCopyLine size={14} />}
         disabled={!hasPrompt}
         onClick={() => void onCopyPrompt()}
       >
         {t('Copy prompt')}
       </MenuItem>
       <MenuItem
-        icon={<RemixIcon name="plug-line" size={14} />}
+        icon={<RiPlugLine size={14} />}
         onClick={() => void onCopyStepAgentHandoff()}
       >
         MCP

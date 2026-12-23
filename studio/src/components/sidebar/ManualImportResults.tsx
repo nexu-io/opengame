@@ -3,6 +3,7 @@ import type { ManualImportBatch } from '../../hooks/manualImportResults';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { Button } from 'open-design-ui/button';
+import { RiUpload2Line } from 'open-design-ui/icons';
 
 type Props = {
   batch: ManualImportBatch;
@@ -34,7 +35,7 @@ export function ManualImportResults({ batch, onReplace, onReload, onReveal, onRe
   }
   return <section aria-label={t('This upload')} className="mb-2 rounded-md border border-border bg-surface p-2 text-step-11 text-text-1">
     <div className="flex items-start gap-2">
-      <RemixIcon name="upload-2-line" size={14} className="mt-0.5 shrink-0 text-text-2" />
+      <RiUpload2Line size={14} className="mt-0.5 shrink-0 text-text-2" />
       <div className="min-w-0 flex-1">
         <h3 className="font-semibold">{t('This upload')}</h3>
         <p>{t('Imported {added}/{total} files', { added: batch.paths.length, total: batch.items.length })}</p>

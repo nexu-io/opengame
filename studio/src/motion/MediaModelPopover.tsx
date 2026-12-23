@@ -4,9 +4,9 @@ import { isModelRunnableOnProvider, type Modality, type Model, type ProviderStat
 import { cn } from '../components/ui/cn';
 import { Popover } from '../components/ui/Popover';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import './mediaModelPopover.css';
+import { RiAddLine, RiArrowDownSLine, RiArrowRightUpLine, RiCheckLine, RiMovieLine, RiSettings3Line, RiSparklingFill } from 'open-design-ui/icons';
 
 function modelShortDescription(model: Model, t: (text: string) => string): string {
   if (model.description?.trim()) return t(model.description.trim());
@@ -104,17 +104,17 @@ export function MediaModelPopover({
             </span>
           ) : modality === 'video' ? (
             <span className="om-sa-mode-param-avatar" aria-hidden="true">
-              <RemixIcon name="movie-line" size={14} />
+              <RiMovieLine size={14} />
             </span>
           ) : (
-            <RemixIcon name="add-line" size={13} />
+            <RiAddLine size={13} />
           )}
           <span className="om-sa-composer-top-pill-label">{triggerLabel}</span>
           {dock?.badge}
           {imageSettings && advancedCount > 0 && (
             <span className="om-sa-param-badge">+{advancedCount}</span>
           )}
-          <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+          <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
         </Button>
       }
     >
@@ -138,13 +138,13 @@ export function MediaModelPopover({
             }}
           >
             <span className="om-sa-mode-model-avatar" aria-hidden="true">
-              <RemixIcon name="sparkling-fill" size={14} />
+              <RiSparklingFill size={14} />
             </span>
             <span className="om-sa-mode-model-copy">
               <strong>{t('Auto (Recommended)')}</strong>
               <span>{defaultRouteModel ? t('Uses {model}', { model: modelLabel(defaultRouteModel) }) : t('Pick best configured model automatically')}</span>
             </span>
-            {autoSelected && <RemixIcon name="check-line" size={15} />}
+            {autoSelected && <RiCheckLine size={15} />}
           </Button>}
 
           {list.map(model => {
@@ -177,7 +177,7 @@ export function MediaModelPopover({
                   <span>{modelShortDescription(model, t)}</span>
                 </span>
                 {tier?.badge}
-                {isSelected && <RemixIcon name="check-line" size={15} />}
+                {isSelected && <RiCheckLine size={15} />}
               </Button>
             );
           })}
@@ -200,9 +200,9 @@ export function MediaModelPopover({
                 onOpenModelSettings();
               }}
             >
-              <RemixIcon name="settings-3-line" size={15} />
+              <RiSettings3Line size={15} />
               <span>{t('Manage providers')}</span>
-              <RemixIcon name="arrow-right-up-line" size={14} />
+              <RiArrowRightUpLine size={14} />
             </Button>
           </div>
         )}

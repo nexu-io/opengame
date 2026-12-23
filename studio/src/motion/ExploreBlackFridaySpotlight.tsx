@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioDestination } from './creativeStudios';
 import { reportCreativeClick } from './exploreTracking';
 import { postGameAudioState } from './game/gameAudioPref';
 import { coverUrl, genreCovers, prefetchGameFrameUrl, resolveGameFrameUrl } from './game/gameCatalogRuntime';
 import type { GameGenre } from '../../../shared/game-contract';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiPlayFill, RiSparklingFill } from 'open-design-ui/icons';
 
 const HOVER_PREVIEW_MUTED_AUDIO = { muted: true, volume: 0 } as const;
 
@@ -290,7 +290,7 @@ function FloatingGameHoverPreview({
           </div>
         </div>
         <span className="om-editorial-hover-cta">
-          <RemixIcon name="play-fill" size={11} />
+          <RiPlayFill size={11} />
           <span>{t('Play / Remix')}</span>
         </span>
       </div>
@@ -475,7 +475,7 @@ export function ExploreBlackFridaySpotlight({
         />
         {pick.badge && (
           <span className="om-editorial-pick-badge" aria-hidden="true">
-            <RemixIcon name="sparkling-fill" size={11} />
+            <RiSparklingFill size={11} />
             <span>{t(pick.badge)}</span>
           </span>
         )}
@@ -486,7 +486,7 @@ export function ExploreBlackFridaySpotlight({
             <h3 className="om-editorial-pick-title">{pick.title}</h3>
           </div>
           <span className="om-editorial-pick-cta">
-            <RemixIcon name="play-fill" size={10} />
+            <RiPlayFill size={10} />
             <span>{t('Play / Remix')}</span>
           </span>
         </div>
@@ -522,7 +522,7 @@ export function ExploreBlackFridaySpotlight({
             aria-label={t('Previous')}
             onClick={() => scrollByStep(-1)}
           >
-            <RemixIcon name="arrow-left-s-line" size={20} />
+            <RiArrowLeftSLine size={20} />
           </Button>
         )}
         <div className="om-editorial-rail-scroller" ref={scrollerRef} data-layout="bento-infinite">
@@ -538,7 +538,7 @@ export function ExploreBlackFridaySpotlight({
           aria-label={t('Next')}
           onClick={() => scrollByStep(1)}
         >
-          <RemixIcon name="arrow-right-s-line" size={20} />
+          <RiArrowRightSLine size={20} />
         </Button>
       </div>
       {hoverPreview && (

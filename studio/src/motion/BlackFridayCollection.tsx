@@ -3,7 +3,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { blackFridaySkillIds, blackFridayStages, type BlackFridayStageId } from '../../../shared/black-friday-collection';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { BackToExploreButton } from './BackToExploreButton';
 import { BlackFridaySkillCarousel } from './BlackFridaySkillCarousel';
 import { motionSkills } from './skillCatalog';
@@ -12,6 +11,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { newTrackingId } from './reporting';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import styles from './BlackFridayCollection.module.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 export type BlackFridayFilter = BlackFridayStageId | null;
 const featuredSkills = blackFridaySkillIds.flatMap(id => motionSkills.filter(skill => skill.id === id));
@@ -82,7 +82,7 @@ export function BlackFridayCollection({ templates, featuredPreviewsEnabled, sele
             trackV2ElementClicked({ page: 'explore', area: 'campaign_banner', element: 'cta_primary', hook_id: 'campaign_cta', entry_id: bannerEntryIdRef.current }, { studio: 'motion' });
             onStartScenario();
           }}>
-            {t('Start Black Friday workflow')}<RemixIcon name="arrow-right-line" size={16} />
+            {t('Start Black Friday workflow')}<RiArrowRightLine size={16} />
           </Button>
         )}
       </div>

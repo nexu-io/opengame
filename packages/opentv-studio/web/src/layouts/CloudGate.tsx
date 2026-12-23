@@ -1,3 +1,4 @@
+import { fromPublic } from '../../../../../shared/public-base.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { api, ApiError } from '../api/client';
@@ -9,7 +10,7 @@ import { isStudioEmbed } from '../utils/studioEmbed';
 
 function requestHostAuth() {
   if (typeof window === 'undefined' || window.self === window.top) return false;
-  const rawPath = window.location.pathname;
+  const rawPath = fromPublic(window.location.pathname);
   const returnPath = rawPath.startsWith('/opentv-app')
     ? rawPath.slice('/opentv-app'.length) || '/'
     : rawPath || '/';

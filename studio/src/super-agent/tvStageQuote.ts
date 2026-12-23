@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 /**
  * Pure parser, validator, and same-origin confirmation client for TV Studio
  * staged quote cards returned by `stage_produce(dryRun=true)` inside SuperAgent turns.
@@ -513,7 +514,7 @@ export async function fetchTvQuoteConfirmationStatus(
 
   const runRequest = async (): Promise<'confirmed' | 'unconfirmed' | 'unknown'> => {
     try {
-      const response = await fetchImpl(`/api/opentv/quotes/${encodeURIComponent(quoteId)}`, {
+      const response = await fetchImpl(apiPath(`/api/opentv/quotes/${encodeURIComponent(quoteId)}`), {
         method: 'GET',
         credentials: 'include',
         headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
@@ -555,7 +556,7 @@ export async function confirmTvStageQuote(
     `/api/opentv/projects/${encodeURIComponent(card.projectId)}`
     + `/quote-confirmations/${encodeURIComponent(card.quoteId)}/confirm`;
   try {
-    const response = await fetchImpl(url, {
+    const response = await fetchImpl(apiPath(url), {
       method: 'POST',
       credentials: 'include',
       headers: {

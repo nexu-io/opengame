@@ -5,7 +5,6 @@ import { isAllowedExternalCoverUrl } from '../../../../shared/external-playable-
 import type { GameCard, GameGenre } from '../../../../shared/game-contract';
 import { Select, type SelectOption } from '../../components/ui/Select';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { useCardImpressions } from '../useTemplateImpressions';
 import {
   externalCoverProxyUrl,
@@ -61,6 +60,7 @@ import { MarketTrendBoardSection } from './MarketTrendBoardSection';
 import guideHandUrl from './art/guide-hand.webp';
 import './gameLeaderboards.css';
 import { ChipRail } from './ChipRail';
+import { RiFlashlightLine, RiGamepadLine, RiGlobalLine, RiPlayFill } from 'open-design-ui/icons';
 
 export interface OpportunitySelection {
   mechanicId: MechanicId;
@@ -333,7 +333,7 @@ export function GameLeaderboards({
   const regionOptions = useMemo<SelectOption[]>(() => MARKET_TREND_REGIONS.map(id => ({
     value: id,
     label: t(REGION_LABELS[id]),
-    icon: <RemixIcon name="global-line" size={13} />,
+    icon: <RiGlobalLine size={13} />,
   })), [t]);
 
   if (!hasTrendBoard && !hasPlayable && !hasOpportunities) return null;
@@ -578,7 +578,7 @@ function PlayableBoardPanel({
       <header ref={ref} className="om-game-board-header" data-leaderboard-id={board.id}>
         <div className="om-game-board-heading">
           <h3>
-            <RemixIcon name="gamepad-line" size={16} />
+            <RiGamepadLine size={16} />
             <span>{title}</span>
           </h3>
         </div>
@@ -787,7 +787,7 @@ function OpportunityPanel({
       <header ref={ref} className="om-game-board-header" data-leaderboard-id={board.id}>
         <div className="om-game-board-heading">
           <h3>
-            <RemixIcon name="flashlight-line" size={16} />
+            <RiFlashlightLine size={16} />
             <span>{t('Blue-ocean opportunities')}</span>
           </h3>
         </div>
@@ -847,7 +847,7 @@ function OpportunityPanel({
                       aria-label={t('Play {title}', { title: getTitle(exampleTemplate) })}
                       onClick={() => onOpenTemplate(exampleTemplate, entry.rank)}
                     >
-                      <RemixIcon name="play-fill" size={12} />
+                      <RiPlayFill size={12} />
                       <span>{t('Try example')}</span>
                     </Button>
                   )}

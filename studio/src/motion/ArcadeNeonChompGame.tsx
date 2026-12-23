@@ -1,8 +1,8 @@
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import styles from './ExploreYearEndArcadeHero.module.css';
+import { RiCloseLine, RiFlashlightFill, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui/icons';
 
 export type ArcadeDirection = 'up' | 'down' | 'left' | 'right';
 
@@ -701,7 +701,7 @@ export function ArcadeNeonChompGame({
             aria-label={muted ? t('Unmute arcade sound') : t('Mute arcade sound')}
             onClick={() => setMuted(prev => !prev)}
           >
-            <RemixIcon name={muted ? 'volume-mute-line' : 'volume-up-line'} size={12} />
+            {muted ? <RiVolumeMuteLine size={12} /> : <RiVolumeUpLine size={12} />}
           </Button>
           <Button
             variant="plain"
@@ -710,7 +710,7 @@ export function ArcadeNeonChompGame({
             aria-label={t('Exit arcade easter egg')}
             onClick={onExit}
           >
-            <RemixIcon name="close-line" size={12} />
+            <RiCloseLine size={12} />
             <span>ESC</span>
           </Button>
         </div>
@@ -766,7 +766,7 @@ export function ArcadeNeonChompGame({
             {...pricingLinkProps}
             onClick={onClaimOffer}
           >
-            <RemixIcon name="flashlight-fill" size={11} className={styles.crtGameOfferBolt} />
+            <RiFlashlightFill size={11} className={styles.crtGameOfferBolt} />
             <span>{t('Up to 60% Off')}</span>
           </a>
         </div>

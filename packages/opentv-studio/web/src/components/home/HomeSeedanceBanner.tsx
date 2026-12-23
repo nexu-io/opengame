@@ -3,8 +3,6 @@ import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import RiArrowRightLine from 'open-design-ui/icons/arrow-right-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
-import RiPauseFill from 'open-design-ui/icons/pause-fill';
-import RiPlayFill from 'open-design-ui/icons/play-fill';
 import RiShining2Fill from 'open-design-ui/icons/shining-2-fill';
 import { BRAND } from '@shared/brand';
 import cobaltBackdrop from '../../assets/seedance-banner/seedance-2-6-cobalt-bg.jpg';
@@ -61,7 +59,6 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
     : copy.wordmarkVersion;
 
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
-  const [userPaused, setUserPaused] = useState(false);
   const [isInView, setIsInView] = useState(() => typeof IntersectionObserver === 'undefined');
   const [hasIntersected, setHasIntersected] = useState(() => typeof IntersectionObserver === 'undefined');
   const [entryId] = useState(createTrackingEntryId);
@@ -104,7 +101,7 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const shouldPlay = !reducedMotion && !userPaused && isInView;
+  const shouldPlay = !reducedMotion && isInView;
 
   useEffect(() => {
     const video = videoRef.current;
@@ -191,14 +188,6 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
     }
   };
 
-  const handleToggleMotion = () => {
-    const nextPaused = !userPaused;
-    setUserPaused(nextPaused);
-    trackUiClick('home_banner', 'toggle_seedance_preview', {
-      option_value: nextPaused ? 'pause' : 'play',
-    });
-  };
-
   return (
     <section
       ref={sectionRef}
@@ -246,35 +235,13 @@ export function HomeSeedanceBanner({ busy, openingCaseId, onOpeningChange }: Hom
             <span className="otv-sd26-ver">{displayVersion}</span>
           </span>
           <span className="otv-sd26-tagline">{copy.tagline}</span>
-          <span className="otv-sd26-actions">
-            <span className="otv-sd26-cta">
-              {opening ? <RiLoader4Line size={15} className="otv-sd26-spin" aria-hidden="true" /> : null}
-              <span>{opening ? copy.ctaOpening : copy.cta}</span>
-              {!opening ? <RiArrowRightLine size={15} className="otv-sd26-cta-arrow" aria-hidden="true" /> : null}
-            </span>
-            <span className="otv-sd26-spec">{copy.spec}</span>
-          </span>
+        </span>
+        <span className="otv-sd26-cta">
+          {opening ? <RiLoader4Line size={15} className="otv-sd26-spin" aria-hidden="true" /> : null}
+          <span>{opening ? copy.ctaOpening : copy.cta}</span>
+          {!opening ? <RiArrowRightLine size={15} className="otv-sd26-cta-arrow" aria-hidden="true" /> : null}
         </span>
       </Button>
-
-      {!reducedMotion ? (
-        <Button
-          variant="plain"
-          type="button"
-          className="otv-sd26-motion-toggle"
-          aria-pressed={userPaused}
-          aria-label={userPaused ? copy.playPreview : copy.pausePreview}
-          title={userPaused ? copy.playPreview : copy.pausePreview}
-          data-testid="home-seedance-banner-motion-toggle"
-          onClick={handleToggleMotion}
-        >
-          {userPaused ? (
-            <RiPlayFill size={12} aria-hidden="true" />
-          ) : (
-            <RiPauseFill size={12} aria-hidden="true" />
-          )}
-        </Button>
-      ) : null}
     </section>
   );
 }

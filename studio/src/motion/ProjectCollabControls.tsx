@@ -7,6 +7,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from './AccountSettings';
 import './studioProjects.css';
+import { RiArrowDownSLine, RiCheckLine, RiGroupLine, RiLockLine } from 'open-design-ui/icons';
 
 export type ProjectPresenceKind = 'design' | 'motion' | 'game';
 
@@ -361,7 +362,7 @@ export function ProjectVisibilityControl({
         >
           <RemixIcon name={iconName} size={13} />
           <span>{label}</span>
-          <RemixIcon name="arrow-down-s-line" size={13} className="om-header-visibility-caret" />
+          <RiArrowDownSLine size={13} className="om-header-visibility-caret" />
         </Button>
       }
     >
@@ -371,14 +372,14 @@ export function ProjectVisibilityControl({
           if (!isTeam) void onChangeVisibility('team');
         }}
       >
-        <RemixIcon name="group-line" size={14} />
+        <RiGroupLine size={14} />
         <span className="om-visibility-menu-copy">
           <span className="om-visibility-menu-title">{isZh ? '团队可见' : 'Team'}</span>
           <span className="om-visibility-menu-desc">
             {isZh ? '团队空间成员均可查看' : 'Everyone in this team workspace can view'}
           </span>
         </span>
-        {isTeam && <RemixIcon name="check-line" size={14} className="om-visibility-menu-check" />}
+        {isTeam && <RiCheckLine size={14} className="om-visibility-menu-check" />}
       </MenuItem>
       <MenuItem
         disabled={busy}
@@ -386,14 +387,14 @@ export function ProjectVisibilityControl({
           if (isTeam) void onChangeVisibility('private');
         }}
       >
-        <RemixIcon name="lock-line" size={14} />
+        <RiLockLine size={14} />
         <span className="om-visibility-menu-copy">
           <span className="om-visibility-menu-title">{isZh ? '仅自己可见' : 'Private'}</span>
           <span className="om-visibility-menu-desc">
             {isZh ? '仅项目创建者本人可见' : 'Only visible to the project owner'}
           </span>
         </span>
-        {!isTeam && <RemixIcon name="check-line" size={14} className="om-visibility-menu-check" />}
+        {!isTeam && <RiCheckLine size={14} className="om-visibility-menu-check" />}
       </MenuItem>
     </Menu>
   );

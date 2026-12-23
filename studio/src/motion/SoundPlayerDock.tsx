@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatDuration } from '../components/sidebar/assetHelpers';
 import { formatTime } from '../utils/formatTime';
+import { RiCloseLine, RiErrorWarningLine, RiMusic2Line, RiRefreshLine, RiSkipLeftFill, RiSkipRightFill, RiVoiceprintLine } from 'open-design-ui/icons';
 
 export interface SoundPlayableTrack {
   id: string;
@@ -364,7 +365,7 @@ export function SoundPlayerDock({
         {playing ? (
           <span className="om-creation-wave"><i /><i /><i /><i /><i /></span>
         ) : (
-          <RemixIcon name={track.kind === 'demo' ? 'music-2-line' : 'voiceprint-line'} size={15} />
+          (track.kind === 'demo' ? <RiMusic2Line size={15} /> : <RiVoiceprintLine size={15} />)
         )}
       </span>
       <span className="om-sound-dock-copy">
@@ -404,10 +405,10 @@ export function SoundPlayerDock({
       <div className="om-sound-dock-center">
         {error ? (
           <div className="om-sound-dock-error" role="status">
-            <RemixIcon name="error-warning-line" size={15} />
+            <RiErrorWarningLine size={15} />
             <span>{t('Preview failed to load')}</span>
             <Button type="button" variant="plain" className="om-nav-item" onClick={player.retryLoad}>
-              <RemixIcon name="refresh-line" size={14} />
+              <RiRefreshLine size={14} />
               {t('Retry')}
             </Button>
           </div>
@@ -422,7 +423,7 @@ export function SoundPlayerDock({
                   disabled={!player.canStepPrev}
                   aria-label={t('Previous track')}
                   onClick={() => player.stepTrack(-1)}
-                  icon={<RemixIcon name="skip-left-fill" size={15} />}
+                  icon={<RiSkipLeftFill size={15} />}
                 />
               </Tooltip>
               <Tooltip label={t(playing ? 'Pause' : 'Play')}>
@@ -444,7 +445,7 @@ export function SoundPlayerDock({
                   disabled={!player.canStepNext}
                   aria-label={t('Next track')}
                   onClick={() => player.stepTrack(1)}
-                  icon={<RemixIcon name="skip-right-fill" size={15} />}
+                  icon={<RiSkipRightFill size={15} />}
                 />
               </Tooltip>
             </div>
@@ -536,7 +537,7 @@ export function SoundPlayerDock({
             className="om-nav-item om-sound-dock-icon"
             aria-label={t('Close player')}
             onClick={player.close}
-            icon={<RemixIcon name="close-line" size={15} />}
+            icon={<RiCloseLine size={15} />}
           />
         </Tooltip>
       </div>

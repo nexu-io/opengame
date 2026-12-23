@@ -67,6 +67,7 @@ import {
   type GameReactionValue,
 } from './gameReactions';
 import './gameFeedStage.css';
+import { RiArrowDownSLine, RiCloseLine, RiExternalLinkLine, RiFullscreenExitLine, RiFullscreenLine, RiGamepadLine, RiInformationLine, RiMoreLine, RiPaletteLine, RiRefreshLine, RiShareForwardLine, RiSparklingFill, RiSparklingLine, RiThumbDownFill, RiThumbDownLine, RiThumbUpFill, RiThumbUpLine, RiVolumeUpLine } from 'open-design-ui/icons';
 
 const WHEEL_SWITCH_COOLDOWN_MS = 550;
 const SWIPE_THRESHOLD_PX = 42;
@@ -134,7 +135,7 @@ function renderLikeBurstLayer(burstId: number) {
             '--om-gf-delay': p.delay,
           } as CSSProperties}
         >
-          <RemixIcon name="thumb-up-fill" size={p.size} />
+          <RiThumbUpFill size={p.size} />
         </span>
       ))}
     </span>
@@ -1220,25 +1221,21 @@ export function GameFeedStage({
             aria-label={t('Exit full screen')}
             onClick={handleToggleFullscreen}
           >
-            <RemixIcon name="fullscreen-exit-line" size={14} />
+            <RiFullscreenExitLine size={14} />
             <span>{t('Exit full screen')}</span>
           </Button>
         )}
 
         {cycledNotice && (
           <div className="om-gf-top-pill" role="status" aria-live="polite">
-            <RemixIcon name="sparkling-fill" size={12} />
+            <RiSparklingFill size={12} />
             <span>{t('New shuffled round')}</span>
           </div>
         )}
 
         {swipeHint && (
           <div className="om-gf-swipe-hint-pill" aria-live="polite">
-            <RemixIcon
-              name="arrow-down-s-line"
-              size={14}
-              className={swipeHint === 'previous' ? 'om-gf-chevron-up' : undefined}
-            />
+            <RiArrowDownSLine size={14} className={swipeHint === 'previous' ? 'om-gf-chevron-up' : undefined} />
             <span>
               {t(swipeHint === 'next' ? 'Release for next game' : 'Release for previous game')}
             </span>
@@ -1305,7 +1302,7 @@ export function GameFeedStage({
             data-kind="next"
             onClick={triggerNext}
           >
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
             <span>{t('Click or swipe for next game')}</span>
           </Button>
         )}
@@ -1332,14 +1329,14 @@ export function GameFeedStage({
                 className="om-gf-info-close"
                 aria-label={t('Close')}
                 onClick={() => setInfoOpen(false)}
-                icon={<RemixIcon name="close-line" size={14} />}
+                icon={<RiCloseLine size={14} />}
               />
             </div>
 
             <div className="om-gf-info-badges">
               {isTopEarningGame(game) && (
                 <span className="om-gf-info-badge" data-tone="top">
-                  <RemixIcon name="sparkling-fill" size={11} />
+                  <RiSparklingFill size={11} />
                   <span>{t('Top earning')}</span>
                 </span>
               )}
@@ -1371,7 +1368,7 @@ export function GameFeedStage({
 
             {isExternalGame ? (
               <div className="om-gf-audio-external" role="note">
-                <RemixIcon name="volume-up-line" size={14} />
+                <RiVolumeUpLine size={14} />
                 <span>{t('External game audio is controlled in-game or in your browser tab.')}</span>
               </div>
             ) : (
@@ -1407,11 +1404,7 @@ export function GameFeedStage({
                 aria-pressed={isLiked}
                 onClick={() => handleReact('like', 'info')}
               >
-                <RemixIcon
-                  name={isLiked ? 'thumb-up-fill' : 'thumb-up-line'}
-                  size={14}
-                  className="om-gf-like-icon"
-                />
+                {isLiked ? <RiThumbUpFill size={14} className="om-gf-like-icon" /> : <RiThumbUpLine size={14} className="om-gf-like-icon" />}
                 <span>{t(isLiked ? 'Liked' : 'Like')}</span>
                 <span
                   className="om-gf-info-pill-count"
@@ -1429,7 +1422,7 @@ export function GameFeedStage({
                 aria-pressed={isDisliked}
                 onClick={() => handleReact('dislike', 'info')}
               >
-                <RemixIcon name={isDisliked ? 'thumb-down-fill' : 'thumb-down-line'} size={14} />
+                {isDisliked ? <RiThumbDownFill size={14} /> : <RiThumbDownLine size={14} />}
                 <span>{t(isDisliked ? 'Disliked' : 'Dislike')}</span>
               </Button>
             </div>
@@ -1441,7 +1434,7 @@ export function GameFeedStage({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <RemixIcon name="external-link-line" size={12} />
+                <RiExternalLinkLine size={12} />
                 <span>{t('Original author · {author}', { author: game.external.author })}</span>
               </a>
             )}
@@ -1470,7 +1463,7 @@ export function GameFeedStage({
                 aria-label={t('Previous game')}
                 disabled={!canGoPrevious}
                 onClick={triggerPrevious}
-                icon={<RemixIcon name="arrow-down-s-line" size={18} className="om-gf-chevron-up" />}
+                icon={<RiArrowDownSLine size={18} className="om-gf-chevron-up" />}
               />
             </Tooltip>
           </div>
@@ -1482,7 +1475,7 @@ export function GameFeedStage({
                 className="om-gf-action-btn"
                 aria-label={t('Next game')}
                 onClick={triggerNext}
-                icon={<RemixIcon name="arrow-down-s-line" size={18} />}
+                icon={<RiArrowDownSLine size={18} />}
               />
             </Tooltip>
           </div>
@@ -1495,7 +1488,7 @@ export function GameFeedStage({
                   className="om-gf-action-btn"
                   aria-label={t('Surprise me', undefined, 'game')}
                   onClick={onSurpriseMe}
-                  icon={<RemixIcon name="gamepad-line" size={18} />}
+                  icon={<RiGamepadLine size={18} />}
                 />
               </Tooltip>
             </div>
@@ -1518,11 +1511,7 @@ export function GameFeedStage({
                 aria-pressed={isLiked}
                 onClick={() => handleReact('like', 'rail')}
               >
-                <RemixIcon
-                  name={isLiked ? 'thumb-up-fill' : 'thumb-up-line'}
-                  size={18}
-                  className="om-gf-like-icon"
-                />
+                {isLiked ? <RiThumbUpFill size={18} className="om-gf-like-icon" /> : <RiThumbUpLine size={18} className="om-gf-like-icon" />}
                 <span
                   className="om-gf-dock-inline-label"
                   data-bouncing={likeBurst?.surface === 'rail' ? 'true' : undefined}
@@ -1553,7 +1542,7 @@ export function GameFeedStage({
                   aria-label={t('Remix', undefined, 'game')}
                   onClick={() => onRemix()}
                 >
-                  <RemixIcon name="sparkling-line" size={17} />
+                  <RiSparklingLine size={17} />
                   <span className="om-gf-dock-inline-label">{t('Remix', undefined, 'game')}</span>
                 </Button>
               </Tooltip>
@@ -1575,7 +1564,7 @@ export function GameFeedStage({
                   aria-pressed={reskinControl.open}
                   onClick={() => reskinControl.onToggle()}
                 >
-                  <RemixIcon name="palette-line" size={17} />
+                  <RiPaletteLine size={17} />
                   <span className="om-gf-dock-inline-label">{t('1-click reskin')}</span>
                 </Button>
               </Tooltip>
@@ -1597,7 +1586,7 @@ export function GameFeedStage({
                     className="om-gf-action-btn"
                     aria-label={t('Share')}
                     onClick={onShare}
-                    icon={<RemixIcon name="share-forward-line" size={17} />}
+                    icon={<RiShareForwardLine size={17} />}
                   />
                 </Tooltip>
               )}
@@ -1623,14 +1612,14 @@ export function GameFeedStage({
                   data-active={moreOpen || undefined}
                   aria-label={t('More actions')}
                   aria-expanded={moreOpen}
-                  icon={<RemixIcon name="more-line" size={18} />}
+                  icon={<RiMoreLine size={18} />}
                 />
               }
             >
               <div className="om-gf-more-menu" role="menu" aria-label={t('More actions')}>
                 {isExternalGame ? (
                   <div className="om-gf-audio-external" role="note">
-                    <RemixIcon name="volume-up-line" size={14} />
+                    <RiVolumeUpLine size={14} />
                     <span>{t('External game audio is controlled in-game or in your browser tab.')}</span>
                   </div>
                 ) : (
@@ -1672,7 +1661,7 @@ export function GameFeedStage({
                     onReplay();
                   }}
                 >
-                  <RemixIcon name="refresh-line" size={15} />
+                  <RiRefreshLine size={15} />
                   <span>{t('Replay')}</span>
                 </Button>
 
@@ -1687,7 +1676,7 @@ export function GameFeedStage({
                     setInfoOpen(v => !v);
                   }}
                 >
-                  <RemixIcon name="information-line" size={15} />
+                  <RiInformationLine size={15} />
                   <span>{t('Game info')}</span>
                 </Button>
 
@@ -1702,7 +1691,7 @@ export function GameFeedStage({
                     handleToggleFullscreen();
                   }}
                 >
-                  <RemixIcon name={isFullscreen ? 'fullscreen-exit-line' : 'fullscreen-line'} size={15} />
+                  {isFullscreen ? <RiFullscreenExitLine size={15} /> : <RiFullscreenLine size={15} />}
                   <span>{t(isFullscreen ? 'Exit full screen' : 'Full screen')}</span>
                 </Button>
 
@@ -1717,7 +1706,7 @@ export function GameFeedStage({
                       onOpenExternal();
                     }}
                   >
-                    <RemixIcon name="external-link-line" size={15} />
+                    <RiExternalLinkLine size={15} />
                     <span>{t('Open external')}</span>
                   </Button>
                 )}
@@ -1733,7 +1722,7 @@ export function GameFeedStage({
                       onOpenInGameStudio();
                     }}
                   >
-                    <RemixIcon name="gamepad-line" size={15} />
+                    <RiGamepadLine size={15} />
                     <span>{t('Open in Game Studio')}</span>
                   </Button>
                 )}
@@ -1749,7 +1738,7 @@ export function GameFeedStage({
                       onShare();
                     }}
                   >
-                    <RemixIcon name="share-forward-line" size={15} />
+                    <RiShareForwardLine size={15} />
                     <span>{t('Share')}</span>
                   </Button>
                 )}
@@ -1765,7 +1754,7 @@ export function GameFeedStage({
                     setMoreOpen(false);
                   }}
                 >
-                  <RemixIcon name={isDisliked ? 'thumb-down-fill' : 'thumb-down-line'} size={15} />
+                  {isDisliked ? <RiThumbDownFill size={15} /> : <RiThumbDownLine size={15} />}
                   <span>{t(isDisliked ? 'Disliked' : 'Dislike')}</span>
                 </Button>
 
@@ -1780,7 +1769,7 @@ export function GameFeedStage({
                       rel="noopener noreferrer"
                       onClick={() => setMoreOpen(false)}
                     >
-                      <RemixIcon name="external-link-line" size={15} />
+                      <RiExternalLinkLine size={15} />
                       <span>{t('Original author · {author}', { author: game.external.author })}</span>
                     </a>
                   </>

@@ -85,6 +85,7 @@ export interface ParsedGenerationInput {
   savePendingRetryCount: number;
   savePendingRetryToken?: string;
   isSynthetic: boolean;
+  isInternal: boolean;
   surface?: string;
   cachedUploadedInputs: UploadedReferenceRecord[];
 }
@@ -211,6 +212,11 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
       || raw.is_synthetic === true
       || raw.is_synthetic === 1
       || raw.is_synthetic === '1',
+    isInternal:
+      raw.isInternal === true
+      || raw.is_internal === true
+      || raw.is_internal === 1
+      || raw.is_internal === '1',
     surface: trimmedStr(raw.surface),
     cachedUploadedInputs: Array.isArray(raw.__cachedUploadedInputs)
       ? raw.__cachedUploadedInputs

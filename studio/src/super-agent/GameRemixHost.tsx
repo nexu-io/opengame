@@ -8,7 +8,6 @@ import { resolveGameCloudTarget } from './gamePublish/gamePublishEntry';
 import { GameStageOverrideContext } from '../motion/game/gameStageOverride';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { gameApi, isIsolatedGameFrame, resolveGameFrameUrl } from '../motion/game/gameCatalogRuntime';
@@ -26,6 +25,7 @@ import type { GameCard, GameCustomization } from '../../../shared/game-contract'
 import type { SuperAgentActionCard, SuperAgentArtifact } from '../../../shared/super-agent';
 import { GameRemixPanel } from './GameRemixPanel';
 import { useGameReplayGuard } from './GameReplayGuard';
+import { RiErrorWarningLine, RiLoader4Line } from 'open-design-ui/icons';
 
 export type GameRemixOverrides = GameCustomization;
 
@@ -198,14 +198,14 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
   if (frame.key === loadKey && frame.failed) {
     return (
       <div className="om-remix-frame-state" role="alert">
-        <RemixIcon name="error-warning-line" size={22} />
+        <RiErrorWarningLine size={22} />
         <p>{t('Could not load this theme.')}</p>
         <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetry(v => v + 1)}>{t('Retry')}</Button>
       </div>
     );
   }
   if (privatePreviewBlocked || frame.key !== loadKey || !frame.url) {
-    return <div className="om-remix-frame-state" aria-busy="true"><RemixIcon name="loader-4-line" size={22} /></div>;
+    return <div className="om-remix-frame-state" aria-busy="true"><RiLoader4Line size={22} /></div>;
   }
   return (
     <iframe

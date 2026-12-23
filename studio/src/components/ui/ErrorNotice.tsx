@@ -4,13 +4,13 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useState } from 'react';
 import { recordBrowserDiagnostic } from '../../motion/diagnostics';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { errorNoticeMessage, type ErrorContext } from './errorNoticeMessage';
 import './errorNotice.css';
 import { useToast } from '../../hooks/useToast';
 import { StudioToastViewport } from '../StudioToastViewport';
 import { redactDiagnostic } from '../../../../scripts/diagnostic-redaction.mjs';
 import { cn } from './cn';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 export function ErrorNotice({ message, context = 'operation', compact = false, action, onDismiss, diagnostic }: {
   message: string;
@@ -51,7 +51,7 @@ export function ErrorNotice({ message, context = 'operation', compact = false, a
             className="motion-error-notice-close"
             aria-label={t('Dismiss error')}
             onClick={onDismiss}
-            icon={<RemixIcon name="close-line" size={14} />}
+            icon={<RiCloseLine size={14} />}
           />
         )}
       </div>

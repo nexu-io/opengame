@@ -22,6 +22,13 @@ export default defineConfig({
   root: rootDir,
   define: { ...testEndpointDefine(buildEnv), ...brandViteDefine(buildEnv) },
   base: process.env.OPENTV_WEB_BASE || '/',
+  // HTML is projected per request. Resolve lazy chunks and CSS assets from their
+  // importing file so the same immutable build works under either public base.
+  experimental: {
+    renderBuiltUrl(_filename, { hostType }) {
+      if (process.env.OPENTV_WEB_BASE === '/opentv-app/' && hostType !== 'html') return { relative: true };
+    },
+  },
   plugins: [
     react(),
     {

@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { Model, Modality } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ModelAvatar } from './settingsPrimitives';
 import { modelsForScenes, sceneDestination, type StudioScene, studioScenes, supportsScene, modelDestination, type StudioDestination } from './creativeStudios';
 import type { useMediaCatalog } from './useMediaCatalog';
+import { RiSearchLine, RiSettings3Line } from 'open-design-ui/icons';
 
 export function MediaModelChoices({ kind, scene, destination, onModel, onNavigate, openProviders, catalog, failed, retry }: ReturnType<typeof useMediaCatalog> & {
   onModel: (id: string) => void; kind: Modality; scene?: StudioScene | null; destination?: StudioDestination | null; onNavigate?: (target: StudioDestination) => void; openProviders?: () => void;
@@ -31,7 +31,7 @@ export function MediaModelChoices({ kind, scene, destination, onModel, onNavigat
     else onModel(model.id);
   }
   return <>
-    <label className="om-field"><RemixIcon name="search-line" size={15} /><input type="search" aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+    <label className="om-field"><RiSearchLine size={15} /><input type="search" aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="om-creative-model-list" aria-busy={!failed && !catalog}>
       {failed ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-creative-model-skeleton" />
@@ -40,6 +40,6 @@ export function MediaModelChoices({ kind, scene, destination, onModel, onNavigat
           <span><strong>{model.label}</strong><small className="om-muted">{providers.get(model.provider)?.label ?? model.provider}{' · '}{matchingScenes.filter(scene => supportsScene(model, scene)).map(scene => t(scene.label)).join(' / ')}{!available(model) && ' · ' + t('Setup required')}</small></span>
         </Button>) : <p className="om-muted">{t(query || scene ? 'No matching models' : openProviders ? 'No enabled models. Connect a provider or sync its models.' : 'No models available')}</p>}
     </div>
-    {openProviders && <Button variant="plain" className="om-nav-item" onClick={openProviders}><RemixIcon name="settings-3-line" size={15} />{t('Manage providers')}</Button>}
+    {openProviders && <Button variant="plain" className="om-nav-item" onClick={openProviders}><RiSettings3Line size={15} />{t('Manage providers')}</Button>}
   </>;
 }

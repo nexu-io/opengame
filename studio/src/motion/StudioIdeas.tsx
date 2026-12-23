@@ -1,7 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { MediaPreviewPlayer } from '../components/nle/MediaPreviewPlayer';
 import { usesCreateVideoLayout, type StudioDestination } from './creativeStudios';
@@ -30,6 +29,7 @@ import videoVfxFpvClip from './scene-art/video-vfx-fpv.mp4?url';
 import videoVfxWorld from './scene-art/video-vfx-world.webp';
 import videoVfxOptic from './scene-art/video-vfx-optic.webp';
 import '../../../packages/design-system/studio/discovery.css';
+import { RiAddLine, RiArrowRightLine, RiDownload2Line, RiFileCopyLine, RiPlayFill, RiSparklingFill, RiVoiceprintLine } from 'open-design-ui/icons';
 
 interface VideoGuidePreset {
   readonly id: 'bullet' | 'liquid' | 'fpv';
@@ -267,7 +267,7 @@ function ExampleMedia({ example, enabled, videoGuide }: { example: SceneExample;
     ) : clip && !failed ? <video ref={video} controls={!videoGuide} playsInline muted={videoGuide} loop={videoGuide} autoPlay={videoGuide ? autoplay : archivedClip} preload="none" poster={example.poster} src={clip} aria-label={t(example.title)} onError={() => setFailed(true)} /> : !example.audio && <img src={example.poster} alt="" referrerPolicy="no-referrer" />}
     {enabled && !videoGuide && archivedClip && !clip && !failed && <Button variant="plain" type="button" className="om-button om-scene-preview-action"
       disabled={requestedClip === example.clip} onClick={() => setRequestedClip(example.clip)}>
-      {requestedClip !== example.clip && <RemixIcon name="play-fill" size={14} />}
+      {requestedClip !== example.clip && <RiPlayFill size={14} />}
       {t(requestedClip === example.clip ? 'Loading…' : 'Play')}
     </Button>}
     {example.audio && !failed && enabled && <div className="om-scene-audio">
@@ -381,7 +381,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
               <div className="om-step-media-back">
                 <img src={preset.refSceneImg} alt="" />
                 <span className="om-step-clip-badge">
-                  <RemixIcon name="play-fill" size={10} />
+                  <RiPlayFill size={10} />
                   <span>{preset.refSceneBadge}</span>
                 </span>
               </div>
@@ -478,12 +478,12 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
                   );
                   onPrompt(t(preset.fullPrompt));
                 }}>
-                  <RemixIcon name="sparkling-fill" size={12} />
+                  <RiSparklingFill size={12} />
                   <span>{t('Remix this style')}</span>
                 </Button>
                 <div className="om-step-output-dock" aria-hidden="true">
-                  <span className="om-step-output-icon"><RemixIcon name="download-2-line" size={13} /></span>
-                  <span className="om-step-output-icon"><RemixIcon name="file-copy-line" size={13} /></span>
+                  <span className="om-step-output-icon"><RiDownload2Line size={13} /></span>
+                  <span className="om-step-output-icon"><RiFileCopyLine size={13} /></span>
                 </div>
               </div>
             </div>
@@ -520,7 +520,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         </span>
         <span className="om-video-remix-cta" aria-hidden="true">
           <span>{t('Try preset')}</span>
-          <RemixIcon name="arrow-right-line" size={14} />
+          <RiArrowRightLine size={14} />
         </span>
       </Button>
     </section>;
@@ -585,14 +585,14 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
       <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
       <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
-        <RemixIcon name="add-line" size={15} />{t(designImage ? 'Use this example' : idea.title)}
+        <RiAddLine size={15} />{t(designImage ? 'Use this example' : idea.title)}
       </Button>
     </>}
   </section> : <section className={`om-scene-guide om-scene-hero${blendGuide ? ' om-image-guide' : ''}`}>
     {blendGuide && <ImageGuideHeading title={t(idea.title)} description={t(idea.prompt)} />}
     <div className="om-scene-hero-stage">
       {scene.id === 'speech'
-        ? <blockquote className="om-speech-script"><RemixIcon name="voiceprint-line" size={28} /><p>{t(idea.prompt)}</p></blockquote>
+        ? <blockquote className="om-speech-script"><RiVoiceprintLine size={28} /><p>{t(idea.prompt)}</p></blockquote>
         : <ExampleMedia key={idea.title} example={idea} enabled={active} videoGuide={destination.studio.id === 'cinema' && scene.modality === 'video'} />}
     </div>
     {options.length > 1 && <div className="om-scene-hero-examples" role="group" aria-label={t('Try an idea')}>{options.map((item, index) =>
@@ -604,7 +604,7 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       {scene.id !== 'speech' && <p className="om-muted">{t(idea.prompt)}</p>}
     </div>}
     <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
-      <RemixIcon name="add-line" size={15} />{t('Use this example')}
+      <RiAddLine size={15} />{t('Use this example')}
     </Button>
   </section>;
 }

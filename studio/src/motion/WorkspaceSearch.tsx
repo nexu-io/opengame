@@ -5,12 +5,12 @@ import { Button } from 'open-design-ui/button';
 import type { CreativeStudio, ExploreCommunity } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { Tooltip } from '../components/ui/Tooltip';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import type { StudioDestination } from './creativeStudios';
 import type { DesignSceneTarget, SettingsSection } from './workspacePageRouting';
 import * as tracking from './pageTracking';
 import { WorkspaceSearchResults, loadWorkspaceSearchResults, preloadOnIntent } from './workspaceFeatureImports';
+import { RiSearchLine } from 'open-design-ui/icons';
 
 function shortcutKeyLabel(): string {
   if (typeof navigator === 'undefined') return 'Ctrl+K';
@@ -98,7 +98,7 @@ function LocalWorkspaceSearch(props: WorkspaceSearchProps) {
       className={onChoose ? 'om-nav-item om-workspace-search-trigger' : 'om-nav-item om-workspace-search-trigger om-header-icon'}
       aria-label={t('Search workspace')}
     >
-      <RemixIcon name="search-line" size={17} />
+      <RiSearchLine size={17} />
       {onChoose && t('Search workspace')}
     </Button>
   );

@@ -2,11 +2,11 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useRef, useState, type CSSProperties } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { brandFile, type BrandKit } from './brandKitClient';
 import type { BrandSample } from '../../../shared/brand-kit';
+import { RiAddLine, RiCloseLine, RiEditLine, RiExternalLinkLine } from 'open-design-ui/icons';
 
 // These are measured artwork values, never application theme roles or remote CSS.
 function appearance(values: CSSProperties): CSSProperties {
@@ -42,7 +42,7 @@ export function BrandKitInspector({ kit, busy, save }: { kit: BrandKit; busy: bo
       {section === 'Components' && <BrandComponents sample={sample} />}
       {section === 'Rules and sources' && <>
         {context.rules.map((rule, index) => <div className="om-brand-fact" key={index}>{rule}</div>)}
-        <a className="om-text-link" href={kit.url} target="_blank" rel="noreferrer">{kit.catalogId ? t('View original design system') : new URL(kit.url).hostname}<RemixIcon name="external-link-line" size={14} /></a>
+        <a className="om-text-link" href={kit.url} target="_blank" rel="noreferrer">{kit.catalogId ? t('View original design system') : new URL(kit.url).hostname}<RiExternalLinkLine size={14} /></a>
         {!kit.catalogId && <a className="om-text-link" href={brandFile(kit, 'website.png')} target="_blank" rel="noreferrer">{t('View captured website')}</a>}
         {sample.sources?.filter(source => source.capturedAt).slice(0,1).map(source => <span className="om-muted" key={source.url}>{new Date(source.capturedAt!).toLocaleString()}</span>)}
         {sample.tokens && <details><summary className="om-text-link">{t('Design tokens')} · {Object.keys(sample.tokens.cssVariables).length}</summary><div className="om-brand-token-list">{Object.entries(sample.tokens.cssVariables).map(([key, value]) => <div className="om-brand-fact" key={key}><strong>{key}</strong><code>{value}</code></div>)}</div></details>}
@@ -81,14 +81,14 @@ function BrandContextEditor({ kit, busy, save }: { kit: BrandKit; busy: boolean;
   return <div className="om-card-stack" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!disabled) void upload([...event.dataTransfer.files]); }}>
     <StudioToastViewport {...toast} />
     <div className="om-control-row om-brand-context-actions">
-      <Button size="sm" variant="ghost" className="om-button h-auto" disabled={disabled} onClick={() => filesInput.current?.click()}><RemixIcon name="add-line" size={16} />{t(uploading ? 'Uploading' : 'Add files')}</Button>
+      <Button size="sm" variant="ghost" className="om-button h-auto" disabled={disabled} onClick={() => filesInput.current?.click()}><RiAddLine size={16} />{t(uploading ? 'Uploading' : 'Add files')}</Button>
       <Button size="sm" variant="ghost" className="om-button h-auto" disabled={disabled} onClick={() => folderInput.current?.click()}>{t('Add a folder')}</Button>
       <Button size="sm" variant="ghost" className="om-button h-auto" disabled={disabled} onClick={() => { setWriting(true); setEditingRule(null); setRule(''); }}>{t('Write a rule')}</Button>
     </div>
     <input ref={filesInput} type="file" hidden multiple onChange={event => { void upload([...event.target.files || []]); event.target.value = ''; }} />
     <input ref={folderInput} type="file" hidden multiple {...{ webkitdirectory: '' }} onChange={event => { void upload([...event.target.files || []]); event.target.value = ''; }} />
-    {context.files.map(file => <div className="om-brand-context-row" key={file.id}><a className="om-text-link" href={brandFile(kit, file.path)} download>{file.name}</a><span className="om-muted">{Math.ceil(file.size / 1024)} KB</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove file')}: ${file.name}`} onClick={() => void save({ remove: file.id }).catch(() => {})} icon={<RemixIcon name="close-line" size={16} />} /></div>)}
-    {context.rules.map((value, index) => <div className="om-brand-context-row" key={index}><span>{value}</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Edit rule')}: ${index + 1}`} onClick={() => { setWriting(true); setEditingRule(index); setRule(value); }} icon={<RemixIcon name="edit-line" size={16} />} /><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove rule')}: ${index + 1}`} onClick={() => void save({ rules: context.rules.filter((_, i) => i !== index) }).catch(() => {})} icon={<RemixIcon name="close-line" size={16} />} /></div>)}
+    {context.files.map(file => <div className="om-brand-context-row" key={file.id}><a className="om-text-link" href={brandFile(kit, file.path)} download>{file.name}</a><span className="om-muted">{Math.ceil(file.size / 1024)} KB</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove file')}: ${file.name}`} onClick={() => void save({ remove: file.id }).catch(() => {})} icon={<RiCloseLine size={16} />} /></div>)}
+    {context.rules.map((value, index) => <div className="om-brand-context-row" key={index}><span>{value}</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Edit rule')}: ${index + 1}`} onClick={() => { setWriting(true); setEditingRule(index); setRule(value); }} icon={<RiEditLine size={16} />} /><IconButton size="xs" variant="ghost" className="om-button om-icon-button" disabled={disabled} aria-label={`${t('Remove rule')}: ${index + 1}`} onClick={() => void save({ rules: context.rules.filter((_, i) => i !== index) }).catch(() => {})} icon={<RiCloseLine size={16} />} /></div>)}
     {writing && <form className="om-card-stack" onSubmit={event => { event.preventDefault(); const rules = [...context.rules]; if (editingRule === null) rules.push(rule); else rules[editingRule] = rule; void save({ rules }).then(() => { setWriting(false); setRule(''); }).catch(() => {}); }}><label className="om-field"><textarea aria-label={t('Brand rule')} rows={3} maxLength={2000} required value={rule} onChange={event => setRule(event.target.value)} /></label><div className="om-brand-actions"><Button size="sm" variant="ghost" className="om-button h-auto" type="button" onClick={() => setWriting(false)}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={disabled || !rule.trim()}>{t('Save rule')}</Button></div></form>}
   </div>;
 }

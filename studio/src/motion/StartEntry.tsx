@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { useI18n } from '../i18n/I18n';
 import { gatewayRequest } from './gatewayClient';
@@ -17,6 +16,7 @@ import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { prefetchShowcase } from './signInShowcaseLoader';
 import styles from './StartEntry.module.css';
+import { RiExternalLinkLine, RiSparklingFill } from 'open-design-ui/icons';
 
 /**
  * Top-right / sidebar call to action for visitors who are not signed in: it takes the avatar's place. One click starts
@@ -186,7 +186,7 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
           render={
             <Button ref={triggerRef} onPointerEnter={warm} onFocus={warm} onPointerDown={warm}
               variant="plain" type="button" className={styles.start} disabled={busy || syncing} onClick={event => void start(event)}>
-              <RemixIcon className={styles.icon} name="sparkling-fill" size={14} />
+              <RiSparklingFill className={styles.icon} size={14} />
               <span>{t(syncing ? 'Finishing sign-in' : activationUrl ? 'Continue in browser' : authorizing ? 'Signing in…' : 'Get started')}</span>
             </Button>
           }
@@ -208,7 +208,7 @@ export function StartEntry({ account, trackingPage, openAccount }: { account: Ac
                     onClick={event => trackBrowserReopen(event.detail === 0 ? 'keyboard' : 'pointer')}
                   >
                     <span>{t('Continue in browser')}</span>
-                    <RemixIcon name="external-link-line" size={13} />
+                    <RiExternalLinkLine size={13} />
                   </a>
                 )}
                 <Button variant="plain" type="button" className={styles.popoverSecondary} disabled={cancelling} onClick={() => void cancelSignIn()}>

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import {
@@ -14,6 +13,7 @@ import {
 import '../../../packages/design-system/studio/discovery.css';
 import '../design/design.css';
 import './sceneDiscovery.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 type CinemaFilterId = 'all' | 'image-to-video' | CinemaCategoryId;
 
@@ -152,7 +152,7 @@ export function CinemaStudioPage({ onTemplate, onStart }: {
             );
             onStart();
           }}>
-            <span>{t('Create video')}</span><RemixIcon name="arrow-right-line" size={18} />
+            <span>{t('Create video')}</span><RiArrowRightLine size={18} />
           </Button>
         </div>
       </section>

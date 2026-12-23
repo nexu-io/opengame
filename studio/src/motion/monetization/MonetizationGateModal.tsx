@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { planMediaEntitlement } from '../../../../shared/account-plan';
+import { classifyBalanceGateAudience } from '../../../../shared/plan-audience';
 import { directAttributedBillingUrl } from '../../../../shared/product-identity';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { useI18n } from '../../i18n/I18n';
@@ -37,7 +38,9 @@ import {
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
+import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
+import { RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiInformationLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
 
 const FAST_POLL_INTERVAL_MS = 5000;
 const SLOW_POLL_INTERVAL_MS = 15000;
@@ -70,14 +73,9 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
   const num = Number(balance);
   return Number.isFinite(num) ? num : null;
 }
-
 function hasEntitlementImproved(
-  gateKind: MonetizationGateKind,
-  prevPlan: string | undefined,
-  prevBalance: number | null,
-  prevQuota: number | null,
-  updated: AccountSummary | null | undefined,
-  options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
+  gateKind: MonetizationGateKind, prevPlan: string | undefined, prevBalance: number | null, prevQuota: number | null,
+  updated: AccountSummary | null | undefined, options?: { reason?: MonetizationGateRequest['reason']; requiredPlan?: MonetizationGateRequest['requiredPlan'] },
 ): boolean {
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
   const { planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
@@ -87,8 +85,10 @@ function hasEntitlementImproved(
   switch (effectiveKind) {
     case 'plan':
       if (options?.requiredPlan === 'go') return planChanged && Boolean(nextPlan && nextPlan !== 'free');
-      if (options?.requiredPlan !== 'pro') return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
-      return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
+      if (options?.requiredPlan === 'pro') return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
+      if (options?.requiredPlan === 'max') return planChanged && !['free', 'go', 'plus', 'pro'].includes(nextPlan ?? '');
+      if (options?.requiredPlan === 'ultra') return planChanged && isUltraPlanTier(nextPlan);
+      return planChanged && planMediaEntitlement(nextPlan) !== 'not-included';
     case 'resolution':
       return planChanged && !['free', 'go', 'plus'].includes(nextPlan ?? '');
     case 'concurrency':
@@ -103,42 +103,14 @@ function hasEntitlementImproved(
   }
 }
 
-type GatePresentation = {
-  tone: 'accent' | 'warning' | 'danger';
-  icon: 'sparkling-line' | 'lock-line' | 'flashlight-line' | 'image-line' | 'stack-line';
-  badge: string;
-  title: string;
-  description: string;
-  perksTitle: string;
-  ctaLabel: string;
-};
-
 function describeGatePresentation(
   gate: MonetizationGateRequest,
   t: ReturnType<typeof useI18n>['t'],
+  planTier?: PlanGateTier,
 ): GatePresentation {
   switch (gate.kind) {
     case 'plan':
-      if (gate.requiredPlan === 'pro') {
-        return {
-          tone: 'accent',
-          icon: 'sparkling-line',
-          badge: t('Pro or above'),
-          title: t('Upgrade to Pro'),
-          description: t('Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.'),
-          perksTitle: t('Included with OpenDesign Pro & above'),
-          ctaLabel: t('Upgrade plan'),
-        };
-      }
-      return {
-        tone: 'accent',
-        icon: 'sparkling-line',
-        badge: t('Plus and above'),
-        title: t('Upgrade to Plus'),
-        description: t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.'),
-        perksTitle: t('Included with OpenDesign Plus & above'),
-        ctaLabel: t('Upgrade plan'),
-      };
+      return describePlanGate(planTier, t);
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {
@@ -526,7 +498,6 @@ export function MonetizationGateModal() {
   const isPlanNotIncluded = gate.kind === 'plan' || (gate.kind === 'balance' && gate.reason === 'plan_not_included');
   const chatModel = gate.hookId === 'model_picker_upgrade' && gate.modality === 'all' && isPlanNotIncluded;
   const requiresGoPlan = chatModel && gate.requiredPlan === 'go';
-  const requiresProPlan = isPlanNotIncluded && gate.requiredPlan === 'pro';
   const isBalance = gate.kind === 'balance';
   const isResolution = gate.kind === 'resolution';
   const isPastDue = gate.kind === 'balance' && gate.reason === 'billing_past_due';
@@ -546,6 +517,22 @@ export function MonetizationGateModal() {
         authMode: rawCloudAccount.authMode ?? storedHostedAccount?.authMode,
       }
     : storedHostedAccount;
+  const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
+  const isPaidAccount = classifyBalanceGateAudience(accountPlanRaw) === 'paid';
+  const isUltra = isUltraPlanTier(accountPlanRaw);
+  const isMax = isMaxPlanTier(accountPlanRaw);
+  const isPro = isProPlanTier(accountPlanRaw);
+  const isGoOrPlus = isGoOrPlusPlanTier(accountPlanRaw);
+  const effectivePlanTier = isPlanNotIncluded
+    ? resolvePlanGateTier({ requiredPlan: gate.requiredPlan, isPaidAccount, isGoOrPlus, isPro, isMax, isUltra })
+    : undefined;
+  const explicitTargetTier = gate.requiredPlan === 'pro' || gate.requiredPlan === 'max' || gate.requiredPlan === 'ultra'
+    ? gate.requiredPlan
+    : undefined;
+  const resolvedRecommendedPlan = gate.recommendedPlan
+    ?? (isPlanNotIncluded && !requiresGoPlan
+      ? (explicitTargetTier ?? (!isPaidAccount ? 'plus' : undefined))
+      : undefined);
   const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
   const pricingHref = isMediaTopUp
     ? useHostedRechargeHandoff
@@ -561,7 +548,8 @@ export function MonetizationGateModal() {
         hookId,
         studioId: gate.studioId ?? 'unknown',
         modality: gate.modality ?? 'all',
-        ...(isPlanNotIncluded && !requiresGoPlan ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+        ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
+        ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       });
   const useCloudNativeHandoff = cloudWeb && !isDesktopApp() && !isMediaTopUp;
   const primaryHref = useCloudNativeHandoff
@@ -572,22 +560,17 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
       }),
       undefined,
-      { requireAuth: true, persistAuthContext: false },
+      { requireAuth: true, persistAuthContext: false, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
     )
     : pricingHref;
-  const accountPlanRaw = account?.state === 'signed-in' ? account.plan : undefined;
-  const isUltra = isUltraPlanTier(accountPlanRaw);
   const isUltraMediaQuota = isUltra && isMediaQuota;
-  const isMax = isMaxPlanTier(accountPlanRaw);
-  const isPro = isProPlanTier(accountPlanRaw);
-  const isGoOrPlus = isGoOrPlusPlanTier(accountPlanRaw);
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
   const isTeamMemberBillingBlocked = billingNotice.isTeamNonOwner && isBalance && !isPlanNotIncluded && !chatModel;
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
-  const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t);
+  const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t, effectivePlanTier);
   const title = isTeamMemberBillingBlocked
     ? (isPastDue ? t('Contact workspace owner about billing') : t('Workspace credits depleted'))
     : chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
@@ -679,7 +662,7 @@ export function MonetizationGateModal() {
           ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
         }),
         undefined,
-        { requireAuth: true },
+        { requireAuth: true, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
       );
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
@@ -698,7 +681,8 @@ export function MonetizationGateModal() {
       hookId,
       studioId: gate?.studioId,
       modality: gate?.modality,
-      ...(isPlanNotIncluded && !requiresGoPlan ? { recommendedPlan: (requiresProPlan ? 'pro' : 'plus') as 'plus' | 'pro' } : {}),
+      ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}),
+      ...(gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}),
       ...(cloudWeb ? { persistAuthContext: true } : {}),
     });
     routeUpgradeClick(event, source, activeEntryId, {
@@ -733,7 +717,7 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !isTeamMemberBillingBlocked && !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota;
+  const showPerks = !isTeamMemberBillingBlocked && !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
   const showCampaignPromo = campaign && !isTeamMemberBillingBlocked && !isPastDue && !isUltra && !isMediaTopUp;
 
   const gatePerks = !showPerks
@@ -829,10 +813,10 @@ export function MonetizationGateModal() {
       ? { label: t('Weekly quota'), tone: 'warn' as const }
       : isBalance && !isPlanNotIncluded
         ? { label: t('Credits required'), tone: 'warn' as const }
-        : isResolution || requiresProPlan
+        : isResolution
           ? { label: t('Pro or above'), tone: 'neutral' as const }
           : isPlanNotIncluded
-            ? { label: t('Plus or above'), tone: 'neutral' as const }
+            ? { label: presentation.badge, tone: 'neutral' as const }
             : { label: t('Parallel Builds'), tone: 'neutral' as const };
 
   const kvRows: Array<{ label: string; value: string; tone?: 'warn' | 'danger' }> = [
@@ -841,7 +825,9 @@ export function MonetizationGateModal() {
   if (isPastDue) {
     kvRows.push({ label: t('Billing status'), value: t('Payment method required'), tone: 'danger' });
   } else if (isPlanNotIncluded) {
-    kvRows.push({ label: t('Required plan'), value: headerTag.label });
+    if (presentation.requiredPlanLabel) {
+      kvRows.push({ label: t('Required plan'), value: presentation.requiredPlanLabel });
+    }
   } else if (isResolution) {
     kvRows.push({ label: t('Required plan'), value: t('Pro or above') });
   } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
@@ -897,7 +883,7 @@ export function MonetizationGateModal() {
             <div className="om-mg-head-end">
               <span className="om-mg-tag" data-tone={headerTag.tone}>{headerTag.label}</span>
               <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={() => handleDismiss('close_button')}>
-                <RemixIcon name="close-line" size={16} />
+                <RiCloseLine size={16} />
               </Button>
             </div>
           </header>
@@ -921,7 +907,7 @@ export function MonetizationGateModal() {
                 <p className="om-mg-perks-title">{perksTitle}</p>
                 <ul className="om-mg-perks-list">
                   {gatePerks.map(perk => (
-                    <li key={perk}><RemixIcon name="check-line" size={13} /><span>{perk}</span></li>
+                    <li key={perk}><RiCheckLine size={13} /><span>{perk}</span></li>
                   ))}
                 </ul>
               </div>
@@ -930,7 +916,7 @@ export function MonetizationGateModal() {
             {showCampaignPromo && (
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
-                  <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
+                  <RiFlashlightFill size={13} className="om-mg-promo-icon" />
                   <span>
                     {isMax
                       ? t('Year-End 60% off · Ultra from $200/mo')
@@ -943,7 +929,7 @@ export function MonetizationGateModal() {
 
             {isTeamMemberBillingBlocked && !recovered && (
               <div className="om-mg-status" data-tone="warn" role="status" data-testid="monetization-gate-contact-owner">
-                <RemixIcon name="information-line" size={15} />
+                <RiInformationLine size={15} />
                 <span>
                   {billingNotice.workspaceName
                     ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
@@ -954,14 +940,14 @@ export function MonetizationGateModal() {
 
             {recovered && !resumeError && (
               <div className="om-mg-status" data-tone="success" role="status" data-testid="monetization-gate-recovered">
-                <RemixIcon name="checkbox-circle-fill" size={15} />
+                <RiCheckboxCircleFill size={15} />
                 <span>{t('Plan updated! Returning to your workspace…')}</span>
               </div>
             )}
 
             {resumeError && (
               <div className="om-mg-status" data-tone="danger" role="alert" data-testid="monetization-gate-resume-error">
-                <RemixIcon name="error-warning-line" size={15} />
+                <RiErrorWarningLine size={15} />
                 <span>{resumeError}</span>
                 {gate.onRecovered && (
                   <Button
@@ -979,7 +965,7 @@ export function MonetizationGateModal() {
 
             {polling && !recovered && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="monetization-gate-polling">
-                <RemixIcon name="loader-4-line" size={15} className="animate-spin motion-reduce:animate-none" />
+                <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
                 <span>{t('Checking every 5s. Returning after checkout resumes automatically.')}</span>
                 <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
                   {t('Check now')}
@@ -989,7 +975,7 @@ export function MonetizationGateModal() {
 
             {pollTimedOut && !polling && !recovered && (
               <div className="om-mg-status" role="status" data-testid="monetization-gate-poll-timeout">
-                <RemixIcon name="refresh-line" size={15} />
+                <RiRefreshLine size={15} />
                 <span>{t('Auto-check paused. Click to recheck after checkout.')}</span>
                 <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
                   {t('Check now')}

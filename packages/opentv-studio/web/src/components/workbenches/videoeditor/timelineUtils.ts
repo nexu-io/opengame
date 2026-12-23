@@ -27,8 +27,11 @@ export function resolveMediaTrack(
 ): EditorTrackKind {
   if (asset.kind !== 'audio') return 'video';
   if (target === 'audio-vo') return target;
-  if (hint === 'audio-sfx' || asset.role === 'sfx') return 'audio-sfx';
-  if (target === 'audio-bgm' || hint === 'audio-bgm' || asset.role === 'bgm') return 'audio-bgm';
+  const normalizedRole = typeof asset.role === 'string' ? asset.role.trim().toLowerCase() : '';
+  if (hint === 'audio-sfx' || normalizedRole === 'sfx') return 'audio-sfx';
+  if (target === 'audio-bgm' || hint === 'audio-bgm' || normalizedRole === 'bgm' || normalizedRole === 'music') {
+    return 'audio-bgm';
+  }
   return 'audio-vo';
 }
 
@@ -98,21 +101,39 @@ export function sortNodesLeftToRight(nodes: CanvasNode[]): CanvasNode[] {
   });
 }
 
-function resolveAudioTrackKind(
-  node: CanvasNode,
-  asset?: AssetRef,
+const MUSIC_MODEL_RE = /(?:^|[-_/:])(?:music|suno|udio)(?:[-_/.]|$)/i;
+const SFX_MODEL_RE = /sfx|sound[-_]?effect/i;
+
+export function resolveAudioTrackKind(
+  node: Pick<CanvasNode, 'data'>,
+  asset?: Pick<AssetRef, 'role'>,
 ): Exclude<EditorTrackKind, 'video'> {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const trackKind = typeof data.audioTrackKind === 'string' ? data.audioTrackKind.trim().toLowerCase() : '';
+  const nodeRole = typeof data.role === 'string' ? data.role.trim().toLowerCase() : '';
+  const assetRole = typeof asset?.role === 'string' ? asset.role.trim().toLowerCase() : '';
+  const mode = typeof data.mode === 'string' ? data.mode.trim().toLowerCase() : '';
+  const model = typeof data.model === 'string' ? data.model.trim() : '';
+
   if (
-    node.data.audioTrackKind === 'bgm' ||
-    asset?.role === 'bgm' ||
-    node.data.mode === 'text-to-music'
+    trackKind === 'bgm' ||
+    trackKind === 'music' ||
+    nodeRole === 'bgm' ||
+    nodeRole === 'music' ||
+    assetRole === 'bgm' ||
+    assetRole === 'music' ||
+    mode === 'text-to-music' ||
+    (model && MUSIC_MODEL_RE.test(model))
   ) {
     return 'audio-bgm';
   }
   if (
-    node.data.audioTrackKind === 'sfx' ||
-    asset?.role === 'sfx' ||
-    node.data.mode === 'text-to-sfx'
+    trackKind === 'sfx' ||
+    nodeRole === 'sfx' ||
+    assetRole === 'sfx' ||
+    mode === 'text-to-sfx' ||
+    mode === 'sfx' ||
+    (model && SFX_MODEL_RE.test(model))
   ) {
     return 'audio-sfx';
   }
@@ -134,6 +155,38 @@ function getNodeVisualAssets(node: CanvasNode): AssetRef[] {
 function getNodeAudioAssets(node: CanvasNode): AssetRef[] {
   if (node.type !== 'audio') return [];
   return (node.data.outputAssets ?? []).filter((a) => a.kind === 'audio');
+}
+
+/**
+ * Finds a static image keyframe/poster associated with a video node (either attached in
+ * `inputAssets` or produced by a directly connected upstream `image`/`stage3d` node) so the
+ * video editor media bin and preview monitor avoid black boxes while `<video>` metadata loads
+ * (OPEND-8704).
+ */
+export function findUpstreamPosterAsset(
+  canvas: Pick<CanvasDocument, 'nodes' | 'edges'> | null | undefined,
+  nodeId: string | undefined,
+): AssetRef | undefined {
+  if (!canvas?.nodes?.length || !nodeId) return undefined;
+  const node = canvas.nodes.find((n) => n.id === nodeId);
+  if (!node) return undefined;
+  const directInputImage = (node.data.inputAssets ?? []).find(
+    (a) => a.kind === 'image' && Boolean(a.relativePath || a.url),
+  );
+  if (directInputImage) return directInputImage;
+
+  const edges = canvas.edges ?? [];
+  const nodeById = new Map(canvas.nodes.map((n) => [n.id, n]));
+  for (const edge of edges) {
+    if (edge.target !== nodeId) continue;
+    const src = nodeById.get(edge.source);
+    if (!src || (src.type !== 'image' && src.type !== 'stage3d')) continue;
+    const img = (src.data.outputAssets ?? []).find(
+      (a) => a.kind === 'image' && Boolean(a.relativePath || a.url),
+    );
+    if (img) return img;
+  }
+  return undefined;
 }
 
 export function importSubtitlesFromCanvas(

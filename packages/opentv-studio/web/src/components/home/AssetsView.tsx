@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../../shared/public-base.ts';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { use, useCallback, useEffect, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
@@ -422,7 +423,7 @@ export function AssetsView() {
                             <span key={idx} style={{ height: h }} />
                           ))}
                         </div>
-                        <audio src={crossStudio ? crossStudio.fileUrl : mediaUrl} controls preload="none" />
+                        <audio src={crossStudio ? apiPath(crossStudio.fileUrl) : mediaUrl} controls preload="none" />
                       </div>
                     )}
                     {asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio' && (
@@ -549,7 +550,7 @@ export function AssetsView() {
                 {payload.kind === 'video'
                   ? (
                     <video
-                      src={isCrossStudioAsset(payload) ? payload.crossStudio.fileUrl : api.getAssetFileUrl(payload.projectId, payload)}
+                      src={isCrossStudioAsset(payload) ? apiPath(payload.crossStudio.fileUrl) : api.getAssetFileUrl(payload.projectId, payload)}
                       controls
                       autoPlay
                       playsInline
@@ -557,7 +558,7 @@ export function AssetsView() {
                   )
                   : (
                     <img
-                      src={isCrossStudioAsset(payload) ? payload.crossStudio.fileUrl : api.getAssetFileUrl(payload.projectId, payload)}
+                      src={isCrossStudioAsset(payload) ? apiPath(payload.crossStudio.fileUrl) : api.getAssetFileUrl(payload.projectId, payload)}
                       alt={payload.name}
                     />
                   )}

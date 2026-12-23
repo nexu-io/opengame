@@ -3,8 +3,8 @@ import { Tooltip } from "../components/ui/Tooltip";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { POPUP_LAYER, popupSurface } from '../components/ui/Menu';
-import { MotionIcon } from './icons';
 import { useI18n } from '../i18n/I18n';
+import { RiSideBarLine } from "open-design-ui/icons";
 
 /** A transient project preview never changes the pinned navigation width. */
 export function WorkspaceProjectsButton({ expanded, previewEnabled, onToggle, children, applicationRef }: {
@@ -33,7 +33,7 @@ export function WorkspaceProjectsButton({ expanded, previewEnabled, onToggle, ch
     setPreviewOpen(previewEnabled && next);
   }}>
     <Tooltip label={t(expanded ? 'Close project list' : 'Open project list')} wrap side="bottom"><Popover.Trigger ref={trigger} openOnHover={previewEnabled} delay={180} closeDelay={160}
-      render={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t(expanded ? 'Close project list' : 'Open project list')} icon={<MotionIcon name="sidebar" size={16} />} />}
+      render={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t(expanded ? 'Close project list' : 'Open project list')} icon={<RiSideBarLine size={16} className="motion-icon" />} />}
       aria-expanded={expanded || open} aria-controls="om-project-navigation"
       onClick={() => { setPreviewOpen(false); onToggle(); }}>
     </Popover.Trigger></Tooltip>

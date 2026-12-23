@@ -33,6 +33,7 @@ import { briefPresetsFor, type BriefPreset } from './steps/briefPresets';
 import { BriefChoiceField } from './steps/BriefChoiceField';
 import { isScenarioConflictError, stepStatusLabel } from './steps/stepUtils';
 import { cleanBriefForSave, useBriefAutosave } from './useBriefAutosave';
+import { RiAddLine, RiArrowRightLine, RiBookOpenLine, RiCloseLine, RiCodeSSlashLine, RiEqualizerLine, RiPlayFill, RiPlugLine, RiRefreshLine, RiRouteLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const PRIMARY_FIELDS_BY_SCENARIO: Record<ScenarioId, readonly string[]> = {
   'black-friday': ['productName', 'salePrice', 'promoCode', 'saleWindow', 'audience', 'cta'],
@@ -423,7 +424,7 @@ export function ScenarioAgentModeView({
                     variant="ghost"
                     type="button"
                     aria-label={t('Remove item')}
-                    icon={<RemixIcon name="close-line" size={14} />}
+                    icon={<RiCloseLine size={14} />}
                     onClick={() => {
                       const next = arrayVal.filter((_, i) => i !== idx);
                       updateField(field.id, next);
@@ -437,7 +438,7 @@ export function ScenarioAgentModeView({
                 variant="ghost"
                 size="xs"
                 type="button"
-                icon={<RemixIcon name="add-line" size={14} />}
+                icon={<RiAddLine size={14} />}
                 onClick={() => updateField(field.id, [...(arrayVal.length ? arrayVal : ['']), ''])}
               >
                 {t('Add item')}
@@ -497,14 +498,14 @@ export function ScenarioAgentModeView({
                   variant="ghost"
                   size="xs"
                   type="button"
-                  icon={<RemixIcon name="close-line" size={14} />}
+                  icon={<RiCloseLine size={14} />}
                   onClick={() => setSelectedSlideId(null)}
                 >
                   {t('Hide preview')}
                 </Button>
               ) : (
                 <span className="om-badge om-agent-showcase-tag">
-                  <RemixIcon name="sparkling-line" size={11} />
+                  <RiSparklingLine size={11} />
                   <span>{t('Examples')}</span>
                 </span>
               )}
@@ -557,7 +558,7 @@ export function ScenarioAgentModeView({
                   variant="secondary"
                   size="xs"
                   type="button"
-                  icon={<RemixIcon name="arrow-right-line" size={13} />}
+                  icon={<RiArrowRightLine size={13} />}
                   onClick={() => onOpenStep(selectedSlide.stepId)}
                 >
                   {t('Open step')}
@@ -605,7 +606,7 @@ export function ScenarioAgentModeView({
                     )}
                     {slide.video && (
                       <span className="om-agent-showcase-play" aria-hidden="true">
-                        <RemixIcon name="play-fill" size={11} />
+                        <RiPlayFill size={11} />
                       </span>
                     )}
                   </span>
@@ -661,7 +662,7 @@ export function ScenarioAgentModeView({
           <header className="om-agent-composer-header">
             <div className="om-agent-composer-title-group">
               <span className="om-agent-composer-icon" aria-hidden="true">
-                <RemixIcon name="sparkling-line" size={16} />
+                <RiSparklingLine size={16} />
               </span>
               <h2 className="om-agent-composer-title">{t('Input')}</h2>
               {api.busy.has('brief-autosave') && (
@@ -717,7 +718,7 @@ export function ScenarioAgentModeView({
                 size="xs"
                 type="button"
                 aria-expanded={moreExpanded}
-                icon={<RemixIcon name="equalizer-line" size={14} />}
+                icon={<RiEqualizerLine size={14} />}
                 onClick={() => setMoreExpanded(prev => !prev)}
               >
                 {t(moreExpanded ? 'Hide parameters' : 'More parameters')}
@@ -740,7 +741,7 @@ export function ScenarioAgentModeView({
               variant="ghost"
               size="xs"
               type="button"
-              icon={<RemixIcon name="route-line" size={14} />}
+              icon={<RiRouteLine size={14} />}
               onClick={onSwitchToManual}
             >
               {t('Switch to step by step')}
@@ -761,7 +762,7 @@ export function ScenarioAgentModeView({
             type="button"
             className="om-agent-copy-primary"
             loading={copying}
-            icon={<RemixIcon name="plug-line" size={16} />}
+            icon={<RiPlugLine size={16} />}
             title={t('Copy MCP prompt')}
             onClick={() => void handleCopyClick()}
           >
@@ -776,7 +777,7 @@ export function ScenarioAgentModeView({
               size="xs"
               type="button"
               loading={syncing}
-              icon={<RemixIcon name="refresh-line" size={14} />}
+              icon={<RiRefreshLine size={14} />}
               onClick={() => void handleSyncClick()}
             >
               {t('Sync')}
@@ -785,7 +786,7 @@ export function ScenarioAgentModeView({
               variant="ghost"
               size="xs"
               type="button"
-              icon={<RemixIcon name="plug-line" size={14} />}
+              icon={<RiPlugLine size={14} />}
               onClick={() => onOpenMcp()}
             >
               {t('MCP guide')}
@@ -795,7 +796,7 @@ export function ScenarioAgentModeView({
               size="xs"
               type="button"
               aria-expanded={promptPreviewOpen}
-              icon={<RemixIcon name="code-s-slash-line" size={14} />}
+              icon={<RiCodeSSlashLine size={14} />}
               onClick={() => setPromptPreviewOpen(prev => !prev)}
             >
               {t(promptPreviewOpen ? 'Hide prompt' : 'Preview prompt')}
@@ -863,7 +864,7 @@ export function ScenarioAgentModeView({
                         title={t('Open {step} in step-by-step mode', {
                           step: t(step.title),
                         })}
-                        icon={<RemixIcon name="arrow-right-line" size={14} />}
+                        icon={<RiArrowRightLine size={14} />}
                         onClick={() => onOpenStep(step.id)}
                       />
                     </div>
@@ -877,10 +878,7 @@ export function ScenarioAgentModeView({
                             data-skill-source={skill.source}
                             title={t(skill.role)}
                           >
-                            <RemixIcon
-                              name={skill.source === 'library' ? 'book-open-line' : 'route-line'}
-                              size={12}
-                            />
+                            {skill.source === 'library' ? <RiBookOpenLine size={12} /> : <RiRouteLine size={12} />}
                             <span>{t(skill.label)}</span>
                             <code className="om-agent-skill-id">{skill.id}</code>
                           </span>

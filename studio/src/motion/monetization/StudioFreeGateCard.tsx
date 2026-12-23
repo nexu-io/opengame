@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import {
   campaignPricingUrl,
   newCampaignEntryId,
@@ -23,6 +22,7 @@ import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { yearEndFields } from '../yearEndTracking';
 import styles from './StudioFreeGateCard.module.css';
+import { RiFlashlightFill, RiFlashlightLine } from 'open-design-ui/icons';
 
 const gameIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
 
@@ -189,7 +189,7 @@ export function StudioFreeGateCard({
     >
       <div className={styles.lead}>
         <span className={styles.icon} aria-hidden="true">
-          <RemixIcon name={campaign ? 'flashlight-fill' : 'flashlight-line'} size={13} />
+          {campaign ? <RiFlashlightFill size={13} /> : <RiFlashlightLine size={13} />}
         </span>
         <p className={styles.copy}>
           {campaign

@@ -788,7 +788,7 @@ describe('SupportingAssetsSection component', () => {
       expect(readyVisual.getAttribute('data-loading-scheme')).toBeNull();
       expect(readyVisual.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
       expect(readyVisual.querySelector('.om-sa-spin')).toBeNull();
-      expect(readyVisual.querySelector('[data-remix-icon="checkbox-circle-line"]')).toBeTruthy();
+      expect(readyVisual.querySelector('[data-odui-icon="checkbox-circle-line"]')).toBeTruthy();
       expect(readyVisual.textContent).toContain('已生成，等待写入工程…');
       expect(readyVisual.querySelector('.om-sa-live-media-timer')?.textContent).toBe('3s');
 
@@ -806,7 +806,7 @@ describe('SupportingAssetsSection component', () => {
       expect(readyAudioWithTs.getAttribute('data-loading-scheme')).toBeNull();
       expect(readyAudioWithTs.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
       expect(readyAudioWithTs.querySelector('.om-sa-spin')).toBeNull();
-      expect(readyAudioWithTs.querySelector('[data-remix-icon="checkbox-circle-line"]')).toBeTruthy();
+      expect(readyAudioWithTs.querySelector('[data-odui-icon="checkbox-circle-line"]')).toBeTruthy();
       expect(readyAudioWithTs.textContent).toContain('已生成，等待写入工程…');
       expect(readyAudioWithTs.querySelector('.om-sa-live-media-timer')?.textContent).toBe('4s');
 

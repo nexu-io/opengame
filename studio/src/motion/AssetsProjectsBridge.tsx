@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { DesignProject } from '../../../shared/design-project';
@@ -102,7 +103,7 @@ async function requestTvJson(path: string, init: RequestInit, tvWorkspaceId?: st
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     ...(tvWorkspaceId ? { 'x-od-workspace-id': tvWorkspaceId } : {}),
   };
-  const res = await fetch(path, { ...init, credentials: 'include', headers });
+  const res = await fetch(apiPath(path), { ...init, credentials: 'include', headers });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {

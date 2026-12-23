@@ -2,7 +2,6 @@ import './fableSpotlight.css';
 import { Button } from 'open-design-ui/button';
 import { memo, useEffect, useMemo } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { StoryCard } from './ModelStoryGallery';
 import { genreLabels, styleLabels } from './game/gameCatalogRuntime';
 import { localizedGameDescription, localizedGameTitle } from './game/gameSuperAgent';
@@ -12,6 +11,7 @@ import {
   getFableCollectionGames,
   getFableSpotlightCovers,
 } from './model-hubs/fableCollection';
+import { RiArrowRightLine, RiSparklingLine } from 'open-design-ui/icons';
 
 // One impression per page load per placement: ExploreCollection remounts on locale/community changes,
 // which is not a new arrival.
@@ -64,7 +64,7 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
       >
         <div className="om-claude-intro">
           <span className="om-feed-card-label">
-            <RemixIcon name="sparkling-line" size={16} />
+            <RiSparklingLine size={16} />
             {t('New model showcase')} · Claude Fable 5.2
           </span>
           <div className="om-discovery-heading">
@@ -80,7 +80,7 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
               onClick={onOpen}
             >
               {t('Explore collection')}
-              <RemixIcon name="arrow-right-line" size={16} />
+              <RiArrowRightLine size={16} />
             </Button>
           </div>
         </div>
@@ -132,7 +132,7 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
         <div className="om-fable-spotlight-body">
           <div className="om-fable-spotlight-eyebrow">
             <span className="om-fable-model-pill">
-              <RemixIcon name="sparkling-line" size={13} />
+              <RiSparklingLine size={13} />
               <span>{t('New model showcase')} · Claude Fable 5.2</span>
             </span>
           </div>
@@ -157,7 +157,7 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
             }}
           >
             <span>{t('Explore collection')}</span>
-            <RemixIcon name="arrow-right-line" size={15} />
+            <RiArrowRightLine size={15} />
           </Button>
         </div>
       </section>

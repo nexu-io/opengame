@@ -242,7 +242,7 @@ describe("FontFamilyField installed fonts", () => {
       expect(trigger.disabled).toBe(true);
       expect(trigger.getAttribute("aria-busy")).toBe("true");
       expect(trigger.querySelector('[role="status"]')?.getAttribute("aria-label")).toBe("Loading");
-      expect(trigger.querySelector('[data-remix-icon="loader-4-line"]')).not.toBeNull();
+      expect(trigger.querySelector('[data-odui-icon="loader-4-line"]')).not.toBeNull();
       expect(onCommit).not.toHaveBeenCalled();
       await act(async () => imported([{ family: "Menlo", path: "font.ttf", url: "/font.ttf" }]));
       expect(onCommit).toHaveBeenCalledOnce();

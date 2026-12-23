@@ -1,7 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { ExploreGridPreview } from '../ExploreGridPreview';
 import { send, slugField } from '../reporting';
 import {
@@ -16,12 +15,13 @@ import { loadCommunityServer, useCommunityServer } from './gameCommunityServer';
 import { useCommunityText } from './gameCommunityText';
 import { communityCover, exploreCommunityCards } from './gameCommunityExplore';
 import './gameCommunityExplore.css';
+import { RiFireLine, RiImageLine } from 'open-design-ui/icons';
 
 /** A picture from the original post in a fixed-ratio slot. It loads from the source's own host; a failed load drops the card (see below). */
 function PostCover({ src, onBroken }: { src: string; onBroken: () => void }) {
   return (
     <>
-      <RemixIcon className="om-explore-community-cover-mark" name="image-line" size={20} aria-hidden="true" />
+      <RiImageLine className="om-explore-community-cover-mark" size={20} aria-hidden="true" />
       <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
         onError={event => { event.currentTarget.hidden = true; onBroken(); }} />
     </>
@@ -38,7 +38,7 @@ function PostMeta({ item, sourceName }: { item: CommunityFeedItem; sourceName: s
       <span className="om-explore-community-source">{sourceName}</span>
       <span aria-hidden="true">·</span>
       <span>{formatCommunityDate(item.publishedAt, locale)}</span>
-      {heat > 0 && <span className="om-explore-community-heat"><RemixIcon name="fire-line" size={13} aria-hidden="true" />{formatCommunityCount(heat, locale)}</span>}
+      {heat > 0 && <span className="om-explore-community-heat"><RiFireLine size={13} aria-hidden="true" />{formatCommunityCount(heat, locale)}</span>}
     </span>
   );
 }

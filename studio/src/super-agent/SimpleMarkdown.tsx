@@ -4,8 +4,8 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { PreviewLink } from './PreviewLink';
+import { RiArrowDownSLine, RiCheckLine, RiCheckboxBlankLine, RiCheckboxCircleLine, RiFileCopyLine, RiFileTextLine, RiMarkdownLine } from 'open-design-ui/icons';
 
 type TableAlign = 'left' | 'center' | 'right';
 
@@ -314,7 +314,7 @@ function renderFileLink(
         }
       }}
     >
-      {label === undefined && <RemixIcon name={isMarkdown ? 'markdown-line' : 'file-text-line'} size={12} />}
+      {label === undefined && (isMarkdown ? <RiMarkdownLine size={12} /> : <RiFileTextLine size={12} />)}
       {displayLabel}
     </PreviewLink>
   );
@@ -519,7 +519,7 @@ function MarkdownCodeBlock({
               >
                 <span>{t('Collapse')}</span>
                 <span className="om-sa-code-card-chevron" data-open aria-hidden="true">
-                  <RemixIcon name="arrow-down-s-line" size={14} />
+                  <RiArrowDownSLine size={14} />
                 </span>
               </Button>
             )}
@@ -533,7 +533,7 @@ function MarkdownCodeBlock({
                 aria-label={copyLabel}
                 title={copyLabel}
                 onClick={handleCopy}
-                icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={14} />}
+                icon={(copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />)}
               />
             )}
           </div>
@@ -562,7 +562,7 @@ function MarkdownCodeBlock({
           <span className="om-sa-code-card-cta">
             <span>{t('Expand')}</span>
             <span className="om-sa-code-card-chevron" aria-hidden="true">
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </span>
           </span>
         </Button>
@@ -670,7 +670,7 @@ export function SimpleMarkdown({
                 <li key={i} className={item.checked !== undefined ? 'om-sa-md-task' : undefined}>
                   {item.checked !== undefined && (
                     <span className="om-sa-md-task-box" data-checked={item.checked || undefined} aria-hidden="true">
-                      <RemixIcon name={item.checked ? 'checkbox-circle-line' : 'checkbox-blank-line'} size={14} />
+                      {item.checked ? <RiCheckboxCircleLine size={14} /> : <RiCheckboxBlankLine size={14} />}
                     </span>
                   )}
                   <span>{renderInline(item.text, inlineOpts)}</span>

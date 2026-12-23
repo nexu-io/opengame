@@ -2,29 +2,11 @@ import { OverflowText } from "../ui/OverflowText";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useCallback, useSyncExternalStore } from "react";
 import { useI18n } from '../../i18n/I18n';
-import {
-  Aperture,
-  BracketsCurly,
-  ChartBarHorizontal,
-  ClockCounterClockwise,
-  Code,
-  ClosedCaptioning,
-  FileTxt,
-  Comment,
-  FilmSlate,
-  FilmStrip,
-  Image,
-  Monitor,
-  Presentation,
-  SlidersHorizontal,
-  Sparkle,
-  Stack,
-  X,
-  type Icon,
-} from "../../icons/RemixIcons";
+import { Aperture, BracketsCurly, ChartBarHorizontal, ClockCounterClockwise, Code, ClosedCaptioning, FileTxt, Comment, FilmSlate, FilmStrip, Image, Monitor, Presentation, SlidersHorizontal, Sparkle, Stack, type Icon } from "../../icons/RemixIcons";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 import { isPanelId, PANEL_DEFINITIONS, type PanelId } from "./panelRegistry";
 import { trackStudioClick } from "../../motion/editorTracking";
+import { RiCloseLine } from "open-design-ui/icons";
 
 export const TAB_CLICKS = {
   compositions: ["left_panel", "tab_clips"],
@@ -101,7 +83,7 @@ export function DockTab({ api }: IDockviewPanelHeaderProps) {
             api.close();
           }}
         >
-          <X size={12} aria-hidden />
+          <RiCloseLine size={12} aria-hidden />
         </div>
       )}
     </div>

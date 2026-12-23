@@ -7,6 +7,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isInternalManagedStorageDir } from './changedFilePaths';
+import { RiArrowDownSLine, RiArrowRightSLine, RiExternalLinkLine, RiFileCodeLine, RiFileCopyLine, RiFolderLine, RiFolderOpenLine } from 'open-design-ui/icons';
 
 export type ChangedTreeNode =
   | {
@@ -234,13 +235,9 @@ function ChangedTreeNodeList({
                   onClick={() => onToggleDir(node.dirPath)}
                 >
                   <span className="om-sa-file-folder-chevron" data-open={!isCollapsed || undefined} aria-hidden="true">
-                    <RemixIcon name="arrow-right-s-line" size={13} />
+                    <RiArrowRightSLine size={13} />
                   </span>
-                  <RemixIcon
-                    name={isCollapsed ? 'folder-line' : 'folder-open-line'}
-                    size={14}
-                    className="om-sa-file-folder-icon"
-                  />
+                  {isCollapsed ? <RiFolderLine size={14} className="om-sa-file-folder-icon" /> : <RiFolderOpenLine size={14} className="om-sa-file-folder-icon" />}
                   <span className="om-sa-file-folder-name">{node.name}</span>
                   <span className="om-sa-file-folder-count">{node.fileCount}</span>
                 </Button>
@@ -291,7 +288,7 @@ function ChangedTreeNodeList({
                   data-hidden={!canExpandInline || undefined}
                   aria-hidden="true"
                 >
-                  <RemixIcon name="arrow-down-s-line" size={13} />
+                  <RiArrowDownSLine size={13} />
                 </span>
                 <span className="om-sa-file-action-badge" data-action={file.action}>
                   {file.action === 'create' ? 'A' : file.action === 'delete' ? 'D' : 'M'}
@@ -326,7 +323,7 @@ function ChangedTreeNodeList({
                   aria-label={t(opensAsset ? 'Open in Viewer' : 'Open in Code Viewer')}
                   title={t(opensAsset ? 'Open in Viewer' : 'Open in Code Viewer')}
                   onClick={() => onOpenFile?.(file)}
-                  icon={<RemixIcon name="external-link-line" size={12} />}
+                  icon={<RiExternalLinkLine size={12} />}
                 />
               )}
               <IconButton
@@ -336,7 +333,7 @@ function ChangedTreeNodeList({
                 aria-label={t('Copy path')}
                 title={t('Copy path')}
                 onClick={() => onCopyText(file.path)}
-                icon={<RemixIcon name="file-copy-line" size={12} />}
+                icon={<RiFileCopyLine size={12} />}
               />
             </div>
             {canExpandInline && diffOpen && (
@@ -428,9 +425,9 @@ export function FilesChangedCard({
           onClick={() => setExpanded(v => !v)}
         >
           <span className="om-sa-files-changed-chevron" data-open={expanded || undefined}>
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
-          <RemixIcon name="file-code-line" size={14} />
+          <RiFileCodeLine size={14} />
           <span className="om-sa-files-changed-title">
             {t('Files changed ({count})', { count: files.length })}
           </span>
@@ -450,7 +447,7 @@ export function FilesChangedCard({
               className="om-sa-files-head-action-btn"
               onClick={handleToggleAllDirs}
             >
-              <RemixIcon name={anyDirExpanded ? 'folder-line' : 'folder-open-line'} size={13} />
+              {anyDirExpanded ? <RiFolderLine size={13} /> : <RiFolderOpenLine size={13} />}
               <span>{t(anyDirExpanded ? 'Collapse all' : 'Expand all')}</span>
             </Button>
           </div>
@@ -482,9 +479,9 @@ export function FilesChangedCard({
                   className="om-sa-files-dir-btn"
                   onClick={() => onCopyText(projectDir)}
                 >
-                  <RemixIcon name="folder-line" size={12} />
+                  <RiFolderLine size={12} />
                   <code>{projectDir}</code>
-                  <RemixIcon name="file-copy-line" size={12} />
+                  <RiFileCopyLine size={12} />
                 </Button>
               </Tooltip>
             </div>

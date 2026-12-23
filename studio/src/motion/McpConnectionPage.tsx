@@ -47,6 +47,7 @@ import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } f
 import { isDesktopApp } from '../utils/platformHost';
 import '../../../packages/design-system/studio/mcp.css';
 import './McpConnectionPage.css';
+import { RiArrowDownSLine, RiArrowLeftLine, RiArrowRightSLine, RiArrowRightUpLine, RiFileCopyLine, RiInformationLine, RiPlugLine } from 'open-design-ui/icons';
 
 const cloudFaqQuestions = new Set<string>([
   'Which Agents are supported?',
@@ -423,7 +424,7 @@ export function McpConnectionPage({
             changeRoute({ settings: 'account', assets: false, skills: false, templates: false });
           }}>
             {t('Sign in')}
-            <RemixIcon name="arrow-right-s-line" size={15} aria-hidden="true" />
+            <RiArrowRightSLine size={15} aria-hidden="true" />
           </Button>
         </div>
       )}
@@ -484,7 +485,7 @@ export function McpConnectionPage({
 
             {!supported && !loadingHostedSetup ? (
               <div className="om-card om-mcp-unavailable om-mcp-unavailable-hero">
-                <RemixIcon name="information-line" size={28} />
+                <RiInformationLine size={28} />
                 <h2>{t(httpTransport ? 'HTTPS required for ChatGPT Cloud' : 'Remote connection unavailable')}</h2>
                 <p>{t(httpTransport
                   ? 'ChatGPT Cloud requires a public HTTPS Streamable HTTP /mcp endpoint with OAuth 2.1 enabled. Use Codex, Claude Code, Cursor or DeepSeek Harness with this local HTTP endpoint, or deploy OpenMotion behind HTTPS.'
@@ -534,7 +535,7 @@ export function McpConnectionPage({
 
                 {httpTransport && !hostedGame && client.host !== 'chatgpt' && !desktop && (
                   <p className="om-mcp-hero-note" data-mcp-local-migration-hint>
-                    <RemixIcon name="information-line" size={14} aria-hidden="true" />
+                    <RiInformationLine size={14} aria-hidden="true" />
                     <span>{t('Upgrading from local OpenMotion? Paste the instruction above—your Agent will remove the legacy local MCP/plugin and switch to Cloud (local project files stay intact).')}</span>
                   </p>
                 )}
@@ -588,7 +589,7 @@ export function McpConnectionPage({
                               onClick={() => click('mcp_setup', 'connection_guide', { setup_method: 'manual' })}
                             >
                               <span>{t('Connection guide')}</span>
-                              <RemixIcon name="arrow-right-up-line" size={14} />
+                              <RiArrowRightUpLine size={14} />
                             </a>
                           )}
                           {httpTransport?.auth.pat && (
@@ -626,7 +627,7 @@ export function McpConnectionPage({
                           <span>{t('Optional: embed the Studio editor right inside DeepSeek Harness with the standalone host plugin (remove the plain MCP entry above first).')}</span>
                           <a href={DSH_PLUGIN_URL} target="_blank" rel="noreferrer">
                             <span>{t('DSH workspace plugin')}</span>
-                            <RemixIcon name="arrow-right-up-line" size={14} />
+                            <RiArrowRightUpLine size={14} />
                           </a>
                         </div>
                       )}
@@ -667,7 +668,7 @@ export function McpConnectionPage({
                 className="om-nav-item"
                 onClick={() => changeRoute({ explore: true, settings: null, mcpExample: null })}
               >
-                <RemixIcon name="arrow-left-line" size={15} aria-hidden="true" />
+                <RiArrowLeftLine size={15} aria-hidden="true" />
                 {t('Back to Explore')}
               </Button>
             </div>
@@ -681,7 +682,7 @@ export function McpConnectionPage({
                 data-primary
                 onClick={() => void copyCapability(matchedExample)}
               >
-                <RemixIcon name="file-copy-line" size={15} aria-hidden="true" />
+                <RiFileCopyLine size={15} aria-hidden="true" />
                 {t('Copy prompt')}
               </Button>
               <Button size="sm"
@@ -689,7 +690,7 @@ export function McpConnectionPage({
                 className="om-button h-auto"
                 onClick={() => heading.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
               >
-                <RemixIcon name="plug-line" size={15} aria-hidden="true" />
+                <RiPlugLine size={15} aria-hidden="true" />
                 {t('Configure {agent}', { agent })}
               </Button>
             </div>
@@ -750,11 +751,11 @@ export function McpConnectionPage({
               <div className="om-mcp-contact">
                 <a className="om-text-link" href={community.href} target="_blank" rel="noopener noreferrer" onClick={() => click('mcp_faq', 'community')}>
                   {community.label}
-                  <RemixIcon name="arrow-right-up-line" size={14} />
+                  <RiArrowRightUpLine size={14} />
                 </a>
                 <a className="om-text-link" data-quiet href={`https://github.com/nexu-io/openmotion/issues/new/choose`} target="_blank" rel="noreferrer" onClick={() => click('mcp_faq', 'report_issue')}>
                   {t('Report an issue')}
-                  <RemixIcon name="arrow-right-up-line" size={14} />
+                  <RiArrowRightUpLine size={14} />
                 </a>
               </div>
             </div>
@@ -770,7 +771,7 @@ export function McpConnectionPage({
                 >
                   <summary>
                     <span>{t(item.questionKey)}</span>
-                    <RemixIcon name="arrow-down-s-line" size={18} />
+                    <RiArrowDownSLine size={18} />
                   </summary>
                   <p className="om-mcp-faq-ans">{t(item.answerKey)}</p>
                 </details>

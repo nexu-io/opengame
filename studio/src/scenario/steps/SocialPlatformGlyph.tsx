@@ -1,6 +1,6 @@
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import type { SocialPlatformId } from '../../../../shared/scenarios';
-import { RemixIcon } from '../../icons/RemixIcons';
+import { RiGlobalLine } from 'open-design-ui/icons';
 
 const PLATFORM_ICON_MAP = {
   x: 'x',
@@ -37,7 +37,7 @@ export function SocialPlatformGlyph({
       data-platform={platform}
       aria-hidden="true"
     >
-      <RemixIcon name="global-line" size={size === 'md' ? 14 : 12} />
+      <RiGlobalLine size={size === 'md' ? 14 : 12} />
     </span>
   );
 }

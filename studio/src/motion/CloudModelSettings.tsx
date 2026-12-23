@@ -19,6 +19,7 @@ import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { isDesktopApp } from '../utils/platformHost';
+import { RiCheckLine, RiExternalLinkLine, RiLockLine, RiLoginBoxLine, RiRefreshLine, RiSparklingFill, RiSparklingLine } from 'open-design-ui/icons';
 
 export function CloudModelSettings({
   onClose,
@@ -100,7 +101,7 @@ export function CloudModelSettings({
                 </Button>
               )}
               <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void syncCatalog()}>
-                <RemixIcon name="refresh-line" size={15} />
+                <RiRefreshLine size={15} />
                 {t(busy ? 'Working…' : 'Sync models')}
               </Button>
             </div>
@@ -188,11 +189,11 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">
-      <RemixIcon name="lock-line" size={32} />
+      <RiLockLine size={32} />
       <h2 className="om-subtitle">{t('Sign in with OpenDesign to continue.')}</h2>
       <p className="om-muted">{t('Sign in with OpenDesign to access your cloud workspace, personal access tokens, and unified image, video, speech and music generation.')}</p>
       <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={startSignIn}>
-        <RemixIcon name="login-box-line" size={16} />
+        <RiLoginBoxLine size={16} />
         {t('Sign in with OpenDesign')}
       </Button>
     </div>
@@ -265,7 +266,7 @@ function EmptyModelCatalogCard({
       </ul>
       {offer && (
         <p className="om-account-offer">
-          <RemixIcon name="sparkling-fill" size={15} />
+          <RiSparklingFill size={15} />
           <strong>{t(offer.title)}</strong>
           {offer.detail && <span>{t(offer.detail)}</span>}
         </p>
@@ -283,7 +284,7 @@ function EmptyModelCatalogCard({
           onClick={openUpgrade}
           onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}
         >
-          <RemixIcon name="sparkling-line" size={16} />{t('Upgrade to Plus')}<RemixIcon name="external-link-line" size={15} />
+          <RiSparklingLine size={16} />{t('Upgrade to Plus')}<RiExternalLinkLine size={15} />
         </a>
         {openAccount && (
           <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>
@@ -335,7 +336,7 @@ function ModelRow({
           aria-label={t('Use {model} as default', { model: displayLabel })}
           onClick={() => onSelect(selected)}
         >
-          {selected ? <><RemixIcon name="check-line" size={14} />{t('Default')}</> : t('Use model')}
+          {selected ? <><RiCheckLine size={14} />{t('Default')}</> : t('Use model')}
         </Button>
       )}
     </div>

@@ -5,7 +5,6 @@ import type { Model } from '../../../shared/gateway';
 import { findMediaStudio } from '../../../shared/studio-catalog';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { studioScenes, supportsScene, type StudioDestination } from './creativeStudios';
 import voiceSourceAvatar from './scene-art/voice-source-avatar.webp';
 import voiceTargetAvatar from './scene-art/voice-target-avatar.webp';
@@ -13,6 +12,7 @@ import { ModelAvatar } from './settingsPrimitives';
 import { findSoundTab, isSfxModel, type SoundLiveTabId, type SoundTabId } from './soundTabs';
 import type { useMediaCatalog } from './useMediaCatalog';
 import './audioNavMenu.css';
+import { RiArrowRightSLine } from 'open-design-ui/icons';
 
 const MAX_AUDIO_MENU_MODELS = 8;
 const MAX_NEW_BADGES = 2;
@@ -390,7 +390,7 @@ export function AudioNavMenu({ destination, activeSoundTab, catalog, failed, onS
           </span>
           <span className="om-audio-menu-spotlight-cta">
             <span>{t('Try now')}</span>
-            <RemixIcon name="arrow-right-s-line" size={16} />
+            <RiArrowRightSLine size={16} />
           </span>
         </Button>
       )}

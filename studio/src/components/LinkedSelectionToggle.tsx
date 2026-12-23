@@ -2,13 +2,13 @@ import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../i18n/I18n";
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, LinkSimple } from "../icons/RemixIcons";
 import { useContextMenuDismiss } from "../hooks/useContextMenuDismiss";
 import { useMenuKeyboardNav } from "../player/components/menuKeyboardNav";
 import { useLinkedClipPreferences } from "../utils/linkedClipPreferences";
 import { Tooltip } from "./ui";
 import { flatActive, flatIdle } from "./timelineToolbarStyles";
 import { menuClasses } from "./ui/menuStyle";
+import { RiCheckLine, RiLink } from "open-design-ui/icons";
 
 function SyncIndicatorMenu({ x, y, onClose }: { x: number; y: number; onClose: () => void }) {
   const { t } = useI18n();
@@ -34,7 +34,7 @@ function SyncIndicatorMenu({ x, y, onClose }: { x: number; y: number; onClose: (
           onClose();
         }}
       >
-        <span className="w-3 text-studio-accent">{visible && <Check size={12} />}</span>
+        <span className="w-3 text-studio-accent">{visible && <RiCheckLine size={12} />}</span>
         {t("Show out-of-sync indicators")}</button>
     </div>,
     document.body,
@@ -67,7 +67,7 @@ export function LinkedSelectionToggle() {
           aria-label={t("Linked Selection")}
           aria-pressed={linkedSelection}
           className={linkedSelection ? flatActive : flatIdle}
-          icon={<LinkSimple size={16} weight="bold" aria-hidden="true" />}
+          icon={<RiLink size={16} aria-hidden="true" />}
         />
       </Tooltip>
       {menuAt && <SyncIndicatorMenu x={menuAt.x} y={menuAt.y} onClose={closeMenu} />}

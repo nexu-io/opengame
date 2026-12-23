@@ -16,6 +16,7 @@ import { genreLabels } from '../motion/game/gameCatalogRuntime';
 import { fetchWorkspaceResources, uploadSuperAgentFile } from './superAgentClient';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import { RiCheckLine, RiErrorWarningLine, RiFolderOpenLine, RiLoader4Line, RiSearchLine, RiUpload2Line } from 'open-design-ui/icons';
 
 export type ResourceCategoryTab =
   | 'all'
@@ -367,7 +368,7 @@ export function ResourcePickerPanel({
     <div className="om-sa-resource-popover-body" onKeyDown={event => event.stopPropagation()}>
       <div className="om-sa-resource-popover-toolbar">
         <label className="om-sa-resource-search">
-          <RemixIcon name={loading ? 'loader-4-line' : 'search-line'} size={14} />
+          {loading ? <RiLoader4Line size={14} /> : <RiSearchLine size={14} />}
           <input
             type="search"
             value={query}
@@ -403,7 +404,7 @@ export function ResourcePickerPanel({
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
         >
-          <RemixIcon name={uploading ? 'loader-4-line' : 'upload-2-line'} size={14} />
+          {uploading ? <RiLoader4Line size={14} /> : <RiUpload2Line size={14} />}
           <span>{t(uploading ? 'Uploading…' : 'Upload')}</span>
         </Button>
       </div>
@@ -442,7 +443,7 @@ export function ResourcePickerPanel({
           ))
         ) : loadFailed ? (
           <div className="om-empty om-sa-resource-empty">
-            <RemixIcon name="error-warning-line" size={20} />
+            <RiErrorWarningLine size={20} />
             <p>{t('Could not load workspace resources')}</p>
             <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetryToken(value => value + 1)}>
               {t('Retry')}
@@ -450,7 +451,7 @@ export function ResourcePickerPanel({
           </div>
         ) : !catalog?.items.length ? (
           <div className="om-empty om-sa-resource-empty">
-            <RemixIcon name="folder-open-line" size={20} />
+            <RiFolderOpenLine size={20} />
             <p>{t('No matching resources found')}</p>
           </div>
         ) : (
@@ -485,7 +486,7 @@ export function ResourcePickerPanel({
                   <small>{t(resourceKindLabel(item.kind))}{subtitle ? ` · ${subtitle}` : ''}</small>
                 </div>
                 <span className="om-sa-resource-check" aria-hidden="true">
-                  {isSelected && <RemixIcon name="check-line" size={14} />}
+                  {isSelected && <RiCheckLine size={14} />}
                 </span>
               </Button>
             );

@@ -4,6 +4,12 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, expect, it, vi } from 'vitest';
 
 const hooks = vi.hoisted(() => {
+  // Node shares native channels across Vitest threads. Only tabs in this file share this prefix.
+  const scope = crypto.randomUUID();
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super(`${scope}:${name}`); }
+  });
+
   // The merged host announces its public base before any module reads it.
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';
@@ -37,7 +43,10 @@ import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecover
 import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
-afterAll(() => resetOdSessionChannelForTest());
+afterAll(() => {
+  resetOdSessionChannelForTest();
+  vi.unstubAllGlobals();
+});
 
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;

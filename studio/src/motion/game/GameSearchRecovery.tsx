@@ -1,8 +1,8 @@
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import type { GameSearchFallbackKind } from './gameSearch';
 import './gameSearchRecovery.css';
+import { RiSparklingLine } from 'open-design-ui/icons';
 
 export function GameSearchRecovery({
   fallbackKind,
@@ -42,7 +42,7 @@ export function GameSearchRecovery({
           type="button"
           onClick={onCreateWithAi}
         >
-          <RemixIcon name="sparkling-line" size={14} />
+          <RiSparklingLine size={14} />
           <span>{t('Create "{query}" with AI', { query: trimmed })}</span>
         </Button>
         {showAllCategories && onShowAllCategories && (

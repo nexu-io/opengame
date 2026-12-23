@@ -1,3 +1,4 @@
+import { toPublic } from '../../../shared/public-base';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   bindTvHostSync,
@@ -91,7 +92,7 @@ export function TvCanvasArtifactView({
     if (effectiveWorkspaceId && !params.get('workspaceId')) {
       params.set('workspaceId', effectiveWorkspaceId);
     }
-    return `${pathname}?${params.toString()}`;
+    return toPublic(`${pathname}?${params.toString()}`);
     // Keep initial theme/locale locked in src; runtime updates flow via postMessage.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, [url, reloadKey]);

@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
@@ -16,6 +15,7 @@ import { MotionGoogleOneTap } from './googleOneTap';
 import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
 import { publicUrl } from '../utils/publicBase';
+import { RiCloseLine } from 'open-design-ui/icons';
 
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
 type Start = { kind: 'password' | 'register' | 'set_password' };
@@ -175,7 +175,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">
-      <IconButton size="xs" type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
+      <IconButton size="xs" type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RiCloseLine size={18} />} onClick={close} />
       <div className="om-embedded-auth-form-pane">
         {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
           <h1>{t('Welcome to OpenDesign')}</h1>

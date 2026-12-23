@@ -326,7 +326,7 @@ describe('SimpleMarkdown collapsible code blocks', () => {
       });
       expect(onCopyCode).toHaveBeenCalledWith(firstCode);
       expect(copyBtn.getAttribute('aria-label')).toBe('Copied');
-      expect(copyBtn.querySelector('[data-remix-icon="check-line"]')).toBeTruthy();
+      expect(copyBtn.querySelector('[data-odui-icon="check-line"]')).toBeTruthy();
 
       // Expanding the first card leaves the second card collapsed.
       await act(async () => {
@@ -340,7 +340,7 @@ describe('SimpleMarkdown collapsible code blocks', () => {
         vi.advanceTimersByTime(1600);
       });
       expect(copyBtn.getAttribute('aria-label')).toBe('Copy code');
-      expect(copyBtn.querySelector('[data-remix-icon="file-copy-line"]')).toBeTruthy();
+      expect(copyBtn.querySelector('[data-odui-icon="file-copy-line"]')).toBeTruthy();
 
       // Copy while expanded also sends full code.
       await act(async () => {

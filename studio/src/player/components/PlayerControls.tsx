@@ -1,6 +1,5 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
@@ -20,6 +19,7 @@ import { SpeedMenu } from "./SpeedMenu";
 import { VolumeControl } from "./VolumeControl";
 import { PreviewSeekBar } from "./PreviewSeekBar";
 import "../../styles/playerControls.css";
+import { RiErrorWarningLine, RiFullscreenExitLine, RiFullscreenLine, RiLoader4Line, RiPauseFill, RiPlayFill, RiRepeatLine } from "open-design-ui/icons";
 
 /* ── Icon sub-components ─────────────────────────────────────────── */
 
@@ -88,7 +88,7 @@ const LoopButton = memo(function LoopButton({
         }`}
         aria-label={loopEnabled ? t("Disable loop playback") : t("Enable loop playback")}
         aria-pressed={loopEnabled}
-        icon={<RemixIcon name="repeat-line" size={16} />}
+        icon={<RiRepeatLine size={16} />}
       />
     </Tooltip>
   );
@@ -115,7 +115,7 @@ const FullscreenButton = memo(function FullscreenButton({
           isFullscreen ? "text-accent-ink" : "text-neutral-500 hover:text-neutral-200"
         }`}
         aria-label={isFullscreen ? t("Exit fullscreen") : t("Enter fullscreen")}
-        icon={<RemixIcon name={isFullscreen ? "fullscreen-exit-line" : "fullscreen-line"} size={16} />}
+        icon={(isFullscreen ? <RiFullscreenExitLine size={16} /> : <RiFullscreenLine size={16} />)}
       />
     </Tooltip>
   );
@@ -154,6 +154,8 @@ export const PlayerControls = memo(function PlayerControls({
   const assetReadinessPhase = usePlayerStore((s) => s.assetReadinessPhase);
   const assetFailed = usePlayerStore((s) => s.assetReadinessFailed);
   const assetRetrying = usePlayerStore((s) => s.assetReadinessRetrying);
+  const assetFailureSuppressed = usePlayerStore((s) => s.assetFailureSuppressed);
+  const assetFailureToastVisible = usePlayerStore((s) => s.assetFailureToastVisible);
   const previewLoadError = usePlayerStore((s) => s.previewLoadError);
   const playbackRate = usePlayerStore((s) => s.playbackRate);
   const audioMuted = usePlayerStore((s) => s.audioMuted);
@@ -177,7 +179,8 @@ export const PlayerControls = memo(function PlayerControls({
   const controlsDisabled = disabled || !timelineReady;
   const isBuffering =
     isPlaying && !previewLoadError && (mediaBuffering || assetReadinessPhase === "loading");
-  const showFailedPill = !previewLoadError && assetFailed.length > 0;
+  const showFailedPill =
+    !previewLoadError && !assetFailureSuppressed && !assetFailureToastVisible && assetFailed.length > 0;
   const failedTooltip = showFailedPill
     ? assetFailed.map((item) => item.label).join(", ")
     : "";
@@ -193,11 +196,7 @@ export const PlayerControls = memo(function PlayerControls({
         }}
         className="motion-player-asset-pill"
       >
-        <RemixIcon
-          name={assetRetrying ? "loader-4-line" : "error-warning-line"}
-          size={12}
-          className={assetRetrying ? "animate-spin motion-reduce:animate-none shrink-0" : "shrink-0"}
-        />
+        {assetRetrying ? <RiLoader4Line size={12} className={assetRetrying ? "animate-spin motion-reduce:animate-none shrink-0" : "shrink-0"} /> : <RiErrorWarningLine size={12} className={assetRetrying ? "animate-spin motion-reduce:animate-none shrink-0" : "shrink-0"} />}
         <span className="truncate">
           {assetRetrying
             ? t("Retrying…")
@@ -214,7 +213,7 @@ export const PlayerControls = memo(function PlayerControls({
       role="status"
       aria-live="polite"
     >
-      <RemixIcon name="loader-4-line" size={12} className="animate-spin motion-reduce:animate-none shrink-0" />
+      <RiLoader4Line size={12} className="animate-spin motion-reduce:animate-none shrink-0" />
       <span>{t("Buffering…")}</span>
     </span>
   ) : null;
@@ -285,7 +284,7 @@ export const PlayerControls = memo(function PlayerControls({
             }}
             disabled={controlsDisabled}
             className="flex h-7 w-8 items-center justify-center justify-self-center rounded-md text-neutral-100 transition-colors hover:text-white disabled:pointer-events-none disabled:opacity-30"
-            icon={mvp ? <RemixIcon name={isPlaying ? "pause-fill" : "play-fill"} size={20} /> : <PlayPauseMorphIcon playing={isPlaying} />}
+            icon={mvp ? (isPlaying ? <RiPauseFill size={20} /> : <RiPlayFill size={20} />) : <PlayPauseMorphIcon playing={isPlaying} />}
           />
         </Tooltip>
 

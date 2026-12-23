@@ -1,10 +1,10 @@
 import { useI18n } from "../i18n/I18n";
-import { ArrowSquareOut, Check, Copy } from "../icons/RemixIcons";
 import { useEffect, useState, type ReactNode } from "react";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { FrameyGlyph, type FrameyMood } from "./FrameyGlyph";
 import { Button } from "open-design-ui/button";
 import { cn } from "./ui";
+import { RiCheckLine, RiExternalLinkLine, RiFileCopyLine } from "open-design-ui/icons";
 
 // The desktop-app guide card under OpenInDesktopButton: Framey and three steps (download, install, open), all drawn
 // from one `Progress`.
@@ -63,7 +63,7 @@ function Step({
           state === "todo" && "bg-hover text-text-2",
         )}
       >
-        {state === "done" ? <Check size={12} weight="bold" className="hf-guide-tick" /> : n}
+        {state === "done" ? <RiCheckLine size={12} className="hf-guide-tick" /> : n}
       </span>
       <div className="min-w-0">
         <b
@@ -114,7 +114,7 @@ function FolderPath({ dir }: { dir: string }) {
         className="w-ctl px-0"
         onClick={() => void copyTextToClipboard(dir).then((ok) => ok && setCopied(true))}
       >
-        {copied ? <Check size={14} className="hf-guide-tick" /> : <Copy size={14} />}
+        {copied ? <RiCheckLine size={14} className="hf-guide-tick" /> : <RiFileCopyLine size={14} />}
       </Button>
     </div>
   );
@@ -176,7 +176,7 @@ function DownloadStep({ progress, onDownload }: CardProps) {
         <Button size="sm"
           variant="primary"
           className="mt-2"
-          icon={<ArrowSquareOut size={14} />}
+          icon={<RiExternalLinkLine size={14} />}
           onClick={onDownload}
         >
           {t("Download for")}{" "}{where}

@@ -413,6 +413,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     product: deps.product ?? currentProductId(),
     surface: deps.surface ?? parsedSpec?.surface,
     isSynthetic: parsedSpec?.isSynthetic ?? false,
+    isInternal: parsedSpec?.isInternal ?? false,
   });
 
   // Set when AMR refused the synchronous submit call, so a policy refusal there is an input rejection.
@@ -533,6 +534,11 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         workType: normalizeWorkType(spec?.workType ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: spec?.traceId ?? claimedJob?.requestId ?? jobId,
+        // Worker job payloads intentionally do not persist user email; internal matching uses the
+        // stored appUserId/accountId/externalUserId plus the non-PII `isInternal` marker decided at submit.
+        // Synthetic probes are marked in the payload.
+        ...(spec?.isSynthetic ? { isSynthetic: true } : {}),
+        ...(spec?.isInternal ? { isInternal: true } : {}),
       },
       {
         generation_id: jobId,

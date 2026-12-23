@@ -1,7 +1,7 @@
 import { Input as OduiInput } from "open-design-ui/input";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { forwardRef, type InputHTMLAttributes } from "react";
 import { cn } from "./cn";
+import { RiSearchLine } from "open-design-ui/icons";
 
 interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "size" | "prefix"> {
   /** Accessible name — placeholder alone is not one. */
@@ -21,7 +21,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(functi
       size="small"
       type="text"
       data-panel-search-input="true"
-      prefix={<RemixIcon name="search-line" size={14} className="shrink-0 text-panel-text-5" />}
+      prefix={<RiSearchLine size={14} className="shrink-0 text-panel-text-5" />}
       className={cn("bg-panel-bg-soft border-outline-border", className)}
       inputClassName="text-step-12 text-panel-text-1 placeholder:text-panel-text-5"
       {...props}

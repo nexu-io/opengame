@@ -13,7 +13,7 @@ import { Tooltip } from "./Tooltip";
 import { floatingMotion, POPUP_LAYER, popupSurface } from "./floatingSurface";
 export { floatingMotion, POPUP_LAYER, popupSurface } from "./floatingSurface";
 import { MenuPanel } from "./MenuPanel";
-import { Check, RemixIcon } from "../../icons/RemixIcons";
+import { RiArrowRightSLine, RiCheckLine } from "open-design-ui/icons";
 
 /**
  * Base UI lets `className` be a function of the part's state. Studio's parts
@@ -252,7 +252,7 @@ export function MenuSubmenu({
     <BaseMenu.SubmenuRoot>
       <BaseMenu.SubmenuTrigger className={itemBase} label={ariaLabel}>
         <span className="truncate">{label}</span>
-        <span className="om-menu-detail">{detail}<RemixIcon name="arrow-right-s-line" size={14} /></span>
+        <span className="om-menu-detail">{detail}<RiArrowRightSLine size={14} /></span>
       </BaseMenu.SubmenuTrigger>
       {inline.host}
       <BaseMenu.Portal {...inline.portal}>
@@ -374,7 +374,7 @@ export function MenuRadioItem({ className, children, ...props }: MenuRadioItemPr
       <span className="truncate">{children}</span>
       {/* Fixed box so a checked and an unchecked row keep the same width. */}
       <span className="flex size-3 shrink-0 items-center justify-center">
-        <BaseMenu.RadioItemIndicator className="flex text-accent-ink"><Check size={12} /></BaseMenu.RadioItemIndicator>
+        <BaseMenu.RadioItemIndicator className="flex text-accent-ink"><RiCheckLine size={12} /></BaseMenu.RadioItemIndicator>
       </span>
     </BaseMenu.RadioItem>
   );
@@ -390,7 +390,7 @@ export function MenuCheckboxItem({
     <BaseMenu.CheckboxItem className={cn(itemBase, className)} {...props}>
       <span className="truncate">{children}</span>
       <span className="flex size-3 shrink-0 items-center justify-center text-accent-ink">
-        <BaseMenu.CheckboxItemIndicator className="flex"><Check size={12} /></BaseMenu.CheckboxItemIndicator>
+        <BaseMenu.CheckboxItemIndicator className="flex"><RiCheckLine size={12} /></BaseMenu.CheckboxItemIndicator>
       </span>
     </BaseMenu.CheckboxItem>
   );

@@ -1,7 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
 import { FieldInput, NativeSelect } from "../ui/FormField";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { MetricField } from "./propertyPanelPrimitives";
 import {
@@ -13,6 +12,7 @@ import {
   clampPropertyValue,
 } from "./gsapAnimationConstants";
 import { P } from "./panelTokens";
+import { RiCloseLine } from "open-design-ui/icons";
 
 export const BOOLEAN_PROPS = new Set(["visibility"]);
 const STRING_PROPS = new Set(["filter", "clipPath"]);
@@ -54,7 +54,7 @@ function RemoveButton({ onClick, title }: { onClick: () => void; title: string }
       className="relative shrink-0 rounded-sm p-1.5 text-neutral-600 transition-colors hover:bg-neutral-800 hover:text-danger-ink active:scale-[0.95]"
       title={title}
       aria-label={title}
-      icon={<RemixIcon name="close-line" size={12} />}
+      icon={<RiCloseLine size={12} />}
     />
   );
 }

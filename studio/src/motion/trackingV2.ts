@@ -923,9 +923,9 @@ function enqueueV2Event(
 }
 
 function isGuestHomeArrival(packet: V2ClientPacket): boolean {
-  return queuedSessionIdentity?.known === true && !queuedSessionIdentity.signedIn &&
-    packet.event_name === 'page_viewed' && packet.properties.page === 'explore' &&
-    packet.properties.scene === 'gallery' && !hasIdentitySensitiveEntityProps(packet.properties);
+  const { page, scene } = packet.properties;
+  return queuedSessionIdentity?.known === true && !queuedSessionIdentity.signedIn && packet.event_name === 'page_viewed' &&
+    !hasIdentitySensitiveEntityProps(packet.properties) && ((page === 'home' && scene === 'composer') || (page === 'explore' && scene === 'gallery'));
 }
 
 function scheduleFlush(immediate: boolean): void {

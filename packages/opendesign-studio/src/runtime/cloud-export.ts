@@ -15,7 +15,7 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { wrapMarkdownDocument } from '../artifacts/markdown';
 import { buildStaticPreviewSrcDoc } from '../components/cloud/preview-stylesheets';
-import { workbenchHost } from '../platform/hosted-runtime';
+import { designApiPrefix } from '../platform/hosted-runtime';
 import { DesignCloudApiError, type DesignCloudClient } from '../providers/design-cloud-client';
 import { findRealTagOffset, HTML_TAG_PATTERNS } from './html-injection-points';
 import { buildImagePdfBlob, dataUrlToBytes, type PdfImagePage } from './pdf-writer';
@@ -248,8 +248,7 @@ export async function fetchSelfContainedExportHtml(
     );
     return wrapMarkdownForExport(md, opts.fallbackTitle || opts.filePath);
   }
-  const host = workbenchHost();
-  const baseUrl = host?.apiPrefix ? `${host.apiPrefix}/api/design` : '/api/design';
+  const baseUrl = designApiPrefix() + '/api/design';
   const params = new URLSearchParams({
     format: 'html',
     workspaceId: opts.client.workspaceId,

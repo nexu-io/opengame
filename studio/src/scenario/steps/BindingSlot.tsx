@@ -14,6 +14,7 @@ import {
   poolKindIcon,
   poolKindLabel,
 } from './stepUtils';
+import { RiCloseLine, RiStackLine } from 'open-design-ui/icons';
 
 export type BindingSlotProps = {
   slot: string;
@@ -258,7 +259,7 @@ export function BindingSlot({
                       className={[isVisual ? 'om-step-bound-thumb-remove' : undefined, 'size-ctl-sm'].filter(Boolean).join(' ')}
                       disabled={busy}
                       aria-label={t('Remove {label}', { label: item!.label })}
-                      icon={<RemixIcon name="close-line" size={12} />}
+                      icon={<RiCloseLine size={12} />}
                       onClick={() => handleRemove(id)}
                     />
                   </span>
@@ -277,7 +278,7 @@ export function BindingSlot({
           variant="secondary"
           size="xs"
           className="om-step-binding-pick-btn"
-          icon={<RemixIcon name="stack-line" size={14} />}
+          icon={<RiStackLine size={14} />}
           loading={picking}
           disabled={busy}
           aria-describedby={error ? errorId : undefined}

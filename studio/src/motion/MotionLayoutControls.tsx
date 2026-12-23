@@ -3,7 +3,7 @@ import { useI18n } from "../i18n/I18n";
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '../components/ui';
 import { useDockLayoutStore } from '../components/dock/dockLayoutStore';
 import { PANEL_DEFINITIONS } from '../components/dock/panelRegistry';
-import { MotionIcon } from './icons';
+import { RiApps2Line, RiComputerLine } from "open-design-ui/icons";
 
 
 export function MotionPreviewButton() {
@@ -13,7 +13,7 @@ export function MotionPreviewButton() {
   return <Button variant="plain" type="button" className={`motion-button motion-preview-button${visible ? ' is-active' : ''}`}
     aria-label={visible ? t("Preview") : t("Open preview")} aria-pressed={visible}
     onClick={() => activate('preview')}>
-    <MotionIcon name="monitor" size={14} />{visible ? t("Preview") : t("Open preview")}
+    <RiComputerLine size={14} className="motion-icon" />{visible ? t("Preview") : t("Open preview")}
   </Button>;
 }
 
@@ -35,7 +35,7 @@ export function MotionLayoutMenu() {
   const activate = useDockLayoutStore(state => state.activatePanel);
   const close = useDockLayoutStore(state => state.closePanel);
   return <Menu aria-label={t("Panels and layout")} align="end" className="motion-layout-menu"
-    trigger={<Button variant="plain" type="button" className="motion-button motion-button-quiet"><MotionIcon name="grid" size={14} />{t("Layout")}</Button>}>
+    trigger={<Button variant="plain" type="button" className="motion-button motion-button-quiet"><RiApps2Line size={14} className="motion-icon" />{t("Layout")}</Button>}>
     <div className="motion-menu-label">{t("Show panels")}</div>
     {panels.map(id => <MenuCheckboxItem key={id} checked={visiblePanels.has(id)}
       onCheckedChange={checked => checked ? activate(id) : close(id)}>{t(PANEL_DEFINITIONS[id].title)}</MenuCheckboxItem>)}

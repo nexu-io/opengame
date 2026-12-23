@@ -7,7 +7,6 @@ import { GalleryIntro } from "./GalleryIntro";
 import { brandKitContributionUrl } from "./templateContribution";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n/I18n";
-import { RemixIcon } from "../icons/RemixIcons";
 import { Tooltip } from "../components/ui/Tooltip";
 import { Skeleton } from "../components/ui/Skeleton";
 import { OpenDesignLoadingMark } from "../components/ui/OpenDesignLoadingMark";
@@ -41,6 +40,7 @@ import '../../../packages/design-system/studio/discovery.css';
 import '../../../packages/design-system/studio/media-detail.css';
 import './assets.css';
 import "./brand-kits.css";
+import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiErrorWarningLine, RiLink, RiPaletteLine, RiSearchLine, RiTimeLine } from "open-design-ui/icons";
 
 const sameKitList = (previous: BrandKit[] | undefined, next: BrandKit[]) => Boolean(previous && previous.length === next.length && previous.every((kit, index) => {
   const candidate = next[index];
@@ -366,9 +366,9 @@ export function BrandKitPage({
             </div>
             <div className="om-asset-actions">
               <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}>
-                <RemixIcon name="add-line" size={16} />{t('New Brand Kit')}
+                <RiAddLine size={16} />{t('New Brand Kit')}
               </Button>
-              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RemixIcon name="close-line" size={20} />} />
+              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RiCloseLine size={20} />} />
             </div>
           </header>
           <div className="om-asset-gallery-toolbar om-brand-library-toolbar">
@@ -395,7 +395,7 @@ export function BrandKitPage({
             </div>
             <div className="om-asset-gallery-tools">
               <label className="om-field om-asset-search">
-                <RemixIcon name="search-line" size={16} />
+                <RiSearchLine size={16} />
                 <input
                   type="search"
                   aria-label={t('Search brand kits')}
@@ -410,7 +410,7 @@ export function BrandKitPage({
                   size="sm"
                   variant="ghost"
                   aria-label={t('Trash')}
-                  icon={<RemixIcon name="delete-bin-line" size={16} />}
+                  icon={<RiDeleteBinLine size={16} />}
                   onClick={() => onOpenLibraryTab?.('trash')}
                 />
               </Tooltip>
@@ -426,9 +426,9 @@ export function BrandKitPage({
               <Button variant="plain" className="om-nav-item" aria-current={collection === 'mine' ? 'page' : undefined} onClick={() => switchCollection('mine')}>{t('My brand kits')}</Button>
             </nav>
             <div className="om-control-row om-gallery-header-actions">
-              <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}><RemixIcon name="add-line" size={16} />{t('New Brand Kit')}</Button>
+              <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={openCreate}><RiAddLine size={16} />{t('New Brand Kit')}</Button>
               {!chrome && <GallerySearchField label={t('Search brand kits')} value={query} onChange={setQuery} />}
-              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RemixIcon name="close-line" size={20} />} />
+              <IconButton variant="plain" type="button" className="om-gallery-round-button" aria-label={t('Close Brand Kit')} onClick={onClose} icon={<RiCloseLine size={20} />} />
             </div>
           </div>
         </header>
@@ -440,9 +440,9 @@ export function BrandKitPage({
             <div className="om-gallery-masonry" aria-busy={!kits && !error && !deferred} aria-label={!kits && !error && !deferred ? t('Loading Brand Kits') : undefined}>
               <GalleryIntro eyebrow={t('My brand kits')} title={t('Bring your brand into motion.')} count={t('{count} brand kits', { count: filtered.length })} disabled={busy || deferred || !filtered.some(kit => kit.state === 'ready')} onSurprise={surprise} submitLabel={t('Submit Brand Kit')} submitUrl={brandKitContributionUrl} createAction={{ label: t('New Brand Kit'), onClick: openCreate }} />
               {!kits && !error && !deferred && Array.from({ length: 8 }, (_, key) => <div className="om-gallery-skeleton" key={key} aria-hidden="true"><Skeleton className="om-brand-loading" /></div>)}
-              {filtered.map(kit => kit.state === 'ready' ? <TemplateGalleryCard key={kit.id + kit.updatedAt} template={cards.get(kit.id)!} resourceKind="brand-kit" coverUrl={`/motion-api/brand-kits/${kit.id}/cover?v=${brandCoverRevision}-${encodeURIComponent(kit.updatedAt)}`} active={priority === kit.id && playback.has(kit.id)} onPriority={setCardPriority} onSelect={selectPrivateCard} /> : <Button variant="plain" key={kit.id} className="om-card om-brand-task-card om-gallery-card" data-interactive onClick={event => openPrivateCard(kit.id, event.currentTarget)}>{isBrandKitBusy(kit) ? <OpenDesignLoadingMark height={24} className="motion-loading-mark" /> : <RemixIcon name="error-warning-line" size={28} />}<strong className="om-subtitle">{kit.name}</strong><span className="om-muted">{t(brandStage[kit.state])}</span>{isBrandKitBusy(kit) && <ProgressBar value={kit.progress} label={t(brandStage[kit.state])} />}</Button>)}
+              {filtered.map(kit => kit.state === 'ready' ? <TemplateGalleryCard key={kit.id + kit.updatedAt} template={cards.get(kit.id)!} resourceKind="brand-kit" coverUrl={`/motion-api/brand-kits/${kit.id}/cover?v=${brandCoverRevision}-${encodeURIComponent(kit.updatedAt)}`} active={priority === kit.id && playback.has(kit.id)} onPriority={setCardPriority} onSelect={selectPrivateCard} /> : <Button variant="plain" key={kit.id} className="om-card om-brand-task-card om-gallery-card" data-interactive onClick={event => openPrivateCard(kit.id, event.currentTarget)}>{isBrandKitBusy(kit) ? <OpenDesignLoadingMark height={24} className="motion-loading-mark" /> : <RiErrorWarningLine size={28} />}<strong className="om-subtitle">{kit.name}</strong><span className="om-muted">{t(brandStage[kit.state])}</span>{isBrandKitBusy(kit) && <ProgressBar value={kit.progress} label={t(brandStage[kit.state])} />}</Button>)}
             </div>
-            {deferred && <div className="om-empty" role="status" data-deferred-p2="true"><RemixIcon name="time-line" size={28} /><h2 className="om-subtitle">{t('Brand Kit capture is coming in Phase 2')}</h2><p className="om-muted">{t('Automated website style extraction and custom Brand Kit packages are scheduled for Phase 2.')}</p></div>}
+            {deferred && <div className="om-empty" role="status" data-deferred-p2="true"><RiTimeLine size={28} /><h2 className="om-subtitle">{t('Brand Kit capture is coming in Phase 2')}</h2><p className="om-muted">{t('Automated website style extraction and custom Brand Kit packages are scheduled for Phase 2.')}</p></div>}
             {!deferred && error && !kits && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load Brand Kits')}</h2><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRevision(n => n + 1)}>{t('Retry')}</Button></div>}
             {!deferred && kits && !filtered.length && <div className="om-empty">{query ? t('No matching brand kits') : <BrandKitCreate busy={busy} deferred={deferred} onCreate={create} />}</div>}
           </div>
@@ -450,8 +450,8 @@ export function BrandKitPage({
       </main>
     </>}
     {selectedId === 'new' && <div className="om-media-detail-grid om-brand-detail">
-      <div className="om-media-detail-stage"><div className="om-media-detail-glass" /><div className="om-media-detail-media om-brand-video"><div className="om-brand-preview-placeholder"><RemixIcon name="palette-line" size={36} /><span className="om-title">Brand Kit</span></div></div></div>
-      <aside className="om-media-detail-info"><div className="om-media-detail-nav"><IconButton variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back} icon={<RemixIcon name="close-line" size={20} />} /></div><div className="om-media-detail-body"><BrandKitCreate busy={busy} deferred={deferred} onCreate={create} /></div></aside>
+      <div className="om-media-detail-stage"><div className="om-media-detail-glass" /><div className="om-media-detail-media om-brand-video"><div className="om-brand-preview-placeholder"><RiPaletteLine size={36} /><span className="om-title">Brand Kit</span></div></div></div>
+      <aside className="om-media-detail-info"><div className="om-media-detail-nav"><IconButton variant="plain" className="om-gallery-round-button" aria-label={t('All brand kits')} onClick={back} icon={<RiCloseLine size={20} />} /></div><div className="om-media-detail-body"><BrandKitCreate busy={busy} deferred={deferred} onCreate={create} /></div></aside>
     </div>}
     {selected && <BrandKitDetail key={selected.id} kit={selected} busy={busy} onAction={action} onCopy={copy} onRunInSuperAgent={chrome?.openInSuperAgent ? () => chrome.openInSuperAgent!(buildSuperAgentHandoff({ kind: 'brand-kit', id: selected.catalogId || selected.id, title: selected.nameOverride || selected.name, subtitle: selected.websiteUrl || selected.url || selected.category, websiteUrl: selected.websiteUrl || selected.url, swatches: selected.sample?.colors, catalog: Boolean(selected.catalogId) }, { hiddenInstructions: brandKitInstruction(selected), locale })) : undefined} onDownload={download} previewsEnabled={previewsEnabled} onClose={back} returnFocus={detailReturnFocus.current?.isConnected ? detailReturnFocus : root} position={detailPosition < 0 ? 1 : detailPosition + 1} total={detailOrder.length || 1} onNavigate={navigate} refreshFailed={error} onRefresh={refreshStatus} />}
     {detailId && kits && !selected && <SettingsDialog title={t('Brand Kit not found')} onClose={back}><Button size="sm" variant="ghost" className="om-button h-auto" onClick={back}>{t('All brand kits')}</Button></SettingsDialog>}
@@ -478,7 +478,7 @@ function BrandKitCreate({
   if (deferred) {
     return (
       <section className="om-brand-create" role="status" data-deferred-p2="true">
-        <RemixIcon name="time-line" size={40} />
+        <RiTimeLine size={40} />
         <h2 className="om-media-detail-title">{t("Brand Kit capture is coming in Phase 2")}</h2>
         <p className="om-muted">{t("Automated website style extraction and custom Brand Kit packages are scheduled for Phase 2.")}</p>
       </section>
@@ -486,7 +486,7 @@ function BrandKitCreate({
   }
   return (
     <section className="om-brand-create">
-      <RemixIcon name="palette-line" size={40} />
+      <RiPaletteLine size={40} />
       <h2 className="om-media-detail-title">{t("New Brand Kit")}</h2>
       <form
         onSubmit={(e) => {
@@ -495,7 +495,7 @@ function BrandKitCreate({
         }}
       >
         <label className="om-field">
-          <RemixIcon name="link" size={18} />
+          <RiLink size={18} />
           <input
             required
             maxLength={2048}

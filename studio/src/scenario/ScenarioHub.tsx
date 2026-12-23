@@ -19,7 +19,6 @@ import { useToast } from '../hooks/useToast';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import {
@@ -55,6 +54,7 @@ import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
 import '../design/design.css';
 import './scenarioStyles';
+import { RiAddLine, RiArrowDownSLine, RiArrowUpLine, RiCheckLine, RiCloseLine, RiImageLine, RiLoader4Line } from 'open-design-ui/icons';
 
 const LazySkillsPage = lazy(() =>
   Promise.all([
@@ -646,7 +646,7 @@ export function ScenarioHub({
                           aria-label={t('Remove product photo')}
                           onClick={() => setHeroPhoto(null)}
                         >
-                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
+                          <RiCloseLine size={11} aria-hidden="true" />
                         </Button>
                       </span>
                     )}
@@ -666,7 +666,7 @@ export function ScenarioHub({
                           {t('Style · {title}', { title: t(heroStyleTemplate.titleEn) })}
                         </span>
                         {styleJustApplied && (
-                          <RemixIcon name="check-line" size={12} className="om-sume-style-chip-check" aria-hidden="true" />
+                          <RiCheckLine size={12} className="om-sume-style-chip-check" aria-hidden="true" />
                         )}
                         <Button
                           variant="plain"
@@ -678,7 +678,7 @@ export function ScenarioHub({
                             setStyleJustApplied(false);
                           }}
                         >
-                          <RemixIcon name="close-line" size={11} aria-hidden="true" />
+                          <RiCloseLine size={11} aria-hidden="true" />
                         </Button>
                       </span>
                     )}
@@ -720,7 +720,7 @@ export function ScenarioHub({
                           aria-label={t('Select distribution channel')}
                         >
                           <span>{t(activeHeroChannel.triggerKey)}</span>
-                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
+                          <RiArrowDownSLine size={13} className="om-sume-select-caret" aria-hidden="true" />
                         </Button>
                       }
                     >
@@ -736,7 +736,7 @@ export function ScenarioHub({
                               <strong>{t(option.labelKey)}</strong>
                               <small>{t(option.subKey)}</small>
                             </span>
-                            {index === heroChannelIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                            {index === heroChannelIdx ? <RiCheckLine size={13} aria-hidden="true" /> : null}
                           </span>
                         </MenuItem>
                       ))}
@@ -756,7 +756,7 @@ export function ScenarioHub({
                           aria-label={t('Switch visual style')}
                         >
                           <span>{t(activeHeroStyle.labelKey)}</span>
-                          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
+                          <RiArrowDownSLine size={13} className="om-sume-select-caret" aria-hidden="true" />
                         </Button>
                       }
                     >
@@ -772,7 +772,7 @@ export function ScenarioHub({
                               <strong>{t(option.labelKey)}</strong>
                               <small>{t(option.subKey)}</small>
                             </span>
-                            {index === heroStyleIdx ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                            {index === heroStyleIdx ? <RiCheckLine size={13} aria-hidden="true" /> : null}
                           </span>
                         </MenuItem>
                       ))}
@@ -788,7 +788,7 @@ export function ScenarioHub({
                       aria-label={t('Product')}
                       onClick={() => heroPhotoInputRef.current?.click()}
                     >
-                      <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
+                      {heroPhoto ? <RiImageLine size={14} aria-hidden="true" /> : <RiAddLine size={14} aria-hidden="true" />}
                       <span>{t('Product')}</span>
                     </Button>
                     <input
@@ -808,12 +808,7 @@ export function ScenarioHub({
                       title={submitLabel}
                       onClick={() => void handleHeroStart()}
                     >
-                      <RemixIcon
-                        name={heroPhoto?.uploading || heroSubmitting ? 'loader-4-line' : 'arrow-up-line'}
-                        size={16}
-                        className="om-sume-submit-arrow"
-                        aria-hidden="true"
-                      />
+                      {heroPhoto?.uploading || heroSubmitting ? <RiLoader4Line size={16} className="om-sume-submit-arrow" aria-hidden="true" /> : <RiArrowUpLine size={16} className="om-sume-submit-arrow" aria-hidden="true" />}
                     </Button>
                   </div>
                 </div>

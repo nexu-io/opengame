@@ -18,8 +18,9 @@ import { readEditorLoadingLayout, type EditorLoadingLayout } from './EditorLoadi
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
 import { EditorOpeningGateHost, SuspenseOpeningGateMarker } from './editorOpeningGate';
 import { RecoveryScreen } from '../components/RecoveryScreen';
-import { RemixIcon } from '../icons/RemixIcons';
 import { trackMotion } from './tracking';
+import { trackV2WorkLoadFinished } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { editorProjectIdFromPath, isNotFoundSpaPath, isStandaloneSpaPath } from '../../../shared/spa-routes';
 import { StudioRouterProvider } from '../router/createAppRouter';
@@ -28,6 +29,7 @@ import { useMediaCatalog } from './useMediaCatalog';
 import { readWorkspacePage, unresolvedCreateSceneId } from './workspacePageRouting';
 import { installUpgradeIntentResume } from './upgradeIntent';
 import { publicUrl, studioHref } from '../utils/publicBase';
+import { RiLockLine, RiLoginBoxLine, RiWifiOffLine } from "open-design-ui/icons";
 
 const noPendingSaves = async () => {};
 const LazyArtifactViewer = lazyWithChunkReload(() =>
@@ -124,14 +126,56 @@ function MotionAppContent() {
     const embedded = new URLSearchParams(location.search).get('embed') === '1';
     if (ready || libraryOnly) void trackMotion('page_view', { page_name: 'studio', view_id: view.current.id, embedded, has_project: Boolean(ready?.artifact) });
     if (routeError && routeError.kind !== 'auth_required') {
+      const durationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - view.current.started)));
       void trackMotion('studio_load_result', {
         load_id: view.current.id,
         outcome: 'failure',
         embedded,
-        duration_ms: Math.min(86_400_000, Math.round(performance.now() - view.current.started)),
+        duration_ms: durationMs,
       });
     }
   }, [projectId, sessionId, ready, routeError, libraryOnly]);
+  const v2RouteAttemptKey = `${projectId ?? ''}:${sessionId ?? ''}:${attempt}`;
+  const v2RouteLoadRef = useRef<{
+    key: string;
+    loadId: string;
+    started: number;
+    reported: boolean;
+  }>({ key: v2RouteAttemptKey, loadId: crypto.randomUUID(), started: performance.now(), reported: false });
+  const v2LastReportedRouteErrorRef = useRef<MotionRouteError | null>(null);
+  if (v2RouteLoadRef.current.key !== v2RouteAttemptKey) {
+    v2RouteLoadRef.current = {
+      key: v2RouteAttemptKey,
+      loadId: crypto.randomUUID(),
+      started: performance.now(),
+      reported: false,
+    };
+  }
+  useEffect(() => {
+    if (!routeError || routeError.kind === 'auth_required' || settingsPage || libraryOnly) return;
+    const currentAttempt = v2RouteLoadRef.current;
+    if (currentAttempt.reported || routeError === v2LastReportedRouteErrorRef.current) return;
+    const v2WorkId = sanitizeV2EntityId(projectId);
+    if (!v2WorkId) return;
+    currentAttempt.reported = true;
+    v2LastReportedRouteErrorRef.current = routeError;
+    const durationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - currentAttempt.started)));
+    const failureCode = routeError.kind === 'workspace_not_found' ? 'not_found' : 'network_error';
+    const failureCategory = routeError.kind === 'workspace_not_found' ? 'user' : 'upstream';
+    trackV2WorkLoadFinished(
+      {
+        load_id: currentAttempt.loadId,
+        work_id: v2WorkId,
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'failure',
+        failure_code: failureCode,
+        failure_category: failureCategory,
+        duration_ms: durationMs,
+      },
+      { studio: 'motion', workType: 'motion', traceId: currentAttempt.loadId },
+    );
+  }, [v2RouteAttemptKey, projectId, routeError, settingsPage, libraryOnly]);
   const settingsPageRef = useRef(settingsPage);
   settingsPageRef.current = settingsPage;
   useEffect(() => {
@@ -255,7 +299,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
       <section className="om-recovery-screen" data-testid="project-auth-required">
         <div className="om-recovery-surface">
           <div className="om-recovery-content">
-            <RemixIcon name="lock-line" size={32} />
+            <RiLockLine size={32} />
             <h1 className="om-title">
               {t(sessionExpired ? 'Sign in again to open this project' : 'Sign in to open this project')}
             </h1>
@@ -268,7 +312,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
             </p>
             <div className="om-recovery-actions">
               <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
-                <RemixIcon name="login-box-line" size={16} />
+                <RiLoginBoxLine size={16} />
                 {t(sessionExpired ? 'Sign in again' : 'Sign in with OpenDesign')}
               </Button>
               <a className="om-button" href="/explore">{t('Explore')}</a>
@@ -288,7 +332,7 @@ function ProjectAuthUnavailableScreen({ onRetry }: { onRetry: () => void }) {
       <section className="om-recovery-screen" data-testid="project-auth-unavailable">
         <div className="om-recovery-surface">
           <div className="om-recovery-content">
-            <RemixIcon name="wifi-off-line" size={32} />
+            <RiWifiOffLine size={32} />
             <p className="om-muted">
               {t('Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.')}
             </p>

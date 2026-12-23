@@ -6,6 +6,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuRadioGroup, MenuRadioIte
 import { useI18n, type Translate } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { formatRelativeTime } from './StudioProjectsSection';
+import { RiArrowGoBackLine, RiCheckLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFilter3Line, RiGamepadLine, RiMoreLine, RiSearchLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export function AssetSearchInput({
   query,
@@ -19,7 +20,7 @@ export function AssetSearchInput({
   const { t } = useI18n();
   return (
     <label className="om-field om-asset-search">
-      <RemixIcon name="search-line" size={16} />
+      <RiSearchLine size={16} />
       <input
         type="search"
         aria-label={t('Search assets')}
@@ -69,7 +70,7 @@ export function UploadPickerFilterBar<K extends string>({
         align="end"
         aria-label={t('Filter')}
         className="om-filter-menu om-upload-picker-menu"
-        trigger={<Button size="sm" variant="secondary" icon={<RemixIcon name="filter-3-line" size={16} />}>{t('Filter')}</Button>}
+        trigger={<Button size="sm" variant="secondary" icon={<RiFilter3Line size={16} />}>{t('Filter')}</Button>}
       >
         <MenuGroup>
           <MenuGroupLabel>{t('Sort')}</MenuGroupLabel>
@@ -143,7 +144,7 @@ export function AssetTileSource({
   if (version?.source === 'game' && version.game) {
     return (
       <span className="om-muted om-asset-tile-game" title={version.game.title}>
-        <RemixIcon name="gamepad-line" size={12} />
+        <RiGamepadLine size={12} />
         <span>{version.game.title}</span>
         <span>{rel ? ` · ${rel}` : ` · V${position}`}</span>
       </span>
@@ -182,7 +183,7 @@ export function AssetCardActionMenu({
           type="button"
           className={triggerClassName}
           aria-label={t('More actions')}
-          icon={<RemixIcon name="more-line" size={15} />}
+          icon={<RiMoreLine size={15} />}
           onClick={event => event.stopPropagation()}
         />
       }
@@ -191,24 +192,24 @@ export function AssetCardActionMenu({
         <>
           {cardActions.onDownload && (
             <MenuItem onClick={() => cardActions.onDownload!(asset)}>
-              <span className="om-menu-label"><RemixIcon name="download-2-line" size={15} />{t('Download')}</span>
+              <span className="om-menu-label"><RiDownload2Line size={15} />{t('Download')}</span>
             </MenuItem>
           )}
           {cardActions.onRename && (
             <MenuItem onClick={() => cardActions.onRename!(asset)}>
-              <span className="om-menu-label"><RemixIcon name="edit-line" size={15} />{t('Rename')}</span>
+              <span className="om-menu-label"><RiEditLine size={15} />{t('Rename')}</span>
             </MenuItem>
           )}
           {cardActions.onReuse && (
             <MenuItem onClick={() => cardActions.onReuse!(asset)}>
-              <span className="om-menu-label"><RemixIcon name="sparkling-line" size={15} />{t('Create from asset')}</span>
+              <span className="om-menu-label"><RiSparklingLine size={15} />{t('Create from asset')}</span>
             </MenuItem>
           )}
           {cardActions.onTrash && (
             <>
               <MenuSeparator />
               <MenuItem className="om-menu-danger" onClick={() => cardActions.onTrash!(asset)}>
-                <span className="om-menu-label"><RemixIcon name="delete-bin-line" size={15} />{t('Move to trash')}</span>
+                <span className="om-menu-label"><RiDeleteBinLine size={15} />{t('Move to trash')}</span>
               </MenuItem>
             </>
           )}
@@ -217,14 +218,14 @@ export function AssetCardActionMenu({
         <>
           {cardActions.onRestore && (
             <MenuItem onClick={() => cardActions.onRestore!(asset)}>
-              <span className="om-menu-label"><RemixIcon name="arrow-go-back-line" size={15} />{t('Restore')}</span>
+              <span className="om-menu-label"><RiArrowGoBackLine size={15} />{t('Restore')}</span>
             </MenuItem>
           )}
           {cardActions.onDeletePermanently && (
             <>
               <MenuSeparator />
               <MenuItem className="om-menu-danger" onClick={() => cardActions.onDeletePermanently!(asset)}>
-                <span className="om-menu-label"><RemixIcon name="delete-bin-line" size={15} />{t('Delete permanently')}</span>
+                <span className="om-menu-label"><RiDeleteBinLine size={15} />{t('Delete permanently')}</span>
               </MenuItem>
             </>
           )}
@@ -279,7 +280,7 @@ export function AssetListView({
             >
               {selectable && (
                 <span className="om-asset-list-check" data-checked={isSelected || undefined} aria-hidden="true">
-                  {isSelected && <RemixIcon name="check-line" size={13} />}
+                  {isSelected && <RiCheckLine size={13} />}
                 </span>
               )}
               <span className="om-asset-list-thumb om-media-surface">{renderPreview(asset)}</span>

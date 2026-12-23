@@ -8,9 +8,9 @@ import type { HistoryListItem } from '@hyperframes/studio-server/history';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { studioWriteHeaders } from '../utils/studioFileVersion';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
-import { MotionIcon } from './icons';
 import { useMotionHistoryOperation } from './MotionHistoryState';
 import { subscribeProjectActivity } from './workspaceRefresh';
+import { RiSaveLine } from "open-design-ui/icons";
 
 type PanelEntry = Pick<HistoryListItem, 'id' | 'label' | 'who' | 'pinned' | 'undone' | 'restoredTo'> & {
   endedAt: number | string;
@@ -207,7 +207,7 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
     {(!compact || allowPinning) && <div className={`motion-history-toolbar${compact ? ' motion-history-toolbar-compact' : ''}`}>
       {!compact && <div><strong>{t("Version history")}</strong><span>{t("Changes are recorded automatically. Pin important versions to keep them.")}</span></div>}
       {allowPinning && <Button variant="plain" type="button" className="motion-button" disabled={disabled || loading} onClick={() => { trackStudioClick('version_history', 'keep_current', projectId); void keepCurrent(); }}>
-        <MotionIcon name="save" size={14} />{t("Keep current version")}</Button>}
+        <RiSaveLine size={14} className="motion-icon" />{t("Keep current version")}</Button>}
     </div>}
     {allowPinning && <div className="motion-history-filters" aria-label={t("Filter versions")}>
       <Button variant="plain" type="button" aria-pressed={!onlyPinned} onClick={() => { if (onlyPinned) trackStudioClick('version_history', 'history_filter', projectId, undefined, 'all'); setOnlyPinned(false); }}>{t("All changes")}{" "}<span>{entries.length}</span></Button>

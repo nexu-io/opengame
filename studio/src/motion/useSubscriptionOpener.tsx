@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { consumePendingAttribution, resolveSettingsAttribution, type EntryAttribution } from './entitlementAttribution';
 import { gatewayRequest } from './gatewayClient';
@@ -8,6 +7,7 @@ import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSub
 import { getCachedCloudDisklessMode, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import type { V2Area } from '../../../tracking/v2/enums.ts';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
+import { RiExternalLinkLine, RiSparklingLine } from 'open-design-ui/icons';
 
 // The local service opens the subscription page in the system browser, where sign-in happened, with a fresh entry
 // and a one-time account intent. When no browser could be launched, Studio tries the returned link itself; the
@@ -81,7 +81,7 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
     }
   }
   const button = (element: 'manage_subscription' | 'view_plans', primary = false, fallbackEntryId?: string, clickOptions?: SubscriptionClickOptions) => <Button size="sm" variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={() => void openSubscription(element, undefined, fallbackEntryId, clickOptions)}>
-    {element === 'view_plans' && <RemixIcon name="sparkling-line" size={16} />}{t(element === 'view_plans' ? 'Upgrade to Plus' : 'Manage subscription')}<RemixIcon name="external-link-line" size={15} /></Button>;
-  const link = subscriptionUrl && <a className="om-button" data-primary href={subscriptionUrl} target="_blank" rel="noreferrer" onClick={() => { if (fallback.current) markCheckoutReturn(fallback.current); setSubscriptionUrl(undefined); }}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
+    {element === 'view_plans' && <RiSparklingLine size={16} />}{t(element === 'view_plans' ? 'Upgrade to Plus' : 'Manage subscription')}<RiExternalLinkLine size={15} /></Button>;
+  const link = subscriptionUrl && <a className="om-button" data-primary href={subscriptionUrl} target="_blank" rel="noreferrer" onClick={() => { if (fallback.current) markCheckoutReturn(fallback.current); setSubscriptionUrl(undefined); }}>{t('Continue in browser')}<RiExternalLinkLine size={15} /></a>;
   return { button, link, openSubscription };
 }

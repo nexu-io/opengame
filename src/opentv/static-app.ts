@@ -1,3 +1,4 @@
+import { renderMergedSiteDocument, type MergedSiteConfig } from '../infra/merged-site.ts';
 import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -41,6 +42,7 @@ export interface OpentvBrowserTrackingConfig {
 
 export interface OpentvStaticAppOptions {
   readonly runtimeRoot: string;
+  readonly mergedSite?: MergedSiteConfig;
   readonly documentHeaders: Readonly<Record<string, string>>;
   readonly observabilityConfig?: BrowserObservabilityConfig | null;
   readonly getTrackingConfig?: () => HostTrackingConfigLike | null | undefined;
@@ -295,11 +297,14 @@ export function mountOpentvStaticApp<TEnv extends { Variables: Record<string, un
       'cache-control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
       ...(isHtml ? options.documentHeaders : {}),
     };
+    if (isHtml && options.mergedSite?.APP_MERGED_SITE_ORIGIN) {
+      headers.vary = 'X-OD-Public-Origin';
+    }
     if (c.req.method === 'HEAD') return new Response(null, { status: 200, headers });
     if (isHtml) {
       const rawHtml = await readFile(targetFile, 'utf8');
       const injected = injectOpentvCloudRuntimeConfigs(rawHtml, options);
-      return new Response(injected, { status: 200, headers });
+      return new Response(options.mergedSite ? renderMergedSiteDocument(injected, options.mergedSite, c.req.raw) : injected, { status: 200, headers });
     }
     const bytes = await readFile(targetFile);
     return new Response(new Uint8Array(bytes), { status: 200, headers });

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../../icons/RemixIcons';
 import { designBriefPrompt, designScenarios, findDesignScenario, type DesignTemplateSummary } from '../../../../shared/design-project';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { useToast } from '../../hooks/useToast';
@@ -15,6 +15,7 @@ import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
 import '../design.css';
+import { RiArrowRightUpLine, RiFolderOpenLine } from 'open-design-ui/icons';
 
 /**
  * Design Studio HTML scenarios and live-preview starter template shelf embedded in Explore.
@@ -109,7 +110,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
     <div className="om-design-explore-block" data-design-explore-section="">
       <div className="om-design-section-head">
         <span className="om-design-muted">{t('HTML design scenarios · built with your MCP Agent')}</span>
-        <Button type="button" size="xs" variant="ghost" icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => {
+        <Button type="button" size="xs" variant="ghost" icon={<RiFolderOpenLine size={14} />} onClick={() => {
           trackV2ElementClicked(
             { page: 'explore', area: 'explore_design', element: 'view_all', nav_target: 'studio' },
             { studio: 'design', workType: 'design' },
@@ -148,7 +149,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                 <span className="om-design-icon-well">
                   <RemixIcon name={scenario.icon} size={17} />
                 </span>
-                <RemixIcon name="arrow-right-up-line" size={15} />
+                <RiArrowRightUpLine size={15} />
               </div>
               <strong className="om-design-card-title">{t(scenario.label)}</strong>
               <p className="om-design-card-desc">{t(scenario.hint)}</p>

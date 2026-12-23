@@ -1,9 +1,9 @@
-import { isCloud, cloudSignal } from './cloud';
-import { workflowJob, type JobRow } from './cloudJobs';
-import { getHost } from '../host';
-import { connectJobEvents, notifyJobProgress } from './job-poll';
+import { isCloud, cloudSignal } from './cloud.ts';
+import { workflowJob, type JobRow } from './cloudJobs.ts';
+import { getHost } from '../host.ts';
+import { connectJobEvents, notifyJobProgress } from './job-poll.ts';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
-import { apiFetch, apiUrl, canOpenEvents, isApiMounted, watchApiSession } from './transport';
+import { apiFetch, apiUrl, canOpenEvents, isApiMounted, watchApiSession } from './transport.ts';
 import type { AppEvent, WorkflowJob } from '@shared/types';
 
 type ApiEvents = EventTarget & Pick<EventSource, 'readyState' | 'close'>;
@@ -171,12 +171,14 @@ export function subscribeEvents(
   function cleanup() {
     if (closed) return;
     closed = true;
+    workspace?.removeEventListener('abort', cleanup);
     unwatch?.();
     disconnect();
     if (options?.pauseWhenHidden) document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('opentv:service-recovered', reconnect);
     window.removeEventListener('pagehide', cleanup);
   }
+  workspace?.addEventListener('abort', cleanup, { once: true });
   // A cancelled beforeunload must keep the current editor subscribed.
   if (options?.pauseWhenHidden) document.addEventListener('visibilitychange', onVisibility);
   if (!isApiMounted()) window.addEventListener('opentv:service-recovered', reconnect);

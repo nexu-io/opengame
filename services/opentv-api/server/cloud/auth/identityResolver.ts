@@ -38,7 +38,7 @@ const DEFAULT_RESOLVE_TIMEOUT_MS = 5_000;
 export function verifySameOriginCsrf(c: Context, allowedOrigins: readonly string[]): boolean {
   if (SAFE_METHODS.has(c.req.method.toUpperCase())) return true;
   const origin = c.req.header('origin');
-  if (origin) return allowedOrigins.includes(origin);
+  if (origin !== undefined) return allowedOrigins.includes(origin);
   const referer = c.req.header('referer');
   if (!referer) return false;
   try {

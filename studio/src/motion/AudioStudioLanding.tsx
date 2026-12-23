@@ -1,7 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { scenesForStudio, type StudioDestination } from './creativeStudios';
 import soundStudioCover from './scene-art/ambient-piano.webp';
@@ -12,6 +11,7 @@ import './skills.css';
 import './sceneDiscovery.css';
 import '../../../packages/design-system/studio/discovery.css';
 import { publicUrl } from '../utils/publicBase';
+import { RiAddLine, RiPauseFill, RiPlayFill } from 'open-design-ui/icons';
 
 /** Sound Studio home with its banner and audio template grid. */
 export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: {
@@ -53,7 +53,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
       poster={soundStudioCover}
     >
       <Button size="sm" variant="ghost" className="om-button h-auto" data-primary="media" onClick={onCreate}>
-        <RemixIcon name="add-line" size={16} />{t('Generate audio')}
+        <RiAddLine size={16} />{t('Generate audio')}
       </Button>
     </StudioLandingHero>
     <section className="om-studio-template-shelf" aria-label={t('Audio templates')}>
@@ -69,13 +69,13 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
                 <span className="om-gallery-card-top">{item.kind && <span>{t(item.kind)}</span>}{item.seconds && <span>{t('{value}s', { value: item.seconds })}</span>}</span>
                 <span className="om-gallery-card-bottom">
                   <span className="om-gallery-card-caption"><strong>{t(item.title)}</strong>{item.model && <small>{t('Recommended model')} · {item.model}</small>}</span>
-                  <span className="om-gallery-card-arrow"><RemixIcon name={isPlaying ? 'pause-fill' : 'play-fill'} size={18} /></span>
+                  <span className="om-gallery-card-arrow">{isPlaying ? <RiPauseFill size={18} /> : <RiPlayFill size={18} />}</span>
                 </span>
               </Button>
             </div>
             <div className="om-audio-card-prompt">
               <p className="om-muted"><span>{t('Audio prompt')}</span>{t(item.prompt)}</p>
-              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => onPrompt(t(item.prompt), item.kind === 'Sound effect' ? 'sfx' : item.scene.id === 'speech' ? 'speech' : 'music', item.modelId)}><RemixIcon name="add-line" size={15} />{t('Use prompt')}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => onPrompt(t(item.prompt), item.kind === 'Sound effect' ? 'sfx' : item.scene.id === 'speech' ? 'speech' : 'music', item.modelId)}><RiAddLine size={15} />{t('Use prompt')}</Button>
             </div>
           </article>;
         })}

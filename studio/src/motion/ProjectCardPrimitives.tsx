@@ -3,9 +3,9 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useState } from 'react';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { SettingsDialog } from './settingsPrimitives';
 import './studioProjects.css';
+import { RiDeleteBinLine, RiEditLine, RiGroupLine, RiLockLine, RiMoreLine } from 'open-design-ui/icons';
 
 export type ProjectOwnerFallback = {
   name?: string | null;
@@ -129,7 +129,7 @@ export function ProjectCoverVisibilityBadge({
   return (
     <span className="om-project-cover-badges" aria-hidden="true">
       <span className="om-project-cover-visibility" data-visibility={isTeam ? 'team' : 'private'}>
-        <RemixIcon name={isTeam ? 'group-line' : 'lock-line'} size={11} />
+        {isTeam ? <RiGroupLine size={11} /> : <RiLockLine size={11} />}
         {label}
       </span>
     </span>
@@ -184,7 +184,7 @@ export function ProjectCardMoreMenu({
           disabled={callbacks?.busy}
           className={variant === 'list' ? 'om-asset-list-menu-btn' : 'om-project-card-more'}
           aria-label={t('More actions')}
-          icon={<RemixIcon name="more-line" size={16} />}
+          icon={<RiMoreLine size={16} />}
           onClick={event => event.stopPropagation()}
         />
       }
@@ -192,7 +192,7 @@ export function ProjectCardMoreMenu({
       {showToggle && (
         <MenuItem onClick={() => callbacks!.onToggleVisibility!(nextVisibility)}>
           <span className="om-menu-label">
-            <RemixIcon name={nextVisibility === 'team' ? 'group-line' : 'lock-line'} size={15} />
+            {nextVisibility === 'team' ? <RiGroupLine size={15} /> : <RiLockLine size={15} />}
             {visibilityLabel}
           </span>
         </MenuItem>
@@ -200,7 +200,7 @@ export function ProjectCardMoreMenu({
       {showRename && (
         <MenuItem onClick={() => callbacks!.onRename!()}>
           <span className="om-menu-label">
-            <RemixIcon name="edit-line" size={15} />
+            <RiEditLine size={15} />
             {isZh ? '重命名' : t('Rename')}
           </span>
         </MenuItem>
@@ -210,7 +210,7 @@ export function ProjectCardMoreMenu({
           {(showToggle || showRename) && <MenuSeparator />}
           <MenuItem tone="danger" onClick={() => callbacks!.onDelete!()}>
             <span className="om-menu-label">
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {deleteLabel}
             </span>
           </MenuItem>

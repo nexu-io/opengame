@@ -242,6 +242,7 @@ export function createTemplatePreviewService(
       actor: WorkspaceActor,
       templateId: string,
       locale?: string,
+      prefix = '',
     ): Promise<TemplatePreviewResponse | null> {
       const template = await resolveTemplate(actor, templateId, locale);
       if (!template) return null;
@@ -268,7 +269,7 @@ export function createTemplatePreviewService(
             const rel = ref.relativePath?.trim();
             if (!rel) return undefined;
             if (remoteByRel.has(rel)) return remoteByRel.get(rel);
-            if (bundledPaths.has(rel)) return previewAssetEndpointUrl(template.id, rel, actor.workspaceId);
+            if (bundledPaths.has(rel)) return prefix + previewAssetEndpointUrl(template.id, rel, actor.workspaceId);
             return undefined;
           };
 
@@ -354,10 +355,11 @@ export function createTemplatePreviewService(
           ...(template.creationPrompt ? { creationPrompt: template.creationPrompt } : {}),
           ...(template.models?.length ? { models: template.models } : {}),
           tags: template.tags ?? [],
-          nodeCount: totalNodes || template.nodeCount || 0,
-          canvasCount: canvases.length,
+          nodeCount: totalNodes,
+          canvasCount: totalNodes > 0 ? canvases.length : 0,
         },
         canvases,
+        hasCanvas: totalNodes > 0,
         readOnly: true,
       };
     },

@@ -1,6 +1,5 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 /**
  * The Tone module: a multi-band EQ as one control surface over several nodes.
@@ -18,6 +17,7 @@ import {
   type HfAudioEqBand,
 } from "@hyperframes/core/audio-fx-eq";
 import { FX_FAMILY_TYPE, fxFamilyTint } from "./propertyPanelFxFamily.js";
+import { RiCloseLine } from "open-design-ui/icons";
 
 export interface FxEqModuleProps {
   eqId: string;
@@ -169,7 +169,7 @@ export function FxEqModule({
           aria-label={t("Remove Tone")}
           disabled={disabled}
           onClick={onRemove}
-          icon={<RemixIcon name="close-line" size={12} />}
+          icon={<RiCloseLine size={12} />}
         />
       </div>
 

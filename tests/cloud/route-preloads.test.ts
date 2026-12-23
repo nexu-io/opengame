@@ -147,6 +147,7 @@ test('resolvePreloadLocaleNamespaces matches client resolveInitialI18nNamespaces
     ['/agent/chat-123', '', ['core', 'super-agent', 'game', 'settings']],
     ['/game', '', ['core', 'super-agent', 'game', 'settings']],
     ['/studios/game', '', ['core', 'super-agent', 'game', 'settings']],
+    ['/short-drama', '', ['core']],
     ['/game/projects', '', ['core']],
     ['/explore', '', ['core', 'skills', 'design']],
     ['/explore', 'templates=1', ['core']],

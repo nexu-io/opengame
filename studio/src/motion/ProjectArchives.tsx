@@ -3,7 +3,6 @@ import * as tracking from './pageTracking';
 import { useRef, useState } from 'react';
 import { trackV2ElementClicked } from './trackingV2';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Checkbox } from '../components/ui/Checkbox';
 import { Button } from 'open-design-ui/button';
@@ -19,6 +18,7 @@ import { apiPath, readPublicBase } from '../../../shared/public-base';
 import { PROJECT_ARCHIVE_LIMITS, PROJECT_ARCHIVE_VALIDATION_UNAVAILABLE } from '../../../shared/project-archive';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { ProjectLocation, ProjectManagementInput } from '../../../shared/project-management';
+import { RiClipboardLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileCopyLine, RiFolderOpenLine, RiHistoryLine, RiMore2Line, RiQuestionLine, RiSearchLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type Workspace = ReturnType<typeof useWorkspace>;
 type ExportResult = { archiveId: string; downloadUrl: string; filename: string; projects: { projectId: string }[] };
@@ -269,9 +269,9 @@ export function useProjectArchives(
         <div className="om-project-manager-toolbar">
           <TabsList aria-label={t('All projects')}><Tab value="projects">{t('Projects')}</Tab><Tab value="trash">{t('Trash')}</Tab></TabsList>
           {tab === 'projects' && <div className="om-settings-actions">
-            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked} onClick={() => { tracking.reportProjectsClick('import_projects'); chooseImport(); }}><RemixIcon name="upload-2-line" size={16} />{t(busy === 'import' ? 'Importing…' : 'Import projects')}</Button>
+            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={locked} onClick={() => { tracking.reportProjectsClick('import_projects'); chooseImport(); }}><RiUpload2Line size={16} />{t(busy === 'import' ? 'Importing…' : 'Import projects')}</Button>
             <Popover modal={false} align="end" aria-label={t('Import help')} className="om-project-import-help"
-              trigger={<IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RemixIcon name="question-line" size={18} />} />}>
+              trigger={<IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t('Import help')} icon={<RiQuestionLine size={18} />} />}>
               <h3 className="om-subtitle">{t('Start with a HyperFrames project')}</h3>
               <p className="om-muted">{t('Zip your HyperFrames project folder with its source and local assets, then choose Import projects to continue editing in OpenMotion.')}</p>
               <p className="om-muted">{t('OpenMotion or HyperFrames ZIP · Up to 500 MB. Local assets are included; linked online resources still need the internet.')}</p>
@@ -279,7 +279,7 @@ export function useProjectArchives(
           </div>}
         </div>
         <TabPanel key={tab} value={tab} className="om-project-manager-panel">
-          <label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" aria-label={t('Search all projects')} placeholder={t('Search projects…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <label className="om-field"><RiSearchLine size={16} /><input type="search" aria-label={t('Search all projects')} placeholder={t('Search projects…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
           <div className="om-project-manager-toolbar om-project-selection">
             <div className="om-settings-actions">
               <Checkbox aria-label={t('Select visible projects')} checked={allVisibleSelected} mixed={visibleSelected > 0 && !allVisibleSelected} disabled={locked || !visible.length} onCheckedChange={checked => toggleSelection(visible.map(project => project.id), checked)} />
@@ -335,23 +335,23 @@ export function ProjectArchiveMenu({ projectId, title, trashed = false, archives
   const { t } = useI18n();
   const trigger = useRef<HTMLButtonElement>(null);
   const revealLabel = /Mac/i.test(navigator.platform) ? 'Reveal in Finder' : /Win/i.test(navigator.platform) ? 'Show in File Explorer' : 'Show in file manager';
-  return <Menu modal={false} align="end" presentation="panel" aria-label={t('Actions for {title}', { title })} trigger={<IconButton variant="plain" ref={trigger} type="button" className="motion-icon-button om-nav-row-action" disabled={archives.locked} aria-label={t('Actions for {title}', { title })} icon={<RemixIcon name="more-2-line" size={16} />} />}>
+  return <Menu modal={false} align="end" presentation="panel" aria-label={t('Actions for {title}', { title })} trigger={<IconButton variant="plain" ref={trigger} type="button" className="motion-icon-button om-nav-row-action" disabled={archives.locked} aria-label={t('Actions for {title}', { title })} icon={<RiMore2Line size={16} />} />}>
     {trashed ? <>
-      <MenuItem icon={<RemixIcon name="history-line" size={14} />} onClick={() => void archives.projectAction('restore', projectId, title)}>{t('Restore project')}</MenuItem>
-      <MenuItem icon={<RemixIcon name="delete-bin-line" size={14} />} tone="danger" onClick={() => void archives.projectAction('delete', projectId, title, trigger.current)}>{t('Delete permanently')}</MenuItem>
+      <MenuItem icon={<RiHistoryLine size={14} />} onClick={() => void archives.projectAction('restore', projectId, title)}>{t('Restore project')}</MenuItem>
+      <MenuItem icon={<RiDeleteBinLine size={14} />} tone="danger" onClick={() => void archives.projectAction('delete', projectId, title, trigger.current)}>{t('Delete permanently')}</MenuItem>
     </> : <>
-      <MenuItem icon={<RemixIcon name="edit-line" size={14} />} onClick={() => void archives.beginRename(projectId, title, trigger.current)}>{t('Rename project')}</MenuItem>
-      <MenuItem icon={<RemixIcon name="file-copy-line" size={14} />} onClick={() => void archives.projectAction('duplicate', projectId, title)}>{t('Duplicate project')}</MenuItem>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={() => {
+      <MenuItem icon={<RiEditLine size={14} />} onClick={() => void archives.beginRename(projectId, title, trigger.current)}>{t('Rename project')}</MenuItem>
+      <MenuItem icon={<RiFileCopyLine size={14} />} onClick={() => void archives.projectAction('duplicate', projectId, title)}>{t('Duplicate project')}</MenuItem>
+      <MenuItem icon={<RiDownload2Line size={14} />} onClick={() => {
         trackV2ElementClicked(
           { page: 'studio', area: 'header', element: 'export', work_id: projectId, option_value: 'zip' },
           { studio: 'motion', workType: 'motion' },
         );
         void archives.exportProject(projectId);
       }}>{t('Export project')}</MenuItem>
-      <MenuItem icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => void archives.projectAction('reveal', projectId, title)}>{t(revealLabel)}</MenuItem>
-      <MenuItem icon={<RemixIcon name="clipboard-line" size={14} />} onClick={() => void archives.projectAction('info', projectId, title)}>{t('Copy path')}</MenuItem>
-      <MenuItem icon={<RemixIcon name="delete-bin-line" size={14} />} tone="danger" onClick={() => void archives.projectAction('trash', projectId, title)}>{t('Move to trash')}</MenuItem>
+      <MenuItem icon={<RiFolderOpenLine size={14} />} onClick={() => void archives.projectAction('reveal', projectId, title)}>{t(revealLabel)}</MenuItem>
+      <MenuItem icon={<RiClipboardLine size={14} />} onClick={() => void archives.projectAction('info', projectId, title)}>{t('Copy path')}</MenuItem>
+      <MenuItem icon={<RiDeleteBinLine size={14} />} tone="danger" onClick={() => void archives.projectAction('trash', projectId, title)}>{t('Move to trash')}</MenuItem>
     </>}
   </Menu>;
 }

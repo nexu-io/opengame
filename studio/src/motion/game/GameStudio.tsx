@@ -53,7 +53,6 @@ import {
 import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
 import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
-import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
 import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
@@ -997,7 +996,7 @@ export function GameStudio({
   const renderComposer = (mode: 'hero' | 'dock') =>
     <div className="om-game-composer" data-mode={mode} onFocus={() => mode === 'dock' && setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}>
         {mode === 'dock' && <IconButton size="xs" variant="ghost" className="motion-icon-button om-game-dock-toggle" aria-expanded={expanded} aria-label={expanded ? t('Collapse') : t('Expand')}
-          onClick={() => { setToggled(!expanded); if (expanded) { setFocused(false); setMenu('genre'); input.current?.blur(); } }} icon={<RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-up-s-line'} size={18} />} />}
+          onClick={() => { setToggled(!expanded); if (expanded) { setFocused(false); setMenu('genre'); input.current?.blur(); } }} icon={(expanded ? <RiArrowDownSLine size={18} /> : <RiArrowUpSLine size={18} />)} />}
         <div className="om-game-options" role="group" aria-label={menu === 'genre' ? t('Genre') : menu === 'style' ? t('Style') : t('Setting')} data-menu={menu} data-collapsed={mode === 'dock' && !expanded}>
           {options.map(option => <Button key={option.id} variant="plain" className="om-game-option" aria-pressed={option.selected} onClick={() => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: menu, selected: !option.selected, ...optionFilter(option.id) }); option.pick(); }}>
             {option.cover !== undefined && <span className="om-game-option-art">{option.cover && <img src={option.cover} alt="" />}</span>}
@@ -1009,18 +1008,18 @@ export function GameStudio({
             onChange={event => setPrompt(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (brief && !submitting) reportGameClick('game_composer', 'submit_game'); void submit(); } }} />
           <div className="om-game-input-bar">
             {genre && <span className="om-game-chip" data-active="true"><span className="om-game-chip-art">{genreCovers[genre] && <img src={genreCovers[genre]!} alt="" />}</span>{t(genreLabels[genre])}
-              <IconButton variant="plain" className="om-game-chip-clear" aria-label={t('Remove genre')} onClick={() => setGenre(null)} icon={<RemixIcon name="close-line" size={14} />} /></span>}
+              <IconButton variant="plain" className="om-game-chip-clear" aria-label={t('Remove genre')} onClick={() => setGenre(null)} icon={<RiCloseLine size={14} />} /></span>}
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'style'} data-active={Boolean(style)} onClick={() => { setToggled(null); setMenu(menu === 'style' ? 'genre' : 'style'); }}>
-              <RemixIcon name="brush-line" size={15} />{style ? t(styleLabels[style]) : t('Style')}</Button>
+              <RiBrushLine size={15} />{style ? t(styleLabels[style]) : t('Style')}</Button>
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'setting'} data-active={Boolean(setting)} onClick={() => { setToggled(null); setMenu(menu === 'setting' ? 'genre' : 'setting'); }}>
-              <RemixIcon name="landscape-line" size={15} />{setting ? t(settingLabels[setting]) : t('Setting')}</Button>
+              <RiLandscapeLine size={15} />{setting ? t(settingLabels[setting]) : t('Setting')}</Button>
             <span className="om-game-ratio" role="radiogroup" aria-label={t('Aspect ratio')}>
               {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => pickOrientation(id)}>
-                <RemixIcon name={id === 'portrait' ? 'smartphone-line' : 'computer-line'} size={15} />{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
+                {id === 'portrait' ? <RiSmartphoneLine size={15} /> : <RiComputerLine size={15} />}{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
             {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
             <IconButton size="xs" variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
-              icon={<RemixIcon name={submitting ? 'loader-4-line' : 'arrow-up-line'} size={18} />} />
+              icon={(submitting ? <RiLoader4Line size={18} /> : <RiArrowUpLine size={18} />)} />
           </div>
         </div>
         {mode === 'hero' && !opened && accountNotIncluded && (
@@ -1065,21 +1064,21 @@ export function GameStudio({
         <div className="om-game-filters" data-stuck={filtersStuck ? 'true' : undefined}>
           <div className="om-game-genres" role="tablist" aria-label={t('Category')}>
             <Button variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === 'all'} onClick={() => { if (category !== 'all') reportGameClick('game_market', 'category_select', null, optionFilter('all')); setCategory('all'); }}>
-              <RemixIcon name="layout-grid-line" size={15} />{t('All')}</Button>
+              <RiLayoutGridLine size={15} />{t('All')}</Button>
             <Button variant="plain" role="tab" className="om-game-genre-chip om-game-genre-chip--featured" aria-selected={category === 'top-earning'} onClick={() => { if (category !== 'top-earning') reportGameClick('game_market', 'category_select', null, optionFilter('top-earning')); setCategory('top-earning'); }}>
-              <RemixIcon name="sparkling-fill" size={15} />{t('Top earning')}</Button>
+              <RiSparklingFill size={15} />{t('Top earning')}</Button>
             {galleryGenres.map(({ id, tag }) => {
               const cover = genreCovers[id as GameGenre];
               return <Button key={id} variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === id} onClick={() => { if (category !== id) reportGameClick('game_market', 'category_select', null, optionFilter(id)); setCategory(id); }}>
               {cover && <img src={cover} alt="" />}{gameTagLabel(tag, locale)}</Button>;
             })}
-            <Button variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === 'portrait'} onClick={() => { if (category !== 'portrait') reportGameClick('game_market', 'category_select', null, optionFilter('portrait')); setCategory('portrait'); }}><RemixIcon name="smartphone-line" size={15} />{t('Portrait')}</Button>
+            <Button variant="plain" role="tab" className="om-game-genre-chip" aria-selected={category === 'portrait'} onClick={() => { if (category !== 'portrait') reportGameClick('game_market', 'category_select', null, optionFilter('portrait')); setCategory('portrait'); }}><RiSmartphoneLine size={15} />{t('Portrait')}</Button>
           </div>
           <span className="om-game-selects">
             <Input
               size="default"
               className="om-game-search"
-              prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
+              prefix={<RiSearchLine size={15} className="text-text-muted" />}
               suffix={query ? (
                 <IconButton
                   variant="plain"
@@ -1087,7 +1086,7 @@ export function GameStudio({
                   aria-label={t('Clear')}
                   onMouseDown={event => event.preventDefault()}
                   onClick={() => commitSearchQuery('')}
-                  icon={<RemixIcon name="close-line" size={12} />}
+                  icon={<RiCloseLine size={12} />}
                 />
               ) : undefined}
               value={query}
@@ -1108,10 +1107,10 @@ export function GameStudio({
               onCompositionEnd={event => commitSearchQuery(event.currentTarget.value)}
               onChange={event => applySearchQuery(event.target.value)}
             />
-            <label className="om-field"><RemixIcon name="sort-desc" size={15} /><select value={sort} aria-label={t('Sort')} onChange={event => { reportGameClick('game_market', 'sort_option', null, optionFilter(event.target.value)); setSort(event.target.value as Sort); }}>
+            <label className="om-field"><RiSortDesc size={15} /><select value={sort} aria-label={t('Sort')} onChange={event => { reportGameClick('game_market', 'sort_option', null, optionFilter(event.target.value)); setSort(event.target.value as Sort); }}>
               <option value="relevance">{t('Relevance')}</option><option value="plays">{t('Most played')}</option><option value="newest">{t('Newest')}</option></select></label>
             <Button variant="plain" type="button" className="om-game-surprise-btn" onClick={openSurpriseGame}>
-              <RemixIcon name="sparkling-fill" size={14} />
+              <RiSparklingFill size={14} />
               <span>{t('Surprise me', undefined, 'game')}</span>
             </Button>
           </span>
@@ -1201,6 +1200,7 @@ const localized = (game: GameCard, field: 'description' | 'controls', locale: st
 
 /** Drafts started from options alone carry the composed English brief as their title; show the picked options instead. */
 import { useGameTitle } from './useGameTitle';
+import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowUpLine, RiArrowUpSLine, RiBarChartBoxLine, RiBookmarkFill, RiBookmarkLine, RiBrushLine, RiCheckLine, RiCloseLine, RiCodeSSlashLine, RiComputerLine, RiEditLine, RiErrorWarningLine, RiExternalLinkLine, RiFileCopyLine, RiFilmLine, RiFullscreenLine, RiGamepadLine, RiGroupLine, RiLandscapeLine, RiLayoutGridLine, RiLoader4Line, RiPlayCircleLine, RiPlayFill, RiRefreshLine, RiRobotLine, RiSearchLine, RiShareForwardLine, RiSideBarLine, RiSmartphoneLine, RiSortDesc, RiSparklingFill, RiSparklingLine, RiThumbDownFill, RiThumbDownLine, RiThumbUpFill, RiThumbUpLine, RiUser3Line } from 'open-design-ui/icons';
 export { useGameTitle };
 
 /** Canonical editor URL for opening a game's rendered trailer project in Motion. */
@@ -1230,11 +1230,11 @@ const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, local
     <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={() => onOpen(game)} aria-label={label}>
       {cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : <span className="om-game-tile-placeholder">{title}</span>}
       {preview}
-      {topEarning && !status && !(game.external && !game.external.embeddable) && <span className="om-game-tag-featured"><RemixIcon name="sparkling-fill" size={12} />{t('Top earning')}</span>}
-      {game.orientation === 'portrait' && !game.multiplayer && <span className="om-game-badge"><RemixIcon name="smartphone-line" size={13} />{t('Portrait')}</span>}
-      {status && <span className="om-game-status" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={13} />}{t(status)}</span>}
-      {game.external && !game.external.embeddable && <span className="om-game-status"><RemixIcon name="external-link-line" size={13} />{t('External link')}</span>}
-      {game.multiplayer && <span className="om-game-badge"><RemixIcon name="group-line" size={13} />{t('{count} players', { count: game.maxPlayers })}</span>}
+      {topEarning && !status && !(game.external && !game.external.embeddable) && <span className="om-game-tag-featured"><RiSparklingFill size={12} />{t('Top earning')}</span>}
+      {game.orientation === 'portrait' && !game.multiplayer && <span className="om-game-badge"><RiSmartphoneLine size={13} />{t('Portrait')}</span>}
+      {status && <span className="om-game-status" data-tone={game.status}>{game.status === 'building' && <RiLoader4Line size={13} />}{t(status)}</span>}
+      {game.external && !game.external.embeddable && <span className="om-game-status"><RiExternalLinkLine size={13} />{t('External link')}</span>}
+      {game.multiplayer && <span className="om-game-badge"><RiGroupLine size={13} />{t('{count} players', { count: game.maxPlayers })}</span>}
     </Button>
     <div className="om-game-tile-meta">
       <span className="om-game-tile-icon">{cover && <img src={cover} alt="" />}</span>
@@ -1244,7 +1244,7 @@ const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, local
           <span className="om-muted om-game-tile-live-stats" data-testid="game-tile-live-stats">
             {gameSharePlayCounts(game.shareStats).plays > 0 ? (
               <>
-                <RemixIcon name="bar-chart-box-line" size={13} />
+                <RiBarChartBoxLine size={13} />
                 <span>
                   {t('{players} players · {plays} plays', {
                     players: gameSharePlayCounts(game.shareStats).uniquePlayers.toLocaleString(locale),
@@ -1260,7 +1260,7 @@ const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, local
             )}
           </span>
         )
-        : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
+        : game.plays > 0 && <span className="om-muted"><RiPlayCircleLine size={14} />{formatPlays(game.plays, locale)}</span>}
     </div>
   </article>;
 });
@@ -1711,13 +1711,13 @@ function GameProject({
     : url;
   return <div className="om-game-project" role="dialog" aria-modal="true" aria-label={game.title}>
     <header className="om-game-project-top">
-      <IconButton size="xs" ref={close} variant="ghost" className="motion-icon-button" aria-label={t('All games')} onClick={onClose} icon={<RemixIcon name="arrow-left-line" size={18} />} />
+      <IconButton size="xs" ref={close} variant="ghost" className="motion-icon-button" aria-label={t('All games')} onClick={onClose} icon={<RiArrowLeftLine size={18} />} />
       <h1 className="om-subtitle">{gameTitle(game)}</h1>
-      {isTopEarningGame(game) && <span className="om-game-tag-pill"><RemixIcon name="sparkling-fill" size={13} />{t('Top earning')}</span>}
+      {isTopEarningGame(game) && <span className="om-game-tag-pill"><RiSparklingFill size={13} />{t('Top earning')}</span>}
     </header>
     <aside className="om-game-project-side">
       <div className="om-game-project-body">
-        {status && <p className="om-game-status-line" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={14} />}{t(status)}</p>}
+        {status && <p className="om-game-status-line" data-tone={game.status}>{game.status === 'building' && <RiLoader4Line size={14} />}{t(status)}</p>}
         {(gameTitle(game) === game.title || game.i18n?.[locale]?.title) && <p>{localized(game, 'description', locale)}</p>}
         {mine && playable && !game.external && !offline && !cloud && sharePlayStatsEnabled && (
           <GameShareStatsCard
@@ -1756,17 +1756,17 @@ function GameProject({
         {/* While the Agent works, the panel shows only status and facts; the instruction stays out of the way. */}
       </div>
       {game.external && <footer className="om-game-actions">
-        {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
-        <a className="om-button h-auto" href={game.external.postUrl} target="_blank" rel="noopener noreferrer"><RemixIcon name="external-link-line" size={15} />{t('Made by {author} · {model}', { author: game.external.author, model: game.external.model })}</a></footer>}
+        {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RiAddLine size={16} />{t('Remix', undefined, 'game')}</Button>}
+        <a className="om-button h-auto" href={game.external.postUrl} target="_blank" rel="noopener noreferrer"><RiExternalLinkLine size={15} />{t('Made by {author} · {model}', { author: game.external.author, model: game.external.model })}</a></footer>}
       {canTrailer && <div className="om-game-trailer">
-        {trailerBusy ? <Button size="sm" variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{trailerStep && t(trailerStep.message, trailerStep.values)}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
+        {trailerBusy ? <Button size="sm" variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RiLoader4Line size={16} />{trailerStep && t(trailerStep.message, trailerStep.values)}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
           : trailerReady ? <>
-            <Button size="sm" variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => setView('trailer')}><RemixIcon name="film-line" size={16} />{t('Trailer')}</Button>
+            <Button size="sm" variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => setView('trailer')}><RiFilmLine size={16} />{t('Trailer')}</Button>
             <span className="om-game-actions">
-              {trailer!.projectId && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openTrailerProject}><RemixIcon name="edit-line" size={15} />{t('Edit in Motion')}</Button>}
-              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => void startTrailer(true)}><RemixIcon name="refresh-line" size={15} />{t('Regenerate')}</Button>
+              {trailer!.projectId && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openTrailerProject}><RiEditLine size={15} />{t('Edit in Motion')}</Button>}
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => void startTrailer(true)}><RiRefreshLine size={15} />{t('Regenerate')}</Button>
             </span></>
-          : <Button size="sm" variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => void startTrailer(false)}><RemixIcon name="film-line" size={16} />{t('Create trailer')}</Button>}
+          : <Button size="sm" variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => void startTrailer(false)}><RiFilmLine size={16} />{t('Create trailer')}</Button>}
         {trailer?.status === 'failed' && <>
           <p className="om-game-trailer-error">{t('The trailer could not be made: {reason}', { reason: trailer.error ?? '' })}</p>
           {trailerFailureGate && (
@@ -1806,10 +1806,10 @@ function GameProject({
         </>}
       </div>}
       {playable && !game.external && !mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
-        {!game.multiplayer && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
-        <Tooltip label={game.favorite ? t('Remove from favorites') : t('Add to favorites')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={<RemixIcon name={game.favorite ? 'bookmark-fill' : 'bookmark-line'} size={17} />} /></Tooltip>
-        <Tooltip label={t('Like')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === 1 ? 'thumb-up-fill' : 'thumb-up-line'} size={17} />} /></Tooltip>
-        <Tooltip label={t('Dislike')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={<RemixIcon name={game.reaction === -1 ? 'thumb-down-fill' : 'thumb-down-line'} size={17} />} /></Tooltip>
+        {!game.multiplayer && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RiAddLine size={16} />{t('Remix', undefined, 'game')}</Button>}
+        <Tooltip label={game.favorite ? t('Remove from favorites') : t('Add to favorites')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.favorite} aria-label={game.favorite ? t('Remove from favorites') : t('Add to favorites')} onClick={() => { const nextFavorite = !game.favorite; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'favorite_game', game, { selected: nextFavorite }); act('favorite', game.favorite ? 'unfavorite' : 'favorite', () => gameApi.favorite(game.id, nextFavorite, game.source, { suppressAuthRecovery }), { action: 'game_favorite', favoriteValue: nextFavorite }); }} icon={(game.favorite ? <RiBookmarkFill size={17} /> : <RiBookmarkLine size={17} />)} /></Tooltip>
+        <Tooltip label={t('Like')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === 1} aria-label={t('Like')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === 1 ? 0 : 1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'like_game', game, { selected: nextValue === 1 }); act('reaction', game.reaction === 1 ? 'clear_reaction' : 'like', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={(game.reaction === 1 ? <RiThumbUpFill size={17} /> : <RiThumbUpLine size={17} />)} /></Tooltip>
+        <Tooltip label={t('Dislike')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-pressed={game.reaction === -1} aria-label={t('Dislike')} onClick={() => { const nextValue: -1 | 0 | 1 = game.reaction === -1 ? 0 : -1; const suppressAuthRecovery = isCloudMode && canPromptGameInteractionSignIn(); reportGameClick('game_detail', 'dislike_game', game, { selected: nextValue === -1 }); act('reaction', game.reaction === -1 ? 'clear_reaction' : 'dislike', () => gameApi.react(game.id, nextValue, game.source, { suppressAuthRecovery }), { action: 'game_reaction', reactionValue: nextValue }); }} icon={(game.reaction === -1 ? <RiThumbDownFill size={17} /> : <RiThumbDownLine size={17} />)} /></Tooltip>
         {!cloud && (!offline ? (
           <WebPublishPopover
             targetKind="game"
@@ -1824,11 +1824,11 @@ function GameProject({
             onOpenAccount={onOpenAccount}
           />
         ) : (
-          <Tooltip label={t('Share')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} /></Tooltip>
+          <Tooltip label={t('Share')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RiShareForwardLine size={17} />} /></Tooltip>
         ))}
       </footer>}
       {playable && !game.external && mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
-        {!game.multiplayer && onEditInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onEditInSuperAgent}><RemixIcon name="gamepad-line" size={16} />{t('Edit in Agent')}</Button>}
+        {!game.multiplayer && onEditInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onEditInSuperAgent}><RiGamepadLine size={16} />{t('Edit in Agent')}</Button>}
         {!cloud && (!offline ? (
           <WebPublishPopover
             targetKind="game"
@@ -1844,7 +1844,7 @@ function GameProject({
             onOpenAccount={onOpenAccount}
           />
         ) : (
-          <Tooltip label={t('Share')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RemixIcon name="share-forward-line" size={17} />} /></Tooltip>
+          <Tooltip label={t('Share')}><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Share')} onClick={() => void openCloudShare()} icon={<RiShareForwardLine size={17} />} /></Tooltip>
         ))}
       </footer>}
     </aside>
@@ -1852,9 +1852,9 @@ function GameProject({
       <header>
         {/* The code tab only exists for games whose source is ours to show. */}
         {hasCode || trailerReady ? <div className="om-segmented" role="tablist">
-          <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'preview'} onClick={() => { if (view !== 'preview') reportGameClick('game_detail', 'game_tab', game, { game_view: 'preview' }); setView('preview'); }}><RemixIcon name="play-fill" size={15} />{t('Preview')}</Button>
-          {hasCode && <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'code'} onClick={() => { if (view !== 'code') reportGameClick('game_detail', 'game_tab', game, { game_view: 'code' }); setView('code'); }}><RemixIcon name="code-s-slash-line" size={15} />{t('Code')}</Button>}
-          {trailerReady && <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'trailer'} onClick={() => { if (view !== 'trailer') reportGameClick('game_detail', 'game_tab', game, { game_view: 'trailer' }); setView('trailer'); }}><RemixIcon name="film-line" size={15} />{t('Trailer')}</Button>}
+          <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'preview'} onClick={() => { if (view !== 'preview') reportGameClick('game_detail', 'game_tab', game, { game_view: 'preview' }); setView('preview'); }}><RiPlayFill size={15} />{t('Preview')}</Button>
+          {hasCode && <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'code'} onClick={() => { if (view !== 'code') reportGameClick('game_detail', 'game_tab', game, { game_view: 'code' }); setView('code'); }}><RiCodeSSlashLine size={15} />{t('Code')}</Button>}
+          {trailerReady && <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'trailer'} onClick={() => { if (view !== 'trailer') reportGameClick('game_detail', 'game_tab', game, { game_view: 'trailer' }); setView('trailer'); }}><RiFilmLine size={15} />{t('Trailer')}</Button>}
         </div> : <span />}
         <span className="om-game-preview-tools">
           {mine && (
@@ -1901,15 +1901,15 @@ function GameProject({
               onOpenAccount={onOpenAccount}
             />
           )}
-          <Tooltip label={t('Reload game')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Reload game')} disabled={!playable} onClick={() => { reportGameClick('game_detail', 'reload_game', game); setSource(null); setReload(value => value + 1); }} icon={<RemixIcon name="refresh-line" size={17} />} /></Tooltip>
-          <Tooltip label={t('Full screen')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Full screen')} disabled={!url} onClick={() => { reportGameClick('game_detail', 'fullscreen_game', game); void (view === 'preview' ? frame.current : stage.current)?.requestFullscreen?.(); }} icon={<RemixIcon name="fullscreen-line" size={17} />} /></Tooltip>
-          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={!url} onClick={popout}><RemixIcon name="external-link-line" size={15} />{t('Open external')}</Button>
+          <Tooltip label={t('Reload game')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Reload game')} disabled={!playable} onClick={() => { reportGameClick('game_detail', 'reload_game', game); setSource(null); setReload(value => value + 1); }} icon={<RiRefreshLine size={17} />} /></Tooltip>
+          <Tooltip label={t('Full screen')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Full screen')} disabled={!url} onClick={() => { reportGameClick('game_detail', 'fullscreen_game', game); void (view === 'preview' ? frame.current : stage.current)?.requestFullscreen?.(); }} icon={<RiFullscreenLine size={17} />} /></Tooltip>
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={!url} onClick={popout}><RiExternalLinkLine size={15} />{t('Open external')}</Button>
         </span>
       </header>
       <div ref={stage} className="om-game-stage" data-orientation={game.orientation === 'portrait' && playable && view === 'preview' ? 'portrait' : undefined}>
         {!playable && game.multiplayer ? <div className="om-game-waiting"><strong>{t('Game generation only supports single-player games.')}</strong></div>
           : !playable && game.status !== 'building' ? <GameHandoff game={game} notify={notify} onContinueInSuperAgent={onContinueInSuperAgent} />
-          : !playable ? <div className="om-game-waiting"><RemixIcon name="loader-4-line" size={28} />
+          : !playable ? <div className="om-game-waiting"><RiLoader4Line size={28} />
             <strong>{t('Agent is running…')}</strong>
             <span className="om-muted">{t('The game will load here when it is ready.')}</span></div>
           : view === 'code' ? <pre className="om-game-code" tabIndex={0}>{source ?? t('Loading game…')}</pre>
@@ -1918,7 +1918,7 @@ function GameProject({
           : game.external && !game.external.embeddable ? <div className="om-game-external">
               {coverUrl(game) && <img src={coverUrl(game)!} alt="" />}
               <div><strong>{t('This game only runs on the creator’s site.')}</strong>
-                <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={popout}><RemixIcon name="external-link-line" size={15} />{t('Open original')}</Button></div>
+                <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={popout}><RiExternalLinkLine size={15} />{t('Open original')}</Button></div>
             </div>
           : url ? (
             !mine && onFeedNext && onFeedPrevious ? (
@@ -1970,17 +1970,17 @@ function GameSidebar({ games, openId, onOpen }: { games: GameCard[]; openId: str
   return <aside className="om-game-sidebar" data-collapsed={collapsed} aria-label={t('My games')}>
     <div className="om-game-sidebar-head">
       {!collapsed && <h2 className="om-game-sidebar-title">{t('My games')}</h2>}
-      <Tooltip label={toggleLabel} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-expanded={!collapsed} aria-label={toggleLabel} onClick={() => setCollapsed(!collapsed)} icon={<MotionIcon name="sidebar" size={16} />} /></Tooltip>
+      <Tooltip label={toggleLabel} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-expanded={!collapsed} aria-label={toggleLabel} onClick={() => setCollapsed(!collapsed)} icon={<RiSideBarLine size={16} className="motion-icon" />} /></Tooltip>
     </div>
-    {!collapsed && games.length > 0 && <span className="om-field om-game-sidebar-search"><RemixIcon name="search-line" size={15} /><input value={query} placeholder={t('Search my games')} aria-label={t('Search my games')} onChange={event => setQuery(event.target.value)} /></span>}
+    {!collapsed && games.length > 0 && <span className="om-field om-game-sidebar-search"><RiSearchLine size={15} /><input value={query} placeholder={t('Search my games')} aria-label={t('Search my games')} onChange={event => setQuery(event.target.value)} /></span>}
     <nav className="om-game-sidebar-list">
       {shown.map(game => {
         const cover = coverUrl(game) ?? genreCovers[game.genre];
         const status = t(statusLabel(game) ?? 'Finished');
         return <Button key={game.id} variant="plain" className="om-game-sidebar-row" aria-label={collapsed ? `${title(game)} · ${status}` : undefined} aria-current={openId === game.id ? 'page' : undefined} onClick={() => onOpen(game)}>
-          <span className="om-game-sidebar-thumb">{cover && <img src={cover} alt="" />}{collapsed && pending(game) && <RemixIcon name="loader-4-line" size={12} />}</span>
+          <span className="om-game-sidebar-thumb">{cover && <img src={cover} alt="" />}{collapsed && pending(game) && <RiLoader4Line size={12} />}</span>
           {!collapsed && <span className="om-game-sidebar-text"><strong>{title(game)}</strong>
-            <span className="om-muted" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={12} />}{status}</span></span>}
+            <span className="om-muted" data-tone={game.status}>{game.status === 'building' && <RiLoader4Line size={12} />}{status}</span></span>}
         </Button>;
       })}
       {!games.length && !collapsed && <p className="om-muted om-game-sidebar-empty">{t('Games you make appear here.')}</p>}
@@ -2011,7 +2011,7 @@ function GameHandoff({ game, notify, onContinueInSuperAgent }: { game: GameCard;
   };
   const stopped = game.status === 'failed';
   return <div className="om-game-handoff" data-tone={game.status}>
-    <RemixIcon name={stopped ? 'error-warning-line' : 'robot-line'} size={26} />
+    {stopped ? <RiErrorWarningLine size={26} /> : <RiRobotLine size={26} />}
     <strong>{stopped ? t('The Agent stopped before finishing this game.') : t('Hand this game to your Agent')}</strong>
     <ol className="om-game-handoff-steps">
       <li>{t('Open Codex, Claude Code or another Agent connected to OpenMotion MCP.')}</li>
@@ -2019,10 +2019,10 @@ function GameHandoff({ game, notify, onContinueInSuperAgent }: { game: GameCard;
       <li>{t('This page shows “Agent is running” once the Agent starts, and the game when it is ready.')}</li>
     </ol>
     <div className="om-game-handoff-actions">
-      {onContinueInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={!instruction} onClick={() => instruction && onContinueInSuperAgent(instruction)}><RemixIcon name="gamepad-line" size={15} />{t('Continue in Super Agent')}</Button>}
+      {onContinueInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={!instruction} onClick={() => instruction && onContinueInSuperAgent(instruction)}><RiGamepadLine size={15} />{t('Continue in Super Agent')}</Button>}
       {/* Copy works with every Agent; the Codex link needs the Codex desktop app and only prefills a new chat (it does not send). */}
-      <Button size="sm" variant="ghost" className="om-button h-auto" {...(!onContinueInSuperAgent ? { 'data-primary': true } : {})} disabled={!instruction} onClick={() => void copy()}><RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={15} />{copied ? t('Instruction copied') : t('Copy instruction')}</Button>
-      <a className="om-button om-game-handoff-link" title={t('Needs the Codex desktop app. Opens a new chat with the instruction filled in; press send yourself.')} aria-disabled={!instruction || undefined} onClick={() => { if (instruction) reportGameClick('game_handoff', 'open_in_codex', game); }} href={instruction ? `codex://new?prompt=${encodeURIComponent(instruction)}` : undefined}><RemixIcon name="external-link-line" size={15} />{t('Open in Codex')}</a>
+      <Button size="sm" variant="ghost" className="om-button h-auto" {...(!onContinueInSuperAgent ? { 'data-primary': true } : {})} disabled={!instruction} onClick={() => void copy()}>{copied ? <RiCheckLine size={15} /> : <RiFileCopyLine size={15} />}{copied ? t('Instruction copied') : t('Copy instruction')}</Button>
+      <a className="om-button om-game-handoff-link" title={t('Needs the Codex desktop app. Opens a new chat with the instruction filled in; press send yourself.')} aria-disabled={!instruction || undefined} onClick={() => { if (instruction) reportGameClick('game_handoff', 'open_in_codex', game); }} href={instruction ? `codex://new?prompt=${encodeURIComponent(instruction)}` : undefined}><RiExternalLinkLine size={15} />{t('Open in Codex')}</a>
     </div>
     <pre className="om-game-handoff-text" tabIndex={0} aria-label={t('Agent instruction')}>{instruction ?? t('Loading instruction…')}</pre>
   </div>;
@@ -2098,7 +2098,7 @@ function GameGuestGateCard({
 
   return (
     <div className="om-creation-setup" role="status" data-testid={testId}>
-      <RemixIcon name="sparkling-line" size={18} />
+      <RiSparklingLine size={18} />
       <p className="om-muted">
         {t('Sign in, then upgrade to Plus to generate 3D assets, game art, SFX, voiceovers, and video right in OpenGame. No API keys to set up.')}
       </p>
@@ -2141,9 +2141,9 @@ function GameGuestGateCard({
           onAuxClick={event => { if (event.button === 1) upgrade(event); }}
           onClick={upgrade}
         >
-          <RemixIcon name="sparkling-line" size={15} />
+          <RiSparklingLine size={15} />
           {campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus')}
-          <RemixIcon name="external-link-line" size={14} />
+          <RiExternalLinkLine size={14} />
         </a>
       </div>
     </div>
@@ -2287,7 +2287,7 @@ function GameAuthModal({
           <header className="om-mg-head">
             <div className="om-mg-head-title">
               <span className="om-mg-head-icon" aria-hidden="true">
-                <RemixIcon name="user-3-line" size={15} />
+                <RiUser3Line size={15} />
               </span>
               <Dialog.Title className="om-mg-title">
                 {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
@@ -2295,7 +2295,7 @@ function GameAuthModal({
             </div>
             <div className="om-mg-head-end">
               <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-                <RemixIcon name="close-line" size={16} />
+                <RiCloseLine size={16} />
               </Button>
             </div>
           </header>
@@ -2309,7 +2309,7 @@ function GameAuthModal({
 
             {authorizing && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
-                <RemixIcon name="loader-4-line" size={15} className="animate-spin motion-reduce:animate-none" />
+                <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
                 <span>{t('Complete OpenDesign sign-in in your browser…')}</span>
                 {account?.userCode && <code>{account.userCode}</code>}
                 {account?.authorizationUrl && (
@@ -2342,7 +2342,7 @@ function GameAuthModal({
 
             {accountError && (
               <div className="om-mg-status" data-tone="danger" role="alert">
-                <RemixIcon name="error-warning-line" size={15} />
+                <RiErrorWarningLine size={15} />
                 <span>{accountError}</span>
               </div>
             )}

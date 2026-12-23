@@ -5,7 +5,6 @@ import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ensureLocaleLoaded, translate, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import {
   ResourceThumbnail,
   resourceDisplaySubtitle,
@@ -14,6 +13,7 @@ import {
   resourceKindLabel,
 } from './ResourcePickerDialog';
 import { useComposerResources, type ComposerSubmenuKind } from './useComposerResources';
+import { RiCloseLine, RiFolderLine, RiSearchLine } from 'open-design-ui/icons';
 
 export function ComposerSubmenu({
   trigger, kind, label, open, onOpenChange, parentList, selectedKeys, onSelect,
@@ -139,7 +139,7 @@ export function ComposerSubmenu({
     >
       <div className="om-sa-mention-menu-head">
         <div className="om-sa-mention-search">
-          <RemixIcon name="search-line" size={14} />
+          <RiSearchLine size={14} />
           <input
             ref={search}
             type="text"
@@ -155,7 +155,7 @@ export function ComposerSubmenu({
           {query && (
             <IconButton variant="plain" className="om-sa-mention-search-clear" aria-label={t('Clear search')}
               onClick={() => { setQuery(''); setCursor(0); search.current?.focus(); }}
-              icon={<RemixIcon name="close-line" size={13} />} />
+              icon={<RiCloseLine size={13} />} />
           )}
         </div>
       </div>
@@ -197,7 +197,7 @@ export function ComposerSubmenu({
               onClick={() => choose(index)}
             >
               <span className="om-sa-mention-row-thumb" data-kind={item.kind} aria-hidden="true">
-                {isProject ? <RemixIcon name="folder-line" size={16} /> : (
+                {isProject ? <RiFolderLine size={16} /> : (
                   <ResourceThumbnail item={item} iconSize={16} />
                 )}
               </span>

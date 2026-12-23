@@ -92,7 +92,7 @@ describe("ClipMenuAudioItems", () => {
       const item = duckLabel(host);
       expect(item?.getAttribute("aria-checked")).toBe("true");
       expect(item?.textContent).toBe("Duck under voice");
-      expect(item?.querySelector('[data-remix-icon="check-line"]')).toBeTruthy();
+      expect(item?.querySelector('[data-odui-icon="check-line"]')).toBeTruthy();
     });
   });
 

@@ -1,8 +1,8 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
+import { RiZoomInLine, RiZoomOutLine } from 'open-design-ui/icons';
 
 export function DesignZoomControls({
   zoom,
@@ -21,7 +21,7 @@ export function DesignZoomControls({
       <Tooltip label={t('Zoom out')}>
         <IconButton size="xs"
           aria-label={t('Zoom out')}
-          icon={<RemixIcon name="zoom-out-line" size={14} />}
+          icon={<RiZoomOutLine size={14} />}
           onClick={() => onChange(z => steps[Math.max(0, steps.indexOf(z) - 1)] ?? 75)}
         />
       </Tooltip>
@@ -31,7 +31,7 @@ export function DesignZoomControls({
       <Tooltip label={t('Zoom in')}>
         <IconButton size="xs"
           aria-label={t('Zoom in')}
-          icon={<RemixIcon name="zoom-in-line" size={14} />}
+          icon={<RiZoomInLine size={14} />}
           onClick={() => onChange(z => steps[Math.min(steps.length - 1, steps.indexOf(z) + 1)] ?? 125)}
         />
       </Tooltip>

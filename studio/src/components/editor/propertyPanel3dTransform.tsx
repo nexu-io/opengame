@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useState } from "react";
 import type { DomEditSelection } from "./domEditingTypes";
@@ -8,6 +7,7 @@ import { KeyframeNavigation } from "./KeyframeNavigation";
 import { formatPxMetricValue, parsePxMetricValue, RESPONSIVE_GRID } from "./propertyPanelHelpers";
 import { Transform3DCube, type CubePose } from "./Transform3DCube";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
+import { RiArrowDownSFill } from "open-design-ui/icons";
 
 // translateZ only foreshortens under a perspective lens. Rather than hardcode one
 // (an arbitrary px value reads wrong at different canvas sizes), derive it from the
@@ -330,7 +330,7 @@ export function PropertyPanel3dTransform({
         className="mb-2 flex w-full items-center justify-between text-[10px] font-medium uppercase tracking-wider text-neutral-600 hover:text-neutral-400 active:scale-[0.99]"
       >
         <span>{t("3D Transform")}</span>
-        <RemixIcon name="arrow-down-s-fill" size={9} className={`transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} />
+        <RiArrowDownSFill size={9} className={`transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} />
       </Button>
       {collapsed ? null : (
         <>

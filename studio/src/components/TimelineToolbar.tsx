@@ -2,19 +2,11 @@ import { IconButton } from "open-design-ui/icon-button";
 import { TimelineBehaviorToggles } from "./TimelineBehaviorToggles";
 import { TimelineTrimButtons } from "./TimelineTrimButtons";
 import type { TimelineEditCallbacks } from "../player/components/timelineCallbacks";
-import { RemixIcon } from "../icons/RemixIcons";
 import { MotionIcon } from "../motion/icons";
 import { trackStudioClick } from "../motion/editorTracking";
 import { useMvpEditor } from "../motion/StudioHost";
 import { useI18n } from "../i18n/I18n";
 import { memo, useEffect, useRef, type ReactNode } from "react";
-import {
-  ArrowsOutLineHorizontal,
-  ZoomSelection,
-  Image,
-  MagnifyingGlassMinus,
-  MagnifyingGlassPlus,
-} from "../icons/RemixIcons";
 import {
   useEnableKeyframes,
   isPlayheadWithinTween,
@@ -56,6 +48,7 @@ import { canAddBeatAt, addBeatAtCompositionTime } from "../utils/beatEditActions
 import { isTypingTarget } from "../utils/typingTarget";
 import { keyHint, matchesKey, useStudioKeys } from "../player/components/studioShortcuts";
 import type { TimelineProps } from "../player/components/TimelineTypes";
+import { RiExpandHorizontalLine, RiFocus3Line, RiImageLine, RiZoomInLine, RiZoomOutLine } from "open-design-ui/icons";
 
 interface DomEditSessionSlice extends EnableKeyframesSession {
   domEditSelection: DomEditSelection | null;
@@ -481,7 +474,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                   ? "bg-studio-accent/10 text-accent-ink"
                   : "text-neutral-400 hover:bg-hover hover:text-neutral-200"
               }`}
-              icon={<Image size={16} aria-hidden="true" />}
+              icon={<RiImageLine size={16} aria-hidden="true" />}
             />
           </Tooltip> </>}
           <Tooltip
@@ -503,7 +496,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 zoomTimelineToSelectedClips();
               }}
               className={canZoomSelection ? flatIdle : flatDisabled}
-              icon={<ZoomSelection size={16} aria-hidden="true" />}
+              icon={<RiFocus3Line size={16} aria-hidden="true" />}
             />
           </Tooltip>
           <Tooltip
@@ -520,7 +513,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               }}
               aria-label={t("Fit timeline to width")}
               className={zoomDisabled ? flatDisabled : flatIdle}
-              icon={<ArrowsOutLineHorizontal size={16} aria-hidden="true" />}
+              icon={<RiExpandHorizontalLine size={16} aria-hidden="true" />}
             />
           </Tooltip>
           <div
@@ -539,7 +532,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 zoomTimelineStep("out");
               }}
               className={zoomDisabled ? flatDisabled : flatIdle}
-              icon={<MagnifyingGlassMinus size={16} aria-hidden="true" />}
+              icon={<RiZoomOutLine size={16} aria-hidden="true" />}
             />
           </Tooltip>
           <Tooltip label={timelineZoomLabel} wrap><input
@@ -570,7 +563,7 @@ export const TimelineToolbar = memo(function TimelineToolbar({
                 zoomTimelineStep("in");
               }}
               className={zoomDisabled ? flatDisabled : flatIdle}
-              icon={<MagnifyingGlassPlus size={16} aria-hidden="true" />}
+              icon={<RiZoomInLine size={16} aria-hidden="true" />}
             />
           </Tooltip>
           </div>

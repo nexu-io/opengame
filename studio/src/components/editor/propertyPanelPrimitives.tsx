@@ -1,7 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { OverflowText } from "../ui/OverflowText";
 import { NativeSelect } from "../ui/FormField";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -10,6 +9,7 @@ import {
 } from "../../contexts/DesignPanelInputContext";
 import { FIELD, LABEL } from "./propertyPanelHelpers";
 import { CommitField } from "./propertyPanelCommitField";
+import { RiArrowDownSLine } from "open-design-ui/icons";
 
 export { CommitField } from "./propertyPanelCommitField";
 
@@ -308,7 +308,7 @@ export function Section({
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const collapseIcon = (
-    <RemixIcon name="arrow-down-s-line" size={14} className={`shrink-0 text-panel-text-5 transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} />
+    <RiArrowDownSLine size={14} className={`shrink-0 text-panel-text-5 transition-transform duration-150 ${collapsed ? "-rotate-90" : ""}`} />
   );
 
   const section = slugifyPanelSectionTitle(title);

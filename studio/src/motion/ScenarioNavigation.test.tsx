@@ -107,14 +107,14 @@ function baseProps(overrides: Partial<AppNavigationProps> = {}): AppNavigationPr
   };
 }
 
-async function renderNav(overrides: Partial<AppNavigationProps> = {}) {
+async function renderNav(overrides: Partial<AppNavigationProps> = {}, workspaceOnly = false) {
   const props = baseProps(overrides);
   await act(async () => {
     root!.render(
       <I18nProvider initialLocale="en">
         <WorkspaceChromeContext.Provider value={chromeValue}>
           <div data-motion-studio="">
-            <AppSidebar {...props} onCollapse={noop} />
+            <AppSidebar {...props} workspaceOnly={workspaceOnly} onCollapse={noop} />
           </div>
         </WorkspaceChromeContext.Provider>
       </I18nProvider>,
@@ -128,6 +128,17 @@ function sidebarButton(label: string) {
     btn => btn.querySelector('.om-app-sidebar-item-label')?.textContent?.trim() === label,
   )!;
 }
+
+it('selects only Short Drama Studio after leaving Motion Studio', async () => {
+  const props = { currentPage: null, onOpenShortDrama: vi.fn() };
+  await renderNav({ ...props, motionActive: true }, true);
+  expect(sidebarButton('Motion Studio').getAttribute('aria-current')).toBe('page');
+  await renderNav({ ...props, shortDramaActive: true }, true);
+  const selected = container.querySelectorAll('.om-app-sidebar-item[data-active="true"]');
+  expect(selected).toHaveLength(1);
+  expect(selected[0]).toBe(sidebarButton('Short Drama Studio'));
+  expect(sidebarButton('Motion Studio').hasAttribute('aria-current')).toBe(false);
+});
 
 it('opens Super Agent creation modes and launches game creation from the navigation spotlight', async () => {
   const props = await renderNav();

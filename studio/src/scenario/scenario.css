@@ -1306,7 +1306,7 @@
   height: 32px;
   border-radius: var(--motion-radius-full);
   background: var(--motion-video-overlay);
-  color: var(--motion-video-ink);
+  color: var(--motion-overlay-ink);
   border: 1px solid var(--motion-gallery-media-border);
   display: inline-flex;
   align-items: center;
@@ -17260,7 +17260,7 @@ div.om-studio-output:hover {
   z-index: 3;
   padding: 2px 6px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--motion-scrim-solid) 78%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-shadow) 78%, transparent);
   color: var(--motion-neutral-n0);
   font-size: 9.5px;
   font-weight: var(--motion-weight-medium);
@@ -17619,7 +17619,7 @@ div.om-studio-output:hover {
   transform: translateX(-50%);
   aspect-ratio: 9 / 16;
   overflow: hidden;
-  background: var(--motion-scrim-solid);
+  background: var(--motion-yearend-arcade-shadow);
 }
 
 .om-ads-pf-douyin-avatar {
@@ -17642,7 +17642,7 @@ div.om-studio-output:hover {
   flex-direction: column;
   gap: 3px;
   color: var(--motion-neutral-n0);
-  text-shadow: 0 1px 4px color-mix(in srgb, var(--motion-scrim-solid) 75%, transparent);
+  text-shadow: 0 1px 4px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 75%, transparent);
 }
 
 .om-ads-pf-douyin-caption strong {
@@ -17679,9 +17679,9 @@ div.om-studio-output:hover {
   position: relative;
   border-radius: 12px;
   overflow: hidden;
-  background: var(--motion-scrim-solid);
-  border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 14%, transparent);
-  box-shadow: 0 20px 54px color-mix(in srgb, var(--motion-scrim-solid) 72%, transparent);
+  background: var(--motion-yearend-arcade-shadow);
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 14%, transparent);
+  box-shadow: var(--motion-shadow-lg);
 }
 
 .om-ads-safezone-stage[data-kind="hero-16-9"],
@@ -17727,7 +17727,7 @@ div.om-studio-output:hover {
   max-width: min(820px, 90vw);
   max-height: 62vh;
   object-fit: contain;
-  background: var(--motion-scrim-solid);
+  background: var(--motion-yearend-arcade-shadow);
 }
 
 .om-ads-sz-overlay {
@@ -17741,7 +17741,7 @@ div.om-studio-output:hover {
   inset: 0;
   border-radius: 22.5%;
   border: 2px dashed color-mix(in srgb, var(--motion-creative-agent) 90%, var(--motion-neutral-n0));
-  box-shadow: 0 0 0 999px color-mix(in srgb, var(--motion-scrim-solid) 42%, transparent);
+  box-shadow: 0 0 0 999px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 42%, transparent);
 }
 
 .om-ads-sz-core {
@@ -17789,7 +17789,7 @@ div.om-studio-output:hover {
   right: 0;
   top: 0;
   height: 10%;
-  background: color-mix(in srgb, var(--motion-scrim-solid) 52%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-shadow) 52%, transparent);
   border-bottom: 1px dashed color-mix(in srgb, var(--motion-neutral-n0) 45%, transparent);
   display: flex;
   align-items: center;
@@ -17802,7 +17802,7 @@ div.om-studio-output:hover {
   top: 10%;
   bottom: 24%;
   width: 15%;
-  background: color-mix(in srgb, var(--motion-scrim-solid) 52%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-shadow) 52%, transparent);
   border-left: 1px dashed color-mix(in srgb, var(--motion-neutral-n0) 45%, transparent);
   display: flex;
   align-items: center;
@@ -17818,8 +17818,8 @@ div.om-studio-output:hover {
   height: 20%;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--motion-scrim-solid) 32%, transparent),
-    color-mix(in srgb, var(--motion-scrim-solid) 74%, transparent)
+    color-mix(in srgb, var(--motion-yearend-arcade-shadow) 32%, transparent),
+    color-mix(in srgb, var(--motion-yearend-arcade-shadow) 74%, transparent)
   );
   border-top: 1px dashed color-mix(in srgb, var(--motion-neutral-n0) 48%, transparent);
   display: flex;
@@ -17850,7 +17850,7 @@ div.om-studio-output:hover {
 .om-ads-sz-overlay span {
   padding: 2px 7px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--motion-scrim-solid) 76%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-shadow) 76%, transparent);
   color: var(--motion-neutral-n0);
   font-size: 10.5px;
   font-weight: var(--motion-weight-medium);
@@ -17906,7 +17906,7 @@ div.om-studio-output:hover {
   gap: 5px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--motion-scrim-solid) 72%, transparent);
+  background: color-mix(in srgb, var(--motion-yearend-arcade-shadow) 72%, transparent);
   border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 14%, transparent);
   color: var(--motion-neutral-n0);
   font-size: 11px;
@@ -17925,7 +17925,7 @@ div.om-studio-output:hover {
   overflow: hidden;
   background: var(--motion-floating-surface);
   border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
-  box-shadow: 0 28px 80px color-mix(in srgb, var(--motion-scrim-solid) 72%, transparent);
+  box-shadow: var(--motion-shadow-lg);
 }
 
 .om-ads-export-head {

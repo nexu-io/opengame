@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { CloudDesignSystemsModal } from '../../../packages/opendesign-studio/src/components/cloud/CloudCatalogGallery';
@@ -14,8 +15,8 @@ import { GallerySearchField } from '../components/ui/GallerySearchField';
 import { Popover } from '../components/ui/Popover';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import styles from './DesignSystemPalettePopover.module.css';
+import { RiArrowDownSLine, RiCheckLine, RiCloseLine, RiPaletteLine } from 'open-design-ui/icons';
 
 export interface PaletteDesignSystemItem {
   id: string;
@@ -69,7 +70,7 @@ async function loadCloudDesignSystems(): Promise<PaletteDesignSystemItem[]> {
   try {
     const cached = isDesignSystemsFresh() ? peekCachedDesignSystems() : undefined;
     if (cached?.length) return cached;
-    const res = await fetch('/api/design/design-systems', { credentials: 'same-origin' });
+    const res = await fetch(apiPath('/api/design/design-systems'), { credentials: 'same-origin' });
     if (!res.ok) return [];
     const data = await res.json();
     const rawRows: unknown[] = Array.isArray(data)
@@ -213,12 +214,12 @@ export function DesignSystemPalettePopover({
       } catch {
         // Fall back to cloud endpoint if Studio catalog detail route is unavailable.
       }
-      const cloudRes = await fetch(`/api/design/design-systems/${encodeURIComponent(id)}`, { credentials: 'same-origin', signal });
+      const cloudRes = await fetch(apiPath(`/api/design/design-systems/${encodeURIComponent(id)}`), { credentials: 'same-origin', signal });
       if (!cloudRes.ok) throw new Error(`HTTP ${cloudRes.status}`);
       return cloudRes.json() as Promise<CloudDesignSystemDetail>;
     },
     buildDesignSystemPreviewUrl: (id: string, page: string) =>
-      `/api/design/design-systems/${encodeURIComponent(id)}/preview/${encodeURIComponent(page)}`,
+      apiPath(`/api/design/design-systems/${encodeURIComponent(id)}/preview/${encodeURIComponent(page)}`),
   }) as unknown as DesignCloudClient, [systems]);
 
   const handlePreviewAll = () => {
@@ -252,7 +253,7 @@ export function DesignSystemPalettePopover({
           data-open={open || undefined}
           disabled={disabled}
         >
-          <RemixIcon name="palette-line" size={13} />
+          <RiPaletteLine size={13} />
           <span className="om-sa-composer-top-pill-label">{triggerLabel}</span>
           {selectedId ? (
             <span
@@ -272,10 +273,10 @@ export function DesignSystemPalettePopover({
                 }
               }}
             >
-              <RemixIcon name="close-line" size={12} />
+              <RiCloseLine size={12} />
             </span>
           ) : (
-            <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+            <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
           )}
         </Button>
       }
@@ -302,7 +303,7 @@ export function DesignSystemPalettePopover({
               onClick={() => { onSelect(null); onOpenChange(false); }}
             >
               <span className={styles.listName}>{isZh ? '不指定设计体系' : 'No design system'}</span>
-              {!selectedId && <RemixIcon name="check-line" size={14} />}
+              {!selectedId && <RiCheckLine size={14} />}
             </Button>
 
             <div className={styles.sectionLabel}>
@@ -336,7 +337,7 @@ export function DesignSystemPalettePopover({
                       ))}
                     </span>
                     <span className={styles.listName}>{item.name}</span>
-                    {active && <RemixIcon name="check-line" size={14} />}
+                    {active && <RiCheckLine size={14} />}
                   </Button>
                 );
               })

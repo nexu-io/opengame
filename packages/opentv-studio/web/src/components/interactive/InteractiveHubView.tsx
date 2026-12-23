@@ -1,10 +1,16 @@
 import { getInteractiveShareCopy } from '@/i18n/interactive-share';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { use, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Badge } from 'open-design-ui/badge';
+import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
+import RiMoreLine from 'open-design-ui/icons/more-line';
+import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
+import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
+import { PortalContainer } from '../../productRoot';
+import { useI18n } from '../../store/useI18n';
+import { defaultProjectCover, ProjectCover, useProjectCovers } from '../home/CardCover';
 import { Divider } from 'open-design-ui/divider';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiEditLine from 'open-design-ui/icons/edit-line';
@@ -298,99 +304,155 @@ export function InteractiveHubView() {
       }
     });
   }
+  const t = useI18n();
+  const portal = use(PortalContainer);
+  const covers = useProjectCovers(projects);
+  const library = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  useEffect(() => {
+    const el = library.current;
+    if (!el || !stories?.length) return;
+    const update = () => {
+      const left = el.scrollLeft > 1;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setEdges(prev => prev.left === left && prev.right === right ? prev : { left, right });
+    };
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(el);
+    el.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer?.disconnect();
+      el.removeEventListener('scroll', update);
+    };
+  }, [stories, expanded]);
+
+  function scrollStories(direction: number) {
+    const el = library.current;
+    if (!el || el.children.length < 2) return;
+    const step = el.children[1].getBoundingClientRect().left - el.children[0].getBoundingClientRect().left;
+    el.scrollBy({ left: direction * step });
+  }
+
   const myStoriesSection = showMyStoriesSection && (
     <section className="otv-ig-stack" aria-busy={storiesLoading || undefined}>
-      <h2>{hub.myFilms}</h2>
+      <div className="otv-ig-library-head">
+        <h2>{hub.myFilms}</h2>
+        {!!stories?.length && (expanded || edges.left || edges.right) && (
+          <div className="otv-ig-library-controls">
+            <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? hub.collapse : hub.expandAll}
+            </Button>
+            {!expanded && <>
+              <IconButton size="sm" variant="ghost" aria-label={t.home.scrollLeft} icon={<RiArrowLeftSLine />}
+                disabled={!edges.left} onClick={() => scrollStories(-1)} />
+              <IconButton size="sm" variant="ghost" aria-label={t.home.scrollRight} icon={<RiArrowRightSLine />}
+                disabled={!edges.right} onClick={() => scrollStories(1)} />
+            </>}
+          </div>
+        )}
+      </div>
       <div
         className="otv-ig-library"
         data-testid={storiesLoading ? 'interactive-stories-skeleton' : 'interactive-story-list'}
-        style={grid}
+        ref={library}
+        data-expanded={expanded || undefined}
       >
         {storiesLoading ? (
           [0, 1, 2].map(idx => (
-            <div key={idx} className="otv-ig-card otv-ig-skeleton-card" style={panel} aria-hidden="true">
-              <span className="otv-ig-skel-line is-sm" />
-              <span className="otv-ig-skel-line is-title" />
-              <span className="otv-ig-skel-line is-md" />
-              <div className="otv-ig-skel-actions">
-                <span className="otv-ig-skel-pill" />
-                <span className="otv-ig-skel-pill" />
+            <div key={idx} className="otv-film-card otv-ig-skeleton-card" aria-hidden="true">
+              <div className="otv-film-cover" />
+              <div className="otv-film-body">
+                <span className="otv-ig-skel-line is-title" />
+                <span className="otv-ig-skel-line is-md" />
+                <div className="otv-ig-skel-actions">
+                  <span className="otv-ig-skel-pill" />
+                  <span className="otv-ig-skel-pill" />
+                </div>
               </div>
             </div>
           ))
         ) : loadError ? (
           <Button variant="outline" onClick={() => setReload(reload + 1)}>{hub.loadFailed}</Button>
-        ) : stories?.map(item => (
-          <article key={`${item.projectId}:${item.id}`} className="otv-ig-card" style={panel} data-testid={`interactive-story-${item.id}`}>
-            <small>{item.projectName ?? item.projectId}</small>
-            <h3>{item.title}</h3>
-            <span>{hub.filmStats(item)}</span>
-            <span style={row}>
-              <Badge dot variant={item.publishable ? 'success' : 'warning'} />
-              {item.publishable ? hub.ready
-                : item.errorCount ? hub.issues(item.errorCount) : hub.reviewNeeded}
-              {standalone && item.share?.status === 'published' && (
-                <span data-testid={`interactive-shared-badge-${item.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
-                  <Badge dot variant="success" />
-                  {typeof item.share.plays === 'number'
-                    ? shareCopy.sharedWithPlays(item.share.plays)
-                    : shareCopy.sharedBadge}
-                </span>
-              )}
-            </span>
-            <div style={row}>
-              <Button size="sm" disabled={busy} onClick={() => open(item.projectId, item.id)}>{hub.edit}</Button>
-              <Button size="sm" variant="secondary" icon={<RiPlayFill />} disabled={busy} data-testid={`interactive-play-${item.id}`}
-                onClick={() => open(item.projectId, item.id, true)}>{hub.playNow}</Button>
-              {standalone && <IconButton
-                variant="ghost"
-                size="xs"
-                icon={<RiShareForwardLine />}
-                disabled={busy}
-                aria-label={shareCopy.manageShare}
-                title={shareCopy.manageShare}
-                data-testid={`interactive-share-${item.id}`}
-                onClick={() => void run(async () => {
-                  trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'open', trigger: 'hub' });
-                  const loaded = await interactiveApi.getStory(item.projectId, item.id);
-                  setShareTarget({ projectId: item.projectId, story: loaded.story });
-                })}
-              />}
-              {standalone && item.share?.status === 'published' && item.share.url && (
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  icon={<RiFileCopyLine />}
-                  disabled={busy}
-                  aria-label={shareCopy.copyQuickLink}
-                  title={shareCopy.copyQuickLink}
-                  data-testid={`interactive-copy-share-${item.id}`}
-                  onClick={() => {
-                    const url = item.share?.url;
-                    if (!url) return;
-                    trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'copy', trigger: 'hub' });
-                    if (!navigator.clipboard?.writeText) {
-                      pushToast(shareCopy.copyFailed, 'error');
-                      return;
-                    }
-                    void navigator.clipboard.writeText(url).then(
-                      () => pushToast(shareCopy.copied, 'success'),
-                      () => pushToast(shareCopy.copyFailed, 'error'),
-                    );
-                  }}
-                />
-              )}
-              <IconButton variant="ghost" icon={<RiDeleteBinLine />} disabled={busy} aria-label={hub.deleteFilm}
-                data-testid={`interactive-delete-${item.id}`} onClick={() => {
-                  if (!window.confirm(hub.confirmDelete(item.title))) return;
-                  void run(async () => {
-                    await interactiveApi.deleteStory(item.projectId, item.id);
-                    setStories(previous => previous?.filter(story => story.id !== item.id || story.projectId !== item.projectId));
-                  });
-                }} />
-            </div>
-          </article>
-        ))}
+        ) : stories?.map((item, index) => {
+          const title = item.title.trim() || hub.untitled;
+          const projectName = item.projectName?.trim();
+          const projectLabel = projectName && projectName !== title ? projectName : null;
+          const sources = covers.get(item.projectId) ?? [defaultProjectCover(index)];
+          return (
+            <article key={`${item.projectId}:${item.id}`} className="otv-film-card" data-testid={`interactive-story-${item.id}`}>
+              <div className="otv-film-cover">
+                <ProjectCover sources={item.coverUrl ? [item.coverUrl, ...sources] : sources} />
+                {projectLabel && <span title={projectLabel}>{projectLabel}</span>}
+                {standalone && item.share?.status === 'published' && (
+                  <span data-testid={`interactive-shared-badge-${item.id}`}>
+                    {typeof item.share.plays === 'number' ? shareCopy.sharedWithPlays(item.share.plays) : shareCopy.sharedBadge}
+                  </span>
+                )}
+              </div>
+              <div className="otv-film-body">
+                <div className="otv-film-title">
+                  <h3 title={title}>{title}</h3>
+                  <span className="otv-film-status" data-ready={item.publishable || undefined}>
+                    {item.publishable ? hub.ready : item.errorCount ? hub.issues(item.errorCount) : hub.reviewNeeded}
+                  </span>
+                </div>
+                <div className="otv-film-stats">{hub.filmStats(item)}</div>
+                <div className="otv-film-actions">
+                  <Button size="sm" className="otv-film-edit" disabled={busy} onClick={() => open(item.projectId, item.id)}>{hub.edit}</Button>
+                  <Button size="sm" variant="secondary" icon={<RiPlayFill />} disabled={busy} data-testid={`interactive-play-${item.id}`}
+                    onClick={() => open(item.projectId, item.id, true)}>{hub.playNow}</Button>
+                  <Dropdown>
+                    <DropdownTrigger render={<IconButton size="sm" variant="ghost" icon={<RiMoreLine />} disabled={busy}
+                      aria-label={t.workspace.moreActions} title={t.workspace.moreActions} data-testid={`interactive-more-${item.id}`} />} />
+                    <DropdownContent container={portal} placement="bottom-end" positionerClassName="otv-od-positioner">
+                      {standalone && <DropdownItem icon={<RiShareForwardLine />} disabled={busy}
+                        data-testid={`interactive-share-${item.id}`}
+                        onClick={() => void run(async () => {
+                          trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'open', trigger: 'hub' });
+                          const loaded = await interactiveApi.getStory(item.projectId, item.id);
+                          setShareTarget({ projectId: item.projectId, story: loaded.story });
+                        })}
+                      >{shareCopy.manageShare}</DropdownItem>}
+                      {standalone && item.share?.status === 'published' && item.share.url && (
+                        <DropdownItem
+                          icon={<RiFileCopyLine />}
+                          disabled={busy}
+                          aria-label={shareCopy.copyQuickLink}
+                          title={shareCopy.copyQuickLink}
+                          data-testid={`interactive-copy-share-${item.id}`}
+                          onClick={() => {
+                            const url = item.share?.url;
+                            if (!url) return;
+                            trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'copy', trigger: 'hub' });
+                            if (!navigator.clipboard?.writeText) {
+                              pushToast(shareCopy.copyFailed, 'error');
+                              return;
+                            }
+                            void navigator.clipboard.writeText(url).then(
+                              () => pushToast(shareCopy.copied, 'success'),
+                              () => pushToast(shareCopy.copyFailed, 'error'),
+                            );
+                          }}
+                        >{shareCopy.copyQuickLink}</DropdownItem>
+                      )}
+                      {standalone && <DropdownSeparator />}
+                      <DropdownItem icon={<RiDeleteBinLine />} disabled={busy} aria-label={hub.deleteFilm}
+                        data-testid={`interactive-delete-${item.id}`} onClick={() => {
+                          if (!window.confirm(hub.confirmDelete(item.title))) return;
+                          void run(async () => {
+                            await interactiveApi.deleteStory(item.projectId, item.id);
+                            setStories(previous => previous?.filter(story => story.id !== item.id || story.projectId !== item.projectId));
+                          });
+                        }}>{hub.deleteFilm}</DropdownItem>
+                    </DropdownContent>
+                  </Dropdown>
+                </div>
+              </div>
+            </article>
+          );
+        })}
       </div>
     </section>
   );

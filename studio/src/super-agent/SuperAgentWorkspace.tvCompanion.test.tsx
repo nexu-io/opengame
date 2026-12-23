@@ -134,6 +134,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     await vi.waitFor(() => {
       const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
       expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-1/canvas/tv-canvas-1');
+      expect(document.querySelector('.om-sa-viewer-toolbar')).toBeNull();
       expect(iframe?.src).toContain('pane=1');
     });
 

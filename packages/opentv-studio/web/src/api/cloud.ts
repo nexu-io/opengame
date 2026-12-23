@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../shared/public-base.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
 import { workspaceHeader } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
@@ -63,7 +64,7 @@ export function scopedRequest(init: RequestInit = {}) {
 
 export function loginPath(location: URL, workspaceId: string) {
   const returnTo = location.pathname + location.search + location.hash;
-  return '/auth/login?' + new URLSearchParams({ returnTo, workspaceId });
+  return apiPath('/auth/login?') + new URLSearchParams({ returnTo, workspaceId });
 }
 
 export function standaloneWorkspace(location: URL, storage: Storage) {

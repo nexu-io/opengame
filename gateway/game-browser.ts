@@ -1,5 +1,6 @@
+import { runtimeEnv } from '../shared/runtime-env.ts';
 import type { Browser } from 'puppeteer-core';
-import { requireLinuxChromiumSandbox } from '../browser.ts';
+import { browserAutomation, browserExecutable, requireLinuxChromiumSandbox } from '../browser.ts';
 import type { GameCard } from '../shared/game-contract.ts';
 import { GameError } from '../shared/game-error.ts';
 
@@ -43,7 +44,7 @@ export function gameViewportFor(
 
 export async function launchGameBrowser(
   puppeteer: { launch: (options: Record<string, unknown>) => Promise<Browser> },
-  options: { executablePath: string; userDataDir: string; timeout?: number; defaultViewport?: GameViewport },
+  options: { executablePath: string; userDataDir: string; tmpDir?: string; timeout?: number; defaultViewport?: GameViewport },
   platform: NodeJS.Platform = process.platform,
 ): Promise<Browser> {
   const baseArgs = platform === 'linux'
@@ -54,6 +55,7 @@ export async function launchGameBrowser(
     headless: true,
     pipe: true,
     userDataDir: options.userDataDir,
+    ...(options.tmpDir ? { env: { ...runtimeEnv.source, TMPDIR: options.tmpDir } } : {}),
     timeout: options.timeout ?? 20000,
     defaultViewport: options.defaultViewport ? { ...options.defaultViewport } : { ...LANDSCAPE_GAME_VIEWPORT },
     args: baseArgs,
@@ -69,4 +71,8 @@ export async function launchGameBrowser(
       : '';
     throw new GameError(`Headless game browser failed to launch: ${rawMessage}${hint}`, 500, 'GAME_BROWSER_LAUNCH_FAILED', false);
   }
+}
+
+export async function launchTrailerCover(runtimeRoot: string, options: Omit<Parameters<typeof launchGameBrowser>[1], 'executablePath'>) {
+  return launchGameBrowser(await browserAutomation(runtimeRoot), { ...options, executablePath: await browserExecutable() });
 }

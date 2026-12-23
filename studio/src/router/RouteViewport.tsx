@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type React
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { ShortDramaPreview } from './ShortDramaPreview';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -466,6 +467,12 @@ export function RouteViewport({
               onOpenMcp={example => openMcp(undefined, example, true)}
             />
           </RouteSurface>
+        </div>
+      )}
+
+      {page.shortDrama && !templatesPage && !settings && (
+        <div className="om-explore-host om-route-surface">
+          <ShortDramaPreview locale={locale} title={t('Short Drama Studio')} />
         </div>
       )}
 

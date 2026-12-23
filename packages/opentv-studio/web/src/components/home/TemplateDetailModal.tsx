@@ -31,6 +31,7 @@ import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
 import {
+  canPreviewTemplateCanvas,
   formatModelLabel,
   normalizeCreationPrompt,
   resolveTemplateMode,
@@ -605,6 +606,7 @@ export function TemplateDetailModal({
   const mode: ResolvedTemplateMode = item ? resolveTemplateMode(item) : 'agent-remix';
   const hasWorkflow = mode === 'canvas' || mode === 'reference';
   const canOpenCanvas = mode === 'canvas';
+  const canPreviewCanvas = Boolean(item && canPreviewTemplateCanvas(item));
 
   const allPreviewNodes = useMemo<CanvasNode[]>(() => {
     if (!item) return [];
@@ -889,7 +891,7 @@ export function TemplateDetailModal({
                         {mode === 'canvas' ? (zh ? '复制项目' : 'Copy Project') : (zh ? '一键做同款' : 'Remix Template')}
                       </Button>
 
-                      {onPreviewCanvas && Boolean(item.serverTemplateId) && (
+                      {onPreviewCanvas && canPreviewCanvas && (
                         <Button
                           type="button"
                           variant="secondary"
@@ -1040,7 +1042,7 @@ export function TemplateDetailModal({
                         </p>
                       )}
 
-                      {onPreviewCanvas && Boolean(item.serverTemplateId) && (
+                      {onPreviewCanvas && canPreviewCanvas && (
                         <div>
                           <Button
                             type="button"

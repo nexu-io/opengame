@@ -135,13 +135,72 @@ describe('cloud library upload', () => {
     expect(calls(multipart, '/motion-api/assets/uploads/up-m/complete-multipart')).toHaveLength(1);
   });
 
+  const pollingUpload = (confirm: Route) => cloud({
+    '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up-slow', uploadUrl: 'https://s3.local/up-slow', method: 'PUT' }, { status: 201 }),
+    'https://s3.local/up-slow': () => new Response(null, { status: 200 }),
+    '/motion-api/assets/uploads/up-slow/confirm': confirm,
+  });
+
+  const formatError = 'Unsupported media format or dimensions';
+  it.each([
+    [formatError, 'unsupported'],
+    ['Unsupported media type (no video or audio streams)', 'unsupported'],
+    ['Library assets must be image, video, or audio media', 'unsupported'],
+    ['File is not readable image, video, or audio media', 'unreadable'],
+    ['Media file failed decode validation', 'unreadable'],
+  ])('reports a failed media ticket after polling: %s', async (error, reason) => {
+    let confirms = 0;
+    pollingUpload(() => ++confirms === 1
+      ? Response.json({ state: 'queued' }, { status: 202 })
+      : Response.json({ error, applied: false }, { status: 400 }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason });
+    expect(confirms).toBe(2);
+  });
+
+  it.each([
+    [400, 'Staged upload object was not found in storage', false],
+    [400, 'Invalid request', false],
+    [400, formatError, undefined],
+    [400, formatError, true],
+    [401, 'Authentication required', false],
+    [403, 'Upload ticket belongs to another workspace member', false],
+    [408, 'Request timeout', false],
+    [409, 'Conflict', false],
+    [425, 'Too early', false],
+    [429, 'Rate limited', false],
+    [503, formatError, false],
+    [0, 'Failed to fetch', undefined],
+  ] as const)('keeps an inconclusive poll uncertain (%s, %s, applied %s)', async (status, error, applied) => {
+    let confirms = 0;
+    pollingUpload(() => {
+      if (++confirms === 1) return Response.json({ state: 'queued' }, { status: 202 });
+      if (!status) throw new TypeError(error);
+      return Response.json({ error, applied }, { status });
+    });
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown', reason: undefined });
+    expect(confirms).toBe(2);
+  });
+
+  it('keeps a missing staging object uncertain on the initial confirmation', async () => {
+    pollingUpload(() => Response.json({ error: 'Staged upload object was not found in storage', applied: false }, { status: 400 }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown' });
+  });
+
+  it.each([
+    [400, formatError, 'unsupported'],
+    [413, 'Staged upload object exceeds declared byte limit', 'size'],
+    [410, 'Upload ticket has expired', undefined],
+    [403, 'Upload ticket belongs to another workspace member', undefined],
+    [404, 'Upload ticket not found', undefined],
+    [400, 'Companion font license upload was not found in storage', undefined],
+  ] as const)('preserves initial confirmation refusals (%s, %s)', async (status, error, reason) => {
+    pollingUpload(() => Response.json({ error, applied: false }, { status }));
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason });
+  });
+
   it('keeps a commit that outlasts polling uncertain without uploading again', async () => {
     vi.useFakeTimers();
-    const fetcher = cloud({
-      '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up-slow', uploadUrl: 'https://s3.local/up-slow', method: 'PUT' }, { status: 201 }),
-      'https://s3.local/up-slow': () => new Response(null, { status: 200 }),
-      '/motion-api/assets/uploads/up-slow/confirm': () => Response.json({ state: 'processing', jobId: 'job-slow' }, { status: 202 }),
-    });
+    const fetcher = pollingUpload(() => Response.json({ state: 'processing', jobId: 'job-slow' }, { status: 202 }));
     const outcome = expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'unknown' });
     await vi.advanceTimersByTimeAsync(UPLOAD_COMMIT_MAX_WAIT_MS + 5_000);
     await outcome;

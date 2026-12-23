@@ -5,7 +5,6 @@ import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { currentReturnToPath } from '../../motion/authRecoveryStore';
 import { isCloudWebMode, openEntitlementModal, type EntitlementGateReason } from '../../motion/entitlementModalBus';
 import { ExploreShelf } from '../../motion/ExploreShelf';
@@ -20,6 +19,7 @@ import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
 import '../design.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 /** One screen on home: two rows of the four-column template grid (CSS trims to two rows on narrower grids). */
 const HOME_LIMIT = 8;
@@ -117,7 +117,7 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     {templates && !items.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {failed && <p className="om-muted" role="alert">{t('Templates could not be loaded.')}</p>}
     {templates && items.length >= HOME_LIMIT && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
-      {t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+      {t('View all')}<RiArrowRightLine size={16} /></Button>}
   </ExploreShelf>;
 }
 

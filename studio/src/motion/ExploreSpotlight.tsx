@@ -15,6 +15,7 @@ import type { ScenarioId } from '../../../shared/scenarios';
 import aiInfluencerMarketing from './scene-art/ai-influencer-marketing.webp';
 import lanternfallPoster from './game/community/lanternfall.webp';
 import './scenarioNavigation.css';
+import { RiArrowRightLine, RiPauseFill, RiPlayFill } from 'open-design-ui/icons';
 
 const track = (element: Parameters<typeof reportCreativeClick>[2], target: Parameters<typeof reportCreativeClick>[3]) => reportCreativeClick('explore', 'explore_spotlight', element, target);
 
@@ -211,39 +212,39 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
               track('slide_action', { slide: slide.id, position: i + 1, navTarget: 'workflow' });
               onStartScenario!(slide.scenario!);
             }}>
-              {t('Start workflow')}<RemixIcon name="arrow-right-line" size={16} />
+              {t('Start workflow')}<RiArrowRightLine size={16} />
             </Button>}
             {gameSlide && onBuildGameInSuperAgent && <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="game-agent" data-primary="media" onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, studio: 'game', navTarget: 'super_agent' });
               onBuildGameInSuperAgent();
             }}>
-              {t('Build with Super Agent')}<RemixIcon name="arrow-right-line" size={16} />
+              {t('Build with Super Agent')}<RiArrowRightLine size={16} />
             </Button>}
             {gameSlide && onOpenGameStudio ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={onBuildGameInSuperAgent ? undefined : 'media'} onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, studio: 'game' });
               onOpenGameStudio();
             }}>
-              {t('Open Game Studio')}<RemixIcon name="arrow-right-line" size={16} />
+              {t('Open Game Studio')}<RiArrowRightLine size={16} />
             </Button> : slide.hub ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i + 1 }); onModelHub(slide.hub!); }}>
-              {t('Try {model} now', { model: slide.title })}<RemixIcon name="arrow-right-line" size={16} />
+              {t('Try {model} now', { model: slide.title })}<RiArrowRightLine size={16} />
             </Button> : blackFriday ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i + 1 }); onOpenBlackFriday(event.currentTarget); }}>
-              {t('View collection')}<RemixIcon name="arrow-right-line" size={16} />
+              {t('View collection')}<RiArrowRightLine size={16} />
             </Button> : scene ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, ...destinationTarget(scene.target) });
               onNavigate(scene.target, t(scene.prompt));
             }}>
-              {t(scene.target.scene.label)}<RemixIcon name="arrow-right-line" size={16} />
+              {t(scene.target.scene.label)}<RiArrowRightLine size={16} />
             </Button> : motionSlide ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} disabled={motionEditorDisabled} onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, studio: motionStudio.id });
               onOpenMotionEditor();
             }}>
-              {t('Open in Motion Editor')}<RemixIcon name="arrow-right-line" size={16} />
+              {t('Open in Motion Editor')}<RiArrowRightLine size={16} />
             </Button> : null}
             {current && saveData && slide.clip && <Button size="sm" variant="ghost" type="button" className="om-button h-auto" disabled={!active || !visible} onClick={() => {
               const video = player.current;
               if (!video) return;
               if (video.paused || video.error) playClip(video, slide.clip!); else video.pause();
-            }}><RemixIcon name={manualPlayback ? 'pause-fill' : 'play-fill'} size={16} />{t(manualPlayback ? 'Pause' : 'Play')}</Button>}
+            }}>{manualPlayback ? <RiPauseFill size={16} /> : <RiPlayFill size={16} />}{t(manualPlayback ? 'Pause' : 'Play')}</Button>}
           </div>
         </div>
       </div>;

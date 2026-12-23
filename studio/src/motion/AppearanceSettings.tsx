@@ -4,6 +4,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { setStudioTheme, studioUsesHostTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
+import { RiCheckLine } from 'open-design-ui/icons';
 
 /** The samples consume the actual light/dark tokens, including future theme edits. */
 function ThemeSample({ theme }: { theme: 'light' | 'dark' }) {
@@ -37,7 +38,7 @@ export function AppearanceSettings() {
             <span className="om-theme-thumbnail" aria-hidden="true">
               {value === 'system' ? <span className="om-theme-split"><ThemeSample theme="light" /><ThemeSample theme="dark" /></span> : <ThemeSample theme={value} />}
             </span>
-            <span className="om-theme-label"><RemixIcon name={value === 'light' ? 'sun-line' : value === 'dark' ? 'moon-line' : 'computer-line'} size={15} /><span>{t(value === 'light' ? 'Light' : value === 'dark' ? 'Dark' : 'System')}</span><span className="om-theme-selection" aria-hidden="true">{preference === value && <RemixIcon name="check-line" size={14} />}</span></span>
+            <span className="om-theme-label"><RemixIcon name={value === 'light' ? 'sun-line' : value === 'dark' ? 'moon-line' : 'computer-line'} size={15} /><span>{t(value === 'light' ? 'Light' : value === 'dark' ? 'Dark' : 'System')}</span><span className="om-theme-selection" aria-hidden="true">{preference === value && <RiCheckLine size={14} />}</span></span>
           </Button>)}
         </div>
         <p className="om-muted">{t(embedded ? 'System follows the app hosting this editor.' : 'System follows your device’s appearance automatically.')}</p>

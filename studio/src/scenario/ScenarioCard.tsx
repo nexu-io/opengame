@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { scenarioCover } from './scenarioCovers';
 import './scenarioStyles';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 const cardSummaries: Record<ScenarioId, { description: string; outputSteps: readonly string[] }> = {
   'motion-full-chain': {
@@ -51,7 +52,7 @@ export function ScenarioCard({ scenario, variant, onStart, meta }: ScenarioCardP
   const startAction = variant !== 'compact' && (
     <span className={variant === 'card' ? 'om-cover-action om-scenario-card-cta' : 'om-scenario-card-cta'}>
       <span>{t(variant === 'tile' ? 'Start' : 'Start workflow')}</span>
-      <RemixIcon name="arrow-right-line" size={14} />
+      <RiArrowRightLine size={14} />
     </span>
   );
 

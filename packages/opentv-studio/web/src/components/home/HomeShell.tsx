@@ -170,7 +170,9 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
       {homeMotionCss && <LazyStyle id="otv-home-motion" css={homeMotionCss} />}
       {studioEmbed && (
         <nav className="otv-studio-subnav" aria-label={t.app.home}>
-          {[...mainNav, ...communityNav].map((item) => {
+          {[...mainNav, ...communityNav]
+            .filter(({ id }) => id !== 'projects' && id !== 'assets' && id !== 'featured')
+            .map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

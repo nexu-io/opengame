@@ -18,7 +18,7 @@ export function projectAssets(db: Pool) {
         AND ${tvProjectReadableSql('p.', '$3', '$4')}`,
       [actor.workspaceId, id, actor.workspaceType ?? 'personal', actor.memberId],
     );
-    return project.rowCount ? c.json({ assets: await listAssets(db, actor, id) }) : c.notFound();
+    return project.rowCount ? c.json({ assets: await listAssets(db, actor, id, c.get('publicPagePrefix')) }) : c.notFound();
   });
 
   app.post(base, async c => {

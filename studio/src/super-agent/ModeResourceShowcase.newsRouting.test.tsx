@@ -112,7 +112,7 @@ describe('ModeResourceShowcase Community tab and Explore news routing', () => {
     const communityTab = getTab('Community')!;
     const dot = '.om-game-community-tab-dot';
     expect(communityTab.getAttribute('aria-selected')).toBe('false');
-    expect(communityTab.querySelector('svg[data-remix-icon="group-line"]')).not.toBeNull();
+    expect(communityTab.querySelector('svg[data-odui-icon="group-line"]')).not.toBeNull();
     expect(communityTab.querySelector(dot)?.getAttribute('aria-hidden')).toBe('true');
 
     act(() => communityTab.click());

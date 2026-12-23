@@ -2,7 +2,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiErrorWarningLine, RiLoader4Line, RiZoomInLine, RiZoomOutLine } from 'open-design-ui/icons';
 
 const IMAGE_RUNNING_RETRY_DELAYS_MS: readonly number[] = [800, 1800];
 
@@ -75,7 +75,7 @@ export function ImageArtifactView({
           aria-label={t('Zoom out')}
           disabled={showPendingState || failed || zoom <= 0.25}
           onClick={() => setZoom(v => Math.max(0.25, Number((v - 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-out-line" size={15} />}
+          icon={<RiZoomOutLine size={15} />}
         />
         <Button
           variant="plain"
@@ -93,19 +93,19 @@ export function ImageArtifactView({
           aria-label={t('Zoom in')}
           disabled={showPendingState || failed || zoom >= 3}
           onClick={() => setZoom(v => Math.min(3, Number((v + 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-in-line" size={15} />}
+          icon={<RiZoomInLine size={15} />}
         />
       </div>
 
       <div className="om-sa-image-checkerboard">
         {showPendingState ? (
           <div className="om-empty om-sa-viewer-empty om-sa-image-pending" role="status" aria-live="polite">
-            <RemixIcon name="loader-4-line" size={24} className="om-sa-deliverable-spin" />
+            <RiLoader4Line size={24} className="om-sa-deliverable-spin" />
             <p>{t('Saving asset…')}</p>
           </div>
         ) : failed ? (
           <div className="om-empty om-sa-viewer-empty" role="alert">
-            <RemixIcon name="error-warning-line" size={24} />
+            <RiErrorWarningLine size={24} />
             <p>{t('Could not load image preview')}</p>
             <Button size="sm"
               variant="ghost"

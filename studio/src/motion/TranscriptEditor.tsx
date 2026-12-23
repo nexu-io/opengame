@@ -11,12 +11,12 @@ import { Button } from 'open-design-ui/button';
 import { Checkbox } from '../components/ui/Checkbox';
 import { Select } from '../components/ui/Select';
 import { Menu, MenuItem } from '../components/ui/Menu';
-import { RemixIcon } from '../icons/RemixIcons';
 import { buildProjectApiPath } from '../utils/projectRouting';
 import { encodeUrlPath } from '@hyperframes/parsers';
 import { transcriptRequest, downloadTranscript } from './transcriptClient';
 import { gatewayRequest } from './gatewayClient';
 import { useCaptionWorkspace } from './captionWorkspace';
+import { RiCheckLine, RiClosedCaptioningLine, RiMoreLine, RiPauseFill, RiPlayFill, RiSearchLine, RiTimeLine } from 'open-design-ui/icons';
 
 const speechTextClass = 'inline-block h-auto max-w-full select-auto whitespace-normal rounded-sm text-left font-normal';
 
@@ -97,7 +97,7 @@ export function TranscriptEditor({ document: doc, busy, setDocument, onDirty, on
   });
   const pauseMarker = (id: string) => {
     const gap = pauses && gaps.get(id);
-    return gap ? <Button size="xs" variant="ghost" className="my-1 text-text-3" aria-label={t('Pause: {seconds}s', { seconds: gap.duration.toFixed(1) })} onClick={() => locate(gap.start)}><RemixIcon name="time-line" size={12} />{t('{seconds}s pause', { seconds: gap.duration.toFixed(1) })}</Button> : null;
+    return gap ? <Button size="xs" variant="ghost" className="my-1 text-text-3" aria-label={t('Pause: {seconds}s', { seconds: gap.duration.toFixed(1) })} onClick={() => locate(gap.start)}><RiTimeLine size={12} />{t('{seconds}s pause', { seconds: gap.duration.toFixed(1) })}</Button> : null;
   };
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="transcript-editor">
     <TranscriptToolbar view={view} onView={setView} editing={editing} onEdit={() => setEditing(value => !value)} pauses={pauses} onPauses={gaps.size ? () => setPauses(value => !value) : undefined} onImport={disabled || dirty ? undefined : onImport} onStyles={dirty ? undefined : openStyles} busy={disabled} />
@@ -105,10 +105,10 @@ export function TranscriptEditor({ document: doc, busy, setDocument, onDirty, on
     <audio ref={media} src={buildProjectApiPath(doc.source.projectId, `/preview/${encodeUrlPath(doc.source.path)}`)} preload="metadata" onTimeUpdate={() => setTime(media.current?.currentTime ?? 0)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onError={() => setMediaFailed(true)} />
     <div className="@container shrink-0 border-b border-border">
       <div className="flex min-w-0 items-center gap-1 p-2">
-        <Button variant="ghost" size="xs" disabled={mediaFailed} aria-label={t(playing ? 'Pause source' : 'Play source')} title={t(mediaFailed ? 'Source playback is unavailable. Check the imported media.' : playing ? 'Pause source' : 'Play source')} onClick={() => { if (!media.current) return; if (playing) media.current.pause(); else void media.current.play().catch(() => shell.showToast(t('Could not play the source audio'), 'error')); }}><RemixIcon name={playing ? 'pause-fill' : 'play-fill'} size={14} /></Button>
-        <label className="om-field min-w-0 flex-1"><RemixIcon name="search-line" size={14} /><input aria-label={t('Search transcript')} placeholder={t('Search transcript')} value={query} onChange={e => setQuery(e.target.value)} /></label>
-        <Button size="xs" variant={dirty ? 'primary' : 'ghost'} aria-label={t('Save transcript')} title={t(dirty ? 'Save transcript' : 'All changes saved')} disabled={disabled || !dirty} onClick={() => void act(save)}><RemixIcon name="check-line" size={14} /><span className="hidden @min-[520px]:inline">{t('Save transcript')}</span></Button>
-        <Menu aria-label={t('Transcript actions')} trigger={<Button size="xs" variant="ghost" aria-label={t('More transcript actions')}><RemixIcon name="more-line" size={16} /></Button>}>
+        <Button variant="ghost" size="xs" disabled={mediaFailed} aria-label={t(playing ? 'Pause source' : 'Play source')} title={t(mediaFailed ? 'Source playback is unavailable. Check the imported media.' : playing ? 'Pause source' : 'Play source')} onClick={() => { if (!media.current) return; if (playing) media.current.pause(); else void media.current.play().catch(() => shell.showToast(t('Could not play the source audio'), 'error')); }}>{playing ? <RiPauseFill size={14} /> : <RiPlayFill size={14} />}</Button>
+        <label className="om-field min-w-0 flex-1"><RiSearchLine size={14} /><input aria-label={t('Search transcript')} placeholder={t('Search transcript')} value={query} onChange={e => setQuery(e.target.value)} /></label>
+        <Button size="xs" variant={dirty ? 'primary' : 'ghost'} aria-label={t('Save transcript')} title={t(dirty ? 'Save transcript' : 'All changes saved')} disabled={disabled || !dirty} onClick={() => void act(save)}><RiCheckLine size={14} /><span className="hidden @min-[520px]:inline">{t('Save transcript')}</span></Button>
+        <Menu aria-label={t('Transcript actions')} trigger={<Button size="xs" variant="ghost" aria-label={t('More transcript actions')}><RiMoreLine size={16} /></Button>}>
           <MenuItem disabled={disabled || !dirty} onClick={() => { baseRevision.current = doc.revision; setSegments(doc.segments); }}>{t('Discard changes')}</MenuItem>
           <MenuItem disabled={disabled} onClick={() => setSegments(doc.original)}>{t('Restore original text')}</MenuItem>
           <MenuItem disabled={disabled || dirty} onClick={() => void act(async () => { const result = await transcriptRequest<{ document: TranscriptDocument }>({ command: 'get', projectId: doc.source.projectId, transcriptId: doc.id }); if (alive.current) setDocument(result.document); })}>{t('Reload transcript')}</MenuItem>
@@ -142,7 +142,7 @@ export function TranscriptEditor({ document: doc, busy, setDocument, onDirty, on
     </div>
     <div className="flex shrink-0 flex-col gap-2 border-t border-border p-2">
       {segments.some(s => !timedSegment(s)) && <p className="px-1 text-step-11 text-text-3">{t('This model returned text without timestamps. Import timed subtitles or use a model with timestamp support.')}</p>}
-      <Button variant="primary" size="xs" className="max-w-full" disabled={disabled || dirty || !segments.length || segments.some(s => !timedSegment(s))} title={dirty ? t('Save your edits before adding captions to the video.') : undefined} onClick={() => void act(applyCaptions)}><RemixIcon name="closed-captioning-line" size={16} /><span className="truncate">{t('Add captions to video')}</span></Button>
+      <Button variant="primary" size="xs" className="max-w-full" disabled={disabled || dirty || !segments.length || segments.some(s => !timedSegment(s))} title={dirty ? t('Save your edits before adding captions to the video.') : undefined} onClick={() => void act(applyCaptions)}><RiClosedCaptioningLine size={16} /><span className="truncate">{t('Add captions to video')}</span></Button>
     </div>
   </div>;
 }

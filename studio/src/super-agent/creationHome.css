@@ -217,7 +217,7 @@
   overflow-wrap: anywhere;
   overflow: hidden;
   border-radius: inherit;
-  background: var(--motion-gallery-surface);
+  background: light-dark(var(--motion-neutral-n2), var(--motion-gallery-surface));
 }
 .om-sa-starter-surface:lang(ja) {
   overflow-wrap: break-word;
@@ -287,12 +287,12 @@
   width: min(49%, 100px);
 }
 .om-sa-home .om-sa-starter-card[data-hub] .om-sa-starter-surface {
-  --sa-tile-hover: var(--motion-neutral-n10);
-  background: var(--motion-neutral-n11);
-  color: var(--motion-neutral-n0);
+  --sa-tile-hover: light-dark(var(--motion-hover), var(--motion-neutral-n10));
+  background: light-dark(var(--motion-neutral-n2), var(--motion-neutral-n11));
+  color: light-dark(var(--motion-strong), var(--motion-neutral-n0));
   padding-inline-start: 43%;
 }
-.om-sa-starter-card[data-hub] .om-sa-tile-arrow { color: var(--motion-neutral-n5); }
+.om-sa-starter-card[data-hub] .om-sa-tile-arrow { color: light-dark(var(--motion-dim), var(--motion-neutral-n5)); }
 .om-sa-starter-card[data-hub] .om-sa-tile-art {
   position: absolute;
   inset: 0;
@@ -302,7 +302,6 @@
   mask-image: linear-gradient(to right, var(--motion-neutral-n0) 56%, transparent);
 }
 .om-sa-starter-card[data-hub] strong { font-size: var(--motion-text-step-15); }
-.om-sa-starter-card[data-hub] small { color: var(--motion-neutral-n6); }
 .om-sa-home .om-sa-game-feature {
   grid-row: span 2;
   color: var(--motion-neutral-n1);

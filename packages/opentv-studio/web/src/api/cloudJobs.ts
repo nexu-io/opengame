@@ -77,15 +77,43 @@ async function readAdaptResult(read: CloudRequest, submission: Submission, signa
 
 type Snapshot<T> = { status: JobStatus; errorCode?: string | null; errorMessage?: string | null; result?: T; result_payload?: T; job?: JobRow };
 
+function pause(signal: AbortSignal, delay: number) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(done, delay);
+    function done() {
+      signal.removeEventListener('abort', done);
+      clearTimeout(timer);
+      if (signal.aborted) reject(signal.reason);
+      else resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
 ) {
   if (!submission?.jobId) throw new Error('Missing job ID');
   const path = '/generation/jobs/' + encodeURIComponent(submission.jobId);
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(60 * 60 * 1000)]);
+  // Project SSE is advisory. Recover the accepted job and its exact result via GET
+  // even when a gateway restart drops the stream and an in-flight read together.
+  const retryRead: CloudRequest = async <T>(path: string, init?: RequestInit) => {
+    for (let attempt = 0; ; attempt++) {
+      init?.signal?.throwIfAborted();
+      try {
+        return await read<T>(path, init);
+      } catch (error) {
+        const transient = error instanceof TypeError || (error instanceof ApiError && error.status >= 500);
+        if (!transient || attempt >= 3 || init?.signal?.aborted) throw error;
+        await pause(lifetime, interval * (attempt + 1));
+      }
+    }
+  };
   for (;;) {
     lifetime.throwIfAborted();
-    const snapshot = await read<Snapshot<T>>(path, { signal: lifetime, cache: 'no-store' });
+    const snapshot = await retryRead<Snapshot<T>>(path, { signal: lifetime, cache: 'no-store' });
     lifetime.throwIfAborted();
     const status = snapshot.job?.status ?? snapshot.status;
     if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
@@ -96,7 +124,7 @@ export async function pollCloudResult<T>(
       throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
     }
     if (status === 'succeeded') {
-      const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);
+      const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(retryRead, submission, lifetime);
       if (result === undefined) throw new Error('Missing job result');
       if (submission.kind === 'adapt_draft_script') {
         const draft = (result as Pick<AdaptSessionDetail, 'draft'>)?.draft;
@@ -110,7 +138,7 @@ export async function pollCloudResult<T>(
     if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) {
       throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
     }
-    await new Promise<void>(resolve => setTimeout(resolve, interval));
+    await pause(lifetime, interval);
   }
 }
 
@@ -120,18 +148,6 @@ export function draftTracker(
   read: CloudRequest, workspace: string, analysisId: string, from: string | null, signal: AbortSignal, interval = 1000,
 ) {
   const key = (run: string | null) => JSON.stringify(['opentv-draft', workspace, analysisId, run]);
-  const retryRead: CloudRequest = async <T>(path: string, init?: RequestInit) => {
-    for (let attempt = 0; ; attempt++) {
-      init?.signal?.throwIfAborted();
-      try {
-        return await read<T>(path, init);
-      } catch (error) {
-        const transient = error instanceof TypeError || (error instanceof ApiError && error.status >= 500);
-        if (!transient || attempt >= 3 || init?.signal?.aborted) throw error;
-        await new Promise(resolve => setTimeout(resolve, interval * (attempt + 1)));
-      }
-    }
-  };
   type Ticket = Submission & { from: string | null; expires: number };
   function watch<T>(ticket: Ticket, save: boolean) {
     const { kind, jobId, runId } = ticket;
@@ -143,7 +159,7 @@ export function draftTracker(
         for (const k of keys) sessionStorage.setItem(k, JSON.stringify(ticket));
       } catch { /* Polling still works without storage. */ }
     }
-    return pollCloudResult<T>(retryRead, ticket, signal, interval, () => {
+    return pollCloudResult<T>(read, ticket, signal, interval, () => {
       try {
         for (const k of keys) {
           if (JSON.parse(sessionStorage.getItem(k) ?? 'null')?.jobId === jobId) sessionStorage.removeItem(k);

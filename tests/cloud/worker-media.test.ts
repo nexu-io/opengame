@@ -103,6 +103,7 @@ import {
   resolveCloudMediaPollTimeoutMs,
   type PlatformModelGateway,
 } from '../../src/workers/media-generate.ts';
+import { createCloudTracking } from '../../src/cloud-tracking.ts';
 import { MediaJobCancelledError } from '../../src/workers/media-queue-policy.ts';
 import {
   metricsRegistry,
@@ -971,12 +972,13 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         assetName: 'Knight',
         appUserId: 'amr_user_worker_1',
       });
-      // Legacy queued job without modelProvider/caller falls back safely.
+      // Legacy queued job without modelProvider/caller falls back safely; persisted synthetic flag forwards.
       await runWithPayload(JID_B, null, {
         modality: 'image',
         mode: 'text-to-image',
         modelId: 'mock-image-1',
         externalWorkspaceId: 'ws_ext_worker_1',
+        isSynthetic: true,
         prompt: 'legacy sunrise',
         parameters: {},
         assetName: 'Legacy',
@@ -993,6 +995,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedResults[0]?.props.attempt_no, 1);
       assert.equal(trackedResults[0]?.props.outcome, 'success');
       assert.equal(trackedResults[0]?.actor.surface, 'external_mcp');
+      assert.equal(trackedResults[0]?.actor.isSynthetic, undefined);
       assert.equal(typeof trackedResults[0]?.props.duration_ms, 'number');
 
       assert.equal(trackedResults[1]?.props.generation_id, JID_B);
@@ -1001,6 +1004,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedResults[1]?.props.model_id, 'mock-image-1');
       assert.equal(trackedResults[1]?.props.caller, 'user');
       assert.equal(trackedResults[1]?.actor.surface, 'cloud_web');
+      assert.equal(trackedResults[1]?.actor.isSynthetic, true);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
@@ -5467,6 +5471,120 @@ describe('OPEND-8245 savePending background 3-retry & asset persistence metrics'
           product: 'opendesign',
           surface: 'cloud',
         }),
+        0,
+      );
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('skips Prometheus mirroring for worker media jobs with persisted isInternal=true and no email under internal email domains', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-internal-job-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: {
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'flux',
+          prompt: 'Internal domain persisted job',
+          accountId: 'usr_internal_domain_1',
+          isInternal: true,
+        },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const events: Array<{ event?: string; properties?: Record<string, unknown> }> = [];
+      const tracking = createCloudTracking(
+        '1.0.0',
+        {
+          APP_TRACKING_ENABLED: '1',
+          APP_POSTHOG_TOKEN: 'phc_test_v2_token',
+          APP_POSTHOG_HOST: 'https://us.i.posthog.com',
+          APP_TRACKING_ENV: 'test',
+          APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
+          APP_TRACKING_INTERNAL_EMAIL_DOMAINS: '@refly.ai,powerformer.net',
+        },
+        {
+          posthogFetch: async (_input, init) => {
+            const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+              batch?: Array<{ event?: string; properties?: Record<string, unknown> }>;
+            };
+            events.push(...(parsed.batch ?? []));
+            return Response.json({ status: 1 });
+          },
+        },
+      );
+      const { gateway } = createTrackingGateway(pngBytes);
+
+      const result = await processMediaGenerateJob(
+        {
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          cloudTracking: tracking,
+          generateThumbnailBuffer: async () => null,
+        },
+        'generate_media',
+        { jobId, workspaceId: WID_A },
+      );
+      assert.equal(result.state, 'completed');
+
+      await tracking.flush();
+      await tracking.shutdown({ timeoutMs: 2000 });
+
+      const genEvent = events.find((evt) => evt.event === 'generation_finished');
+      assert.ok(genEvent, 'generation_finished is emitted with internal marker');
+      assert.equal(genEvent.properties?.is_internal, true);
+      assert.equal('email' in (genEvent.properties ?? {}), false);
+      assert.equal('isInternal' in (genEvent.properties ?? {}), false);
+
+      assert.equal(
+        (await getMetricValue('opengame_media_generation_finished_total', {
+          surface: 'cloud_web',
+          modality: 'image',
+          outcome: 'success',
+          failure_stage: 'none',
+          failure_code: 'none',
+          failure_category: 'none',
+        })) ?? 0,
+        0,
+        'internal generation_finished must not mirror to Prometheus',
+      );
+      assert.equal(
+        (await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'succeeded',
+          failure_code: 'none',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        })) ?? 0,
+        0,
+        'internal media asset persist metrics must not mirror to Prometheus',
+      );
+      assert.equal(
+        (await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        })) ?? 0,
         0,
       );
     } finally {

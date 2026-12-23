@@ -2,8 +2,8 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Input as OduiInput } from 'open-design-ui/input';
 import { useRef } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { cn } from './cn';
+import { RiCloseLine, RiSearchLine } from 'open-design-ui/icons';
 
 export function GallerySearchField({ label, value, onChange, className = '' }: { label: string; value: string; onChange: (value: string) => void; className?: string }) {
   const { t } = useI18n();
@@ -18,7 +18,7 @@ export function GallerySearchField({ label, value, onChange, className = '' }: {
       value={value}
       maxLength={200}
       onValueChange={onChange}
-      prefix={<RemixIcon name="search-line" size={16} className="text-text-muted" />}
+      prefix={<RiSearchLine size={16} className="text-text-muted" />}
       suffix={value ? (
         <IconButton
           variant="plain"
@@ -27,7 +27,7 @@ export function GallerySearchField({ label, value, onChange, className = '' }: {
           aria-label={t('Clear search')}
           title={t('Clear search')}
           onClick={() => { onChange(''); input.current?.focus(); }}
-          icon={<RemixIcon name="close-line" size={14} />}
+          icon={<RiCloseLine size={14} />}
         />
       ) : undefined}
       className={cn('om-search-field gap-2', !value && 'pr-3', className)}

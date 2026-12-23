@@ -1247,7 +1247,7 @@ it('keeps background task status in one slot and shows a dot only for an unread 
     const row = pinnedRow();
     const status = row.lastElementChild!;
     expect(status.matches('.om-sa-chat-status[data-state="running"]')).toBe(true);
-    expect(status.querySelector('[data-remix-icon="loader-4-line"]')).toBeTruthy();
+    expect(status.querySelector('[data-odui-icon="loader-4-line"]')).toBeTruthy();
     expect(row.querySelector('.om-sa-chat-dot')).toBeNull();
     expect(row.querySelector('.om-sa-chat-count')).toBeNull();
 
@@ -2691,7 +2691,7 @@ it('enters the requested Coding mode and renders sidebar/header intent icons', a
 
   const iconForTask = (title: string) => [...container.querySelectorAll('.om-sa-chat-row-btn')]
     .find(row => row.querySelector('.om-sa-chat-title')?.textContent === title)
-    ?.querySelector('.om-sa-chat-icon svg')?.getAttribute('data-remix-icon');
+    ?.querySelector('.om-sa-chat-icon svg')?.getAttribute('data-odui-icon');
   expect(iconForTask('Landing Prototype')).toBe('layout-line');
   expect(iconForTask('Mobile prototype')).toBe('smartphone-line');
   expect(iconForTask('Editable document')).toBe('file-text-line');
@@ -3536,7 +3536,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
 
   // The sidebar identifies game conversations; the header title is an icon-free rename button.
   const sidebarIconSvg = document.querySelector('.om-sa-chat-icon[data-intent="game"] svg');
-  expect(sidebarIconSvg?.getAttribute('data-remix-icon')).toBe('gamepad-line');
+  expect(sidebarIconSvg?.getAttribute('data-odui-icon')).toBe('gamepad-line');
   const headerTitle = container.querySelector<HTMLButtonElement>('.om-sa-stream-title')!;
   expect(headerTitle.querySelector('svg')).toBeNull();
   expect(headerTitle.title).toBe('Rename conversation');
@@ -3576,7 +3576,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(menuBtn).toBeTruthy();
   const annotateButton = viewer.querySelector('.om-sa-viewer-toolbar button[aria-label="Annotate"]');
   expect(annotateButton?.textContent).toBe('');
-  expect(annotateButton?.querySelector('svg')?.getAttribute('data-remix-icon')).toBe('pen-nib-line');
+  expect(annotateButton?.querySelector('svg')?.getAttribute('data-odui-icon')).toBe('pen-nib-line');
   expect(viewer.querySelector('.om-sa-viewer-toolbar button[aria-label="Capture screenshot to chat"]')).toBeNull();
   await act(async () => menuBtn.click());
   await flush();
@@ -5719,7 +5719,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
   const remixChip = container.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip');
   expect(remixChip?.textContent).toContain('The Little Prince: Star Journey');
-  expect(remixChip?.querySelector('.om-sa-chip-main [data-remix-icon="gamepad-line"]')).toBeTruthy();
+  expect(remixChip?.querySelector('.om-sa-chip-main [data-odui-icon="gamepad-line"]')).toBeTruthy();
   expect(remixChip?.querySelector('img')).toBeNull();
   // Single chip relies on its own × remove button without a redundant Clear button
   expect(container.querySelector('.om-sa-composer-chips .om-sa-chip-clear')).toBeNull();

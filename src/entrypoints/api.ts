@@ -57,6 +57,10 @@ import {
   type CloudTrackingHandle,
   type CloudTrackingOptions,
 } from '../cloud-tracking.ts';
+import {
+  forwardCloudBridgeExportFinished,
+  forwardCloudBridgeGenerationFinished,
+} from '../services/cloud-bridge-tracking-hooks.ts';
 import { validHostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import {
@@ -801,6 +805,7 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onTurnFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onTurnFinished(actor, event),
   onFeedbackSubmitted: (actor, event) => activeCloudBridgeTrackingHooks?.onFeedbackSubmitted(actor, event),
   onGenerationFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onGenerationFinished?.(actor, event),
+  onExportFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onExportFinished?.(actor, event),
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
@@ -1231,6 +1236,10 @@ function createCloudMediaJobsPort(deps: {
       && (await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis }));
     const prior = circuitOpen && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
+    const internalActor = deps.cloudTracking?.isInternalActor?.({
+      accountId: actorUserId,
+      email: auth.email ?? null,
+    }) === true;
     if (circuitOpen && prior?.idempotencyKey !== requestId) {
       // Non-charging admission probe while circuit is open: if spendable wallet balance recovered,
       // atomically claim `cleared` before lifting the circuit (external MCP only; never auto-resubmit).
@@ -1530,6 +1539,7 @@ function createCloudMediaJobsPort(deps: {
         caller, clientApp, traceId: requestId, modality, modelId: telemetryModelId || modelId,
         modelProvider: modelProvider || 'opendesign_gateway', capabilityId: capabilityId || undefined,
         workId: trackingWorkId, chatId, turnId,
+        ...(context?.isSynthetic ? { isSynthetic: true } : {}),
       },
     });
 
@@ -1580,6 +1590,9 @@ function createCloudMediaJobsPort(deps: {
         ? { amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState }
         : {}),
       ...(context?.isSynthetic ? { isSynthetic: true } : {}),
+      // Non-PII internal marker: worker-media has no user email, so internal status is decided here
+      // (including APP_TRACKING_INTERNAL_EMAIL_DOMAINS matches) and persisted as a boolean only.
+      ...(internalActor ? { isInternal: true } : {}),
     };
 
     let admission: Awaited<ReturnType<typeof admitWorkspaceMediaGeneration>>;
@@ -1620,6 +1633,7 @@ function createCloudMediaJobsPort(deps: {
             workType: v2WorkType,
             surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
             traceId: requestId,
+            ...(context?.isSynthetic ? { isSynthetic: true } : {}),
           },
           {
             generation_id: randomUUID(),
@@ -1690,6 +1704,7 @@ function createCloudMediaJobsPort(deps: {
           workType: v2WorkType,
           surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
           traceId: requestId,
+          ...(context?.isSynthetic ? { isSynthetic: true } : {}),
         },
         {
           generation_id: jobId,
@@ -3290,6 +3305,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           workType: event.workType,
           surface: 'cloud_web',
           traceId: event.traceId ?? actor.traceId ?? event.turnId,
+          ...(actor.isSynthetic ? { isSynthetic: true } : {}),
         },
         {
           turn_id: event.turnId,
@@ -3435,42 +3451,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         },
       );
     },
-    onGenerationFinished(actor, event) {
-      cloudTracking.trackGenerationFinished(
-        {
-          accountId: actor.accountId,
-          workspaceId: actor.externalWorkspaceId,
-          workspaceType: actor.workspaceType,
-          email: actor.email ?? null,
-          studio: event.studio,
-          workType: event.workType,
-          surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
-          traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
-        },
-        {
-          generation_id: event.generationId,
-          attempt_no: event.attemptNo,
-          modality: event.modality,
-          model_id: event.modelId,
-          model_provider: event.modelProvider,
-          ...(event.capabilityId ? { capability_id: event.capabilityId } : {}),
-          billing_route: event.billingRoute,
-          caller: event.caller,
-          ...(event.clientApp ? { client_app: event.clientApp } : {}),
-          outcome: event.outcome,
-          ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
-          ...(event.failureCode ? { failure_code: event.failureCode } : {}),
-          ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
-          ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
-          duration_ms: event.durationMs,
-          ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
-          ...(event.workId ? { work_id: event.workId } : {}),
-          ...(event.chatId ? { chat_id: event.chatId } : {}),
-          ...(event.turnId ? { turn_id: event.turnId } : {}),
-        },
-        event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
-      );
-    },
+    onGenerationFinished: (actor, event) => forwardCloudBridgeGenerationFinished(cloudTracking, actor, event),
+    onExportFinished: (actor, event) => forwardCloudBridgeExportFinished(cloudTracking, actor, event),
   };
 
   const assetNames = new AssetNamesService({ db, files });
@@ -4641,6 +4623,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
   mountOpentvStaticApp(app, {
+    mergedSite: config,
     runtimeRoot,
     documentHeaders: studioEmbeddedDocumentSecurityHeaders,
     // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
@@ -5817,6 +5800,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             c.req.header('x-request-id') ??
             lens.getContext().traceId ??
             null,
+          ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
         },
         // An OAuth agent token reads the workspace's Motion projects of its own person only (OPEND-6781).
         { oauthRestricted: auth.authMethod === 'oauth_bearer' },

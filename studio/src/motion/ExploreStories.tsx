@@ -4,7 +4,6 @@ import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-cont
 import { ExploreGridPreview } from './ExploreGridPreview';
 import { HorizontalRail } from './HorizontalRail';
 import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
@@ -22,6 +21,7 @@ import { communityGames, coverUrl, gameApi, genreLabels, isMarketGame, loadBundl
 import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { FABLE_5_2_HUB_ID, getFableCollectionGames } from './model-hubs/fableCollection';
+import { RiArrowLeftSLine, RiArrowRightLine, RiArrowRightSLine } from 'open-design-ui/icons';
 
 type StoryActions = {
   onNavigate: (target: StudioDestination, prompt: string) => void;
@@ -64,7 +64,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
             nav_target: 'explore',
           });
           onModel(featured.id);
-        }}>{t('View examples')}<RemixIcon name="arrow-right-line" size={18} /></Button>
+        }}>{t('View examples')}<RiArrowRightLine size={18} /></Button>
         : modelProvidersEnabled ? <Button size="sm" type="button" variant="secondary" className="om-button" onClick={() => {
           trackV2ElementClicked({
             page: 'explore',
@@ -74,7 +74,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
             nav_target: 'settings',
           });
           openModelSettings();
-        }}>{t('Manage providers')}<RemixIcon name="arrow-right-line" size={16} /></Button> : null;
+        }}>{t('Manage providers')}<RiArrowRightLine size={16} /></Button> : null;
   return <ModelFeature heading={'explore-' + story.id} title={story.title} tone={story.modality} description={t(story.description)} action={action}>
     <ModelStoryGallery story={previewStory} models={models} loading={loading} onNavigate={onNavigate} brandedFallback showLabels={false} preview />
   </ModelFeature>;
@@ -381,7 +381,7 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
           aria-label={t('Previous')}
           onClick={() => stepCarousel(-1)}
         >
-          <RemixIcon name="arrow-left-s-line" size={20} aria-hidden="true" />
+          <RiArrowLeftSLine size={20} aria-hidden="true" />
         </Button>
 
         <div ref={scrollerRef} className="om-fable-marquee-scroller">
@@ -398,7 +398,7 @@ export const ExploreFableGames = memo(function ExploreFableGames({ onOpenGame, o
           aria-label={t('Next')}
           onClick={() => stepCarousel(1)}
         >
-          <RemixIcon name="arrow-right-s-line" size={20} aria-hidden="true" />
+          <RiArrowRightSLine size={20} aria-hidden="true" />
         </Button>
       </div>
     </section>
@@ -667,7 +667,7 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
           aria-label={t('Previous')}
           onClick={() => stepCarousel(-1)}
         >
-          <RemixIcon name="arrow-left-s-line" size={20} aria-hidden="true" />
+          <RiArrowLeftSLine size={20} aria-hidden="true" />
         </Button>
 
         <div ref={scrollerRef} className="om-fable-marquee-scroller">
@@ -684,7 +684,7 @@ export const ExploreSeedanceBanner = memo(function ExploreSeedanceBanner({ onNav
           aria-label={t('Next')}
           onClick={() => stepCarousel(1)}
         >
-          <RemixIcon name="arrow-right-s-line" size={20} aria-hidden="true" />
+          <RiArrowRightSLine size={20} aria-hidden="true" />
         </Button>
       </div>
     </section>

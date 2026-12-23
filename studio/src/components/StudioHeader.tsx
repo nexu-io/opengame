@@ -1,4 +1,3 @@
-import { RemixIcon } from "../icons/RemixIcons";
 import { useI18n } from "../i18n/I18n";
 import { Fragment, memo, useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Camera } from "../icons/SystemIcons";
@@ -21,6 +20,7 @@ import { useMotionBridgeGenerating } from "../motion/superAgentMotionBridge";
 import { clickMethod, trackStudioClick } from "../motion/editorTracking";
 import { trackV2ElementClicked } from "../motion/trackingV2";
 import { sanitizeV2EntityId } from "../../../tracking/v2/contract.ts";
+import { RiLoader4Line } from "open-design-ui/icons";
 
 interface StudioHeaderProps {
   captureFrameHref: string;
@@ -124,7 +124,7 @@ export const StudioHeader = memo(function StudioHeader({
               aria-label={capturing ? t("Capturing frame") : t("Capture current frame")}
             >
               {capturing ? (
-                <RemixIcon name="loader-4-line" size={14} className="animate-spin motion-reduce:animate-none" />
+                <RiLoader4Line size={14} className="animate-spin motion-reduce:animate-none" />
               ) : (
                 <Camera size={14} />
               )}

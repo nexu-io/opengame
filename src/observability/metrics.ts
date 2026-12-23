@@ -10,7 +10,16 @@ import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
-import { V2_GENERATION_FAILURE_CODES } from '../../tracking/v2/enums.ts';
+import {
+  V2_FAILURE_CATEGORIES,
+  V2_GENERATION_FAILURE_CODES,
+  V2_GENERATION_FAILURE_STAGES,
+  V2_MODALITIES,
+  V2_OUTCOMES,
+  V2_STUDIOS,
+  V2_SURFACES,
+  V2_TURN_FAILURE_CODES,
+} from '../../tracking/v2/enums.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
 import { collectBullMqQueueDepth, type BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
@@ -44,7 +53,6 @@ const PILOT_REQUEST_OPS = new Set<string>([
 
 const PILOT_GRANT_OPS = new Set<string>(['issue', 'refresh']);
 
-const TURN_STUDIOS = new Set(['game', 'motion', 'design', 'super_agent', 'none']);
 // Only these pairs can be emitted. Neither the Pilot reason nor error text is a label.
 const TURN_RESULTS = {
   COMPLETED: ['completed', 'none'],
@@ -93,6 +101,15 @@ const MEDIA_SAVE_PENDING_RETRY_OUTCOMES = new Set<string>(['scheduled', 'recover
 const MEDIA_PERSIST_SURFACES = new Set<string>(['cloud', 'desktop']);
 const MEDIA_PERSIST_FAILURE_CODES = new Set<string>(V2_GENERATION_FAILURE_CODES);
 const MEDIA_PERSIST_STABILITY_MODULES = new Set<string>(['multimodal']);
+const V2_METRIC_STUDIOS = new Set<string>(V2_STUDIOS);
+const V2_METRIC_SURFACES = new Set<string>(V2_SURFACES);
+const V2_METRIC_MODALITIES = new Set<string>(V2_MODALITIES);
+const V2_METRIC_OUTCOMES = new Set<string>(V2_OUTCOMES);
+const V2_METRIC_GENERATION_FAILURE_STAGES = new Set<string>(V2_GENERATION_FAILURE_STAGES);
+const V2_METRIC_GENERATION_FAILURE_CODES = new Set<string>(V2_GENERATION_FAILURE_CODES);
+const V2_METRIC_FAILURE_CATEGORIES = new Set<string>(V2_FAILURE_CATEGORIES);
+const V2_METRIC_TURN_FAILURE_CODES = new Set<string>(V2_TURN_FAILURE_CODES);
+const FAST_BALANCE_REJECT_THRESHOLD_MS = 5_000;
 
 const KNOWN_DEPENDENCY_OPS = new Set<string>([
   // PG
@@ -512,7 +529,7 @@ const superAgentTurnsTotal = new Counter({
 
 // Give the first failure of each kind a zero baseline for Prometheus increase().
 function initializeTurnCounters(): void {
-  for (const studio of TURN_STUDIOS) {
+  for (const studio of V2_METRIC_STUDIOS) {
     for (const [outcome, reason] of Object.values(TURN_RESULTS)) {
       superAgentTurnsTotal.inc({ studio, outcome, reason }, 0);
     }
@@ -784,6 +801,74 @@ export const mediaSavePendingConsecutiveFailures = new Gauge({
   labelNames: ['product', 'surface'] as const,
   registers: [metricsRegistry],
 });
+
+/**
+ * Low-cardinality Prometheus mirror of Tracking v2 `generation_finished` for real-time
+ * APE & Shield alerting (including `storage_failed` and `cloud_web` E2E failure rate)
+ * without PostHog/Athena lag.
+ */
+export const mediaGenerationFinishedTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}media_generation_finished_total`,
+  help: 'External non-bot Tracking v2 generation_finished outcomes by bounded surface, modality, outcome, failure_stage, failure_code, and failure_category.',
+  labelNames: ['surface', 'modality', 'outcome', 'failure_stage', 'failure_code', 'failure_category'] as const,
+  registers: [metricsRegistry],
+});
+
+/**
+ * Low-cardinality Prometheus mirrors of Tracking v2 `turn_finished` and fast (<5s)
+ * insufficient_balance rejections so configuration regressions trigger APE alerts in minutes.
+ */
+export const turnFinishedTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}turn_finished_total`,
+  help: 'External non-bot Tracking v2 turn_finished outcomes by bounded surface, studio, outcome, and failure_code.',
+  labelNames: ['surface', 'studio', 'outcome', 'failure_code'] as const,
+  registers: [metricsRegistry],
+});
+
+export const turnBalanceRejectTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}turn_balance_reject_total`,
+  help: 'External non-bot insufficient_balance turn failures split by surface, studio, and fast_reject (<5s, >=5s, or unknown).',
+  labelNames: ['surface', 'studio', 'fast_reject'] as const,
+  registers: [metricsRegistry],
+});
+
+function initializeCloudProductMonitoringCounters(): void {
+  for (const modality of V2_MODALITIES) {
+    mediaGenerationFinishedTotal.inc(
+      {
+        surface: 'cloud_web',
+        modality,
+        outcome: 'success',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      },
+      0,
+    );
+    mediaGenerationFinishedTotal.inc(
+      {
+        surface: 'cloud_web',
+        modality,
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      },
+      0,
+    );
+  }
+  for (const studio of V2_METRIC_STUDIOS) {
+    turnFinishedTotal.inc({ surface: 'cloud_web', studio, outcome: 'success', failure_code: 'none' }, 0);
+    turnFinishedTotal.inc(
+      { surface: 'cloud_web', studio, outcome: 'failure', failure_code: 'insufficient_balance' },
+      0,
+    );
+    turnBalanceRejectTotal.inc({ surface: 'cloud_web', studio, fast_reject: 'lt_5s' }, 0);
+    turnBalanceRejectTotal.inc({ surface: 'cloud_web', studio, fast_reject: 'gte_5s' }, 0);
+    turnBalanceRejectTotal.inc({ surface: 'cloud_web', studio, fast_reject: 'unknown' }, 0);
+  }
+}
+initializeCloudProductMonitoringCounters();
 const registeredBullMqQueues = new Map<string, BullMqQueueCollectorTarget>();
 let activeRegisteredQueuesCollection: Promise<void> | null = null;
 
@@ -946,7 +1031,7 @@ export function recordSuperAgentTurn(studio: string, result: string | undefined)
   const [outcome, reason] = typeof result === 'string' && Object.hasOwn(TURN_RESULTS, result)
     ? TURN_RESULTS[result as keyof typeof TURN_RESULTS]
     : TURN_RESULTS.OTHER;
-  superAgentTurnsTotal.inc({ studio: TURN_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
+  superAgentTurnsTotal.inc({ studio: V2_METRIC_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
 }
 
 installGatewayMetrics({ recordPilotRequest, recordSuperAgentTurn, trackPilotSseStream });
@@ -991,9 +1076,10 @@ export function recordMediaAssetPersist(params: {
   product?: string;
   surface?: string;
   stabilityModule?: string;
+  isInternal?: boolean;
   isSynthetic?: boolean;
 }): boolean {
-  if (params.isSynthetic) return false;
+  if (params.isInternal || params.isSynthetic) return false;
   if (!MEDIA_ASSET_PERSIST_OUTCOMES.has(params.outcome)) return false;
   const product = normalizeProductLabel(params.product);
   const surface = normalizeMediaPersistSurfaceLabel(params.surface);
@@ -1022,9 +1108,10 @@ export function recordMediaSavePendingRetry(params: {
   outcome: MediaSavePendingRetryOutcome;
   product?: string;
   surface?: string;
+  isInternal?: boolean;
   isSynthetic?: boolean;
 }): boolean {
-  if (params.isSynthetic) return false;
+  if (params.isInternal || params.isSynthetic) return false;
   const attempt = normalizeMediaSavePendingRetryAttemptLabel(params.attempt);
   if (!attempt) return false;
   if (!MEDIA_SAVE_PENDING_RETRY_OUTCOMES.has(params.outcome)) return false;
@@ -1034,6 +1121,97 @@ export function recordMediaSavePendingRetry(params: {
     product: normalizeProductLabel(params.product),
     surface: normalizeMediaPersistSurfaceLabel(params.surface),
   });
+  return true;
+}
+
+export function recordMediaGenerationFinished(params: {
+  surface?: string;
+  modality?: string;
+  outcome?: string;
+  failureStage?: string;
+  failureCode?: string;
+  failureCategory?: string;
+  isInternal?: boolean;
+  isBot?: boolean;
+  isSynthetic?: boolean;
+}): boolean {
+  if (params.isInternal || params.isBot || params.isSynthetic) return false;
+  if (!params.outcome || !V2_METRIC_OUTCOMES.has(params.outcome)) return false;
+  const surface = params.surface && V2_METRIC_SURFACES.has(params.surface) ? params.surface : 'other';
+  const modality = params.modality && V2_METRIC_MODALITIES.has(params.modality) ? params.modality : 'other';
+  const outcome = params.outcome;
+  const isFailure = outcome === 'failure' || outcome === 'lost';
+  const failureStage =
+    isFailure && params.failureStage && V2_METRIC_GENERATION_FAILURE_STAGES.has(params.failureStage)
+      ? params.failureStage
+      : isFailure
+        ? 'other'
+        : 'none';
+  const failureCode =
+    isFailure && params.failureCode && V2_METRIC_GENERATION_FAILURE_CODES.has(params.failureCode)
+      ? params.failureCode
+      : isFailure
+        ? 'unknown_error'
+        : 'none';
+  const failureCategory =
+    isFailure && params.failureCategory && V2_METRIC_FAILURE_CATEGORIES.has(params.failureCategory)
+      ? params.failureCategory
+      : isFailure
+        ? 'unknown'
+        : 'none';
+
+  mediaGenerationFinishedTotal.inc({
+    surface,
+    modality,
+    outcome,
+    failure_stage: failureStage,
+    failure_code: failureCode,
+    failure_category: failureCategory,
+  });
+  return true;
+}
+
+export function recordTurnFinishedMetric(params: {
+  surface?: string;
+  studio?: string;
+  outcome?: string;
+  failureCode?: string;
+  durationMs?: number;
+  isInternal?: boolean;
+  isBot?: boolean;
+  isSynthetic?: boolean;
+}): boolean {
+  if (params.isInternal || params.isBot || params.isSynthetic) return false;
+  if (!params.outcome || !V2_METRIC_OUTCOMES.has(params.outcome)) return false;
+  const surface = params.surface && V2_METRIC_SURFACES.has(params.surface) ? params.surface : 'other';
+  const studio = params.studio && V2_METRIC_STUDIOS.has(params.studio) ? params.studio : 'none';
+  const outcome = params.outcome;
+  const isFailure = outcome === 'failure' || outcome === 'lost';
+  const failureCode =
+    isFailure && params.failureCode && V2_METRIC_TURN_FAILURE_CODES.has(params.failureCode)
+      ? params.failureCode
+      : isFailure
+        ? 'unknown_error'
+        : 'none';
+
+  turnFinishedTotal.inc({
+    surface,
+    studio,
+    outcome,
+    failure_code: failureCode,
+  });
+
+  if (outcome === 'failure' && failureCode === 'insufficient_balance') {
+    const fastReject =
+      typeof params.durationMs === 'number' &&
+      Number.isFinite(params.durationMs) &&
+      params.durationMs >= 0
+        ? params.durationMs < FAST_BALANCE_REJECT_THRESHOLD_MS
+          ? 'lt_5s'
+          : 'gte_5s'
+        : 'unknown';
+    turnBalanceRejectTotal.inc({ surface, studio, fast_reject: fastReject });
+  }
   return true;
 }
 
@@ -1316,4 +1494,5 @@ export function resetMetricsForTests(): void {
   metricsRegistry.resetMetrics();
   initializeTurnCounters();
   initializeMcpRecoveryFailureCounters();
+  initializeCloudProductMonitoringCounters();
 }

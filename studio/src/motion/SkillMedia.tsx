@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { MotionSkill, SkillMotif } from './skillCatalog';
 import { useSkillPreview } from './useSkillPreview';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
@@ -8,6 +7,7 @@ import { ExploreCoverImage } from './ExploreCoverImage';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import './skills.css';
 import { publicUrl } from '../utils/publicBase';
+import { RiSparklingLine } from 'open-design-ui/icons';
 
 /** Upstream demo media when available; otherwise the package-token illustration. */
 export const SkillMedia = memo(function SkillMedia({ skill, playing = false, large = false, brandedFallback = false }: { skill: MotionSkill; playing?: boolean; large?: boolean; brandedFallback?: boolean }) {
@@ -26,7 +26,7 @@ export const SkillMedia = memo(function SkillMedia({ skill, playing = false, lar
       <CoverMedia cover={cover} video={video} play={play} large={large} motif={skill.motif} name={skill.name} onFail={() => setFailed(true)} brandedFallback={brandedFallback} />
     </span>)}
     <span className="om-skill-split-divider" aria-hidden="true" />
-    <span className="om-skill-split-label" aria-hidden="true"><RemixIcon name="sparkling-line" size={14} />{t('Remove the AI look')}</span>
+    <span className="om-skill-split-label" aria-hidden="true"><RiSparklingLine size={14} />{t('Remove the AI look')}</span>
     <span className="om-skill-split-caption" data-side="before" aria-hidden="true">{t('Before')}</span>
     <span className="om-skill-split-caption" data-side="after" aria-hidden="true">{t('After')}</span>
   </span>;

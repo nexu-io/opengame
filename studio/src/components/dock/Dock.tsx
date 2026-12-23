@@ -1,6 +1,5 @@
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
-import { Check } from "../../icons/RemixIcons";
 import {
   Suspense,
   createContext,
@@ -41,6 +40,7 @@ import {
 } from "./panelRegistry";
 import "./dock.css";
 import { menuClasses } from "../ui/menuStyle";
+import { RiCheckLine } from "open-design-ui/icons";
 
 const PERSIST_DEBOUNCE_MS = 250;
 
@@ -454,7 +454,7 @@ function WindowMenu() {
               onClick={() => togglePanel(id)}
               className={`${menuClasses.row} ${menuClasses.rowEnabled} flex items-center gap-2`}
             >
-              <span className="w-3 text-accent-ink">{openPanels.has(id) && <Check size={12} />}</span>
+              <span className="w-3 text-accent-ink">{openPanels.has(id) && <RiCheckLine size={12} />}</span>
               {t(PANEL_DEFINITIONS[id].title)}
             </button>
           ))}

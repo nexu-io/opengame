@@ -1,7 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
 import { NativeSelect } from "../ui/FormField";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -38,6 +37,7 @@ import {
 import { PropertyPanelColorScopes } from "./propertyPanelColorScopes";
 import { PropertyPanelColorSecondary } from "./propertyPanelColorSecondary";
 import { ColorWheels } from "./propertyPanelColorWheels";
+import { RiArrowDownSFill } from "open-design-ui/icons";
 
 export { FlatColorGradingAccessory } from "./propertyPanelFlatColorGradingAccessory";
 
@@ -381,7 +381,7 @@ export function FlatColorGradingSection({
           className="flex min-h-[30px] w-full items-center justify-between text-left"
         >
           <span className="text-[11px] text-panel-text-2">{t("Custom LUT")}</span>
-          <RemixIcon name="arrow-down-s-fill" size={10} className={`shrink-0 text-panel-text-5 transition-transform ${lutOpen ? "rotate-90" : ""}`} />
+          <RiArrowDownSFill size={10} className={`shrink-0 text-panel-text-5 transition-transform ${lutOpen ? "rotate-90" : ""}`} />
         </Button>
         {lutOpen && (
           <div className="space-y-1.5 pb-1">

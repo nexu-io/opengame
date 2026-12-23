@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../shared/public-base.ts';
 import { smallUploadLimit } from '@shared/cloud-contracts';
 import type { AssetItem, AssetKind, CrossStudioSource } from '@shared/types';
 import {
@@ -96,7 +97,7 @@ export async function listWorkspaceLibraryAssets(
     signal: options.signal,
   });
 
-  const response = await fetch(`${WORKSPACE_ASSET_API_BASE}?${params.toString()}`, init);
+  const response = await fetch(apiPath(`${WORKSPACE_ASSET_API_BASE}?${params.toString()}`), init);
   if (response.status === 404 || response.status === 401 || response.status === 403) {
     return { assets: [], total: 0, nextOffset: null, available: false };
   }
@@ -135,7 +136,7 @@ export async function importWorkspaceAssetToProject(
     throw new Error('Invalid cross-studio workspace asset reference.');
   }
   const signal = cloudSignal();
-  const response = await fetch(source.crossStudio.fileUrl, {
+  const response = await fetch(apiPath(source.crossStudio.fileUrl), {
     method: 'GET',
     credentials: 'include',
     signal,
@@ -199,7 +200,7 @@ async function fetchTvAssetBlob(
   const assetKey = cloudAssetId(asset.relativePath || asset.id);
   if (projectId && assetKey) {
     candidates.push({
-      url: `/api/opentv/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetKey)}/file`,
+      url: apiPath(`/api/opentv/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetKey)}/file`),
       credentials: 'include',
     });
   }
@@ -254,7 +255,7 @@ export async function exportTvAssetToWorkspaceLibrary(
   const sha256 = await computeSha256Hex(blob);
   const useMultipart = blob.size >= WORKSPACE_MULTIPART_THRESHOLD;
 
-  const ticketResp = await fetch(`${WORKSPACE_ASSET_API_BASE}/uploads/tickets`, {
+  const ticketResp = await fetch(apiPath(`${WORKSPACE_ASSET_API_BASE}/uploads/tickets`), {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -286,7 +287,7 @@ export async function exportTvAssetToWorkspaceLibrary(
 
   if (ticketPayload.mode === 'multipart') {
     const partsResp = await fetch(
-      `${WORKSPACE_ASSET_API_BASE}/uploads/${encodeURIComponent(ticketPayload.uploadId)}/parts`,
+      apiPath(`${WORKSPACE_ASSET_API_BASE}/uploads/${encodeURIComponent(ticketPayload.uploadId)}/parts`),
       {
         method: 'POST',
         credentials: 'include',
@@ -315,7 +316,7 @@ export async function exportTvAssetToWorkspaceLibrary(
       completedParts.push({ partNumber: part.partNumber, etag });
     }
     const completeResp = await fetch(
-      `${WORKSPACE_ASSET_API_BASE}/uploads/${encodeURIComponent(ticketPayload.uploadId)}/complete-multipart`,
+      apiPath(`${WORKSPACE_ASSET_API_BASE}/uploads/${encodeURIComponent(ticketPayload.uploadId)}/complete-multipart`),
       {
         method: 'POST',
         credentials: 'include',
@@ -349,7 +350,7 @@ export async function exportTvAssetToWorkspaceLibrary(
   while (true) {
     effectiveSignal?.throwIfAborted();
     const confirmResp = await fetch(
-      `${WORKSPACE_ASSET_API_BASE}/uploads/${encodeURIComponent(ticketPayload.uploadId)}/confirm`,
+      apiPath(`${WORKSPACE_ASSET_API_BASE}/uploads/${encodeURIComponent(ticketPayload.uploadId)}/confirm`),
       {
         method: 'POST',
         credentials: 'include',

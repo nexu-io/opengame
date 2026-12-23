@@ -13,6 +13,7 @@ import { GITHUB_REPOSITORY } from './githubRepository';
 import { mcpCapabilities, mcpClientComparison, mcpFaq, mcpReviewGuide, mcpScenarios, mcpWorkflowComparison } from './mcpCapabilities';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq, cloudMcpReviewGuide, cloudMcpWorkflowComparison } from './mcpCloudGuide';
 import { SettingsError } from './settingsPrimitives';
+import { RiArrowDownSLine, RiCheckLine, RiExternalLinkLine, RiFileCopyLine, RiSparklingLine } from 'open-design-ui/icons';
 
 type DevTab = 'tools' | 'compat' | 'privacy' | 'faq';
 
@@ -68,7 +69,7 @@ function ComparisonTable({
               {row.map((cell, i) => (
                 i === 0
                   ? <th scope="row" key={i}>{t(cell)}</th>
-                  : <td key={i}>{featured && i === 1 && <RemixIcon name="check-line" size={16} />}{t(cell)}</td>
+                  : <td key={i}>{featured && i === 1 && <RiCheckLine size={16} />}{t(cell)}</td>
               ))}
             </tr>
           ))}
@@ -267,7 +268,7 @@ export function McpDeveloperDrawer({
                     onClick={() => void onCopyCapability(item)}
                   >
                     {t('Copy an example')}
-                    <RemixIcon name="file-copy-line" size={14} />
+                    <RiFileCopyLine size={14} />
                   </Button>
                   {manualScenario?.id === item.id && (
                     <textarea
@@ -320,7 +321,7 @@ export function McpDeveloperDrawer({
                   {costs.map(text => <li key={text}>{t(text)}</li>)}
                 </ul>
                 <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onOpenProviders}>
-                  <RemixIcon name="sparkling-line" size={16} />
+                  <RiSparklingLine size={16} />
                   {t(isHttp ? 'Model settings' : 'Manage providers')}
                 </Button>
               </div>
@@ -354,7 +355,7 @@ export function McpDeveloperDrawer({
                     onClick={() => onDocLink(docId(doc))}
                   >
                     {t('Documentation')}
-                    <RemixIcon name="external-link-line" size={14} />
+                    <RiExternalLinkLine size={14} />
                   </a>
                 </article>
               ))}
@@ -373,7 +374,7 @@ export function McpDeveloperDrawer({
                 >
                   <summary>
                     <span>{t(question)}</span>
-                    <RemixIcon name="arrow-down-s-line" size={18} />
+                    <RiArrowDownSLine size={18} />
                   </summary>
                   <p className="om-mcp-faq-ans">{t(answer)}</p>
                 </details>

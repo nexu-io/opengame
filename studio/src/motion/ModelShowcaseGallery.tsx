@@ -8,11 +8,11 @@ import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { HubShowcaseCase } from './modelHubs';
 import { newTrackingId } from './pageTracking';
 import { useTemplateImpressions } from './useTemplateImpressions';
 import { X_VIDEO_ESCAPE_EVENT, isXVideoUrl, xVideoDocument } from './xVideoEmbed';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiArrowRightUpLine, RiCloseLine, RiFileCopyLine, RiImageLine, RiMovieLine } from 'open-design-ui/icons';
 
 export interface ShowcaseCaseEntry extends HubShowcaseCase {
   readonly categoryLabel?: string;
@@ -490,7 +490,7 @@ export function ModelShowcaseGallery({
                             data-kind={isVideo ? 'video' : 'image'}
                             title={kindLabel}
                           >
-                            <RemixIcon name={isVideo ? 'movie-line' : 'image-line'} size={11} />
+                            {isVideo ? <RiMovieLine size={11} /> : <RiImageLine size={11} />}
                           </span>
                           {showCardModelBadge && item.sourceModelLabel && (
                             <span className="om-hub-showcase-model-tag">{item.sourceModelLabel}</span>
@@ -510,7 +510,7 @@ export function ModelShowcaseGallery({
                             onClick={() => triggerRemix(item, 'card', itemPosition)}
                           >
                             <span>{t('Remix this')}</span>
-                            <RemixIcon name="arrow-right-up-line" size={13} />
+                            <RiArrowRightUpLine size={13} />
                           </Button>
                         </div>
                       </div>
@@ -522,7 +522,7 @@ export function ModelShowcaseGallery({
           </div>
         ) : (
           <div className="om-hub-showcase-empty">
-            <RemixIcon name={emptyKind === 'video' ? 'movie-line' : 'image-line'} size={24} />
+            {emptyKind === 'video' ? <RiMovieLine size={24} /> : <RiImageLine size={24} />}
             <strong>{emptyTitle ?? t('Templates coming soon')}</strong>
             <p>{emptyBody ?? t('Curated {model} templates will appear here soon. You can start creating in the studio right now.', { model: defaultModelLabel })}</p>
             {emptyCta}
@@ -585,7 +585,7 @@ export function ModelShowcaseGallery({
                   aria-label={t('Previous showcase')}
                   onClick={() => stepCase(-1)}
                 >
-                  <RemixIcon name="arrow-left-s-line" size={22} />
+                  <RiArrowLeftSLine size={22} />
                 </Button>
               )}
 
@@ -658,7 +658,7 @@ export function ModelShowcaseGallery({
                             aria-label={t('Previous showcase')}
                             onClick={() => stepCase(-1)}
                           >
-                            <RemixIcon name="arrow-left-s-line" size={18} />
+                            <RiArrowLeftSLine size={18} />
                           </Button>
                           <Button
                             type="button"
@@ -667,7 +667,7 @@ export function ModelShowcaseGallery({
                             aria-label={t('Next showcase')}
                             onClick={() => stepCase(1)}
                           >
-                            <RemixIcon name="arrow-right-s-line" size={18} />
+                            <RiArrowRightSLine size={18} />
                           </Button>
                         </div>
                       )}
@@ -678,7 +678,7 @@ export function ModelShowcaseGallery({
                         aria-label={t('Close preview')}
                         onClick={() => setActiveCaseId(null)}
                       >
-                        <RemixIcon name="close-line" size={18} />
+                        <RiCloseLine size={18} />
                       </Button>
                     </div>
                   </div>
@@ -697,7 +697,7 @@ export function ModelShowcaseGallery({
                           rel="noopener noreferrer"
                         >
                           <span>{activeCase.author}</span>
-                          <RemixIcon name="arrow-right-up-line" size={12} />
+                          <RiArrowRightUpLine size={12} />
                         </a>
                       )}
                     </div>
@@ -707,7 +707,7 @@ export function ModelShowcaseGallery({
                     <div className="om-hub-lightbox-prompt-head">
                       <span>{t('Prompt')}</span>
                       <Button type="button" variant="plain" className="om-hub-lightbox-copy" onClick={handleCopyPrompt}>
-                        <RemixIcon name="file-copy-line" size={13} />
+                        <RiFileCopyLine size={13} />
                         <span>{t('Copy')}</span>
                       </Button>
                     </div>
@@ -741,7 +741,7 @@ export function ModelShowcaseGallery({
                   aria-label={t('Next showcase')}
                   onClick={() => stepCase(1)}
                 >
-                  <RemixIcon name="arrow-right-s-line" size={22} />
+                  <RiArrowRightSLine size={22} />
                 </Button>
               )}
             </div>

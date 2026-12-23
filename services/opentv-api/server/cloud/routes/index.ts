@@ -1,3 +1,4 @@
+import { publicSite } from '../public-site.ts';
 import { production } from './adapt/production.ts';
 import { directorAvailable } from './adapt/worker.ts';
 import { readFile } from 'node:fs/promises';
@@ -75,6 +76,7 @@ export function cloudApp(
     ...(upstreamFetch ? { fetchImpl: upstreamFetch } : {}),
   });
   const publicUrl = new URL(env.APP_PUBLIC_ORIGIN!);
+  const site = publicSite(env);
   const previewUrl = new URL(env.INTERACTIVE_PREVIEW_PUBLIC_ORIGIN!);
   const previewHost = hostname(previewUrl);
   if (hostname(publicUrl) === previewHost || previewUrl.protocol !== 'https:') {
@@ -93,7 +95,7 @@ export function cloudApp(
         createOpengameSessionResolver({
           baseUrl: opengameInternalBaseUrl,
           serviceToken: sessionResolveToken,
-          allowedOrigins: [publicUrl.origin],
+          allowedOrigins: site.allowedOrigins,
           sessionSecretKey: env.SESSION_SECRET,
           amr,
           fetchImpl: tracedFetch,
@@ -248,7 +250,8 @@ export function cloudApp(
 
   app.use(`${cloudPrefix}/mcp`, accountMcp('external_mcp', (c) => c.req.method === 'POST'));
   app.use(`${cloudPrefix}/pilot/sessions/:session/turns`, accountMcp('internal_pilot', (c) => c.req.method === 'POST'));
-  app.use(standaloneApiPrefix + '/*', guardApiRequests(true, [publicUrl.origin]));
+  app.use(standaloneApiPrefix + '/*', guardApiRequests(true, site.allowedOrigins));
+  app.use(cloudPrefix + '/*', site.project);
   app.get(cloudPrefix + '/health/live', liveHandler);
   app.get(cloudPrefix + '/health/ready', readyHandler);
   const standaloneOidcConfigured = Boolean(env.OIDC_ISSUER || env.OIDC_CLIENT_ID || env.OIDC_CALLBACK_URL);

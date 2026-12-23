@@ -1,3 +1,4 @@
+import { mergedSiteOrigins } from './auth/browser-origins.js';
 import { deploymentOrigin } from './origins.js';
 import { BlockList, isIP } from 'node:net';
 import { httpUrl } from './auth/common.js';
@@ -302,6 +303,7 @@ export function createRuntimeFromEnv(
   s3?: ReturnType<typeof createS3Client>;
   close(): Promise<void>;
 } {
+  const mergedOrigins = mergedSiteOrigins(env);
   const mode = authMode(env);
   const s3 = env.S3_ENDPOINT || env.S3_BUCKET ? createS3Client(s3Options(env)) : undefined;
   const baseUrl = env.SHELF_BASE_URL || env.SHELF_INTERNAL_URL;
@@ -352,7 +354,7 @@ export function createRuntimeFromEnv(
     ? createOpenGameIdentityResolver({
         baseUrl: opengameBaseUrl,
         serviceToken: sessionResolveToken,
-        appPublicOrigin,
+        appPublicOrigin, mergedOrigins,
         ...(opengameFetch && { fetcher: opengameFetch }),
       })
     : undefined;
@@ -420,7 +422,7 @@ export function createRuntimeFromEnv(
       tokenStore: createDbArchiveUploadTokenStore(db), requireUploadToken: false,
       shelf,
       ...(archiveStorage && { archiveStorage }),
-      appPublicOrigin,
+      appPublicOrigin, mergedOrigins,
       ...(sharePublicOrigin && { sharePublicOrigin }),
       ...(shareAuth && { shareAuth }),
       ...(env.SHARE_WEB_DIST_DIR?.trim() && { shareWebDistDir: env.SHARE_WEB_DIST_DIR.trim() }),

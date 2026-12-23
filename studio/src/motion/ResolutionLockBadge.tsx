@@ -1,7 +1,7 @@
 import { imageResolutionCapForPlan } from '../../../shared/image-resolution-cap';
-import { RemixIcon } from '../icons/RemixIcons';
 import { exceedsResolutionCap, imageResolutionCap } from './AccountSettings';
 import './studioProjects.css';
+import { RiLockLine } from 'open-design-ui/icons';
 
 type ResolutionAccount = Parameters<typeof imageResolutionCap>[0];
 
@@ -51,7 +51,7 @@ export function LockedTierBadge({
   return (
     <span className="om-locked-tier-badge">
       {lockedTierLabel(fieldKey, value)}
-      <RemixIcon name="lock-line" size={iconSize} />
+      <RiLockLine size={iconSize} />
     </span>
   );
 }

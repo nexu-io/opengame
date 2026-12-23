@@ -1,11 +1,12 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../i18n/I18n";
 import { usePlayerStore } from "../player";
-import { RemixIcon, Magnet } from "../icons/RemixIcons";
+import { Magnet } from "../icons/RemixIcons";
 import { Tooltip } from "./ui";
 import { flatActive, flatIdle } from "./timelineToolbarStyles";
 import { keyHint, useStudioKeys } from "../player/components/studioShortcuts";
 import { trackStudioClick } from "../motion/editorTracking";
+import { RiAlignItemLeftLine, RiLink } from "open-design-ui/icons";
 
 export function TimelineBehaviorToggles() {
   const { t } = useI18n();
@@ -42,14 +43,14 @@ export function TimelineBehaviorToggles() {
               aria-label={t("Main track magnet")}
               aria-pressed={rippleEditEnabled}
               className={rippleEditEnabled ? flatActive : flatIdle}
-              icon={<RemixIcon name="align-item-left-line" size={16} />}
+              icon={<RiAlignItemLeftLine size={16} />}
             />
           </Tooltip>
           <Tooltip label={t("Main track linkage")}>
             <IconButton variant="plain" type="button" aria-label={t("Main track linkage")}
               aria-pressed={timelineLinkageEnabled}
               onClick={() => setTimelineLinkageEnabled(!timelineLinkageEnabled)}
-              className={timelineLinkageEnabled ? flatActive : flatIdle} icon={<RemixIcon name="link" size={16} />} />
+              className={timelineLinkageEnabled ? flatActive : flatIdle} icon={<RiLink size={16} />} />
           </Tooltip>
   </>;
 }

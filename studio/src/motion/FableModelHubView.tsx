@@ -6,7 +6,6 @@ import type { GameCard } from '../../../shared/game-contract';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -46,6 +45,7 @@ import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { useLocalAgents } from './useLocalAgents';
 import { useProviderDirectory } from './useProviderDirectory';
 import { isUltraPlanTier } from './yearEndFlagships';
+import { RiArrowLeftSLine, RiArrowRightLine, RiArrowRightSLine, RiArrowRightUpLine, RiCheckLine, RiCloseLine, RiGamepadLine, RiGroupLine, RiLink, RiPlayFill, RiPlugLine, RiSearchLine, RiSmartphoneLine, RiSparklingFill, RiSparklingLine } from 'open-design-ui/icons';
 
 export interface FableModelHubViewProps {
   hub: ModelHub;
@@ -405,7 +405,7 @@ export function FableModelHubView({
 
           <div className="om-control-row om-gallery-header-actions">
             <label className="om-field om-search-field">
-              <RemixIcon name="search-line" size={16} />
+              <RiSearchLine size={16} />
               <input
                 ref={searchRef}
                 type="search"
@@ -422,7 +422,7 @@ export function FableModelHubView({
                   type="button"
                   aria-label={t('Clear')}
                   onClick={() => setQuery('')}
-                  icon={<RemixIcon name="close-line" size={13} />}
+                  icon={<RiCloseLine size={13} />}
                 />
               ) : (
                 <kbd>{searchShortcut}</kbd>
@@ -435,7 +435,7 @@ export function FableModelHubView({
               className="om-button h-auto om-fable-share-btn"
               onClick={() => void handleCopyHubUrl()}
             >
-              <RemixIcon name="link" size={15} />
+              <RiLink size={15} />
               <span>{t('Copy link')}</span>
             </Button>
           </div>
@@ -447,7 +447,7 @@ export function FableModelHubView({
           <div className="om-fable-hero-copy">
             <div className="om-fable-hero-eyebrow">
               <span className="om-fable-model-pill">
-                <RemixIcon name="sparkling-line" size={14} />
+                <RiSparklingLine size={14} />
                 <span>{eyebrowText} · {hub.vendor}</span>
               </span>
               {bfActive && !isUltra && (
@@ -470,7 +470,7 @@ export function FableModelHubView({
               <ul className="om-fable-highlights" aria-label={t('Model capabilities')}>
                 {hub.highlights.map(item => (
                   <li key={item}>
-                    <RemixIcon name="check-line" size={13} />
+                    <RiCheckLine size={13} />
                     <span>{t(item)}</span>
                   </li>
                 ))}
@@ -487,7 +487,7 @@ export function FableModelHubView({
                 onClick={handleHeroBuildClick}
               >
                 <span>{primaryCtaText}</span>
-                <RemixIcon name="arrow-right-line" size={16} />
+                <RiArrowRightLine size={16} />
               </Button>
 
               {featuredGame && (
@@ -497,7 +497,7 @@ export function FableModelHubView({
                   className="om-button h-auto"
                   onClick={() => openGameDetail(featuredGame, 'hub_hero', activeSpotlightIndex + 1)}
                 >
-                  <RemixIcon name="play-fill" size={15} />
+                  <RiPlayFill size={15} />
                   <span>{t('Play featured game')}</span>
                 </Button>
               )}
@@ -525,7 +525,7 @@ export function FableModelHubView({
                       onProvider('anthropic');
                     }}
                   >
-                    <RemixIcon name="plug-line" size={13} />
+                    <RiPlugLine size={13} />
                     <span>{t('Connect your own API key')}</span>
                   </Button>
                 )}
@@ -578,7 +578,7 @@ export function FableModelHubView({
                       {isFront && (
                         <div className="om-fable-hero-stack-caption">
                           <span className="om-fable-hero-stack-play">
-                            <RemixIcon name="play-fill" size={12} />
+                            <RiPlayFill size={12} />
                             <span>{t('Try game')}</span>
                           </span>
                           <strong>{title}</strong>
@@ -598,7 +598,7 @@ export function FableModelHubView({
                     aria-label={t('Previous')}
                     onClick={() => stepSpotlight(-1)}
                   >
-                    <RemixIcon name="arrow-left-s-line" size={16} />
+                    <RiArrowLeftSLine size={16} />
                   </Button>
                   <div className="om-fable-hero-stack-dots">
                     {spotlightCovers.map(({ game }, index) => {
@@ -627,7 +627,7 @@ export function FableModelHubView({
                     aria-label={t('Next')}
                     onClick={() => stepSpotlight(1)}
                   >
-                    <RemixIcon name="arrow-right-s-line" size={16} />
+                    <RiArrowRightSLine size={16} />
                   </Button>
                 </div>
               )}
@@ -710,14 +710,14 @@ export function FableModelHubView({
                           <img src={cover} alt="" loading="lazy" decoding="async" />
                         ) : (
                           <span className="om-fable-game-tile-placeholder">
-                            <RemixIcon name="gamepad-line" size={24} />
+                            <RiGamepadLine size={24} />
                             <span>{title}</span>
                           </span>
                         )}
                         {preview}
                         {isTopEarning ? (
                           <span className="om-game-tag-featured">
-                            <RemixIcon name="sparkling-fill" size={11} />
+                            <RiSparklingFill size={11} />
                             <span>{t('Top earning')}</span>
                           </span>
                         ) : (
@@ -727,13 +727,13 @@ export function FableModelHubView({
                         )}
                         {game.orientation === 'portrait' && !game.multiplayer && (
                           <span className="om-fable-game-sub-badge">
-                            <RemixIcon name="smartphone-line" size={12} />
+                            <RiSmartphoneLine size={12} />
                             <span>{t('Portrait')}</span>
                           </span>
                         )}
                         {game.multiplayer && (
                           <span className="om-fable-game-sub-badge">
-                            <RemixIcon name="group-line" size={12} />
+                            <RiGroupLine size={12} />
                             <span>{t('{count} players', { count: game.maxPlayers })}</span>
                           </span>
                         )}
@@ -748,7 +748,7 @@ export function FableModelHubView({
                           aria-label={`${t('Remix')}: ${title}`}
                           onClick={() => launchRemix(game, 'hub_videos')}
                         >
-                          <RemixIcon name="sparkling-line" size={12} />
+                          <RiSparklingLine size={12} />
                           <span>{t('Remix')}</span>
                         </Button>
                       </div>
@@ -771,11 +771,11 @@ export function FableModelHubView({
                               onClick={() => trackHub('hub_videos', 'open_external', { game, position: index >= 0 ? index + 1 : undefined })}
                             >
                               <span>{author}</span>
-                              <RemixIcon name="arrow-right-up-line" size={11} />
+                              <RiArrowRightUpLine size={11} />
                             </a>
                           )}
                           <span className="om-fable-game-tile-cue" aria-hidden="true">
-                            <RemixIcon name="play-fill" size={12} />
+                            <RiPlayFill size={12} />
                             <span>{t('Try game')}</span>
                           </span>
                         </div>

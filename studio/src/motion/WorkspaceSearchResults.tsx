@@ -153,6 +153,7 @@ function buildSemanticSearchPrompt(rawQuery: string, locale: string): string {
 }
 
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
+import { RiCloseLine, RiLoader4Line, RiSearchLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export default function WorkspaceSearchResults({
   open, setOpen, sidebarQuery,
@@ -1504,7 +1505,7 @@ export default function WorkspaceSearchResults({
                 choose(() => openNewSuperAgentChat(query));
               }}
             >
-              <RemixIcon name="sparkling-line" size={14} />
+              <RiSparklingLine size={14} />
               <span>{t('Ask Super Agent to create "{query}"', { query })}</span>
             </Button>
           )}
@@ -1530,11 +1531,7 @@ export default function WorkspaceSearchResults({
             onKeyDown={handlePaletteKeyDown}
           >
             <div className="om-command-header" data-searching={isSearching || undefined}>
-              <RemixIcon
-                className={isSearching ? 'om-command-search-icon om-command-spin' : 'om-command-search-icon'}
-                name={isSearching ? 'loader-4-line' : 'search-line'}
-                size={18}
-              />
+              {isSearching ? <RiLoader4Line className={isSearching ? 'om-command-search-icon om-command-spin' : 'om-command-search-icon'} size={18} /> : <RiSearchLine className={isSearching ? 'om-command-search-icon om-command-spin' : 'om-command-search-icon'} size={18} />}
               <input
                 ref={inputRef}
                 autoFocus
@@ -1578,7 +1575,7 @@ export default function WorkspaceSearchResults({
                       applyInputImmediate('');
                       inputRef.current?.focus();
                     }}
-                    icon={<RemixIcon name="close-line" size={14} />}
+                    icon={<RiCloseLine size={14} />}
                   />
                 )}
                 {canAskSuperAgent && (

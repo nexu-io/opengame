@@ -1,3 +1,4 @@
+import { toPublic } from '../../../shared/public-base';
 import { useEffect, useMemo, useRef } from 'react';
 import {
   bindTvHostSync,
@@ -62,7 +63,7 @@ export function TvStudioPage({
       locale: toTvLocale(locale),
       ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
-    return `/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`;
+    return toPublic(`/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 

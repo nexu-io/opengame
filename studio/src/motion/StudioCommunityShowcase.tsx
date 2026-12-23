@@ -6,7 +6,6 @@ import { Button, buttonBase, buttonSizes } from 'open-design-ui/button';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { ensureLocaleNamespaces } from '../i18n/messages';
-import { RemixIcon } from '../icons/RemixIcons';
 import { findMediaStudio } from '../../../shared/studio-catalog';
 import { clearStudioRemixParams } from './studioUrlPrefill';
 import { isNb3FreeView } from './useComposerGrant';
@@ -34,6 +33,7 @@ import { ModelAvatar } from './settingsPrimitives';
 import { isSeedance26, useSeedanceImpression } from './seedanceTracking';
 import { isDesktopApp } from '../utils/platformHost';
 import { routeUpgradeClick } from './upgradeRouting';
+import { RiApps2Line, RiArrowRightUpLine } from 'open-design-ui/icons';
 
 const seedance26Landing: Readonly<Record<string, string>> = {
   en: 'https://open-design.ai/tools/seedance-2-6-video-generator/',
@@ -367,7 +367,7 @@ export function StudioCommunityShowcase({
           data-active={!selectedTarget ? 'true' : undefined}
           onClick={() => onSelectHub(null)}
         >
-          <RemixIcon name="apps-2-line" size={14} />
+          <RiApps2Line size={14} />
           <span>{t('All models')}</span>
         </Button>
         {modelHubsForModality.map(({ target, hub }) => {
@@ -406,7 +406,7 @@ export function StudioCommunityShowcase({
       onClick={() => reportHubClick(selectedHub.id, 'hub_header', 'open_detail', { signedIn })}
     >
       {t('Learn about Seedance 2.6')}
-      <RemixIcon name="arrow-right-up-line" size={16} />
+      <RiArrowRightUpLine size={16} />
     </a>
   );
 

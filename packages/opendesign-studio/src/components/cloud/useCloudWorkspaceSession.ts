@@ -1,6 +1,6 @@
 import { DraftRecoveryContext } from './draftRecovery';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { workbenchHost } from '../../platform/hosted-runtime';
+import { designApiPrefix, workbenchHost } from '../../platform/hosted-runtime';
 import {
   getOrFetchDesignSession,
   invalidateDesignSessionCache,
@@ -24,7 +24,7 @@ async function fetchDesignSession(signal?: AbortSignal): Promise<DesignSessionPa
   const host = workbenchHost();
   const path = '/api/design/session';
   const init: RequestInit = { credentials: 'include', cache: 'no-store', signal };
-  const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(path, init));
+  const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(designApiPrefix() + path, init));
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       invalidateDesignSessionCache();
@@ -245,7 +245,7 @@ export function useCloudWorkspaceSession(options: { shouldHoldRevokedWorkspace?:
         body: JSON.stringify({ workspaceId: selection.workspaceId }),
         signal,
       };
-      const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(path, init));
+      const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(designApiPrefix() + path, init));
       if (!response.ok) {
         throw new DesignCloudApiError(response.status, 'WORKSPACE_SELECT_FAILED', path, false, false);
       }

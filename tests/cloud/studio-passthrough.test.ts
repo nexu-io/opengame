@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { cp, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { serve } from '@hono/node-server';
 import { it } from 'node:test';
@@ -51,6 +51,8 @@ it('dispatches only trusted requests and preserves query and body', async () => 
 it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy response bytes', async t => {
   const root = await createMergedSiteTestRuntime();
   t.after(() => rm(root, { recursive: true, force: true }));
+  await cp(new URL('../../studio/public/short-drama-preview/', import.meta.url),
+    root + '/studio/build/short-drama-preview', { recursive: true });
   const app = createMergedSiteTestApp(root, env);
   const legacy = createMergedSiteTestApp(root);
   for (const req of SNAPSHOT_REQUESTS) {
@@ -62,7 +64,7 @@ it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy respon
     assert.equal(actual.location, expected.location, req.name);
     t.diagnostic(`legacy ${req.path} ${actual.status} identical body, cookies and location`);
   }
-  for (const path of ['/studio', '/studio/', '/studio/motion', '/studio/game/', '/studio/editor/p1']) {
+  for (const path of ['/studio', '/studio/', '/studio/motion', '/studio/short-drama', '/studio/game/', '/studio/editor/p1']) {
     const res = await app.request(path, { headers });
     t.diagnostic(`GET ${path} ${res.status}`);
     assert.equal(res.status, 200);
@@ -70,6 +72,16 @@ it('serves Studio, Motion, assets and OIDC on one prefix and keeps legacy respon
     assert.match(html, /od-disable-draft-carry/);
     assert.match(html, /data-api="\/studio" data-auth="\/studio" data-assets="\/studio"/);
     assert.match(html, /\/studio\/editor-assets\/index-fixture.js/);
+  }
+  const preview = new URL('/studio/short-drama-preview/index.html', MERGED_ORIGIN);
+  const frame = await app.request(preview.pathname, { headers });
+  assert.equal(frame.status, 200);
+  const markup = await frame.text();
+  for (const file of ['opentv.css', 'features.js']) {
+    assert.ok(markup.includes('"./' + file + '"'));
+    const resource = await app.request(new URL('./' + file, preview).pathname, { headers });
+    assert.equal(resource.status, 200);
+    assert.match(resource.headers.get('content-type') ?? '', file.endsWith('.css') ? /text\/css/ : /javascript/);
   }
   const start = await app.request('/studio/auth/legacy-handoff/start?returnTo=%2Fstudio%2Fmotion', {
     headers: { ...headers, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },

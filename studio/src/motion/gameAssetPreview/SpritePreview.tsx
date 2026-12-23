@@ -3,13 +3,13 @@ import { Button } from 'open-design-ui/button';
 import { Slider } from 'open-design-ui/slider';
 import { NumberField } from '../../components/ui/NumberField';
 import { Popover } from '../../components/ui/Popover';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { InspectorAction } from './InspectorControls';
 import { Select } from '../../components/ui/Select';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useI18n } from '../../i18n/I18n';
 import { drawFrame, gridFrame, parseAtlas } from './atlas';
 import { companionPath, readPreviewBytes, type GameAssetPreviewProps } from './formats';
+import { RiEqualizerLine, RiGridLine } from 'open-design-ui/icons';
 
 export function SpritePreview({ path, url, resolveFileUrl, atlas }: GameAssetPreviewProps & { atlas: boolean }) {
   const { t } = useI18n();
@@ -75,10 +75,10 @@ export function SpritePreview({ path, url, resolveFileUrl, atlas }: GameAssetPre
     </div>
     <div className="om-inspector-footer">
       <div className="om-inspector-options">
-        {!atlas && <Button size="sm" type="button" variant="ghost" aria-pressed={sheet} icon={<RemixIcon name="grid-line" size={16} />} onClick={() => { setSheet(!sheet); setPlaying(false); }}>{t('Sprite sheet')}</Button>}
+        {!atlas && <Button size="sm" type="button" variant="ghost" aria-pressed={sheet} icon={<RiGridLine size={16} />} onClick={() => { setSheet(!sheet); setPlaying(false); }}>{t('Sprite sheet')}</Button>}
         {actions && actions.length > 1 && <Select className="om-inspector-select" label={t('Animation')} value={String(actionIndex)} modal={false} options={actions.map(({ name }, i) => ({ label: name, value: String(i) }))} onCommit={value => { seek(0); setActionIndex(Number(value)); }} />}
         {sheet && <Popover side="top" align="start" modal={false} aria-label={t('Settings')} className="om-inspector-settings" trigger={
-          <Button size="sm" type="button" variant="ghost" aria-label={t('Settings')} title={t('Settings')} icon={<RemixIcon name="equalizer-line" size={15} />}>{fps} fps</Button>
+          <Button size="sm" type="button" variant="ghost" aria-label={t('Settings')} title={t('Settings')} icon={<RiEqualizerLine size={15} />}>{fps} fps</Button>
         }>
           {field('Frame rate', fps, 60, setFps)}
           {!atlas && <>{field('Sprite rows', rows, Math.min(asset.image.naturalHeight, 256), setRows)}{field('Sprite columns', cols, Math.min(asset.image.naturalWidth, 256), setCols)}</>}

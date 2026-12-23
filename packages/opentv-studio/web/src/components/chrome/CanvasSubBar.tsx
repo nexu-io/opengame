@@ -25,6 +25,7 @@ import RiBookmark2Line from 'open-design-ui/icons/bookmark-2-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiMoreLine from 'open-design-ui/icons/more-line';
 import RiPencilLine from 'open-design-ui/icons/pencil-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShareLine from 'open-design-ui/icons/share-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStopFill from 'open-design-ui/icons/stop-fill';
@@ -324,6 +325,19 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
+        {isStudioPaneEmbed() && (
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            title={t.app.refresh}
+            aria-label={t.app.refresh}
+            icon={<RiRefreshLine size={14} aria-hidden="true" />}
+            onClick={async () => {
+              if (await confirmCanvasLeave()) window.location.reload();
+            }}
+          />
+        )}
         {isCloud() && !isStudioPaneEmbed() && (
           <Button
             type="button"

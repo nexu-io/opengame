@@ -3,7 +3,6 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentPilotFailure } from '../../../shared/super-agent';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
 import { openBalanceGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
@@ -11,16 +10,18 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
+import { RiErrorWarningLine, RiFlashlightLine, RiInformationLine } from 'open-design-ui/icons';
 
-export function PilotFailureCard({ failure, message, onChooseModel }: {
+export function PilotFailureCard({ failure, message, studioId, onChooseModel }: {
   failure: SuperAgentPilotFailure;
   message?: string;
+  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
   onChooseModel?: () => void;
 }) {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const routeCtx = useV2RouteContext({ page: 'chat' });
-  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
+  const resolvedStudio = studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'super_agent');
   const topUp = failure.guidance === 'top_up';
   const { account } = useAccountSummary({ eager: false });
   const billingNotice = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null);
@@ -89,7 +90,7 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
           <span className="om-sa-action-card-icon" aria-hidden="true">
-            <RemixIcon name={topUp ? 'error-warning-line' : 'flashlight-line'} size={15} />
+            {topUp ? <RiErrorWarningLine size={15} /> : <RiFlashlightLine size={15} />}
           </span>
           <strong>{title}</strong>
         </div>
@@ -99,7 +100,7 @@ export function PilotFailureCard({ failure, message, onChooseModel }: {
           {message && <p>{t(message)}</p>}
           {isTeamMemberTopUp && (
             <div className="om-mg-status" data-tone="warn" role="status" data-testid="pilot-failure-contact-owner">
-              <RemixIcon name="information-line" size={14} />
+              <RiInformationLine size={14} />
               <span>
                 {billingNotice.workspaceName
                   ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })

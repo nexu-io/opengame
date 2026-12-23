@@ -3,7 +3,6 @@ import { Button } from 'open-design-ui/button';
 import { Popover } from '../components/ui/Popover';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { useFileManagerContext } from '../contexts/FileManagerContext';
@@ -15,6 +14,7 @@ import { useCaptionWorkspace } from './captionWorkspace';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { useTranscriptServiceAvailable } from './useTranscriptServiceAvailable';
 import type { DirectoryModel } from '../../../shared/provider-directory';
+import { RiFileTextLine, RiMicLine, RiMusic2Line, RiPauseFill, RiPlayFill, RiText } from 'open-design-ui/icons';
 
 export function TimelineCaptionActions({ onAddToTimeline }: { onAddToTimeline: (path: string) => Promise<boolean> }) {
   const { projectId } = useStudioShellContext();
@@ -87,18 +87,18 @@ function RecordingActions({ onAddToTimeline }: { onAddToTimeline: (path: string)
       } catch (e) { if (alive.current) error(e instanceof Error ? e.message : 'Could not add music'); }
       finally { locked.current = false; if (alive.current) setBusy(false); } })();
     }} />
-    <Tooltip label={t('Manual captions')}><IconButton size="xs" variant="ghost" aria-label={t('Manual captions')} disabled={disabled} icon={<RemixIcon name="text" size={16} />} onClick={() => useCaptionWorkspace.getState().open(shell.projectId, { compositionPath: shell.activeCompPath || 'index.html', mode: 'manual' })} /></Tooltip>
-    <Tooltip label={t('Add music')}><IconButton size="xs" variant="ghost" aria-label={t('Add music')} disabled={disabled || busy || capturing} icon={<RemixIcon name="music-2-line" size={16} />} onClick={() => musicInput.current?.click()} /></Tooltip>
-    <Popover side="top" align="start" open={open} onOpenChange={value => { if (!capturing && !busy) setOpen(value); }} tooltip={t(capturing ? 'Recording…' : 'Record voiceover')} aria-label={t('Record voiceover')} trigger={<IconButton size="xs" variant={capturing ? 'primary' : 'ghost'} disabled={disabled && !capturing} aria-label={t('Record voiceover')} aria-pressed={capturing} icon={<RemixIcon name="mic-line" size={16} />} />}>
+    <Tooltip label={t('Manual captions')}><IconButton size="xs" variant="ghost" aria-label={t('Manual captions')} disabled={disabled} icon={<RiText size={16} />} onClick={() => useCaptionWorkspace.getState().open(shell.projectId, { compositionPath: shell.activeCompPath || 'index.html', mode: 'manual' })} /></Tooltip>
+    <Tooltip label={t('Add music')}><IconButton size="xs" variant="ghost" aria-label={t('Add music')} disabled={disabled || busy || capturing} icon={<RiMusic2Line size={16} />} onClick={() => musicInput.current?.click()} /></Tooltip>
+    <Popover side="top" align="start" open={open} onOpenChange={value => { if (!capturing && !busy) setOpen(value); }} tooltip={t(capturing ? 'Recording…' : 'Record voiceover')} aria-label={t('Record voiceover')} trigger={<IconButton size="xs" variant={capturing ? 'primary' : 'ghost'} disabled={disabled && !capturing} aria-label={t('Record voiceover')} aria-pressed={capturing} icon={<RiMicLine size={16} />} />}>
       <div className="flex w-64 max-w-[calc(100vw-3rem)] flex-col gap-3" onKeyDown={e => e.stopPropagation()}>
-        <div className="flex items-center gap-2"><RemixIcon name="mic-line" size={18} /><h2 className="text-step-14 font-semibold">{t('Record voiceover')}</h2></div>
+        <div className="flex items-center gap-2"><RiMicLine size={18} /><h2 className="text-step-14 font-semibold">{t('Record voiceover')}</h2></div>
         <p className="text-step-11 text-text-3">{t('Record, listen back, then add it at the playhead. Your recording stays local.')}</p>
         {capturing ? <>
           <span className="text-step-18 font-mono text-center" role="status">{recorder.state === 'recording' ? `${Math.floor(recorder.seconds / 60).toString().padStart(2, '0')}:${(recorder.seconds % 60).toString().padStart(2, '0')}` : t(recorder.state === 'encoding' ? 'Preparing recording…' : 'Waiting for microphone…')}</span>
           <Button size="sm" variant="primary" disabled={recorder.state === 'encoding'} onClick={recorder.stop}>{t(recorder.state === 'requesting' ? 'Cancel microphone request' : 'Stop recording')}</Button>
         </> : recorder.file ? <>
           <audio ref={media} src={url} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-          <Button size="xs" disabled={busy} onClick={() => { if (playing) media.current?.pause(); else void media.current?.play().catch(() => error('Could not play the source audio')); }}><RemixIcon name={playing ? 'pause-fill' : 'play-fill'} size={16} />{t(playing ? 'Pause recording' : 'Listen to recording')}</Button>
+          <Button size="xs" disabled={busy} onClick={() => { if (playing) media.current?.pause(); else void media.current?.play().catch(() => error('Could not play the source audio')); }}>{playing ? <RiPauseFill size={16} /> : <RiPlayFill size={16} />}{t(playing ? 'Pause recording' : 'Listen to recording')}</Button>
           {transcriptServiceAvailable && <Button size="sm" variant="primary" disabled={busy || disabled} onClick={() => void add(true)}>{t(busy ? 'Adding recording…' : model ? 'Add and transcribe' : 'Connect speech model')}</Button>}
           {transcriptServiceAvailable && model && <p className="text-step-11 text-text-3">{modelLabel} · {t('Audio is sent to your selected provider. Provider charges may apply.')}</p>}
           <Button size="xs" variant={transcriptServiceAvailable ? 'secondary' : 'primary'} disabled={busy || disabled} onClick={() => void add()}>{t('Add recording at playhead')}</Button>
@@ -106,6 +106,6 @@ function RecordingActions({ onAddToTimeline }: { onAddToTimeline: (path: string)
         </> : <Button size="sm" variant="primary" disabled={disabled} onClick={() => { usePlayerStore.getState().setIsPlaying(false); void recorder.start(); }}>{t('Start recording')}</Button>}
       </div>
     </Popover>
-    {transcriptServiceAvailable && <Tooltip label={t('Open transcript')}><IconButton size="xs" aria-label={t('Open transcript')} onClick={() => useDockLayoutStore.getState().activatePanel('transcript')} icon={<RemixIcon name="file-text-line" size={16} />} /></Tooltip>}
+    {transcriptServiceAvailable && <Tooltip label={t('Open transcript')}><IconButton size="xs" aria-label={t('Open transcript')} onClick={() => useDockLayoutStore.getState().activatePanel('transcript')} icon={<RiFileTextLine size={16} />} /></Tooltip>}
   </div>;
 }

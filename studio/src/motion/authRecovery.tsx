@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import { navigateToHostedLogin } from './accountLogin';
@@ -26,6 +25,7 @@ import {
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
 import { publicUrl } from '../utils/publicBase';
+import { RiHistoryLine, RiLockLine, RiWifiOffLine } from 'open-design-ui/icons';
 
 export * from './authRecoveryStore';
 
@@ -221,7 +221,7 @@ export function AuthRecoveryNotice({
         data-auth-state={isUnavailable ? 'unavailable' : isSessionExpired ? 'expired' : 'guest'}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <RemixIcon name={isUnavailable ? 'wifi-off-line' : 'lock-line'} size={16} />
+          {isUnavailable ? <RiWifiOffLine size={16} /> : <RiLockLine size={16} />}
           <span>{noticeMessage}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
@@ -257,7 +257,7 @@ export function AuthRecoveryNotice({
         data-kind="pending_draft"
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <RemixIcon name="history-line" size={16} />
+          <RiHistoryLine size={16} />
           <span>{t('Your saved input is ready to resume after signing in.')}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>

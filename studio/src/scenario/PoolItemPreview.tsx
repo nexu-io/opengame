@@ -9,9 +9,9 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { AssetAudioPreview } from '../motion/AssetAudioPreview';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
+import { RiCheckLine, RiCloseLine, RiComputerLine, RiDownload2Line, RiEditLine, RiErrorWarningLine, RiExternalLinkLine, RiFileCopyLine, RiFileTextLine, RiFilmLine, RiImageLine, RiLayoutLine, RiMusic2Line, RiSmartphoneLine } from 'open-design-ui/icons';
 
 export function resolvePoolTextContent(item: PoolItem, run?: ScenarioRun | null): string {
   if (item.ref.type !== 'text' || !run) return item.label;
@@ -100,7 +100,7 @@ export function PoolThumb({
       <div className={`om-scenario-thumb om-scenario-thumb--${size} ${className}`} data-kind="image">
         {failed ? (
           <div className="om-scenario-thumb-fallback">
-            <RemixIcon name="image-line" size={size === 'sm' ? 14 : 20} />
+            <RiImageLine size={size === 'sm' ? 14 : 20} />
           </div>
         ) : (
           <>
@@ -144,7 +144,7 @@ export function PoolThumb({
       return (
         <div className={`om-scenario-thumb om-scenario-thumb--sm ${className}`} data-kind="audio">
           <div className="om-scenario-thumb-fallback">
-            <RemixIcon name="music-2-line" size={14} />
+            <RiMusic2Line size={14} />
           </div>
         </div>
       );
@@ -157,7 +157,7 @@ export function PoolThumb({
       >
         {failed ? (
           <div className="om-scenario-thumb-fallback">
-            <RemixIcon name="error-warning-line" size={18} />
+            <RiErrorWarningLine size={18} />
             <span>{t('Audio unavailable')}</span>
             <Button variant="ghost" size="xs" onClick={() => setFailed(false)}>
               {t('Retry')}
@@ -175,7 +175,7 @@ export function PoolThumb({
       return (
         <div className={`om-scenario-thumb om-scenario-thumb--sm ${className}`} data-kind="page">
           <div className="om-scenario-thumb-fallback">
-            <RemixIcon name="layout-line" size={14} />
+            <RiLayoutLine size={14} />
           </div>
         </div>
       );
@@ -190,7 +190,7 @@ export function PoolThumb({
   if (item.kind === 'motion') {
     return (
       <div className={`om-scenario-thumb om-scenario-thumb--${size} om-scenario-thumb--motion ${className}`} data-kind="motion">
-        <RemixIcon name="film-line" size={size === 'sm' ? 14 : 24} />
+        <RiFilmLine size={size === 'sm' ? 14 : 24} />
         {size !== 'sm' && <span className="om-scenario-thumb-caption">{item.label}</span>}
       </div>
     );
@@ -202,7 +202,7 @@ export function PoolThumb({
   return (
     <div className={`om-scenario-thumb om-scenario-thumb--${size} om-scenario-thumb--text ${className}`} data-kind="text">
       {size === 'sm' ? (
-        <RemixIcon name="file-text-line" size={14} />
+        <RiFileTextLine size={14} />
       ) : (
         <p className="om-scenario-thumb-snippet">{snippet}</p>
       )}
@@ -324,7 +324,7 @@ export function PoolItemPreviewDialog({
                     className="om-scenario-page-preview-vp-btn"
                     data-active={pageViewport === 'desktop' ? 'true' : 'false'}
                     aria-pressed={pageViewport === 'desktop'}
-                    icon={<RemixIcon name="computer-line" size={14} />}
+                    icon={<RiComputerLine size={14} />}
                     onClick={() => setPageViewport('desktop')}
                   >
                     {t('Desktop view')}
@@ -335,7 +335,7 @@ export function PoolItemPreviewDialog({
                     className="om-scenario-page-preview-vp-btn"
                     data-active={pageViewport === 'mobile' ? 'true' : 'false'}
                     aria-pressed={pageViewport === 'mobile'}
-                    icon={<RemixIcon name="smartphone-line" size={14} />}
+                    icon={<RiSmartphoneLine size={14} />}
                     onClick={() => setPageViewport('mobile')}
                   >
                     {t('Mobile')}
@@ -347,7 +347,7 @@ export function PoolItemPreviewDialog({
                     <Button
                       variant="primary"
                       size="xs"
-                      icon={<RemixIcon name="check-line" size={14} />}
+                      icon={<RiCheckLine size={14} />}
                       onClick={() => {
                         onUseInCurrentStep(item);
                         onClose();
@@ -363,7 +363,7 @@ export function PoolItemPreviewDialog({
                       aria-label={t('Download')}
                       title={t('Download')}
                       onClick={() => onDownload(item)}
-                      icon={<RemixIcon name="download-2-line" size={15} />}
+                      icon={<RiDownload2Line size={15} />}
                     />
                   )}
                   {onCopyReference && (
@@ -373,7 +373,7 @@ export function PoolItemPreviewDialog({
                       aria-label={t('Copy reference')}
                       title={t('Copy reference')}
                       onClick={() => onCopyReference(item)}
-                      icon={<RemixIcon name="file-copy-line" size={15} />}
+                      icon={<RiFileCopyLine size={15} />}
                     />
                   )}
                   <IconButton
@@ -382,14 +382,14 @@ export function PoolItemPreviewDialog({
                     aria-label={t('Open preview in new tab')}
                     title={t('Open preview in new tab')}
                     onClick={() => window.open(pageUrl, '_blank', 'noopener,noreferrer')}
-                    icon={<RemixIcon name="external-link-line" size={15} />}
+                    icon={<RiExternalLinkLine size={15} />}
                   />
                   {canOpen && onOpen && (
                     <Button
                       variant="secondary"
                       size="xs"
                       className="om-scenario-page-preview-edit-btn"
-                      icon={<RemixIcon name="edit-line" size={13} />}
+                      icon={<RiEditLine size={13} />}
                       onClick={() => {
                         onOpen(item);
                         onClose();
@@ -404,7 +404,7 @@ export function PoolItemPreviewDialog({
                     size="xs" className="size-ctl-sm"
                     aria-label={t('Close preview')}
                     onClick={onClose}
-                    icon={<RemixIcon name="close-line" size={17} />}
+                    icon={<RiCloseLine size={17} />}
                   />
                 </div>
               </header>
@@ -435,14 +435,14 @@ export function PoolItemPreviewDialog({
                   size="xs" className="size-ctl-sm"
                   aria-label={t('Close preview')}
                   onClick={onClose}
-                  icon={<RemixIcon name="close-line" size={18} />}
+                  icon={<RiCloseLine size={18} />}
                 />
               </header>
 
               <div className="om-scenario-preview-stage">
                 {failed ? (
                   <div className="om-scenario-preview-error" role="alert">
-                    <RemixIcon name="error-warning-line" size={24} />
+                    <RiErrorWarningLine size={24} />
                     <p>{t('Preview unavailable')}</p>
                     <Button variant="secondary" size="xs" onClick={() => setFailed(false)}>
                       {t('Retry')}
@@ -471,7 +471,7 @@ export function PoolItemPreviewDialog({
                   </div>
                 ) : item.kind === 'motion' && item.ref.type === 'motion' ? (
                   <div className="om-scenario-preview-motion">
-                    <RemixIcon name="film-line" size={36} />
+                    <RiFilmLine size={36} />
                     <strong>{item.label}</strong>
                     <span className="om-muted">{item.ref.projectId}</span>
                   </div>
@@ -485,7 +485,7 @@ export function PoolItemPreviewDialog({
                   <Button
                     variant="primary"
                     size="xs"
-                    icon={<RemixIcon name="check-line" size={14} />}
+                    icon={<RiCheckLine size={14} />}
                     onClick={() => {
                       onUseInCurrentStep(item);
                       onClose();
@@ -498,7 +498,7 @@ export function PoolItemPreviewDialog({
                   <Button
                     variant="secondary"
                     size="xs"
-                    icon={<RemixIcon name="download-2-line" size={14} />}
+                    icon={<RiDownload2Line size={14} />}
                     onClick={() => onDownload(item)}
                   >
                     {t('Download')}
@@ -508,7 +508,7 @@ export function PoolItemPreviewDialog({
                   <Button
                     variant="secondary"
                     size="xs"
-                    icon={<RemixIcon name="external-link-line" size={14} />}
+                    icon={<RiExternalLinkLine size={14} />}
                     onClick={() => {
                       onOpen(item);
                       onClose();
@@ -521,7 +521,7 @@ export function PoolItemPreviewDialog({
                   <Button
                     variant="ghost"
                     size="xs"
-                    icon={<RemixIcon name="file-copy-line" size={14} />}
+                    icon={<RiFileCopyLine size={14} />}
                     onClick={() => onCopyReference(item)}
                   >
                     {t('Copy reference')}

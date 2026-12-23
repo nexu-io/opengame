@@ -1,11 +1,11 @@
 import { Button } from 'open-design-ui/button';
 import { useSyncExternalStore } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { getLastSavedStudioProjectId, subscribeStudioSaves } from '../utils/studioSaveState';
 import { reportCreativeClick } from './exploreTracking';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import type { SavedProject } from './useWorkspace';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 const isSample = (project: SavedProject) =>
   project.id === 'project' && project.titleKey === 'OpenMotion Sample Video';
@@ -50,7 +50,7 @@ export function MotionEditorLink({ onOpen, disabled, legacy = false }: {
         }}
       >
         <span className="truncate">{label}</span>
-        <RemixIcon name="arrow-right-line" size={14} />
+        <RiArrowRightLine size={14} />
       </Button>
     </div>
   );

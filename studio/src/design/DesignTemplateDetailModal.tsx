@@ -2,7 +2,7 @@ import '../../../packages/design-system/studio/media-detail.css';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../icons/RemixIcons';
 import {
   designViewports, findDesignScenario,
   type DesignTemplateSummary, type DesignViewportId,
@@ -10,11 +10,27 @@ import {
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { MotionIcon } from '../motion/icons';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import type { V2WorkType } from '../../../tracking/v2/enums';
 import './design.css';
 import './designTemplateOverlay.css';
+import { RiArrowLeftLine, RiArrowRightLine, RiArrowRightUpLine, RiCloseLine, RiExternalLinkLine, RiFolderAddLine, RiLoader4Line, RiSparkling2Line, RiSparklingLine } from 'open-design-ui/icons';
+
+function designScenarioToWorkType(scenario: string | undefined): V2WorkType {
+  switch (scenario) {
+    case 'mobile-app':
+    case 'prototype':
+      return 'prototype';
+    case 'web-clone':
+      return 'website';
+    case 'deck':
+      return 'ppt';
+    default:
+      return 'design';
+  }
+}
 
 /**
  * Full-screen Design template detail view aligned with Motion's Template Detail layout:
@@ -41,22 +57,31 @@ export function DesignTemplateDetailModal({
   onUseWithAgent: (template: DesignTemplateSummary) => Promise<string | null> | void;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'template_detail', studio: 'design', workType: 'design' });
   const template = templates[index] ?? null;
   const total = templates.length;
   const popupRef = useRef<HTMLDivElement>(null);
   const [viewportId, setViewportId] = useState<DesignViewportId>('desktop');
+  const closedByButtonRef = useRef(false);
 
   useEffect(() => {
     if (!template) return;
+    closedByButtonRef.current = false;
     setViewportId(template.scenario === 'mobile-app' ? 'mobile' : 'desktop');
-    const workId = sanitizeV2EntityId(template.id);
+    if (routeCtx.suppressed) return;
+    const templateId = sanitizeV2EntityId(template.id);
     trackV2ElementViewed({
-      page: 'template_detail',
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'template_detail',
       element: 'detail',
-      ...(workId ? { work_id: workId } : {}),
-    }, { viewKey: `design_template_detail:${workId ?? template.id}`, studio: 'design' });
-  }, [template?.id]);
+      ...(templateId ? { template_id: templateId } : {}),
+    }, {
+      viewKey: `design_template_detail:${routeCtx.page}:${templateId ?? template.id}`,
+      studio: routeCtx.studio === 'none' ? 'design' : routeCtx.studio,
+      workType: designScenarioToWorkType(template.scenario),
+    });
+  }, [template?.id, template?.scenario, routeCtx.page, routeCtx.scene, routeCtx.studio, routeCtx.suppressed]);
 
   useEffect(() => {
     if (!template) return;
@@ -71,21 +96,36 @@ export function DesignTemplateDetailModal({
 
   if (!template) return null;
 
-  const workId = sanitizeV2EntityId(template.id);
+  const templateId = sanitizeV2EntityId(template.id);
+  const workType = designScenarioToWorkType(template.scenario);
   const trackClick = (element: string, optionValue?: string) => {
     trackV2ElementClicked({
-      page: 'template_detail',
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'template_detail',
       element,
-      ...(workId ? { work_id: workId } : {}),
+      ...(templateId ? { template_id: templateId } : {}),
       ...(optionValue ? { option_value: sanitizeSnakeEnum(optionValue) ?? 'other' } : {}),
-    }, { studio: 'design' });
+    }, {
+      studio: routeCtx.studio === 'none' ? 'design' : routeCtx.studio,
+      workType,
+    });
   };
   const scen = findDesignScenario(template.scenario);
   const vp = designViewports.find(v => v.id === viewportId) ?? designViewports[0];
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
+    <Dialog.Root
+      open
+      onOpenChange={(open, details) => {
+        if (!open) {
+          if (!closedByButtonRef.current) {
+            trackClick('dismiss', details?.reason === 'escape-key' ? 'escape_key' : 'backdrop');
+          }
+          onClose();
+        }
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Backdrop className="om-design-dialog-backdrop" />
         <Dialog.Popup ref={popupRef} className="om-media-detail-surface om-media-detail-popup om-design-tpl-detail-popup" data-feedback-modal={studioActions || undefined} aria-label={template.title}>
@@ -112,7 +152,7 @@ export function DesignTemplateDetailModal({
                 </div>
                 <IconButton size="xs"
                   aria-label={t('Open preview in new tab')}
-                  icon={<RemixIcon name="external-link-line" size={14} />}
+                  icon={<RiExternalLinkLine size={14} />}
                   onClick={() => {
                     trackClick('open', 'preview_new_tab');
                     window.open(template.previewUrl, '_blank', 'noopener,noreferrer');
@@ -136,7 +176,7 @@ export function DesignTemplateDetailModal({
                 {remixing && (
                   <div className="om-design-tpl-remix-overlay" role="status" aria-live="polite">
                     <div className="om-design-tpl-remix-card">
-                      <RemixIcon name="loader-4-line" size={20} className="om-busy-icon" />
+                      <RiLoader4Line size={20} className="om-busy-icon" />
                       <div className="om-design-tpl-remix-copy">
                         <strong>{t('Creating project from template…')}</strong>
                         <span>{t('Opening the editor automatically once ready')}</span>
@@ -150,10 +190,18 @@ export function DesignTemplateDetailModal({
             {/* Right metadata & actions sidebar */}
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton size="xs" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={() => { trackClick('dismiss'); onClose(); }} />
+                <IconButton size="xs"
+                  aria-label={t('Close')}
+                  icon={<RiCloseLine size={18} />}
+                  onClick={() => {
+                    closedByButtonRef.current = true;
+                    trackClick('dismiss', 'close_button');
+                    onClose();
+                  }}
+                />
                 <span className="om-design-muted" style={{ marginLeft: 'auto' }}>{index + 1} / {total}</span>
-                <IconButton size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RemixIcon name="arrow-left-line" size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
-                <IconButton size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RemixIcon name="arrow-right-line" size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
+                <IconButton size="xs" aria-label={t('Previous template')} disabled={total < 2} icon={<RiArrowLeftLine size={16} />} onClick={() => { trackClick('nav_item', 'prev'); onNavigate((index - 1 + total) % total); }} />
+                <IconButton size="xs" aria-label={t('Next template')} disabled={total < 2} icon={<RiArrowRightLine size={16} />} onClick={() => { trackClick('nav_item', 'next'); onNavigate((index + 1) % total); }} />
               </div>
 
               <div className="om-media-detail-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -195,10 +243,10 @@ export function DesignTemplateDetailModal({
                 )}
 
                 {!studioActions && <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--motion-border-subtle)' }}>
-                  <Button size="sm" type="button" variant="primary" loading={remixing} disabled={remixing} icon={<RemixIcon name="arrow-right-up-line" size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
+                  <Button size="sm" type="button" variant="primary" loading={remixing} disabled={remixing} icon={<RiArrowRightUpLine size={15} />} onClick={() => { trackClick('remix'); onRemix(template); }}>
                     {remixing ? t('Creating project…') : t('Remix')}
                   </Button>
-                  <Button size="sm" type="button" variant="secondary" disabled={remixing} icon={<RemixIcon name="sparkling-2-line" size={15} />} onClick={() => { trackClick('copy_instruction', 'recreate'); void onUseWithAgent(template); }}>
+                  <Button size="sm" type="button" variant="secondary" disabled={remixing} icon={<RiSparkling2Line size={15} />} onClick={() => { trackClick('copy_instruction', 'recreate'); void onUseWithAgent(template); }}>
                     {t('Recreate this template')}
                   </Button>
                 </div>}
@@ -254,7 +302,7 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
     />}
     <div className="om-media-detail-action-row">
       <Button size="sm" type="button" variant="ghost" className="om-button h-auto" data-primary disabled={copying} onClick={() => void recreate()}>
-        {t('Recreate this template')}<MotionIcon name="sparkles" size={16} />
+        {t('Recreate this template')}<RiSparklingLine size={16} className="motion-icon" />
       </Button>
       <Tooltip label={t('Remix')} wrap portalContainer={popupRef}>
         <IconButton
@@ -264,7 +312,7 @@ function DesignTemplateActions({ popupRef, remixing, onRecreate, onRemix }: {
           aria-label={t('Remix')}
           disabled={remixing}
           aria-busy={remixing}
-          icon={<RemixIcon name={remixing ? 'loader-4-line' : 'folder-add-line'} size={17} className={remixing ? 'om-busy-icon' : undefined} />}
+          icon={(remixing ? <RiLoader4Line size={17} className={remixing ? 'om-busy-icon' : undefined} /> : <RiFolderAddLine size={17} className={remixing ? 'om-busy-icon' : undefined} />)}
           onClick={onRemix}
         />
       </Tooltip>

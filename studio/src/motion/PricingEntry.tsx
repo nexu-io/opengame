@@ -2,7 +2,6 @@ import { useCloudWebMode } from './entitlementModalBus';
 import { isDesktopApp } from '../utils/platformHost';
 import { useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { campaignPricingHref, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import { readActiveTemplateAttribution, templateTrackingIds, useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
@@ -15,6 +14,7 @@ import { useAccountSummary } from './AccountSettings';
 import { isMaxPlanTier, isUltraPlanTier } from './yearEndFlagships';
 import { reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './PricingEntry.module.css';
+import { RiFlashlightFill, RiFlashlightLine } from 'open-design-ui/icons';
 
 export function PricingEntry({
   trackingPage,
@@ -104,7 +104,7 @@ export function PricingEntry({
       onAuxClick={event => { if (event.button === 1) open(event); }}
     >
       <span className={styles.icon} aria-hidden="true">
-        <RemixIcon name={showCampaignOffer ? 'flashlight-fill' : 'flashlight-line'} size={12} />
+        {showCampaignOffer ? <RiFlashlightFill size={12} /> : <RiFlashlightLine size={12} />}
       </span>
       <span className={styles.label}>{label}</span>
       {showCampaignOffer ? (

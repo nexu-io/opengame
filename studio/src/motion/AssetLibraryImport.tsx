@@ -7,9 +7,9 @@ import { useI18n } from '../i18n/I18n';
 import { useToast } from '../hooks/useToast';
 import { useMountEffect } from '../hooks/useMountEffect';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { RemixIcon } from '../icons/RemixIcons';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
+import { RiFolderOpenLine, RiLoader4Line, RiUpload2Line } from 'open-design-ui/icons';
 
 type AssetImportMenuProps = {
   projectId: string;
@@ -108,10 +108,10 @@ function ProjectAssetImportMenu({ projectId, importing, onUpload, onImported }: 
   return <>
     <Menu tooltip={t(pending ? 'Importing…' : 'Import media')} modal={false} align="end" aria-label={t('Import media')} className="om-menu-panel" trigger={
       <IconButton size="xs" type="button" className="shrink-0" disabled={pending || chrome?.switchingDisabled} aria-busy={pending} aria-label={t(pending ? 'Importing…' : 'Import media')}
-        icon={<RemixIcon name={pending ? 'loader-4-line' : 'upload-2-line'} size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} />} />
+        icon={(pending ? <RiLoader4Line size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiUpload2Line size={16} className={pending ? 'animate-spin motion-reduce:animate-none' : undefined} />)} />
     }>
-      <MenuItem onClick={onUpload}><span className="om-menu-label"><RemixIcon name="upload-2-line" size={16} />{t('Upload from computer')}</span></MenuItem>
-      {chrome && onImported && <MenuItem onClick={() => setOpen(true)}><span className="om-menu-label"><RemixIcon name="folder-open-line" size={16} />{t('Import from asset library')}</span></MenuItem>}
+      <MenuItem onClick={onUpload}><span className="om-menu-label"><RiUpload2Line size={16} />{t('Upload from computer')}</span></MenuItem>
+      {chrome && onImported && <MenuItem onClick={() => setOpen(true)}><span className="om-menu-label"><RiFolderOpenLine size={16} />{t('Import from asset library')}</span></MenuItem>}
     </Menu>
     {open && chrome && <AssetPicker title="Import from asset library" confirmLabel="Import selected version" busyLabel="Importing…" busy={busy} onClose={() => { if (!working.current) setOpen(false); }} onPick={reference => { void importReference(reference); }} />}
     <StudioToastViewport {...toast} />

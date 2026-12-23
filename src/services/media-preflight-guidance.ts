@@ -46,6 +46,7 @@ export interface PreflightTrackingContext {
   readonly clientApp?: V2ClientApp;
   readonly traceId?: string;
   readonly modality: Modality;
+  readonly isSynthetic?: boolean;
   readonly modelId: string;
   readonly modelProvider?: string;
   readonly capabilityId?: string;
@@ -476,6 +477,7 @@ function emitPreflightFailure(ctx: PreflightTrackingContext | undefined, error: 
         workType: ctx.workType,
         surface: ctx.caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: ctx.traceId ?? randomUUID(),
+        ...(ctx.isSynthetic ? { isSynthetic: true } : {}),
       },
       {
         generation_id: randomUUID(),

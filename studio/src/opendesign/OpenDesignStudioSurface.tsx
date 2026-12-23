@@ -1,3 +1,4 @@
+import { readPublicBase } from '../../../shared/public-base';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Button } from 'open-design-ui/button';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
@@ -292,7 +293,7 @@ export default function OpenDesignStudioSurface({
     return {
       embedded,
       theme,
-      apiPrefix: '',
+      apiPrefix: readPublicBase()?.apiPrefix ?? '',
       assetPrefix: '/',
       snapshot: makeSnapshot,
       subscribe: () => () => {},

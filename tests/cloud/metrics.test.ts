@@ -32,8 +32,10 @@ import {
   normalizeBullMqQueueLabel,
   recordMcpToolCall,
   recordMediaAssetPersist,
+  recordMediaGenerationFinished,
   recordMediaSavePendingRetry,
   recordSuperAgentTurn,
+  recordTurnFinishedMetric,
   renderPrometheusMetrics,
   resetMetricsForTests,
   runWithBullMqJobDuration,
@@ -1248,6 +1250,404 @@ describe('OPEND-8245 multimodal asset persistence & savePending retry metrics', 
 
     assert.throws(() =>
       parseConfig(baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '1,2,3,4,5,6,7,8,9,10,11' })),
+    );
+  });
+
+  it('exposes bounded media generation finished and fast balance reject metrics with zero baselines and internal/bot exclusions', async () => {
+    const before = await renderPrometheusMetrics();
+    assert.ok(
+      before.includes(
+        'opengame_media_generation_finished_total{surface="cloud_web",modality="image",outcome="success",failure_stage="none",failure_code="none",failure_category="none"} 0\n',
+      ),
+    );
+    assert.ok(
+      before.includes(
+        'opengame_media_generation_finished_total{surface="cloud_web",modality="image",outcome="failure",failure_stage="save",failure_code="storage_failed",failure_category="infra"} 0\n',
+      ),
+    );
+    assert.ok(
+      before.includes(
+        'opengame_turn_finished_total{surface="cloud_web",studio="design",outcome="success",failure_code="none"} 0\n',
+      ),
+    );
+    assert.ok(
+      before.includes(
+        'opengame_turn_balance_reject_total{surface="cloud_web",studio="design",fast_reject="lt_5s"} 0\n',
+      ),
+    );
+
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failureStage: 'save',
+        failureCode: 'storage_failed',
+        failureCategory: 'infra',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'success',
+      }),
+      true,
+    );
+    // Internal/bot/synthetic traffic must be excluded.
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failureStage: 'save',
+        failureCode: 'storage_failed',
+        failureCategory: 'infra',
+        isInternal: true,
+      }),
+      false,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failureStage: 'save',
+        failureCode: 'storage_failed',
+        failureCategory: 'infra',
+        isBot: true,
+      }),
+      false,
+    );
+    // Unknown outcomes are skipped instead of being silently coerced into `failure`.
+    const secretMarker = 'secret-user-prompt-should-not-leak';
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: secretMarker,
+        modality: secretMarker,
+        outcome: secretMarker,
+        failureStage: secretMarker,
+        failureCode: secretMarker,
+        failureCategory: secretMarker,
+      }),
+      false,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: secretMarker,
+        modality: secretMarker,
+      }),
+      false,
+    );
+    // Arbitrary raw text on known outcomes collapses to bounded labels without leaking.
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: secretMarker,
+        modality: secretMarker,
+        outcome: 'failure',
+        failureStage: secretMarker,
+        failureCode: secretMarker,
+        failureCategory: secretMarker,
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'cancelled',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failureStage: 'save',
+        failureCode: 'storage_failed',
+        failureCategory: 'infra',
+        isSynthetic: true,
+      }),
+      false,
+    );
+
+    assert.equal(
+      recordTurnFinishedMetric({
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failureCode: 'insufficient_balance',
+        durationMs: 1800,
+      }),
+      true,
+    );
+    assert.equal(
+      recordTurnFinishedMetric({
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failureCode: 'insufficient_balance',
+        durationMs: 6500,
+      }),
+      true,
+    );
+    assert.equal(
+      recordTurnFinishedMetric({
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failureCode: 'insufficient_balance',
+        durationMs: 1200,
+        isInternal: true,
+      }),
+      false,
+    );
+
+    const after = await renderPrometheusMetrics();
+    assert.ok(!after.includes(secretMarker));
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'success',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'other',
+        modality: 'other',
+        outcome: 'failure',
+        failure_stage: 'other',
+        failure_code: 'unknown_error',
+        failure_category: 'unknown',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'cancelled',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failure_code: 'insufficient_balance',
+      }),
+      2,
+    );
+    assert.equal(
+      await getMetricValue('opengame_turn_balance_reject_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        fast_reject: 'lt_5s',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_turn_balance_reject_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        fast_reject: 'gte_5s',
+      }),
+      1,
+    );
+  });
+
+  it('bounds unknown outcomes, unknown failure categories, durationMs fast-reject buckets, and synthetic traffic', async () => {
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'not_a_real_outcome',
+        failureCategory: 'infra',
+      }),
+      false,
+    );
+    assert.equal(recordMediaGenerationFinished({ surface: 'cloud_web', modality: 'image' }), false);
+    assert.equal(recordTurnFinishedMetric({ surface: 'cloud_web', studio: 'design', outcome: 'bogus' }), false);
+    assert.equal(recordTurnFinishedMetric({ surface: 'cloud_web', studio: 'design' }), false);
+
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'failure',
+        failureStage: 'save',
+        failureCode: 'storage_failed',
+        failureCategory: 'brand_new_category',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'audio',
+        outcome: 'failure',
+        failureStage: 'save',
+        failureCode: 'storage_failed',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'cancelled',
+      }),
+      true,
+    );
+    assert.equal(
+      recordTurnFinishedMetric({
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'cancelled',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaGenerationFinished({
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'success',
+        isSynthetic: true,
+      }),
+      false,
+    );
+    assert.equal(
+      recordTurnFinishedMetric({
+        surface: 'cloud_web',
+        studio: 'super_agent',
+        outcome: 'success',
+        isSynthetic: true,
+      }),
+      false,
+    );
+
+    const bounds: Array<number | undefined> = [
+      0,
+      4999,
+      5000,
+      -1,
+      undefined,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ];
+    for (const durationMs of bounds) {
+      assert.equal(
+        recordTurnFinishedMetric({
+          surface: 'cloud_web',
+          studio: 'motion',
+          outcome: 'failure',
+          failureCode: 'insufficient_balance',
+          ...(durationMs === undefined ? {} : { durationMs }),
+        }),
+        true,
+      );
+    }
+    for (const [expected, expectedCount] of [
+      ['lt_5s', 2],
+      ['gte_5s', 1],
+      ['unknown', 4],
+    ] as const) {
+      assert.equal(
+        await getMetricValue('opengame_turn_balance_reject_total', {
+          surface: 'cloud_web',
+          studio: 'motion',
+          fast_reject: expected,
+        }),
+        expectedCount,
+      );
+    }
+
+    const rendered = await renderPrometheusMetrics();
+    assert.ok(!rendered.includes('not_a_real_outcome'));
+    assert.ok(!rendered.includes('bogus'));
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'unknown',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'audio',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'unknown',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'cancelled',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'cancelled',
+        failure_code: 'none',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'video',
+        outcome: 'success',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      }),
+      0,
+    );
+    assert.equal(
+      await getMetricValue('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'super_agent',
+        outcome: 'success',
+        failure_code: 'none',
+      }),
+      0,
     );
   });
 });

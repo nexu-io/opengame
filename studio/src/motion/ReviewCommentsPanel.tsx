@@ -9,7 +9,6 @@ import { Button } from 'open-design-ui/button';
 import { IconButton, Tooltip } from '../components/ui';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
 import { openTeamInvitePage, shouldShowSoloTeamInvitePrompt } from './teamInvite';
@@ -24,6 +23,7 @@ import { ReviewMarkupTools, ReviewAnnotationLabel } from './ReviewMarkupTools';
 import { ReviewCommentCard } from './ReviewCommentCard';
 import { useReviewPresentationStore } from './reviewPresentationStore';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { RiArrowDownSLine, RiChat1Line, RiCloseLine, RiEditLine, RiTimeLine, RiUserAddLine } from 'open-design-ui/icons';
 
 const scopeLabels = { project: 'Whole video', frame: 'Current frame', element: 'Selected element' } as const;
 type Draft = { anchor: ReviewAnchor; sourceRevision: string; requestId: string; annotated: boolean };
@@ -254,9 +254,9 @@ function ProjectReviewComments() {
 
   const composer = draft && composerOpen && <section role="dialog" aria-modal="false" aria-label={t('Write a comment')} data-studio-keyboard-owner className="motion-review-composer hf-floating-motion flex flex-col gap-2 p-3 text-step-12" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && !review.busy) { event.preventDefault(); cancel(); } }}>
     <div className="flex items-center gap-2">
-      <RemixIcon name={draft.annotated ? 'edit-line' : 'chat-1-line'} size={14} />
+      {draft.annotated ? <RiEditLine size={14} /> : <RiChat1Line size={14} />}
       <span className="min-w-0 flex-1 truncate text-text-2" title={draft.anchor.element?.label}>{t(scopeLabels[draft.anchor.scope])}{draft.anchor.time !== undefined && ` · ${reviewTime(draft.anchor.time)}`}{draft.anchor.element && ` · ${draft.anchor.element.label}`}</span>
-      <Tooltip label={t('Cancel')}><IconButton size="xs" className="size-ctl-sm" disabled={review.busy} aria-label={t('Cancel')} icon={<RemixIcon name="close-line" size={14} />} onClick={cancel} /></Tooltip>
+      <Tooltip label={t('Cancel')}><IconButton size="xs" className="size-ctl-sm" disabled={review.busy} aria-label={t('Cancel')} icon={<RiCloseLine size={14} />} onClick={cancel} /></Tooltip>
     </div>
     {markup?.tool === 'text' && <ReviewAnnotationLabel draft={markup} />}
     <textarea ref={editor} rows={2} className="om-field w-full resize-none" aria-label={t('Comment')} placeholder={t('What should change here?')} value={text} maxLength={8000}
@@ -273,13 +273,13 @@ function ProjectReviewComments() {
   const list = <section aria-label={t('Comments')} data-studio-keyboard-owner className="flex h-full min-h-0 min-w-0 flex-col text-step-12" onKeyDown={event => event.stopPropagation()}>
     {comments.length > 0 && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border p-3">
       <span className="text-text-2">{t('Review list')} · {shown.length}</span>
-      <Menu modal={false} align="end" aria-label={t('Filter comments')} trigger={<Button size="xs" variant="ghost" aria-label={t('Filter comments')} icon={<RemixIcon name="arrow-down-s-line" size={14} />}>{t(filter === 'open' ? 'Unresolved' : filter === 'resolved' ? 'Completed' : 'All')}</Button>}>
+      <Menu modal={false} align="end" aria-label={t('Filter comments')} trigger={<Button size="xs" variant="ghost" aria-label={t('Filter comments')} icon={<RiArrowDownSLine size={14} />}>{t(filter === 'open' ? 'Unresolved' : filter === 'resolved' ? 'Completed' : 'All')}</Button>}>
         <MenuRadioGroup value={filter} onValueChange={value => setFilter(value as typeof filter)}>{(['open', 'resolved', 'all'] as const).map(value => <MenuRadioItem key={value} value={value} closeOnClick>{t(value === 'open' ? 'Unresolved' : value === 'resolved' ? 'Completed' : 'All')}</MenuRadioItem>)}</MenuRadioGroup>
       </Menu>
     </div>}
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-review-scroll>
       {review.deferred ? <div role="status" data-deferred-p2="true" className="flex flex-col items-center gap-3 px-3 py-8 text-center text-text-3">
-        <RemixIcon name="time-line" size={24} />
+        <RiTimeLine size={24} />
         <p className="text-text-1">{t('Review comments are coming in Phase 2')}</p>
         <p>{t('Frame-anchored comments and visual markup annotations are scheduled for Phase 2.')}</p>
       </div> : <>
@@ -288,13 +288,13 @@ function ProjectReviewComments() {
       </div>}
       {!review.data ? (review.error ? null : <div role="status" aria-label={t('Loading comments…')}><Skeleton className="mb-2 h-24 w-full" /><Skeleton className="h-24 w-full" /></div>)
         : !shown.length ? (!review.error && <div className="flex flex-col items-center gap-3 px-3 py-8 text-center text-text-3">
-          <RemixIcon name="chat-1-line" size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('Open Comments below the player to add a comment.')}</p>
+          <RiChat1Line size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('Open Comments below the player to add a comment.')}</p>
           {showSoloInvite && (
             <Button
               size="xs"
               variant="ghost"
               data-testid="comments-empty-invite-teammates"
-              icon={<RemixIcon name="user-add-line" size={14} />}
+              icon={<RiUserAddLine size={14} />}
               onClick={() => {
                 openTeamInvitePage(account, {
                   page: 'studio',

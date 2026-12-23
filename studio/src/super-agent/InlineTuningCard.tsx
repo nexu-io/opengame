@@ -18,9 +18,9 @@ import {
 import { useI18n } from '../i18n/I18n';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
-import { ArrowCounterClockwise, Check, SlidersHorizontal, Sparkle } from '../icons/RemixIcons';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
 import './gameTuning.css';
+import { RiAnticlockwiseLine, RiCheckLine, RiEqualizerLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export interface TuningParamRowProps {
   gameId: string;
@@ -199,7 +199,7 @@ export function InlineTuningCard({
       <div className="om-sa-tune-collapsed" data-tuning-card-collapsed="true">
         <div className="om-sa-tune-collapsed-left">
           <span className="om-sa-tune-check" aria-hidden="true">
-            <Check size={11} />
+            <RiCheckLine size={11} />
           </span>
           <span className="om-sa-tune-collapsed-text">
             <strong>{card.action === 'commit' ? t('Saved feel tuning') : t('Applied live tuning')}</strong>
@@ -254,7 +254,7 @@ export function InlineTuningCard({
     >
       <div className="om-sa-tune-card-head">
         <div className="om-sa-tune-card-title">
-          <Sparkle size={13} className="om-sa-tune-spark" />
+          <RiSparklingLine size={13} className="om-sa-tune-spark" />
           <span>{t('Live tuning')}</span>
           {totalCount > 0 && (
             <span className="om-sa-tune-count-pill">
@@ -342,7 +342,7 @@ export function InlineTuningCard({
                 handleOpenAllDrawer();
               }}
             >
-              <SlidersHorizontal size={12} />
+              <RiEqualizerLine size={12} />
               <span>{t('All {count} params', { count: totalCount })}</span>
             </Button>
           )}
@@ -356,7 +356,7 @@ export function InlineTuningCard({
             disabled={dirtyCount === 0}
             onClick={() => void handleReset()}
           >
-            <ArrowCounterClockwise size={12} />
+            <RiAnticlockwiseLine size={12} />
             <span>{t('Reset')}</span>
           </Button>
           {!readOnly && (

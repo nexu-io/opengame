@@ -3,7 +3,6 @@ import { OverflowText } from "../ui/OverflowText";
 import { previewBlockColor } from "./blockColorDraft";
 import { ColorField } from "./propertyPanelColor";
 import { FieldInput, NativeSelect } from "../ui/FormField";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { systemMessage } from "../../i18n/systemMessages";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
@@ -14,6 +13,7 @@ import { trackBlockParamCommit } from "../../telemetry/events";
 import { StudioFileConflictError } from "../../utils/studioSaveDiagnostics";
 import { createTypingSave } from "../../utils/typingSave";
 import { serializeStudioFileMutation } from "../../utils/studioFileMutationCoordinator";
+import { RiCloseLine } from "open-design-ui/icons";
 const loadParameterEditor = () => import("../../../../packages/edit-core/composition-variable");
 
 interface BlockParamsPanelProps {
@@ -169,7 +169,7 @@ export const BlockParamsPanel = memo(function BlockParamsPanel({
           onClick={onClose}
           aria-label={t("Close block parameters")}
           className="p-1.5 -m-1 text-neutral-500 hover:text-neutral-300 active:scale-[0.97] transition-colors"
-          icon={<RemixIcon name="close-line" size={14} />}
+          icon={<RiCloseLine size={14} />}
         />
       </div>
 

@@ -15,6 +15,7 @@ import { PlatformIcon } from '../../../../packages/design-system/react/PlatformI
 import { RemixIcon } from '../../icons/RemixIcons';
 import { trackV2ElementClicked } from '../../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract';
+import { RiArrowDownSLine, RiArrowRightUpLine, RiClosedCaptioningLine, RiFileCopyLine, RiFileVideoLine, RiSparklingLine } from 'open-design-ui/icons';
 
 /** A clipboard handoff only; editing and rendering stay with the public MCP operations. */
 export function PlatformExportPanel({ onClose }: { onClose: () => void }) {
@@ -69,7 +70,7 @@ function PlatformExportContent({ projectId, onClose }: { projectId: string | nul
   return <div className="flex min-h-0 flex-1 flex-col" data-testid="platform-export-panel">
     <div data-testid="platform-export-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
     <div className="flex flex-col gap-3">
-      <div className="flex min-w-0 items-center gap-2 text-step-11 text-text-3"><RemixIcon name="file-video-line" size={14} /><span className="shrink-0">{t('Current project')}</span><span className="truncate text-text-1" title={title}>{title}</span></div>
+      <div className="flex min-w-0 items-center gap-2 text-step-11 text-text-3"><RiFileVideoLine size={14} /><span className="shrink-0">{t('Current project')}</span><span className="truncate text-text-1" title={title}>{title}</span></div>
       <div className="flex flex-col gap-2"><span className="text-step-11 font-medium text-text-2">{t('Platform')}</span>
         <ChoiceTiles label={t('Platform')} value={target} disabled={copying} className="grid grid-cols-4 gap-1.5" options={platformExportTargets.map(item => ({ value: item.id, label: t(item.label), icon: <PlatformIcon platform={item.id} /> }))} onChange={setTarget} />
       </div>
@@ -77,7 +78,7 @@ function PlatformExportContent({ projectId, onClose }: { projectId: string | nul
         <Select label={t('Goal')} value={goal} disabled={copying} options={platformExportGoals.map(item => ({ value: item.id, label: t(item.label), icon: <RemixIcon name={goalIcons[item.id]} size={16} /> }))} onCommit={value => setGoal(value as PlatformExportGoal)} />
         <p className="text-step-11 leading-relaxed text-text-3">{t(platformExportGoals.find(item => item.id === goal)!.description)}</p>
       </div>
-      <details><summary className="om-disclosure-summary">{t('Customize version')}<RemixIcon name="arrow-down-s-line" size={14} /></summary>
+      <details><summary className="om-disclosure-summary">{t('Customize version')}<RiArrowDownSLine size={14} /></summary>
       <div className="flex flex-col gap-3 pt-3">
       <div className="grid grid-cols-2 gap-2">
         <div className="flex min-w-0 flex-col gap-1"><span className="text-step-11 text-text-2">{t('Aspect ratio')}</span>
@@ -92,18 +93,18 @@ function PlatformExportContent({ projectId, onClose }: { projectId: string | nul
       </div>
       <div className={goal === 'highlights' ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
         <div className="flex min-w-0 flex-col gap-1"><span className="text-step-11 text-text-2">{t('Captions')}</span>
-          <Select label={t('Captions')} value={settings.captions} disabled={copying} options={platformExportCaptions.map(item => ({ value: item.id, label: t(item.label), icon: <RemixIcon name="closed-captioning-line" size={14} /> }))} onCommit={value => configure('captions', value as PlatformExportOptions['captions'])} />
+          <Select label={t('Captions')} value={settings.captions} disabled={copying} options={platformExportCaptions.map(item => ({ value: item.id, label: t(item.label), icon: <RiClosedCaptioningLine size={14} /> }))} onCommit={value => configure('captions', value as PlatformExportOptions['captions'])} />
         </div>
         {goal === 'highlights' && <div className="flex min-w-0 flex-col gap-1"><span className="text-step-11 text-text-2">{t('Clip count')}</span>
           <Select label={t('Clip count')} value={String(settings.clipCount)} disabled={copying} options={[1, 2, 3].map(count => ({ value: String(count), label: t('Up to {count}', { count }) }))} onCommit={value => configure('clipCount', Number(value) as 1 | 2 | 3)} />
         </div>}
       </div>
       {settings.captions !== 'none' && <div className="flex flex-col gap-1"><span className="text-step-11 text-text-2">{t('Subtitle language')}</span><Select label={t('Subtitle language')} value={languages} disabled={copying} options={[{ value: '', label: t('Source language') }, ...subtitleLanguages.map(language => ({ value: language.name, label: language.label }))]} onCommit={setLanguages} /></div>}
-      <details><summary className="om-disclosure-summary">{t('Additional requirements (optional)')}<RemixIcon name="arrow-down-s-line" size={14} /></summary>
+      <details><summary className="om-disclosure-summary">{t('Additional requirements (optional)')}<RiArrowDownSLine size={14} /></summary>
         <textarea className="om-field min-h-16 w-full resize-y text-step-12" aria-label={t('Additional requirements (optional)')} placeholder={t('e.g. Keep the opening hook and original narration')} rows={2} maxLength={2000} disabled={copying} value={notes} onChange={event => setNotes(event.target.value)} />
       </details>
       </div></details>
-      <div className="om-handoff-summary" data-testid="platform-export-summary"><RemixIcon name="sparkling-line" size={20} /><div className="min-w-0">
+      <div className="om-handoff-summary" data-testid="platform-export-summary"><RiSparklingLine size={20} /><div className="min-w-0">
         <p className="text-step-12 font-medium">{t('Editable copy + MP4')}</p>
         <p className="text-step-11 text-text-3">{settings.canvas.width} × {settings.canvas.height} · {goal === 'adapt' ? t('Original duration') : t('{duration} seconds', { duration: settings.duration })}{goal === 'highlights' ? ' · ' + t('Up to {count}', { count: settings.clipCount }) : ''}</p>
       </div></div>
@@ -117,7 +118,7 @@ function PlatformExportContent({ projectId, onClose }: { projectId: string | nul
           : !info ? <div role="status" aria-label={t('Loading settings…')}><Skeleton className="h-8 w-full" /></div>
             : <p className="text-step-11 leading-relaxed text-text-3">{t('Paste into your Agent to create and export this version.')}</p>}
       </div>
-      <Button variant="primary" size="md" loading={copying} disabled={!info || !available} icon={<RemixIcon name="file-copy-line" size={16} />} onClick={() => {
+      <Button variant="primary" size="md" loading={copying} disabled={!info || !available} icon={<RiFileCopyLine size={16} />} onClick={() => {
         const workId = sanitizeV2EntityId(projectId ?? undefined);
         trackV2ElementClicked({
           page: 'studio',
@@ -137,7 +138,7 @@ function PlatformExportContent({ projectId, onClose }: { projectId: string | nul
         }, { studio: 'motion' });
         onClose();
         openConnections('platform_export');
-      }}>{t('Connection help')}<RemixIcon name="arrow-right-up-line" size={12} /></Button>
+      }}>{t('Connection help')}<RiArrowRightUpLine size={12} /></Button>
     </div>
     <StudioToastViewport {...toast} />
   </div>;

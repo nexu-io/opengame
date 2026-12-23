@@ -140,20 +140,34 @@ export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudW
 export function buildCloudSubscriptionUrl(
   attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
-  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge' },
+  options?: {
+    requireAuth?: boolean;
+    loginForGuest?: boolean;
+    persistAuthContext?: boolean;
+    billing?: 'plan' | 'recharge';
+    recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+    billingCycle?: 'monthly' | 'yearly';
+    placementId?: string;
+  },
 ): string {
+  const customPlacementId = options?.placementId?.trim();
+  const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)
+    ? customPlacementId.toLowerCase()
+    : undefined;
   const params = new URLSearchParams({
     billing: options?.billing ?? 'plan',
     od_origin: currentProductId(),
     od_entry_source: attribution.hookId,
     od_entry_id: attributedEntryId(attribution.entryId),
     od_entry_at: new Date().toISOString(),
-    od_placement_id: buildPlacementId(
+    od_placement_id: safePlacementId ?? buildPlacementId(
       'gui',
       'studio',
       attribution.studioId ?? 'settings',
       attribution.modality ?? 'all',
     ),
+    ...(options?.recommendedPlan ? { plan: options.recommendedPlan, plan_id: options.recommendedPlan } : {}),
+    ...(options?.billingCycle ? { interval: options.billingCycle, billing_interval: options.billingCycle, billing_cycle: options.billingCycle } : {}),
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });
@@ -186,9 +200,9 @@ export function buildCloudSubscriptionUrl(
     for (const [key, value] of params.entries()) {
       handoff.searchParams.set(key, value);
     }
-    // A guest who explicitly signed out must authenticate before the subscription handoff.
-    if (freshSignIn) {
-      handoff.searchParams.set('prompt', 'login');
+    // Guests must authenticate before a workspace-bound recharge/subscription handoff instead of hitting 401.
+    if (freshSignIn || (account?.state !== 'signed-in' && options?.loginForGuest)) {
+      if (freshSignIn) handoff.searchParams.set('prompt', 'login');
       return new URL(buildLoginUrl(handoff.pathname + handoff.search, attribution), baseOrigin).href;
     }
     return handoff.href;

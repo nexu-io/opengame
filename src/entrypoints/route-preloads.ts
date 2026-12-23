@@ -119,6 +119,7 @@ export function resolvePreloadLocaleNamespaces(
     if (page === '404') return ['core'];
     if (page === 'explore') return ROUTE_LOCALE_NAMESPACES.explore;
     if (page === 'agent') return ROUTE_LOCALE_NAMESPACES.agent;
+    if (page === 'short-drama') return ['core'];
     if (page === 'motion') return ['core', 'assets', 'skills'];
     if (page === 'assets') return CREATIVE_STUDIO_NAMESPACES;
     if (page === 'skills') return ['core', 'skills', 'assets'];

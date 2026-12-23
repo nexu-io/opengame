@@ -11,6 +11,22 @@ import { Readable, Writable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readdir } from 'node:fs/promises';
 
+test('the local Short Drama Studio serves only its three preview assets', () => fixture(async store => {
+  const request = transport(store);
+  for (const [file, mime] of [['index.html', 'text/html'], ['opentv.css', 'text/css'], ['features.js', 'text/javascript']]) {
+    const response = await request('/short-drama-preview/' + file);
+    assert.equal(response.status, 200, file);
+    assert.equal(response.headers.get('content-type'), mime + '; charset=utf-8');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    if (file === 'index.html') {
+      const html = await response.text();
+      assert.match(html, /data-tv-feature-panel="2"/);
+      assert.doesNotMatch(html, /<a\s+[^>]*href=/);
+    }
+  }
+  assert.equal((await request('/short-drama-preview/unknown.js')).status, 404);
+}));
+
 test('wrapper serves the locally built Motion editor and hides local source/runtime files', () => fixture(async store => {
   const request = transport(store);
   const html = await (await request('/')).text(); assert.match(html, /data-motion-studio/);

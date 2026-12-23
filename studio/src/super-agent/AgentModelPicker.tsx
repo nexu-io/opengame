@@ -26,6 +26,7 @@ import { isUltraPlanTier } from '../motion/yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from '../motion/yearEndTracking';
 import { ModelAvatar, ProviderAvatar } from '../motion/settingsPrimitives';
 import type { AgentSelection } from './ConversationStream';
+import { RiArrowDownSLine, RiArrowRightUpLine, RiBookmarkFill, RiBookmarkLine, RiCheckLine, RiCloseLine, RiCloudLine, RiComputerLine, RiFlashlightFill, RiInformationFill, RiLink, RiLoader4Line, RiLockLine, RiPlugLine, RiRefreshLine, RiRobotLine, RiSearchLine, RiSparklingFill } from 'open-design-ui/icons';
 
 export type EngineChoice = {
   id: SuperAgentEngine;
@@ -395,10 +396,10 @@ export function AgentModelPicker({
         >
           {compactTrigger && <span className="om-sa-status-dot" data-ready={ready || undefined} aria-hidden="true" />}
           {noRunnableAgent ? (
-            <span className="om-sa-model-avatar" aria-hidden="true"><RemixIcon name="plug-line" size={14} /></span>
+            <span className="om-sa-model-avatar" aria-hidden="true"><RiPlugLine size={14} /></span>
           ) : cloud && !cloudHasResolvedModel ? (
             <span className="om-sa-model-avatar" data-engine={selection.engine} aria-hidden="true">
-              <RemixIcon name={runtimesLoading ? 'loader-4-line' : 'cloud-line'} size={14} className={runtimesLoading ? 'om-sa-spin' : undefined} />
+              {runtimesLoading ? <RiLoader4Line size={14} className={runtimesLoading ? 'om-sa-spin' : undefined} /> : <RiCloudLine size={14} className={runtimesLoading ? 'om-sa-spin' : undefined} />}
             </span>
           ) : <span className="om-sa-model-avatar" data-engine={selection.engine} aria-hidden="true">
             {selection.model !== 'default' ? (
@@ -415,11 +416,11 @@ export function AgentModelPicker({
           )}
           {!compactTrigger && activeRuntime && activeRuntime.kind !== 'local-direct' && !cloud && (
             <span className="om-sa-runtime-chip">
-              <RemixIcon name={activeRuntime.kind === 'local-bridge' ? 'link' : 'plug-line'} size={11} />
+              {activeRuntime.kind === 'local-bridge' ? <RiLink size={11} /> : <RiPlugLine size={11} />}
               <span>{t(activeRuntime.name)}</span>
             </span>
           )}
-          {!compactTrigger && <RemixIcon name="arrow-down-s-line" size={15} />}
+          {!compactTrigger && <RiArrowDownSLine size={15} />}
         </Button>
       }
     >
@@ -482,7 +483,7 @@ export function AgentModelPicker({
                 setSearch('');
               }}
             >
-              <RemixIcon name={isFavoritesTab ? 'bookmark-fill' : 'bookmark-line'} size={16} />
+              {isFavoritesTab ? <RiBookmarkFill size={16} /> : <RiBookmarkLine size={16} />}
             </Button>
 
             <span className="om-sa-model-rail-sep" aria-hidden="true" />
@@ -535,7 +536,7 @@ export function AgentModelPicker({
           {/* Middle column: Search + Model list */}
           <div className="om-sa-model-col">
             <div className="om-sa-model-search">
-              <RemixIcon name="search-line" size={14} />
+              <RiSearchLine size={14} />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -553,7 +554,7 @@ export function AgentModelPicker({
                     setSearch('');
                     searchInputRef.current?.focus();
                   }}
-                  icon={<RemixIcon name="close-line" size={12} />}
+                  icon={<RiCloseLine size={12} />}
                 />
               )}
             </div>
@@ -574,7 +575,7 @@ export function AgentModelPicker({
                         className="om-sa-model-empty-cta"
                         onClick={() => toggleFavorite(selection.engine, selectedModelMeta.id)}
                       >
-                        <RemixIcon name="bookmark-line" size={13} />
+                        <RiBookmarkLine size={13} />
                         <span>{t('Bookmark {model}', { model: selectedModelMeta.label })}</span>
                       </Button>
                     )}
@@ -607,7 +608,7 @@ export function AgentModelPicker({
                             {!cloud && <span className="om-sa-model-tag" data-tone={choice.id}>{choice.label}</span>}
                             {hasReasoning && (
                               <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
-                                <RemixIcon name="sparkling-fill" size={10} />
+                                <RiSparklingFill size={10} />
                               </span>
                             )}
                           </span>
@@ -624,9 +625,9 @@ export function AgentModelPicker({
                               event.stopPropagation();
                               toggleFavorite(choice.id, model.id);
                             }}
-                            icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
+                            icon={(isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />)}
                           />
-                          {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                          {isSelected && <RiCheckLine size={14} className="om-sa-model-check" />}
                         </div>
                       </div>
                     );
@@ -684,7 +685,7 @@ export function AgentModelPicker({
                             className="om-sa-model-empty-cta"
                             onClick={() => onRefreshRuntimes()}
                           >
-                            <RemixIcon name="refresh-line" size={13} />
+                            <RiRefreshLine size={13} />
                             <span>{t('Retry')}</span>
                           </Button>
                         )}
@@ -697,7 +698,7 @@ export function AgentModelPicker({
                             (!runtimeOnline && onOpenRuntimeSettings ? onOpenRuntimeSettings : onOpenAgentSettings)();
                           }}
                         >
-                          <RemixIcon name="plug-line" size={13} />
+                          <RiPlugLine size={13} />
                           <span>{t('Connect Agent')}</span>
                         </Button>}
                       </div>
@@ -706,7 +707,7 @@ export function AgentModelPicker({
                     <>
                       {mediaToolsExpected && !agentSupportsOpenMotionTools(choice.agent ?? { id: choice.id }) && (
                         <div className="om-sa-model-capability-note" data-agent-capability="no-media-tools">
-                          <RemixIcon name="information-fill" size={14} aria-hidden="true" />
+                          <RiInformationFill size={14} aria-hidden="true" />
                           <span>
                             {mediaReadyChoice
                               ? t('This Agent can’t generate AI images, video or audio here. Switch to {agent} to create media.', { agent: mediaReadyChoice.label })
@@ -745,7 +746,7 @@ export function AgentModelPicker({
                           </Button>
                           {isDefaultSelected && (
                             <div className="om-sa-model-row-end">
-                              <RemixIcon name="check-line" size={14} className="om-sa-model-check" />
+                              <RiCheckLine size={14} className="om-sa-model-check" />
                             </div>
                           )}
                         </div>
@@ -770,7 +771,7 @@ export function AgentModelPicker({
                             </span>
                           </Button>
                           <div className="om-sa-model-row-end">
-                            <RemixIcon name="check-line" size={14} className="om-sa-model-check" />
+                            <RiCheckLine size={14} className="om-sa-model-check" />
                           </div>
                         </div>
                       )}
@@ -810,7 +811,7 @@ export function AgentModelPicker({
                                   <strong>{model.label}</strong>
                                   {hasReasoning && (
                                     <span className="om-sa-model-tag" data-tone="reasoning" aria-hidden="true">
-                                      <RemixIcon name="sparkling-fill" size={10} />
+                                      <RiSparklingFill size={10} />
                                     </span>
                                   )}
                                 </span>
@@ -827,9 +828,9 @@ export function AgentModelPicker({
                                     event.stopPropagation();
                                     toggleFavorite(choice.id, model.id);
                                   }}
-                                  icon={<RemixIcon name={isFav ? 'bookmark-fill' : 'bookmark-line'} size={13} />}
+                                  icon={(isFav ? <RiBookmarkFill size={13} /> : <RiBookmarkLine size={13} />)}
                                 />
-                                {isSelected && <RemixIcon name="check-line" size={14} className="om-sa-model-check" />}
+                                {isSelected && <RiCheckLine size={14} className="om-sa-model-check" />}
                               </div>
                             </div>
                           </Fragment>
@@ -845,7 +846,7 @@ export function AgentModelPicker({
                             </span>
                             <span className="om-sa-model-option-text"><strong>{model.label}</strong></span>
                             <span className="om-sa-model-tag">
-                              <RemixIcon name="lock-line" size={11} />
+                              <RiLockLine size={11} />
                               {model.minPlan === 'go' ? 'Go' : model.minPlan === 'plus' ? 'Plus' : 'Pro'}
                             </span>
                           </Button>
@@ -887,7 +888,7 @@ export function AgentModelPicker({
                       onClick={() => selectThinkingLevel(thinkingTarget.engine, thinkingTarget.model.id, level)}
                     >
                       <span>{formatReasoningLabel(level, t)}</span>
-                      {isLevelActive && <RemixIcon name="check-line" size={14} />}
+                      {isLevelActive && <RiCheckLine size={14} />}
                     </Button>
                   );
                 })}
@@ -898,7 +899,7 @@ export function AgentModelPicker({
 
         {!campaign && !isUltra && locked.length ? (
           <Button variant="plain" className="om-sa-model-yearend-bar" onClick={() => openGate(locked[0].minPlan)}>
-            <RemixIcon name="flashlight-fill" size={11} />
+            <RiFlashlightFill size={11} />
             <span className="om-sa-model-yearend-copy">{t('Upgrade plan for this model')}</span>
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
           </Button>
@@ -941,7 +942,7 @@ export function AgentModelPicker({
                 reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: studioId });
                 reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: studioId });
               }} />}
-              <RemixIcon name="flashlight-fill" size={11} />
+              <RiFlashlightFill size={11} />
               <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>
               <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
             </a>
@@ -958,9 +959,9 @@ export function AgentModelPicker({
               (onOpenRuntimeSettings ?? onOpenAgentSettings)();
             }}
           >
-            <RemixIcon name="computer-line" size={14} />
+            <RiComputerLine size={14} />
             <span>{t('Connected Computers')}</span>
-            <RemixIcon name="arrow-right-up-line" size={13} />
+            <RiArrowRightUpLine size={13} />
           </Button>
           <Button
             variant="plain"
@@ -971,9 +972,9 @@ export function AgentModelPicker({
               onOpenAgentSettings();
             }}
           >
-            <RemixIcon name="robot-line" size={14} />
+            <RiRobotLine size={14} />
             <span>{t('Manage Local Agents')}</span>
-            <RemixIcon name="arrow-right-up-line" size={13} />
+            <RiArrowRightUpLine size={13} />
           </Button>
         </div>}
       </div>

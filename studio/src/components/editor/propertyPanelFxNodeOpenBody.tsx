@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 /**
@@ -27,6 +26,7 @@ import { trackProfileCommitted } from "./audioFxTelemetry.js";
 import { FxParamRow } from "./propertyPanelFxControls.js";
 import { FxBandRuler } from "./propertyPanelFxBandRuler.js";
 import { FxNodeParams, type FxNodeControlHandlers } from "./propertyPanelFxNodeParams.js";
+import { RiArrowDownSFill, RiArrowRightSFill } from "open-design-ui/icons";
 
 /**
  * The derived one-knob face, for a module with no real parameter that can be
@@ -250,7 +250,7 @@ export function FxNodeOpenBody({
           aria-expanded={details}
           onClick={onToggleDetails}
         >
-          <RemixIcon name={details ? "arrow-down-s-fill" : "arrow-right-s-fill"} size={12} />
+          {details ? <RiArrowDownSFill size={12} /> : <RiArrowRightSFill size={12} />}
           {t("Details:")}{" "}{t(registryDef.label)}
         </Button>
       ) : (

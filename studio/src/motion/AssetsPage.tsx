@@ -14,7 +14,6 @@ import { findCapability } from '../../../shared/capability-registry';
 import { modelReferenceLimit, resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { AssetBrowserContent, useAssetBrowser, type AssetKind } from './AssetBrowser';
@@ -87,6 +86,7 @@ import mediaStudioMaterial from '../../../packages/design-system/domains/media-s
 import './assets.css';
 import { clearStudioRemixParams, initialStudioMobileView } from './studioUrlPrefill';
 import { publicUrl } from '../utils/publicBase';
+import { RiFolderOpenLine, RiLoginBoxLine } from 'open-design-ui/icons';
 
 const LazyStudioCommunityShowcase = lazy(() => Promise.all([
   import('./StudioCommunityShowcase'),
@@ -1386,11 +1386,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         </Suspense>
       ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState /> : localGuestEntry ? (
         <section className="om-assets-guest-empty" aria-label={t('Sign in to generate with OpenDesign models')}>
-          <div className="om-assets-guest-icon" aria-hidden="true"><RemixIcon name="folder-open-line" size={28} /></div>
+          <div className="om-assets-guest-icon" aria-hidden="true"><RiFolderOpenLine size={28} /></div>
           <h2 className="om-title">{t('Sign in to generate with OpenDesign models')}</h2>
           <p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p>
           <Button variant="plain" className="om-button h-auto" data-primary onClick={openAccount}>
-            <RemixIcon name="login-box-line" size={16} />{t('Sign in with OpenDesign')}
+            <RiLoginBoxLine size={16} />{t('Sign in with OpenDesign')}
           </Button>
         </section>
       ) : guide ? studioGuide : studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
