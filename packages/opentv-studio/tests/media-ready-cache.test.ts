@@ -1,16 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AUTO_RENEW_MAX_ATTEMPTS,
+  AUTO_RENEW_WINDOW_MS,
   MAX_IMAGE_DIM_ENTRIES,
   MAX_READY_PREVIEW_KEYS,
   buildReadyPreviewCacheKey,
   clearImageDimensionsCache,
   clearMediaPreviewReadyCache,
+  consumeAutoRenewAttempt,
   forgetMediaPreviewReady,
   getCachedImageDimensions,
   isMediaPreviewReady,
   markMediaPreviewReady,
   setCachedImageDimensions,
+  type AutoRenewTracker,
 } from '../web/src/components/canvas/nodes/mediaReadyCache.ts';
 
 test('ready preview cache scopes to image assets with resolved URLs, forgets on error, and bounds LRU size', () => {
@@ -79,4 +83,26 @@ test('image dimensions cache preserves measured dimensions across remounts and b
   } finally {
     clearImageDimensionsCache();
   }
+});
+
+test('auto-renew tracker allows bounded retries within cooldown window and resets after window expires (OPEND-8694)', () => {
+  let tracker: AutoRenewTracker | null = null;
+  const t0 = 1_000_000;
+  for (let i = 0; i < AUTO_RENEW_MAX_ATTEMPTS; i++) {
+    const res = consumeAutoRenewAttempt(tracker, 'asset-1', t0 + i * 1000);
+    assert.equal(res.allowed, true);
+    tracker = res.next;
+  }
+  const blocked = consumeAutoRenewAttempt(tracker, 'asset-1', t0 + 5_000);
+  assert.equal(blocked.allowed, false);
+
+  // After cooldown window elapses, automatic renewal is allowed again.
+  const reopened = consumeAutoRenewAttempt(tracker, 'asset-1', t0 + AUTO_RENEW_WINDOW_MS + 1);
+  assert.equal(reopened.allowed, true);
+  assert.equal(reopened.next.attempts, 1);
+
+  // Switching to a different asset resets immediately.
+  const other = consumeAutoRenewAttempt(blocked.next, 'asset-2', t0 + 6_000);
+  assert.equal(other.allowed, true);
+  assert.equal(other.next.attempts, 1);
 });

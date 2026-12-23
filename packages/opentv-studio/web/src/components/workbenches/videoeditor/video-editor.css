@@ -455,6 +455,19 @@
   font-size: var(--od-text-sm);
 }
 
+.otv-ve-stage-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--od-space-6);
+  background: var(--otv-media-scrim);
+  color: var(--otv-preview-dark-ink);
+  font-size: var(--od-text-xs);
+  pointer-events: none;
+}
+
 .otv-ve-stage-badge {
   position: absolute;
   top: var(--od-space-10);

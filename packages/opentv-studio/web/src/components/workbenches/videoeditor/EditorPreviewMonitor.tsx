@@ -6,6 +6,7 @@ import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
 import RiCollapseDiagonalLine from 'open-design-ui/icons/collapse-diagonal-line';
 import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
+import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiPauseLine from 'open-design-ui/icons/pause-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
 import RiSkipBackLine from 'open-design-ui/icons/skip-back-line';
@@ -30,6 +31,7 @@ import {
 export interface EditorPreviewMonitorProps {
   timeline: EditorTimelineState;
   projectId: string | null;
+  posterUrlByNodeId?: Readonly<Record<string, string>>;
   playhead: StoreApi<number>;
   playing: boolean;
   muted: boolean;
@@ -90,6 +92,7 @@ function getTransitionLayerStyle(
 export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   timeline,
   projectId,
+  posterUrlByNodeId,
   playhead,
   playing,
   muted,
@@ -111,6 +114,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
     key: '',
     count: 0,
   });
+  const [readyVideoKey, setReadyVideoKey] = useState('');
 
   playingRef.current = playing;
   onPlayingRef.current = onPlayingChange;
@@ -172,6 +176,14 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   const activeUrl = activeCandidates[activeFailCount] ?? '';
   const activeMediaExhausted = Boolean(
     activeClip && activeFailCount >= activeCandidates.length,
+  );
+  const activeVideoKey = activeClip && activeUrl ? `${activeClip.id}:${activeUrl}` : '';
+  const activePosterUrl =
+    activeClip?.kind === 'video' && activeClip.sourceNodeId
+      ? posterUrlByNodeId?.[activeClip.sourceNodeId]
+      : undefined;
+  const activeVideoLoading = Boolean(
+    activeClip?.kind === 'video' && activeUrl && !activeMediaExhausted && readyVideoKey !== activeVideoKey,
   );
   const outgoingUrl = outgoingClip ? resolveMediaSrc(projectId, outgoingClip) : '';
 
@@ -375,49 +387,63 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
             {activeClip && activeUrl ? (
               <div className="otv-ve-stage-layer" style={incomingTransStyle}>
                 {activeClip.kind === 'video' ? (
-                  <video
-                    key={`${activeClip.id}:${activeUrl}`}
-                    ref={activeVideoRef}
-                    src={activeUrl}
-                    playsInline
-                    preload="auto"
-                    style={{ filter: getPreviewCssFilter(activeClip) }}
-                    onLoadedMetadata={(e) => {
-                      const el = e.currentTarget;
-                      const targetTime = computeClipTargetTime(
-                        activeClip,
-                        playhead.getState(),
-                        el.duration,
-                      );
-                      if (Math.abs(el.currentTime - targetTime) > SEEK_EPSILON_SEC) {
-                        try {
-                          el.currentTime = targetTime;
-                        } catch {
-                          // Ignore seek errors
+                  <>
+                    <video
+                      key={activeVideoKey}
+                      ref={activeVideoRef}
+                      src={activeUrl}
+                      poster={activePosterUrl}
+                      playsInline
+                      preload="auto"
+                      style={{ filter: getPreviewCssFilter(activeClip) }}
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        const targetTime = computeClipTargetTime(
+                          activeClip,
+                          playhead.getState(),
+                          el.duration,
+                        );
+                        if (Math.abs(el.currentTime - targetTime) > SEEK_EPSILON_SEC) {
+                          try {
+                            el.currentTime = targetTime;
+                          } catch {
+                            // Ignore seek errors
+                          }
+                        } else if (!playingRef.current && el.readyState < 2 && targetTime === 0) {
+                          // Nudge Chromium/Electron to paint frame 0 when paused at start
+                          try {
+                            el.currentTime = Math.min(0.001, Number.isFinite(el.duration) ? el.duration : 0.001);
+                          } catch {
+                            // Ignore seek errors
+                          }
                         }
-                      } else if (!playingRef.current && el.readyState < 2 && targetTime === 0) {
-                        // Nudge Chromium/Electron to paint frame 0 when paused at start
-                        try {
-                          el.currentTime = Math.min(0.001, Number.isFinite(el.duration) ? el.duration : 0.001);
-                        } catch {
-                          // Ignore seek errors
+                        if (el.readyState >= 2) {
+                          setReadyVideoKey(activeVideoKey);
                         }
-                      }
-                      if (Number.isFinite(el.duration) && el.duration > 0) {
-                        onResolveClipSourceDuration?.(activeClip.id, el.duration);
-                      }
-                      if (playingRef.current && el.paused) {
-                        playVideoSafely(el);
-                      }
-                    }}
-                    onError={() => {
-                      setMediaFailState((prev) => ({
-                        key: activeMediaKey,
-                        count: prev.key === activeMediaKey ? prev.count + 1 : 1,
-                      }));
-                    }}
-                    onClick={() => onPlayingChange(!playing)}
-                  />
+                        if (Number.isFinite(el.duration) && el.duration > 0) {
+                          onResolveClipSourceDuration?.(activeClip.id, el.duration);
+                        }
+                        if (playingRef.current && el.paused) {
+                          playVideoSafely(el);
+                        }
+                      }}
+                      onLoadedData={() => setReadyVideoKey(activeVideoKey)}
+                      onCanPlay={() => setReadyVideoKey(activeVideoKey)}
+                      onError={() => {
+                        setMediaFailState((prev) => ({
+                          key: activeMediaKey,
+                          count: prev.key === activeMediaKey ? prev.count + 1 : 1,
+                        }));
+                      }}
+                      onClick={() => onPlayingChange(!playing)}
+                    />
+                    {activeVideoLoading && (
+                      <div className="otv-ve-stage-loading" role="status" aria-live="polite">
+                        <RiLoader4Line size={16} className="otv-spin" aria-hidden="true" />
+                        <span>{isZh ? '视频加载中…' : 'Loading video…'}</span>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <img
                     key={`${activeClip.id}:${activeUrl}`}

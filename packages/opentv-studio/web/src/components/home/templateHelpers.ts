@@ -42,6 +42,15 @@ export function shouldShowWorkflowNodes(previewNodeCount: number): boolean {
   return previewNodeCount > 0;
 }
 
+export function canPreviewTemplateCanvas(
+  item: TemplateModeInput & { serverTemplateId?: string | null },
+): boolean {
+  if (!item.serverTemplateId) return false;
+  const mode = resolveTemplateMode(item);
+  if (mode === 'agent-remix') return false;
+  return Boolean(item.hasBundle || item.buildGraph || (item.nodes?.length ?? 0) > 0 || item.nodeCount > 0);
+}
+
 export function filterVisibleCategories<T extends { id: string }>(
   categories: readonly T[],
   items: readonly { category: string }[],

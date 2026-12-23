@@ -581,6 +581,7 @@ export interface TemplatePreviewMetadata {
 export interface TemplatePreviewResponse {
   template: TemplatePreviewMetadata;
   canvases: TemplatePreviewCanvas[];
+  hasCanvas?: boolean;
   readOnly: true;
 }
 

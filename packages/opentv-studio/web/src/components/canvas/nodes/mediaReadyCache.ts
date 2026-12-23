@@ -83,3 +83,33 @@ export function setCachedImageDimensions(url: string, dims: CachedImageDimension
 export function clearImageDimensionsCache(): void {
   imageDimensionsCache.clear();
 }
+
+export const AUTO_RENEW_MAX_ATTEMPTS = 3;
+export const AUTO_RENEW_WINDOW_MS = 30_000;
+
+export type AutoRenewTracker = {
+  assetId: string;
+  attempts: number;
+  windowStartMs: number;
+};
+
+/**
+ * Allows bounded automatic cloud media URL renewals within a rolling cooldown window
+ * (OPEND-8694) instead of permanently locking out an asset after a single transient glitch.
+ */
+export function consumeAutoRenewAttempt(
+  prev: AutoRenewTracker | null,
+  assetId: string,
+  nowMs = Date.now(),
+): { allowed: boolean; next: AutoRenewTracker } {
+  if (!prev || prev.assetId !== assetId || nowMs - prev.windowStartMs >= AUTO_RENEW_WINDOW_MS) {
+    return { allowed: true, next: { assetId, attempts: 1, windowStartMs: nowMs } };
+  }
+  if (prev.attempts >= AUTO_RENEW_MAX_ATTEMPTS) {
+    return { allowed: false, next: prev };
+  }
+  return {
+    allowed: true,
+    next: { assetId, attempts: prev.attempts + 1, windowStartMs: prev.windowStartMs },
+  };
+}

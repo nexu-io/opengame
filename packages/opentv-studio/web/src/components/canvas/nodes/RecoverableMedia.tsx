@@ -9,9 +9,11 @@ import { getUploadPreviewUrl } from '@/utils/uploadPreviewCache';
 import { useAppStore } from '@/store/useAppStore';
 import {
   buildReadyPreviewCacheKey,
+  consumeAutoRenewAttempt,
   forgetMediaPreviewReady,
   isMediaPreviewReady,
   markMediaPreviewReady,
+  type AutoRenewTracker,
 } from './mediaReadyCache';
 import './recoverable-media.css';
 
@@ -61,7 +63,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   const resolvedImageUrl = asset.kind === 'image' ? api.getAssetFileUrl(projectId, asset) : '';
   const readyCacheKey = buildReadyPreviewCacheKey(previewKey, resolvedImageUrl, asset.kind);
   const [state, setState] = useState<State>(() => (isMediaPreviewReady(readyCacheKey) ? 'ready' : 'loading'));
-  const refreshed = useRef('');
+  const refreshed = useRef<AutoRenewTracker | null>(null);
   const [candidate, setCandidate] = useState<File>();
   const [unverified, setUnverified] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
@@ -198,8 +200,13 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   async function check(retry: boolean, file?: File) {
     forgetMediaPreviewReady(readyCacheKey);
     if (isCloud() && !isExternalAssetUrl(asset.url)) {
-      if (!retry && refreshed.current === asset.id) return setState('failed');
-      refreshed.current = asset.id;
+      if (retry) {
+        refreshed.current = null;
+      } else {
+        const decision = consumeAutoRenewAttempt(refreshed.current, asset.id);
+        refreshed.current = decision.next;
+        if (!decision.allowed) return setState('failed');
+      }
       try {
         await api.renewMedia(location.sourceProjectId ?? projectId, location.relativePath);
         setState('loading');

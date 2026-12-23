@@ -43,9 +43,11 @@ import {
   DEFAULT_IMAGE_DURATION_SEC,
   DEFAULT_VIDEO_DURATION_SEC,
   findSplittableClipAtTime,
+  findUpstreamPosterAsset,
   importSubtitlesFromCanvas,
   MIN_CLIP_DURATION_SEC,
   matchesMediaTarget,
+  resolveAudioTrackKind,
   resolveMediaTrack,
   type MediaTarget,
   roundSec,
@@ -544,24 +546,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         if (asset.kind !== 'video' && asset.kind !== 'image' && asset.kind !== 'audio') {
           continue;
         }
-        let trackHint: EditorTrackKind = 'video';
-        if (asset.kind === 'audio') {
-          if (
-            node.data.audioTrackKind === 'bgm' ||
-            asset.role === 'bgm' ||
-            node.data.mode === 'text-to-music'
-          ) {
-            trackHint = 'audio-bgm';
-          } else if (
-            node.data.audioTrackKind === 'sfx' ||
-            asset.role === 'sfx' ||
-            node.data.mode === 'text-to-sfx'
-          ) {
-            trackHint = 'audio-sfx';
-          } else {
-            trackHint = 'audio-vo';
-          }
-        }
+        const trackHint: EditorTrackKind =
+          asset.kind === 'audio' ? resolveAudioTrackKind(node, asset) : 'video';
         items.push({
           node,
           asset,
@@ -572,6 +558,19 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     }
     return items;
   }, [canvas?.edges, canvas?.nodes, effectiveNodeId]);
+
+  const posterUrlByNodeId = useMemo<Record<string, string>>(() => {
+    if (!canvas || !activeProjectId) return {};
+    const out: Record<string, string> = {};
+    for (const node of canvas.nodes) {
+      if (node.type !== 'video') continue;
+      const poster = findUpstreamPosterAsset(canvas, node.id);
+      if (!poster) continue;
+      const url = api.getAssetFileUrl(activeProjectId, poster);
+      if (url) out[node.id] = url;
+    }
+    return out;
+  }, [canvas, activeProjectId]);
 
   const canvasMediaEntries = useMemo(
     () => canvasMedia.filter(({ asset }) => matchesMediaTarget(asset.kind, mediaTarget)),
@@ -1019,12 +1018,16 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
                       const thumbUrl = activeProjectId
                         ? api.getAssetFileUrl(activeProjectId, item.asset)
                         : '';
+                      const videoPosterUrl =
+                        item.asset.kind === 'video' ? posterUrlByNodeId[item.node.id] : undefined;
                       const isVisual = item.asset.kind !== 'audio';
                       return (
                         <div key={`${item.node.id}-${item.asset.id}`} className="otv-ve-media-card">
                           <div className="otv-ve-media-thumb">
                             {item.asset.kind === 'image' && thumbUrl ? (
                               <MediaThumbnail src={thumbUrl} alt={item.node.data.label} />
+                            ) : item.asset.kind === 'video' && videoPosterUrl ? (
+                              <MediaThumbnail src={videoPosterUrl} alt={item.node.data.label} />
                             ) : item.asset.kind === 'video' && thumbUrl ? (
                               <MediaThumbnail src={thumbUrl} kind="video" />
                             ) : item.asset.kind === 'audio' ? (
@@ -1314,6 +1317,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
           <EditorPreviewMonitor
             timeline={timeline}
             projectId={activeProjectId}
+            posterUrlByNodeId={posterUrlByNodeId}
             playhead={playhead}
             playing={playing}
             muted={muted}

@@ -354,10 +354,11 @@ export function createTemplatePreviewService(
           ...(template.creationPrompt ? { creationPrompt: template.creationPrompt } : {}),
           ...(template.models?.length ? { models: template.models } : {}),
           tags: template.tags ?? [],
-          nodeCount: totalNodes || template.nodeCount || 0,
-          canvasCount: canvases.length,
+          nodeCount: totalNodes,
+          canvasCount: totalNodes > 0 ? canvases.length : 0,
         },
         canvases,
+        hasCanvas: totalNodes > 0,
         readOnly: true,
       };
     },
