@@ -6,6 +6,7 @@ import { dispatchPilotTvTool, type PilotTvPort } from '../../src/mcp/pilot-tv-ke
 
 function makeAuth(): AuthContext {
   return {
+    authMode: 'oidc',
     userId: 'user-1',
     appUserId: 'user-1',
     workspaceId: 'ws-1',
