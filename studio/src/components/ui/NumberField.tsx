@@ -1,13 +1,15 @@
 /**
- * NumberField: the inspector's metric control. Commits only on blur, Enter, or a settled step (KTD11),
- * never per keystroke. The unit is a sibling of the input; unparseable text shows a red boundary and commits nothing.
+ * NumberField: the inspector's metric control backed by `open-design-ui/input-number`.
+ * Commits only on blur, Enter, or a settled step (KTD11), never per keystroke.
+ * The unit is rendered via `suffix` beside the input; unparseable text shows an error
+ * boundary (`aria-invalid="true"`) and commits nothing.
  */
 
-import { NumberField as BaseNumberField } from "@base-ui/react/number-field";
+import { InputNumber } from "open-design-ui/input-number";
+import type { PreviewState } from "open-design-ui/button";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "./cn";
 import { fieldBase, fieldText } from "./Input";
-import type { PreviewState } from "open-design-ui/button";
 
 export interface NumberFieldProps {
   /** Accessible name. The inspector's row label is the usual one. */
@@ -27,6 +29,25 @@ export interface NumberFieldProps {
   className?: string;
   "data-preview-state"?: PreviewState;
 }
+
+/** Count fractional decimal places so `InputNumber`'s `precision = 0` default never truncates decimals. */
+function decimalPlaces(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const [mantissa, exponent = "0"] = String(value).split("e");
+  return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent));
+}
+
+const innerGroupReset = cn(
+  "*:data-[slot=input-number-group]:h-full",
+  "*:data-[slot=input-number-group]:w-full",
+  "*:data-[slot=input-number-group]:rounded-none",
+  "*:data-[slot=input-number-group]:border-0",
+  "*:data-[slot=input-number-group]:bg-transparent",
+  "*:data-[slot=input-number-group]:px-0",
+  "*:data-[slot=input-number-group]:ring-0",
+  "*:data-[slot=input-number-group]:[font:inherit]",
+  "*:data-[slot=input-number-group]:text-inherit",
+);
 
 export function NumberField({
   label,
@@ -75,48 +96,57 @@ export function NumberField({
     commit(text === "" ? null : Number(text));
   };
 
+  // Keep enough fraction digits that `InputNumber`'s `format.maximumFractionDigits`
+  // never rounds typed decimals on blur even when `step` is an integer, while
+  // omitting `minimumFractionDigits` so whole numbers still render without trailing zeros.
+  const precision = Math.max(6, decimalPlaces(value));
+
   return (
-    <BaseNumberField.Root
+    <InputNumber
+      ref={inputRef}
+      size="small"
+      controls={false}
+      status={invalid ? "error" : "default"}
       value={draft}
       min={min}
       max={max}
       step={step}
+      precision={precision}
       disabled={disabled}
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      data-preview-state={previewState}
+      className={cn(
+        fieldBase,
+        "data-[status=error]:border-danger-ink",
+        innerGroupReset,
+        className,
+      )}
+      inputClassName={cn(fieldText, "tabular-nums")}
+      suffix={
+        unit ? (
+          <span className="shrink-0 select-none text-step-10 text-text-4" aria-hidden="true">
+            {unit}
+          </span>
+        ) : undefined
+      }
       onValueChange={(next) => {
         setDraft(next);
         if (next !== null) setInvalid(false);
       }}
       onValueCommitted={(next) => commit(next)}
-    >
-      <BaseNumberField.Group
-        className={cn(fieldBase, className)}
-        aria-invalid={invalid || undefined}
-        data-preview-state={previewState}
-      >
-        <BaseNumberField.Input
-          ref={inputRef}
-          aria-label={label}
-          aria-invalid={invalid || undefined}
-          className={cn(fieldText, "tabular-nums")}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            commitFromText();
-          }}
-          onBlur={() => {
-            // Base UI's own blur handler returns without committing when the
-            // text does not parse. That is the only case left for us: a valid
-            // blur has already arrived through `onValueCommitted`.
-            const text = inputRef.current?.value.trim() ?? "";
-            if (text === "" || !Number.isFinite(Number(text))) setInvalid(true);
-          }}
-        />
-        {unit && (
-          <span className="shrink-0 select-none text-step-10 text-text-4" aria-hidden="true">
-            {unit}
-          </span>
-        )}
-      </BaseNumberField.Group>
-    </BaseNumberField.Root>
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        commitFromText();
+      }}
+      onBlur={() => {
+        // Base UI's own blur handler returns without committing when the
+        // text does not parse. That is the only case left for us: a valid
+        // blur has already arrived through `onValueCommitted`.
+        const text = inputRef.current?.value.trim() ?? "";
+        if (text === "" || !Number.isFinite(Number(text))) setInvalid(true);
+      }}
+    />
   );
 }

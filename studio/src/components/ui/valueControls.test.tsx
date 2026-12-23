@@ -147,7 +147,7 @@ describe("value control classes", () => {
     const realPrefix: Record<string, string[]> = {
       hover: ["hover:"],
       active: ["active:"],
-      focus: ["focus-visible:", "focus-within:", "has-[:focus-visible]:"],
+      focus: ["focus:", "focus-visible:", "focus-within:", "has-[:focus-visible]:"],
     };
     const host = render(allFive());
     const classes = [...host.querySelectorAll("*")].flatMap((el) => [...el.classList]);
@@ -353,6 +353,85 @@ describe("NumberField", () => {
 
     expect(commits).toEqual([]);
     expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("renders open-design-ui InputNumber without stepper buttons and preserves decimals when step is unset", () => {
+    const commits: number[] = [];
+    const host = render(
+      <NumberField label="Scale" value={1.25} onCommit={(n) => commits.push(n)} />,
+    );
+    const root = host.querySelector<HTMLElement>('[data-odui-component="input-number"]');
+    const group = host.querySelector<HTMLElement>('[data-slot="input-number-group"]');
+    const input = host.querySelector("input")!;
+
+    expect(root).not.toBeNull();
+    expect(group?.getAttribute("data-controls")).toBe("false");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
+    expect(input.value).toBe("1.25");
+
+    type(input, "2.75");
+    expect(commits).toEqual([]);
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([2.75]);
+  });
+
+  it("commits once on Enter followed by blur and commits settled keyboard steps", () => {
+    const commits: number[] = [];
+    let trackCalls = 0;
+    const host = render(
+      <NumberField
+        label="Size"
+        value={10}
+        min={0}
+        max={20}
+        step={2}
+        unit="px"
+        onCommit={(n) => commits.push(n)}
+        onTrack={() => {
+          trackCalls += 1;
+        }}
+      />,
+    );
+    const input = host.querySelector("input")!;
+
+    act(() => input.focus());
+    type(input, "14");
+    fire(input, "keydown", { key: "Enter" });
+    act(() => input.blur());
+
+    expect(commits).toEqual([14]);
+    expect(trackCalls).toBe(1);
+
+    act(() => input.focus());
+    fire(input, "keydown", { key: "ArrowUp" });
+    expect(commits).toEqual([14, 16]);
+    expect(trackCalls).toBe(2);
+  });
+
+  it("does not round typed decimals or double-commit on Enter followed by blur when step is an integer", () => {
+    const commits: number[] = [];
+    let trackCalls = 0;
+    const host = render(
+      <NumberField
+        label="Size"
+        value={10}
+        step={2}
+        unit="px"
+        onCommit={(n) => commits.push(n)}
+        onTrack={() => {
+          trackCalls += 1;
+        }}
+      />,
+    );
+    const input = host.querySelector("input")!;
+
+    act(() => input.focus());
+    type(input, "14.5");
+    fire(input, "keydown", { key: "Enter" });
+    act(() => input.blur());
+
+    expect(commits).toEqual([14.5]);
+    expect(trackCalls).toBe(1);
   });
 });
 

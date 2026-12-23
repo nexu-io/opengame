@@ -276,3 +276,65 @@ it("defers portal mount until first open and still reopens cleanly", async () =>
   await settle();
   expect(bubble()?.textContent).toBe("Selection tool (V)");
 });
+
+it("delegates standard tooltips to open-design-ui/tooltip and auto-flips inside .om-app-header", async () => {
+  const host = mountHost(
+    <div className="om-app-header">
+      <Tooltip label="Settings" delay={0}>
+        <button type="button">Settings</button>
+      </Tooltip>
+    </div>,
+  );
+  const trigger = host.querySelector<HTMLButtonElement>("button")!;
+  act(() => trigger.focus());
+  await settle();
+
+  const tip = bubble();
+  expect(tip?.getAttribute("data-odui-component")).toBe("tooltip");
+  expect(tip?.getAttribute("data-slot")).toBe("tooltip");
+  expect(tip?.className).toContain("studio-tooltip");
+  expect(tip?.getAttribute("data-side")).toBe("bottom");
+  expect(tip?.querySelector('[data-slot="tooltip-arrow"]')).toBeNull();
+});
+
+it("retains the Base UI rich-content fallback for preview tooltips", async () => {
+  const host = mountHost(
+    <Tooltip label="Crossfade" preview={<div data-testid="preview-card">Preview</div>} delay={0}>
+      <button type="button">Transition</button>
+    </Tooltip>,
+  );
+  const trigger = host.querySelector<HTMLButtonElement>("button")!;
+  act(() => trigger.focus());
+  await settle();
+
+  const tip = bubble();
+  expect(tip?.getAttribute("data-odui-component")).toBeNull();
+  expect(tip?.querySelector('[data-testid="preview-card"]')).not.toBeNull();
+  expect(tip?.textContent).toContain("Crossfade");
+});
+
+it("preserves the trigger DOM instance when description toggles dynamically", async () => {
+  let setDescription!: (value: string | undefined) => void;
+  function Harness() {
+    const [description, update] = React.useState<string | undefined>(undefined);
+    setDescription = update;
+    return (
+      <Tooltip label="Clip" description={description} delay={0}>
+        <button type="button" data-testid="dynamic-trigger">Clip</button>
+      </Tooltip>
+    );
+  }
+  const host = mountHost(<Harness />);
+  const before = host.querySelector<HTMLButtonElement>('[data-testid="dynamic-trigger"]')!;
+
+  act(() => before.focus());
+  await settle();
+  expect(bubble()?.getAttribute("data-odui-component")).toBe("tooltip");
+
+  act(() => setDescription("Linked audio clip"));
+  await settle();
+  const after = host.querySelector<HTMLButtonElement>('[data-testid="dynamic-trigger"]')!;
+  expect(after).toBe(before);
+  expect(bubble()?.getAttribute("data-odui-component")).toBeNull();
+  expect(bubble()?.textContent).toContain("Linked audio clip");
+});
