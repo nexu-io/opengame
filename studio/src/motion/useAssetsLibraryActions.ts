@@ -15,6 +15,7 @@ export function useAssetsLibraryActions({
   gamesView,
   designView,
   motionView,
+  tvView = false,
   workspaceReadOnly,
   visibleAssets,
   selected,
@@ -38,6 +39,7 @@ export function useAssetsLibraryActions({
   gamesView: boolean;
   designView: boolean;
   motionView: boolean;
+  tvView?: boolean;
   workspaceReadOnly: boolean;
   visibleAssets: LibraryAsset[];
   selected: LibraryAsset | undefined;
@@ -92,7 +94,7 @@ export function useAssetsLibraryActions({
       setImportUrlOpen(false);
       return;
     }
-    if (gamesView || designView || motionView) {
+    if (gamesView || designView || motionView || tvView) {
       setBulkSelecting(false);
       setBulkSelectedIds([]);
       setBulkDeleteMode(null);
@@ -101,7 +103,7 @@ export function useAssetsLibraryActions({
     const validIds = new Set(visibleAssets.map(item => item.id));
     setBulkSelectedIds(prev => prev.filter(id => validIds.has(id)));
     if (visibleAssets.length === 0) setBulkSelecting(false);
-  }, [workspaceReadOnly, kind, gamesView, designView, motionView, visibleAssets]);
+  }, [workspaceReadOnly, kind, gamesView, designView, motionView, tvView, visibleAssets]);
 
   useEffect(() => {
     setBulkSelectedIds([]);

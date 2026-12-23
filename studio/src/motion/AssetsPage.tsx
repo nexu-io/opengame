@@ -22,7 +22,7 @@ import { AssetsReferencePicker } from './AssetsReferencePicker';
 import { useAssetsLibraryActions } from './useAssetsLibraryActions';
 import { canInviteWorkspaceMembers, openWorkspaceInvite } from './workspaceInvite';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
-import { AllStudioProjectsShelf, DesignProjectsGrid, MotionProjectsGrid, TrashedDesignProjectsPanel, useAssetsTabSync, useMyDesignProjects, useMyMotionProjects, type AssetLibraryViewMode, type AssetVisibilityFilter } from './AssetsProjectsBridge';
+import { AllStudioProjectsShelf, DesignProjectsGrid, MotionProjectsGrid, TrashedDesignProjectsPanel, TvAssetsGrid, useAssetsTabSync, useStudioProjectCatalogs, type AssetLibraryViewMode, type AssetVisibilityFilter, type StudioProjectView } from './AssetsProjectsBridge';
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
@@ -174,18 +174,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   browserDataRef.current = browser.settledData;
   const kindRef = useRef(kind);
   kindRef.current = kind;
-  // Games made in Game Studio appear in the library view only, never inside a Studio form.
-  const [gamesView, setGamesView] = useState(false);
+  // Studio project tabs appear in the library view only, never inside a Studio form.
+  const [studioProjectView, setStudioProjectView] = useState<StudioProjectView | null>(null);
+  const gamesView = studioProjectView === 'games', designView = studioProjectView === 'design', motionView = studioProjectView === 'motion', tvView = studioProjectView === 'tv';
   const lastRequestedTabEpoch = useRef(0);
   useEffect(() => {
     if (studio || !requestedTab || requestedTab.epoch === lastRequestedTabEpoch.current) return;
     lastRequestedTabEpoch.current = requestedTab.epoch;
     if (requestedTab.kind === 'games') {
       if (!gameStudioEnabled) return;
-      setGamesView(true);
+      setStudioProjectView('games');
       setKind(current => (current === 'trash' ? 'all' : current));
     } else {
-      setGamesView(false);
+      setStudioProjectView(null);
       setKind(requestedTab.kind);
     }
     if (selectedAsset.current) {
@@ -1055,17 +1056,16 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       if (!studio) { clearGuestStudioAutoSubmit('assets/create'); clearPersistedStudioDraft('assets/create'); }
       selectionRequest.current++; setSelectingTask(false); setCreating(false); setPromptAppliedToken(0);
     }} />;
-  const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView
+  const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !studioProjectView
     && !browser.query && browser.source === 'all' && !browser.stale && browser.data?.total === 0
     && !leadingPlaceholderTiles && myGames.games?.length === 0;
   const openAccount = useCallback(() => {
     if (chrome?.openAccountSettings) chrome.openAccountSettings();
     else window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
   }, [chrome]);
-  const [designView, setDesignView] = useState(false);
-  const [motionView, setMotionView] = useState(false);
-  useAssetsTabSync({ enabled: !studio && active, setDesignView, setMotionView, setGamesView, setKind });
+  useAssetsTabSync({ enabled: !studio && active, setStudioProjectView, setKind });
   const [designScenarioFilter, setDesignScenarioFilter] = useState<string | null>(null);
+  const selectProjectView = (next: StudioProjectView) => { setStudioProjectView(next); setDesignScenarioFilter(null); if (kind === 'trash') setKind('all'); };
   const [visibilityFilter, setVisibilityFilter] = useState<AssetVisibilityFilter>('all');
   const [viewMode, setViewMode] = useState<AssetLibraryViewMode>('grid');
   const activeWorkspace = account?.activeWorkspace ?? null;
@@ -1087,45 +1087,34 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     trackV2ElementClicked({ page: 'library', area: 'banner', element: 'share', option_value: 'invite_teammates' });
     openWorkspaceInvite(account?.consoleUrl, activeWorkspace, openAccount);
   }, [account?.consoleUrl, activeWorkspace, openAccount]);
-  const myDesignProjects = useMyDesignProjects(!studio && active && (designView || (kind === 'all' && !motionView && !gamesView)), activeWorkspaceKey);
-  const myMotionProjects = useMyMotionProjects(!studio && active && (motionView || (kind === 'all' && !designView && !gamesView)), activeWorkspaceKey);
+  const { design: myDesignProjects, motion: myMotionProjects, tv: myTvWorkspace } = useStudioProjectCatalogs({
+    active: !studio && active, cloudWeb, kind, studioProjectView, workspaceKey: activeWorkspaceKey, externalWorkspaceId: activeWorkspace?.externalWorkspaceId ?? activeWorkspace?.id ?? null,
+  });
   const visibleAssets = useMemo(() => (browser.data?.assets ?? []), [browser.data?.assets]);
   const libraryActions = useAssetsLibraryActions({
-    studio: Boolean(studio), kind, gamesView, designView, motionView, workspaceReadOnly, visibleAssets,
+    studio: Boolean(studio), kind, gamesView, designView, motionView, tvView, workspaceReadOnly, visibleAssets,
     selected, selectedAssetRef: selectedAsset, versionId, setSelected, setVersionId, onAssetRoute,
     closePreview, refresh, update, startDraft, openInSuperAgent: chrome?.openInSuperAgent,
     locale, t, showToast: toast.showToast, onError,
   });
   const libraryToolbar = <AssetGalleryToolbar
-    browser={browser}
-    hideSearch={!studio}
-    design={!studio && designView}
-    onDesign={!studio ? () => { setDesignView(true); setMotionView(false); setGamesView(false); setDesignScenarioFilter(null); if (kind === 'trash') setKind('all'); } : undefined}
-    designScenarioFilter={!studio ? designScenarioFilter : null}
-    onDesignScenarioFilterChange={!studio ? setDesignScenarioFilter : undefined}
-    motion={!studio && motionView}
-    onMotion={!studio ? () => { setMotionView(true); setDesignView(false); setGamesView(false); setDesignScenarioFilter(null); if (kind === 'trash') setKind('all'); } : undefined}
-    games={gameStudioEnabled && gamesView}
-    onGames={gameStudioEnabled ? () => { setGamesView(true); setDesignView(false); setMotionView(false); setDesignScenarioFilter(null); if (kind === 'trash') setKind('all'); } : undefined}
+    browser={browser} hideSearch={!studio}
+    design={!studio && designView} onDesign={!studio ? () => selectProjectView('design') : undefined}
+    designScenarioFilter={!studio ? designScenarioFilter : null} onDesignScenarioFilterChange={!studio ? setDesignScenarioFilter : undefined}
+    motion={!studio && motionView} onMotion={!studio ? () => selectProjectView('motion') : undefined}
+    games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => selectProjectView('games') : undefined}
+    tv={!studio && tvView} onTv={!studio ? () => selectProjectView('tv') : undefined}
     onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined}
-    visibilityFilter={!studio && designView ? visibilityFilter : undefined}
-    onVisibilityFilterChange={!studio && designView && isTeamWorkspace ? setVisibilityFilter : undefined}
-    viewMode={!studio ? viewMode : undefined}
-    onViewModeChange={!studio ? setViewMode : undefined}
+    visibilityFilter={!studio && (designView || tvView) ? visibilityFilter : undefined}
+    onVisibilityFilterChange={!studio && (designView || tvView) && isTeamWorkspace ? setVisibilityFilter : undefined}
+    viewMode={!studio ? viewMode : undefined} onViewModeChange={!studio ? setViewMode : undefined}
     selecting={!studio && libraryActions.bulkSelecting}
     onToggleSelecting={!studio && !workspaceReadOnly && visibleAssets.length > 0 ? () => {
-      libraryActions.setBulkSelecting(prev => {
-        if (prev) libraryActions.setBulkSelectedIds([]);
-        return !prev;
-      });
+      libraryActions.setBulkSelecting(prev => { if (prev) libraryActions.setBulkSelectedIds([]); return !prev; });
     } : undefined}
     onKindChange={next => {
-      if (next !== kind || gamesView || designView || motionView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
-      setGamesView(false);
-      setDesignView(false);
-      setMotionView(false);
-      setDesignScenarioFilter(null);
-      setKind(next);
+      if (next !== kind || studioProjectView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
+      setStudioProjectView(null); setDesignScenarioFilter(null); setKind(next);
     }}
   />;
   const detailModels = studio?.catalog.catalog?.models;
@@ -1342,6 +1331,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         designView={designView}
         motionView={motionView}
         gamesView={gamesView}
+        tvView={tvView}
         browser={browser}
         taskControls={taskMenu}
         onOpenTrash={() => setKind('trash')}
@@ -1400,7 +1390,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         />
       ) : !studio && designView ? <section aria-label={t('Design', undefined, 'asset library')}>{libraryToolbar}<div className="om-asset-results"><DesignProjectsGrid data={myDesignProjects} query={browser.query} scenarioFilter={designScenarioFilter} visibilityFilter={visibilityFilter} isTeamWorkspace={isTeamWorkspace} sort={browser.sort} viewMode={viewMode} active={active} /></div></section>
       : !studio && motionView ? <section aria-label="Motion">{libraryToolbar}<div className="om-asset-results"><MotionProjectsGrid data={myMotionProjects} query={browser.query} sort={browser.sort} viewMode={viewMode} active={active} /></div></section>
-      : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section> : <>{showGalleryPlaceholders && <ConcurrencyQueueUpgradeBar jobs={placeholderJobs} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id} />}<AssetBrowserContent browser={browser} cardActions={libraryActions.libraryCardActions} selectable={!studio && !workspaceReadOnly && libraryActions.bulkSelecting} selectedIds={libraryActions.bulkSelectedIdSet} onToggleSelect={libraryActions.toggleBulkSelect} viewMode={!studio ? viewMode : 'grid'} onExitTrash={!studio ? () => { setKind('all'); libraryActions.setBulkSelecting(false); libraryActions.setBulkSelectedIds([]); } : undefined} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}<AssetsBulkActionBar kind={kind} workspaceReadOnly={workspaceReadOnly} visibleAssets={visibleAssets} actions={libraryActions} onExitTrash={() => { setKind('all'); libraryActions.setBulkSelecting(false); libraryActions.setBulkSelectedIds([]); }} /><TrashedDesignProjectsPanel active={!studio && active && kind === 'trash'} workspaceKey={activeWorkspaceKey} readOnly={workspaceReadOnly} onToast={message => toast.showToast(message, 'info')} onError={onError} />{kind === 'all' && !browser.query && browser.source === 'all' && <AllStudioProjectsShelf designData={myDesignProjects} motionData={myMotionProjects} isTeamWorkspace={isTeamWorkspace} onViewAllDesign={() => { setDesignView(true); setMotionView(false); setGamesView(false); setDesignScenarioFilter(null); }} onViewAllMotion={() => { setMotionView(true); setDesignView(false); setGamesView(false); setDesignScenarioFilter(null); }} extraRow={gameStudioEnabled ? <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} /> : null} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio || workspaceReadOnly ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
+      : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section>
+      : !studio && tvView ? <section aria-label={t('TV', undefined, 'asset library')}>{libraryToolbar}<div className="om-asset-results"><TvAssetsGrid data={myTvWorkspace} query={browser.query} visibilityFilter={visibilityFilter} isTeamWorkspace={isTeamWorkspace} sort={browser.sort} viewMode={viewMode} /></div></section> : <>{showGalleryPlaceholders && <ConcurrencyQueueUpgradeBar jobs={placeholderJobs} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id} />}<AssetBrowserContent browser={browser} cardActions={libraryActions.libraryCardActions} selectable={!studio && !workspaceReadOnly && libraryActions.bulkSelecting} selectedIds={libraryActions.bulkSelectedIdSet} onToggleSelect={libraryActions.toggleBulkSelect} viewMode={!studio ? viewMode : 'grid'} onExitTrash={!studio ? () => { setKind('all'); libraryActions.setBulkSelecting(false); libraryActions.setBulkSelectedIds([]); } : undefined} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}<AssetsBulkActionBar kind={kind} workspaceReadOnly={workspaceReadOnly} visibleAssets={visibleAssets} actions={libraryActions} onExitTrash={() => { setKind('all'); libraryActions.setBulkSelecting(false); libraryActions.setBulkSelectedIds([]); }} /><TrashedDesignProjectsPanel active={!studio && active && kind === 'trash'} workspaceKey={activeWorkspaceKey} readOnly={workspaceReadOnly} onToast={message => toast.showToast(message, 'info')} onError={onError} />{kind === 'all' && !browser.query && browser.source === 'all' && <AllStudioProjectsShelf designData={myDesignProjects} motionData={myMotionProjects} tvData={myTvWorkspace} isTeamWorkspace={isTeamWorkspace} onViewAllDesign={() => selectProjectView('design')} onViewAllMotion={() => selectProjectView('motion')} onViewAllTv={() => selectProjectView('tv')} extraRow={gameStudioEnabled ? <GameAssetsRow data={myGames} onViewAll={() => selectProjectView('games')} /> : null} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio || workspaceReadOnly ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
       <AssetsLibraryDialogs workspaceReadOnly={workspaceReadOnly} actions={libraryActions} />
       </>;
       })()}

@@ -760,6 +760,8 @@ export interface AppState extends ConfirmationState {
   projectAssets: Record<string, AssetItem[]>;
   canvasMediaHealth: Record<string, MediaHealthMap>;
   allAssets: AssetItem[];
+  allAssetsLoading: boolean;
+  allAssetsLoaded: boolean;
   userPresets: MaterialPreset[];
 
   providers: ProviderConfig[];
@@ -1247,6 +1249,7 @@ function createAppStore(
   let accountLifetime = new AbortController();
   let setupLifetime = new AbortController();
   const sessionLoadSeq = new Map<string, number>();
+  let allAssetsSeq = 0;
 
   function bumpSessionLoadSeq(key: string): number {
     const next = (sessionLoadSeq.get(key) ?? 0) + 1;
@@ -1754,6 +1757,8 @@ function createAppStore(
   projectAssets: {},
   canvasMediaHealth: {},
   allAssets: [],
+  allAssetsLoading: false,
+  allAssetsLoaded: false,
   userPresets: readStoredPresets(preferences),
 
   providers: [],
@@ -3846,11 +3851,27 @@ function createAppStore(
   },
 
   refreshAllAssets: async () => {
+    const seq = ++allAssetsSeq;
+    set({ allAssetsLoading: true });
     try {
       const assets = await api.listAssets();
-      set({ allAssets: assets });
-    } catch {
-      // fallback: aggregate across known projects
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: assets, allAssetsLoading: false, allAssetsLoaded: true });
+      }
+    } catch (err) {
+      if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      if (isCloud()) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      // fallback: aggregate across known local projects
       const { projects } = get();
       const collected: AssetItem[] = [];
       for (const proj of projects.slice(0, 12)) {
@@ -3861,7 +3882,9 @@ function createAppStore(
           // ignore
         }
       }
-      set({ allAssets: collected });
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: collected, allAssetsLoading: false, allAssetsLoaded: true });
+      }
     }
   },
 

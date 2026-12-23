@@ -103,6 +103,7 @@ export function AssetsLibraryHeader({
   designView,
   motionView,
   gamesView,
+  tvView = false,
   browser,
   taskControls,
   onOpenTrash,
@@ -121,6 +122,7 @@ export function AssetsLibraryHeader({
   designView: boolean;
   motionView: boolean;
   gamesView: boolean;
+  tvView?: boolean;
   browser: ReturnType<typeof useAssetBrowser>;
   taskControls?: ReactNode;
   onOpenTrash: () => void;
@@ -135,7 +137,9 @@ export function AssetsLibraryHeader({
       ? t('Search Motion projects')
       : gamesView
         ? t('Search games')
-        : t('Search library assets');
+        : tvView
+          ? t('Search TV projects')
+          : t('Search library assets');
 
   return (
     <header className="om-assets-heading">
@@ -164,7 +168,7 @@ export function AssetsLibraryHeader({
               onBlur={event => browser.setQuery(event.currentTarget.value)}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  if (designView || motionView || gamesView) browser.setQuery(event.currentTarget.value);
+                  if (designView || motionView || gamesView || tvView) browser.setQuery(event.currentTarget.value);
                   else browser.submitQuery(event.currentTarget.value);
                 }
               }}

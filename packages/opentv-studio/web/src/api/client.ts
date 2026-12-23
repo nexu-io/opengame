@@ -9,7 +9,7 @@ import { quoteBatch, workflowJob, type JobRow } from './cloudJobs';
 import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
-import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
 import {
   exportTvAssetToWorkspaceLibrary,
   importWorkspaceAssetToProject,
@@ -498,13 +498,16 @@ export const api = {
     if (isCloud()) {
       const rows = unwrap<AssetRow[]>(data, 'assets');
       const signal = cloudSignal();
-      const groups = new Map<string, string[]>();
-      for (const row of rows) {
-        const ids = groups.get(row.projectId) ?? [];
-        ids.push(row.assetId);
-        groups.set(row.projectId, ids);
+      const unsigned = seedSignedAssetUrls(rows);
+      if (unsigned.length > 0) {
+        const groups = new Map<string, string[]>();
+        for (const row of unsigned) {
+          const ids = groups.get(row.projectId) ?? [];
+          ids.push(row.assetId);
+          groups.set(row.projectId, ids);
+        }
+        await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids)));
       }
-      await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids)));
       signal?.throwIfAborted();
       const items = rows.map(row => assetItem(row));
       return kind ? items.filter(item => item.kind === kind) : items;

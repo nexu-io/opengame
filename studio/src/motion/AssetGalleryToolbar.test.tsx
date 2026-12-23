@@ -103,3 +103,34 @@ it('exposes the Visibility filter only on the Design tab where visibility filter
   await act(async () => teamOption!.click());
   expect(onVisibilityChange).toHaveBeenCalledWith('team');
 });
+
+it('renders the TV primary filter tab and activates TV selection when clicked (OPEND-8412)', async () => {
+  const onTv = vi.fn();
+  const onVisibilityChange = vi.fn();
+  function TvToolbarHarness({ tv = false }: { tv?: boolean }) {
+    const browser = useAssetBrowser({ kind: 'all' });
+    return (
+      <AssetGalleryToolbar
+        browser={browser}
+        onKindChange={() => {}}
+        tv={tv}
+        onTv={onTv}
+        visibilityFilter="all"
+        onVisibilityFilterChange={onVisibilityChange}
+      />
+    );
+  }
+
+  await act(async () => { await root.render(<TvToolbarHarness tv={false} />); });
+  const tvButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'TV');
+  expect(tvButton).toBeDefined();
+  expect(tvButton!.getAttribute('aria-current')).toBeNull();
+  await act(async () => tvButton!.click());
+  expect(onTv).toHaveBeenCalledTimes(1);
+
+  await act(async () => { await root.render(<TvToolbarHarness tv />); });
+  const activeTvButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'TV');
+  expect(activeTvButton!.getAttribute('aria-current')).toBe('page');
+  const visBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === 'Visibility');
+  expect(visBtn).toBeDefined();
+});

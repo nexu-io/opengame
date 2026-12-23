@@ -17,6 +17,7 @@ import { isClientCacheEnabled } from '../../utils/clientCacheMode';
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { workspacePageHref } from '../workspacePageRouting';
+import { useWorkspaceScopeVersion } from '../StudioProjectsSection';
 import { coverUrl, gameApi, genreCovers, genreLabels } from './gameCatalogRuntime';
 import { reportGameAssetClick } from './gameTracking';
 
@@ -52,28 +53,8 @@ function writeCachedHasMyGames(hasGames: boolean): void {
   } catch { /* ignore unavailable storage */ }
 }
 
-function useGameWorkspaceScopeVersion(workspaceKey: string): number {
-  const [scope, setScope] = useState(() => ({
-    key: workspaceKey,
-    hydrated: workspaceKey !== '',
-    version: 0,
-  }));
-  let activeVersion = scope.version;
-  if (scope.key !== workspaceKey) {
-    const isInitialHydration = !scope.hydrated && scope.key === '' && workspaceKey !== '';
-    const nextVersion = isInitialHydration ? scope.version : scope.version + 1;
-    activeVersion = nextVersion;
-    setScope({
-      key: workspaceKey,
-      hydrated: scope.hydrated || workspaceKey !== '',
-      version: nextVersion,
-    });
-  }
-  return activeVersion;
-}
-
 export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
-  const scopeVersion = useGameWorkspaceScopeVersion(workspaceKey);
+  const scopeVersion = useWorkspaceScopeVersion(workspaceKey);
   const [state, setState] = useState<{ scopeVersion: number; games: GameCard[] | null; error: boolean }>(() => ({
     scopeVersion,
     games: cacheLocalGames() ? cachedMyGames : null,

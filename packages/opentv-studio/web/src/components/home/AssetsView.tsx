@@ -41,6 +41,8 @@ export function AssetsView() {
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
   const allAssets = useAppStore((s) => s.allAssets);
+  const allAssetsLoading = useAppStore((s) => s.allAssetsLoading);
+  const allAssetsLoaded = useAppStore((s) => s.allAssetsLoaded);
   const refreshAllAssets = useAppStore((s) => s.refreshAllAssets);
   const pushToast = useAppStore((s) => s.pushToast);
 
@@ -253,7 +255,9 @@ export function AssetsView() {
               <TabsIndicator />
               <TabsTrigger value="tv">
                 <span>{isZh ? 'TV 资产' : 'TV Assets'}</span>
-                <span className="otv-pill-count">{visibleAssets.length}</span>
+                {(allAssetsLoaded || visibleAssets.length > 0) && (
+                  <span className="otv-pill-count">{visibleAssets.length}</span>
+                )}
               </TabsTrigger>
               <TabsTrigger value="workspace">
                 <span>{isZh ? '跨工作室资产库' : 'Cross-Studio Library'}</span>
@@ -305,7 +309,15 @@ export function AssetsView() {
             <TabsIndicator />
             {(
               [
-                { id: 'all', label: t.assets.all, count: isWorkspaceScope ? workspaceTotal : counts.all },
+                {
+                  id: 'all',
+                  label: t.assets.all,
+                  count: isWorkspaceScope
+                    ? workspaceTotal
+                    : allAssetsLoading && !allAssetsLoaded && counts.all === 0
+                      ? undefined
+                      : counts.all,
+                },
                 { id: 'image', label: t.assets.images, count: isWorkspaceScope ? undefined : counts.image },
                 { id: 'video', label: t.assets.videos, count: isWorkspaceScope ? undefined : counts.video },
                 { id: 'audio', label: t.assets.audio, count: isWorkspaceScope ? undefined : counts.audio },
@@ -348,11 +360,17 @@ export function AssetsView() {
           </Button>
         </div>
       )}
-      {isWorkspaceScope && workspaceLoading && pageItems.length === 0 ? (
+      {(isWorkspaceScope && workspaceLoading && pageItems.length === 0) || (!isWorkspaceScope && allAssetsLoading && !allAssetsLoaded && pageItems.length === 0) ? (
         <div className="otv-card otv-card-pad" style={{ padding: 'var(--od-space-48)', alignItems: 'center', gap: 'var(--od-space-10)' }}>
           <RiLoader4Line size={24} className="otv-spin otv-subtle" />
           <p className="otv-muted" style={{ margin: 0 }}>
-            {isZh ? '正在读取同工作区跨工作室云端资产…' : 'Loading workspace cross-studio assets…'}
+            {isWorkspaceScope
+              ? isZh
+                ? '正在读取同工作区跨工作室云端资产…'
+                : 'Loading workspace cross-studio assets…'
+              : isZh
+                ? '正在读取 TV 云端资产…'
+                : 'Loading TV cloud assets…'}
           </p>
         </div>
       ) : pageItems.length === 0 ? (

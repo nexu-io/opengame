@@ -27,6 +27,8 @@ export function AssetGalleryToolbar({
   onMotion,
   games = false,
   onGames,
+  tv = false,
+  onTv,
   brandKits = false,
   onBrandKits,
   visibilityFilter = 'all',
@@ -48,6 +50,9 @@ export function AssetGalleryToolbar({
   /** The Games category (games made in Game Studio) is shown when onGames is provided. */
   games?: boolean;
   onGames?: () => void;
+  /** The TV category (projects and media made in TV Studio) is shown when onTv is provided. */
+  tv?: boolean;
+  onTv?: () => void;
   /** The Brand Kit category is shown when onBrandKits is provided. */
   brandKits?: boolean;
   onBrandKits?: () => void;
@@ -67,7 +72,7 @@ export function AssetGalleryToolbar({
     { value: 'oldest', label: t('Oldest first') },
     { value: 'name', label: t('Name') },
   ];
-  const inExternalSection = design || motion || games || brandKits;
+  const inExternalSection = design || motion || games || tv || brandKits;
   const isMediaKindTab = !inExternalSection && (kind === 'image' || kind === 'video' || kind === 'audio');
   const allKindItem = assetKinds.find(item => item.id === 'all');
   const mediaKindItems = assetKinds.filter(item => item.id !== 'all');
@@ -81,7 +86,9 @@ export function AssetGalleryToolbar({
       ? t('Search Motion projects')
       : games
         ? t('Search games')
-        : t('Search library assets');
+        : tv
+          ? t('Search TV projects')
+          : t('Search library assets');
 
   return <div className="om-asset-gallery-toolbar">
     <div className="om-asset-gallery-browse">
@@ -125,6 +132,16 @@ export function AssetGalleryToolbar({
             onClick={onGames}
           >
             {t('Games')}
+          </Button>
+        )}
+        {onTv && (
+          <Button
+            variant="plain"
+            className="om-nav-item"
+            aria-current={tv ? 'page' : undefined}
+            onClick={onTv}
+          >
+            {t('TV', undefined, 'asset library')}
           </Button>
         )}
         {mediaKindItems.map(item => (
@@ -212,7 +229,7 @@ export function AssetGalleryToolbar({
           </MenuRadioGroup>
         </Menu>
       )}
-      {design && onVisibilityFilterChange && (
+      {(design || tv) && onVisibilityFilterChange && (
         <Menu
           modal={false}
           align="end"
