@@ -14,9 +14,8 @@ import {
   tvCanvasEmbedPath,
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
+import { startHostedAuthRenewal } from '../gameHostBoundary/account';
 import { useAccountSummary } from '../motion/AccountSettings';
-import { buildLoginUrl, navigateToHostedLogin } from '../motion/accountLogin';
-import { currentReturnToPath } from '../motion/authRecoveryStore';
 
 export type PendingTvCanvasFocus = {
   projectId: string;
@@ -159,11 +158,7 @@ export function TvCanvasArtifactView({
       if (!payload || typeof payload !== 'object') return;
 
       if (payload.type === 'opentv:auth-required') {
-        const returnTo = currentReturnToPath();
-        void navigateToHostedLogin(
-          buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
-          { returnTo, hookId: 'session_expired_401', entryType: 'tv' },
-        );
+        startHostedAuthRenewal({ entryType: 'tv' });
         return;
       }
 
