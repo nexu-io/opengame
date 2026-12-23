@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
+import { bodyLimit } from 'hono/body-limit';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
@@ -35,6 +36,7 @@ export const projectFields =
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_IMPORT_REQUEST_BYTES = MAX_IMPORT_ARCHIVE_BYTES + 1024 * 1024;
 const MAX_IMPORT_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ENTRIES = 500;
 const MAX_BUNDLE_ASSET_BYTES = 64 * 1024 * 1024;
@@ -125,13 +127,49 @@ async function downloadBundle(
   return bytes;
 }
 
+function stripExternalUrlsFromAssetRefs(refs: unknown): void {
+  if (!Array.isArray(refs)) return;
+  for (const item of refs) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    delete record.url;
+    delete record.sourceUrl;
+    delete record.remoteUrl;
+  }
+}
+
+function sanitizeUntrustedImportNodes(nodes: CanvasNode[]): void {
+  for (const node of nodes) {
+    const data = node.data as Record<string, unknown> | undefined;
+    if (!data || typeof data !== 'object') continue;
+    stripExternalUrlsFromAssetRefs(data.inputAssets);
+    stripExternalUrlsFromAssetRefs(data.outputAssets);
+    stripExternalUrlsFromAssetRefs(data.referenceAssets);
+    if (Array.isArray(data.takeHistory)) {
+      for (const take of data.takeHistory) {
+        if (take && typeof take === 'object') {
+          stripExternalUrlsFromAssetRefs((take as Record<string, unknown>).outputAssets);
+        }
+      }
+    }
+    if (Array.isArray(data.takes)) {
+      for (const take of data.takes) {
+        if (take && typeof take === 'object') {
+          stripExternalUrlsFromAssetRefs((take as Record<string, unknown>).outputAssets);
+        }
+      }
+    }
+  }
+}
+
 async function extractTemplateBundle(
   zipBytes: Buffer,
   fallbackName: string,
-  limits: { maxUncompressedBytes?: number; maxEntries?: number } = {},
+  limits: { maxUncompressedBytes?: number; maxEntries?: number; allowRemoteAssets?: boolean } = {},
 ): Promise<ExtractedBundle> {
   const maxUncompressed = limits.maxUncompressedBytes ?? MAX_IMPORT_UNCOMPRESSED_BYTES;
   const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
+  const allowRemoteAssets = limits.allowRemoteAssets === true;
   return withArchive(zipBytes, async zip => {
     const fileMap = await archiveEntries(zip);
     if (fileMap.size > maxEntries) {
@@ -213,13 +251,21 @@ async function extractTemplateBundle(
         remoteMap.set(rel, parsed.href);
       }
     };
-    for (const doc of canvases) {
-      for (const node of doc.nodes) {
-        collectRemote(node.data?.inputAssets);
-        collectRemote(node.data?.outputAssets);
-        for (const take of node.data?.takeHistory ?? []) {
-          collectRemote(take.outputAssets);
+    if (allowRemoteAssets) {
+      for (const doc of canvases) {
+        for (const node of doc.nodes) {
+          collectRemote(node.data?.inputAssets);
+          collectRemote(node.data?.outputAssets);
+          for (const take of node.data?.takeHistory ?? []) {
+            collectRemote(take.outputAssets);
+          }
         }
+      }
+    } else {
+      // Untrusted user `.opentv.zip` imports must never persist external URLs into `remote_cdn_url`
+      // or retain raw `http(s)` asset links inside canvas node references.
+      for (const doc of canvases) {
+        sanitizeUntrustedImportNodes(doc.nodes);
       }
     }
     const remoteAssets = [...remoteMap.entries()].map(([relativePath, url]) => ({ relativePath, url }));
@@ -534,7 +580,7 @@ export async function extractCloudTemplateBundle(
   if (!template.bundleUrl) return undefined;
   const zipBytes = await downloadBundle(template, request);
   if (!zipBytes) return undefined;
-  return extractTemplateBundle(zipBytes, fallbackName);
+  return extractTemplateBundle(zipBytes, fallbackName, { allowRemoteAssets: true });
 }
 
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
@@ -542,7 +588,13 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
   const previewService = createTemplatePreviewService(db, catalog, request, cloudMedia);
 
-  app.post('/import', async c => {
+  app.post(
+    '/import',
+    bodyLimit({
+      maxSize: MAX_IMPORT_REQUEST_BYTES,
+      onError: c => c.json({ error: 'archive_too_large' }, 413),
+    }),
+    async c => {
     const actor = c.get('actor');
     if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const contentLength = Number(c.req.header('content-length') ?? 0);
@@ -626,12 +678,13 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       if (!store) return c.json({ error: 'storage_unavailable' }, 503);
       await uploadBundleBlobs(store, workspaceId, extracted.assets);
     }
-    const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
-    return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, title, workspaceType);
-      return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
-    });
-  });
+      const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
+      return transaction(db, async client => {
+        const project = await createProject(client, workspaceId, memberId, title, workspaceType);
+        return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
+      });
+    },
+  );
 
   app.get('/templates', async c => {
     const actor = c.get('actor');
@@ -716,7 +769,7 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
             liveCatalog = undefined;
           }
         }
-        const rawExtracted = await extractTemplateBundle(zipBytes, input.name ?? template.name);
+        const rawExtracted = await extractTemplateBundle(zipBytes, input.name ?? template.name, { allowRemoteAssets: true });
         extracted = {
           ...rawExtracted,
           canvases: rawExtracted.canvases.map((doc) => ({

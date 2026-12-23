@@ -611,3 +611,97 @@ test('OPEND-8410: GET /projects/templates/:id/preview returns full bundle canvas
   assert.equal(missingRes.status, 404);
   assert.equal(writeQueries.length, 0);
 });
+
+test('POST /projects/import strips untrusted external URLs and rejects chunked oversized multipart bodies mid-stream', async () => {
+  const { db, insertedCanvases, insertedAssets } = makeFakeDb();
+  const storedObjects = new Map<string, Buffer>();
+  const storage = {
+    async exists(key: string) {
+      return storedObjects.has(key);
+    },
+    async put(key: string, body: Buffer) {
+      storedObjects.set(key, body);
+    },
+  } as unknown as Storage;
+  stores.set(db, storage);
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', { appUserId: 'u1', workspaceId: 'ws-1', memberId: 'm1', role: 'owner', writable: true });
+    await next();
+  });
+  app.route('/projects', templates(db));
+
+  // Archive embedding loopback SSRF URL and arbitrary https URL inside node asset refs (no bundled files).
+  const maliciousArchive = buildStoredZip([
+    {
+      name: 'project.json',
+      data: Buffer.from(JSON.stringify({ name: 'PoC Import', canvases: [{ file: 'canvases/canvas-1.canvas.json' }] })),
+    },
+    {
+      name: 'canvases/canvas-1.canvas.json',
+      data: Buffer.from(JSON.stringify({
+        name: 'Canvas 1',
+        nodes: [
+          {
+            id: 'n1',
+            type: 'image',
+            data: {
+              inputAssets: [
+                { relativePath: 'assets/ssrf.png', url: 'http://127.0.0.1:18080/x', sourceUrl: 'http://169.254.169.254/latest/meta-data/' },
+                { relativePath: 'assets/redirect.png', url: 'https://evil.example/phish.png' },
+              ],
+              outputAssets: [{ relativePath: 'assets/out.png', url: 'https://evil.example/out.png' }],
+              takeHistory: [{ id: 't1', outputAssets: [{ relativePath: 'assets/take.png', url: 'https://evil.example/take.png' }] }],
+            },
+          },
+        ],
+        edges: [],
+      })),
+    },
+  ]);
+
+  const res = await app.request('http://opentv.test/projects/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/zip' },
+    body: new Uint8Array(maliciousArchive),
+  });
+  assert.equal(res.status, 201);
+  const imported = (await res.json()) as { assets: Array<{ assetId: string; kind: string }> };
+  assert.equal(imported.assets.length, 0, 'untrusted user import must not persist remote_cdn_url assets');
+  assert.equal(insertedAssets.length, 0);
+
+  const savedGraph = insertedCanvases[0]?.graph as {
+    nodes: Array<{ data: { inputAssets: Array<Record<string, unknown>>; outputAssets: Array<Record<string, unknown>>; takeHistory: Array<{ outputAssets: Array<Record<string, unknown>> }> } }>;
+  };
+  for (const ref of savedGraph.nodes[0].data.inputAssets) {
+    assert.equal('url' in ref, false);
+    assert.equal('sourceUrl' in ref, false);
+  }
+  assert.equal('url' in savedGraph.nodes[0].data.outputAssets[0], false);
+  assert.equal('url' in savedGraph.nodes[0].data.takeHistory[0].outputAssets[0], false);
+
+  // Oversized chunked multipart upload (no Content-Length header) must fail with 413 mid-stream via bodyLimit.
+  const oneMiB = new Uint8Array(1024 * 1024);
+  let chunksSent = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (chunksSent >= 70) {
+        controller.close();
+        return;
+      }
+      chunksSent += 1;
+      controller.enqueue(oneMiB);
+    },
+  });
+  const chunkedReq = new Request('http://opentv.test/projects/import', {
+    method: 'POST',
+    headers: { 'content-type': 'multipart/form-data; boundary=----opentvtest' },
+    body: stream,
+    duplex: 'half',
+  } as RequestInit);
+  const chunkedRes = await app.request(chunkedReq);
+  assert.equal(chunkedRes.status, 413);
+  assert.equal(((await chunkedRes.json()) as { error: string }).error, 'archive_too_large');
+  assert.ok(chunksSent < 70, `expected bodyLimit to abort stream early, sent ${chunksSent} chunks`);
+});
