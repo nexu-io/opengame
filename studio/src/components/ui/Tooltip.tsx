@@ -186,7 +186,15 @@ export function Tooltip({
   }
 
   return (
-    <OduiTooltip open={isOpen} onOpenChange={handleOpenChange} disabled={unavailable}>
+    // Match Base UI's initial store value (`disableHoverablePopup: false`) so mounting a
+    // closed tooltip does not trigger an extra layout sync re-render; popups stay
+    // non-interactive via `pointer-events-none`.
+    <OduiTooltip
+      open={isOpen}
+      onOpenChange={handleOpenChange}
+      disabled={unavailable}
+      disableHoverablePopup={false}
+    >
       <OduiTooltipTrigger delay={delay} render={<span ref={boxRef} className="contents" />}>
         {triggerChild}
       </OduiTooltipTrigger>

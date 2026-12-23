@@ -4,8 +4,8 @@
  * Tooltip a11y contract Base UI must not lose: focus opens it, Escape
  * dismisses it (WCAG 1.4.13), aria-describedby ties trigger to bubble (4.1.2).
  */
-import React, { act } from "react";
-import { afterEach, expect, it } from "vitest";
+import React, { act, Profiler } from "react";
+import { afterEach, expect, it, vi } from "vitest";
 import { cleanupMounted, mountHost } from "./mountHost.testHelpers";
 import { Tooltip } from "./Tooltip";
 
@@ -337,4 +337,17 @@ it("preserves the trigger DOM instance when description toggles dynamically", as
   expect(after).toBe(before);
   expect(bubble()?.getAttribute("data-odui-component")).toBeNull();
   expect(bubble()?.textContent).toContain("Linked audio clip");
+});
+
+it("mounts a closed tooltip in a single render pass without an extra layout update", () => {
+  const onRender = vi.fn();
+  mountHost(
+    <Profiler id="tooltip" onRender={onRender}>
+      <Tooltip label="Shortcuts">
+        <button type="button">Shortcuts</button>
+      </Tooltip>
+    </Profiler>,
+  );
+
+  expect(onRender).toHaveBeenCalledTimes(1);
 });

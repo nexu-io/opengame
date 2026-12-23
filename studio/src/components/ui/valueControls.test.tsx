@@ -433,6 +433,65 @@ describe("NumberField", () => {
     expect(commits).toEqual([14.5]);
     expect(trackCalls).toBe(1);
   });
+
+  it("clamps Enter commits to min/max and resets draft when already at the bound", () => {
+    const commits: number[] = [];
+    const host = render(
+      <NumberField label="Size" value={10} min={0} max={20} unit="px" onCommit={(n) => commits.push(n)} />,
+    );
+    const input = host.querySelector("input")!;
+
+    act(() => input.focus());
+    type(input, "999");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([20]);
+    expect(input.value).toBe("20");
+
+    // Re-entering an out-of-range value when already at max resets the displayed text without re-committing.
+    type(input, "500");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([20]);
+    expect(input.value).toBe("20");
+
+    type(input, "-50");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([20, 0]);
+    expect(input.value).toBe("0");
+  });
+
+  it("preserves an active draft and invalid state when value changes externally while editing", () => {
+    const commits: number[] = [];
+    let setExternalValue!: (next: number) => void;
+    function Harness() {
+      const [val, setVal] = React.useState(24);
+      setExternalValue = setVal;
+      return <NumberField label="Size" value={val} unit="px" onCommit={(n) => commits.push(n)} />;
+    }
+    const host = render(<Harness />);
+    const input = host.querySelector("input")!;
+
+    // Active valid draft survives external prop update and compares against the latest prop on commit.
+    act(() => input.focus());
+    type(input, "48");
+    act(() => setExternalValue(48));
+    expect(input.value).toBe("48");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([]);
+
+    // Active invalid draft also survives an external prop update while editing.
+    type(input, "-");
+    fire(input, "keydown", { key: "Enter" });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    act(() => setExternalValue(60));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.value).toBe("-");
+
+    // Committing a new valid value after the external update compares against 60 and succeeds.
+    type(input, "72");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([72]);
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+  });
 });
 
 describe("Input", () => {

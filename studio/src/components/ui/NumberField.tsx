@@ -37,6 +37,13 @@ function decimalPlaces(value: number): number {
   return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent));
 }
 
+function clampToBounds(value: number, min?: number, max?: number): number {
+  let next = value;
+  if (min !== undefined && Number.isFinite(min)) next = Math.max(min, next);
+  if (max !== undefined && Number.isFinite(max)) next = Math.min(max, next);
+  return next;
+}
+
 const innerGroupReset = cn(
   "*:data-[slot=input-number-group]:h-full",
   "*:data-[slot=input-number-group]:w-full",
@@ -69,11 +76,13 @@ export function NumberField({
   // blur can fire both Base UI's commit and ours in one turn, before the parent
   // has re-rendered with the new prop, and the second must be a no-op.
   const committedRef = useRef(value);
-  const valueRef = useRef(value);
-  valueRef.current = value;
+  // Preserve an active uncommitted draft or invalid state if `value` updates
+  // externally while the user is editing (matching `Input`'s `dirtyRef` invariant).
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
     committedRef.current = value;
+    if (dirtyRef.current) return;
     setDraft(value);
     setInvalid(false);
   }, [value]);
@@ -83,6 +92,7 @@ export function NumberField({
       setInvalid(true);
       return;
     }
+    dirtyRef.current = false;
     setInvalid(false);
     if (next === committedRef.current) return;
     committedRef.current = next;
@@ -93,7 +103,21 @@ export function NumberField({
   /** Enter commits what is on screen, which Base UI has not parsed for us yet. */
   const commitFromText = () => {
     const text = inputRef.current?.value.trim() ?? "";
-    commit(text === "" ? null : Number(text));
+    if (text === "") {
+      commit(null);
+      return;
+    }
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed)) {
+      commit(null);
+      return;
+    }
+    const clamped = clampToBounds(parsed, min, max);
+    setDraft(clamped);
+    if (inputRef.current && inputRef.current.value !== String(clamped)) {
+      inputRef.current.value = String(clamped);
+    }
+    commit(clamped);
   };
 
   // Keep enough fraction digits that `InputNumber`'s `format.maximumFractionDigits`
@@ -130,7 +154,11 @@ export function NumberField({
           </span>
         ) : undefined
       }
+      onInput={() => {
+        dirtyRef.current = true;
+      }}
       onValueChange={(next) => {
+        dirtyRef.current = true;
         setDraft(next);
         if (next !== null) setInvalid(false);
       }}
@@ -144,6 +172,7 @@ export function NumberField({
         // Base UI's own blur handler returns without committing when the
         // text does not parse. That is the only case left for us: a valid
         // blur has already arrived through `onValueCommitted`.
+        dirtyRef.current = false;
         const text = inputRef.current?.value.trim() ?? "";
         if (text === "" || !Number.isFinite(Number(text))) setInvalid(true);
       }}
