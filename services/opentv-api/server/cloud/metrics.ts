@@ -26,7 +26,7 @@ export type OpenTvCallerSource = 'external_mcp' | 'internal_pilot' | 'web' | 'ot
 export type OpenTvMcpCallerSource = 'external_mcp' | 'internal_pilot';
 export type OpenTvModality = 'video' | 'image' | 'audio' | 'text' | 'catalog' | 'estimate' | 'other';
 export type OpenTvFailureCode =
-  | 'none' | 'invalid_input' | 'unauthorized' | 'forbidden' | 'insufficient_balance'
+  | 'none' | 'invalid_input' | 'content_policy' | 'unauthorized' | 'forbidden' | 'insufficient_balance'
   | 'quote_required' | 'not_found' | 'conflict' | 'rate_limited' | 'timeout'
   | 'upstream_error' | 'service_unavailable' | 'other';
 
@@ -39,10 +39,12 @@ const STANDARD_HTTP_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'D
 const ALLOWED_CALLER_SOURCES = new Set<string>(['external_mcp', 'internal_pilot', 'web', 'other']);
 const ALLOWED_MODALITIES = new Set<string>(['video', 'image', 'audio', 'text', 'catalog', 'estimate', 'other']);
 const ALLOWED_FAILURE_CODES = new Set<string>([
-  'none', 'invalid_input', 'unauthorized', 'forbidden', 'insufficient_balance',
+  'none', 'invalid_input', 'content_policy', 'unauthorized', 'forbidden', 'insufficient_balance',
   'quote_required', 'not_found', 'conflict', 'rate_limited', 'timeout',
   'upstream_error', 'service_unavailable', 'other',
 ]);
+const CONTENT_POLICY_CODE_RE =
+  /(?:^|[^a-z0-9_])(content[_-]policy(?:[_-]violation)?|content[_-]filter|moderation[_-]blocked|safety[_-](?:blocked|filter|policy|violation)|sensitive[_-]?content|cyber[_-]policy|nsfw|datainspectionfailed)(?:$|[^a-z0-9_])|sensitivecontentdetected/i;
 const CLOUD_SEGMENTS = new Set([
   'projects', 'assets', 'generation', 'materials', 'adapt', 'remake',
   '3d', 'quotes', 'interactive', 'pilot', 'models', 'features', 'account',
@@ -145,10 +147,29 @@ export function sanitizeTraceCarrier(
   };
 }
 
+export function isContentPolicyCode(raw?: string | null): boolean {
+  if (!raw) return false;
+  return CONTENT_POLICY_CODE_RE.test(raw.trim());
+}
+
+export function extractErrorCodeFromJson(body: unknown): string | undefined {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  const nested =
+    record.error && typeof record.error === 'object' && !Array.isArray(record.error)
+      ? (record.error as Record<string, unknown>)
+      : undefined;
+  for (const candidate of [nested?.code, record.code, record.error_code, record.error]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return undefined;
+}
+
 export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
   if (!raw) return 'other';
   const normalized = raw.trim().toLowerCase();
   if (ALLOWED_FAILURE_CODES.has(normalized)) return normalized as OpenTvFailureCode;
+  if (isContentPolicyCode(normalized)) return 'content_policy';
   if (normalized.includes('timeout')) return 'timeout';
   if (normalized.includes('upstream')) return 'upstream_error';
   if (normalized.includes('invalid') || normalized.includes('bad_request')) return 'invalid_input';
@@ -165,14 +186,20 @@ export function normalizeFailureCode(raw?: string | null): OpenTvFailureCode {
 
 export function mapStatusToFailureCode(status: number, rawCode?: string): OpenTvFailureCode {
   if (status < 400) return 'none';
-  if (status === 400 || status === 415 || status === 422) return 'invalid_input';
+  if (status === 400 || status === 422) {
+    return isContentPolicyCode(rawCode) ? 'content_policy' : 'invalid_input';
+  }
+  if (status === 415) return 'invalid_input';
   if (status === 401) return 'unauthorized';
   if (status === 402) {
     const lowered = rawCode?.trim().toLowerCase() ?? '';
     if (lowered === 'quote_required' || lowered.includes('quote')) return 'quote_required';
     return 'insufficient_balance';
   }
-  if (status === 403 || status === 423) return 'forbidden';
+  if (status === 403) {
+    return isContentPolicyCode(rawCode) ? 'content_policy' : 'forbidden';
+  }
+  if (status === 423) return 'forbidden';
   if (status === 404) return 'not_found';
   if (status === 408 || status === 504) return 'timeout';
   if (status === 409) return 'conflict';
@@ -614,21 +641,16 @@ function createSanitizedLensContext(c: Context): HonoContextLike {
   };
 }
 
-async function resolve402FailureCode(c: Context): Promise<OpenTvFailureCode> {
+async function resolveResponseFailureCode(c: Context, status: number): Promise<OpenTvFailureCode> {
   const res = c.res;
   if (!res || !(res.headers.get('content-type') ?? '').toLowerCase().includes('application/json')) {
-    return 'insufficient_balance';
+    return mapStatusToFailureCode(status);
   }
   try {
-    const body = (await res.clone().json()) as { error?: unknown; code?: unknown } | null;
-    const raw = typeof body?.code === 'string'
-      ? body.code
-      : typeof body?.error === 'string'
-        ? body.error
-        : undefined;
-    return mapStatusToFailureCode(402, raw);
+    const body = await res.clone().json();
+    return mapStatusToFailureCode(status, extractErrorCodeFromJson(body));
   } catch {
-    return 'insufficient_balance';
+    return mapStatusToFailureCode(status);
   }
 }
 
@@ -699,6 +721,12 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
     name: 'opentv_multimodal_requests_total',
     help: 'Total OpenTV upstream multimodal AMR requests by caller source, modality, outcome, and failure code.',
     labelNames: ['product', 'surface', 'caller_source', 'modality', 'outcome', 'failure_code'] as const,
+    registers: [register],
+  });
+  const multimodalAsyncContentPolicyTotal = new prometheus.Counter({
+    name: 'opentv_multimodal_async_content_policy_total',
+    help: 'Total OpenTV async multimodal tasks that terminated with upstream content safety policy rejection.',
+    labelNames: ['product', 'surface', 'caller_source', 'modality'] as const,
     registers: [register],
   });
   const serviceErrorsTotal = new prometheus.Counter({
@@ -853,7 +881,10 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
                 const callerSource = c.get('callerSource') as OpenTvCallerSource | undefined;
                 let failureCode = c.get('failureCode') as OpenTvFailureCode | undefined;
                 if (!failureCode && status >= 400) {
-                  failureCode = status === 402 ? await resolve402FailureCode(c) : mapStatusToFailureCode(status);
+                  failureCode =
+                    status === 400 || status === 402 || status === 403 || status === 422
+                      ? await resolveResponseFailureCode(c, status)
+                      : mapStatusToFailureCode(status);
                 }
                 const rejectedField = c.get('rejectedField') as string | undefined;
                 const actor = c.get('actor') as { workspaceId?: string } | undefined;
@@ -898,6 +929,14 @@ export function metrics(env: NodeJS.ProcessEnv, options: MetricsOptions = {}) {
         product, surface, caller_source: callerSource,
         modality: ALLOWED_MODALITIES.has(params.modality) ? params.modality : 'other',
         outcome: params.outcome, failure_code: params.outcome === 'ok' ? 'none' : (params.failureCode ?? 'other'),
+      });
+    },
+    recordMultimodalAsyncContentPolicy(params: { readonly callerSource?: OpenTvCallerSource; readonly modality: OpenTvModality | string }) {
+      if (isSyntheticContext()) return;
+      const callerSource = params.callerSource ?? activeExecutionStorage.getStore()?.getCallerSource() ?? 'web';
+      multimodalAsyncContentPolicyTotal.inc({
+        product, surface, caller_source: callerSource,
+        modality: ALLOWED_MODALITIES.has(params.modality) ? params.modality : 'other',
       });
     },
     honoMiddleware,

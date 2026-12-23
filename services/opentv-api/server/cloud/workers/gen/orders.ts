@@ -8,7 +8,7 @@ import {
   type CloudVideoImageRole,
 } from '../../pilot/model-capabilities.ts';
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
-import type { OpenTvTraceCarrier } from '../../metrics.ts';
+import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
@@ -36,6 +36,7 @@ export interface Services {
   media: Media;
   withTrace?: <T>(carrier: OpenTvTraceCarrier | undefined, fn: () => Promise<T>, spanName: string) => Promise<T>;
   onError?: (error: unknown, feature: string) => void;
+  recordMultimodalAsyncContentPolicy?: CloudMonitor['recordMultimodalAsyncContentPolicy'];
 }
 
 export interface JobFailure {
@@ -669,6 +670,7 @@ async function finish(
   services?: Services,
   artifact?: FinishArtifact,
   failure?: JobFailure,
+  phase?: 'submit' | 'poll',
 ) {
   const { workspaceId: ws, job_id: job, order_seq: seq } = order;
   const modality = artifact?.modality ?? 'video';
@@ -718,7 +720,17 @@ async function finish(
     }
     return true;
   });
-  if (changed) order.status = state;
+  if (changed) {
+    order.status = state;
+    if (
+      phase === 'poll'
+      && state === 'failed'
+      && modality !== 'editor'
+      && isContentPolicyCode(errCode)
+    ) {
+      services?.recordMultimodalAsyncContentPolicy?.({ modality });
+    }
+  }
   if (changed && services) {
     if (updatedCanvas) {
       await services.bus.client.publish(
@@ -851,7 +863,7 @@ async function persist(
       && response.status >= 400 && response.status < 500
       && ![401, 403, 408, 429].includes(response.status);
     if (terminalSubmit4xx || terminalPoll4xx) {
-      await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+      await finish(db, order, 'failed', order.task_id, services, { modality }, failure, phase);
       return;
     }
     await recordUncertainOutcome(db, order, services, modality, failure, phase);
@@ -928,7 +940,7 @@ async function persist(
     if (services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, null, services)) {
       return;
     }
-    await finish(db, order, 'failed', null, services, { modality }, failure);
+    await finish(db, order, 'failed', null, services, { modality }, failure, phase);
     return;
   }
   if (!id || id === '.' || id === '..' || (order.task_id && order.task_id !== id)) {
@@ -948,7 +960,7 @@ async function persist(
     if (state === 'failed' && services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, id, services)) {
       return;
     }
-    await finish(db, order, state, id, services, artifact, failure);
+    await finish(db, order, state, id, services, artifact, failure, phase);
     return;
   }
   if (!['queued', 'running', 'pending', 'processing', 'submitted'].includes(state)) {
