@@ -2068,4 +2068,128 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal((chatBodies[1].messages as Array<{ content: unknown }>)[0].content, 'Describe the colors in this image.');
     assert.equal(fVis.job.status, 'succeeded');
   });
+
+  it('caps persistent pre-billing HTTP 429 retries and fails permanent 429 quota errors immediately with surfaced AMR errorCode', async () => {
+    const step = {
+      nodeId: 'vid-429',
+      parents: [] as string[],
+      modality: 'video' as const,
+      body: JSON.stringify({ model: 'happywan', prompt: 'test', duration: 5 }),
+    };
+    const makeEnv = (keySuffix: string, responseFactory: () => Response) => {
+      const job = { status: 'queued', errorCode: null as string | null, errorMessage: null as string | null };
+      const order = {
+        workspaceId: 'ws-429',
+        job_id: `job-${keySuffix}`,
+        run_id: `run-${keySuffix}`,
+        node_id: 'vid-429',
+        order_seq: '1',
+        idempotency_key: `key-${keySuffix}`,
+        request_body_sha256: digest(step.body),
+        task_id: null as string | null,
+        status: 'queued',
+        modality: 'video' as const,
+        memberId: 'member-1',
+        role: 'editor',
+        wait: 0,
+      };
+      const redisCounts = new Map<string, number>();
+      const bus = {
+        client: {
+          incr: async (k: string) => {
+            const next = (redisCounts.get(k) ?? 0) + 1;
+            redisCounts.set(k, next);
+            return next;
+          },
+          expire: async () => 1,
+          del: async (k: string) => {
+            redisCounts.delete(k);
+            return 1;
+          },
+          publish: async () => 1,
+        },
+        load: async () => ({ sessionHash: 'sess-hash', steps: [step] }),
+        reserve: async () => true,
+        release: async () => 1,
+        enqueue: async () => {},
+      } as unknown as Services['bus'];
+      const db = {
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) {
+            return job.status === 'queued' && order.status === 'queued' ? { rows: [{ ...order }], rowCount: 1 } : { rows: [], rowCount: 0 };
+          }
+          if (sql.includes('SELECT auth_user_id,app_user_id')) {
+            return { rows: [{ auth_user_id: 'auth-1', app_user_id: 'app-1' }], rowCount: 1 };
+          }
+          if (sql.includes("UPDATE tv_jobs SET status='submitting'")) {
+            job.status = 'submitting';
+            return { rows: [{ job_id: order.job_id }], rowCount: 1 };
+          }
+          if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) {
+            order.status = 'submitting';
+            return { rows: [], rowCount: 1 };
+          }
+          if (sql.includes("SET status=CASE WHEN status='cancelling'")) {
+            job.status = 'queued';
+            return { rows: [{ status: 'queued' }], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE tv_video_orders SET status=$2,inspect_at=')) {
+            order.status = String(params[1]);
+            return { rows: [], rowCount: 1 };
+          }
+          if (sql.includes('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE')) {
+            return { rows: [{ status: job.status }], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE tv_video_orders SET status=$2, task_id=$3')) {
+            order.status = String(params[1]);
+            return { rows: [{ status: order.status }], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4, error_message=$5')) {
+            job.status = String(params[2]);
+            job.errorCode = params[3] as string | null;
+            job.errorMessage = params[4] as string | null;
+            return { rows: [], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        connect: async () => ({ query: (sql: string, params?: unknown[]) => db.query(sql, params), release: () => {} }),
+      } as unknown as Pool;
+      const api = createAmr({ AMR_API_INTERNAL_URL: 'https://amr.internal.test', AMR_INTERNAL_TOKEN: 'tok' }, async (input) => {
+        if (String(input).includes('/internal/identity/')) {
+          return Response.json({
+            active: true, status: 'active', authUserId: 'auth-1', appUserId: 'app-1',
+            workspace: { workspaceId: 'ws-429', workspaceMemberId: 'member-1', role: 'editor', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
+          });
+        }
+        return responseFactory();
+      });
+      return { db, api, services: { bus, media: { cancel: async () => {}, save: async () => ({ sha: 'a'.repeat(64), size: 1 }) } } as Services, job, order };
+    };
+
+    // 1. Persistent retryable 429 retries 5 times then terminates cleanly on attempt 6 with surfaced error code
+    const persistent = makeEnv('persist', () => new Response(
+      JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Upstream happywan rate limit exceeded.' } }),
+      { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '5' } },
+    ));
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const delay = await dispatch(persistent.db, persistent.api, persistent.services, { workspaceId: 'ws-429', jobId: 'job-persist' });
+      assert.equal(delay, 5000, `attempt ${attempt} should yield retry delay`);
+      assert.equal(persistent.job.status, 'queued');
+    }
+    const finalDelay = await dispatch(persistent.db, persistent.api, persistent.services, { workspaceId: 'ws-429', jobId: 'job-persist' });
+    assert.equal(finalDelay, undefined, 'attempt 6 must stop retrying');
+    assert.equal(persistent.job.status, 'failed');
+    assert.equal(persistent.job.errorCode, 'rate_limit_exceeded');
+    assert.match(persistent.job.errorMessage ?? '', /rate limit exceeded/i);
+
+    // 2. Permanent 429 (quota_exceeded) fails on attempt 1 without requeueing
+    const permanent = makeEnv('perm', () => new Response(
+      JSON.stringify({ error: { code: 'quota_exceeded', message: 'Monthly video quota exhausted.' } }),
+      { status: 429, headers: { 'content-type': 'application/json' } },
+    ));
+    const permDelay = await dispatch(permanent.db, permanent.api, permanent.services, { workspaceId: 'ws-429', jobId: 'job-perm' });
+    assert.equal(permDelay, undefined);
+    assert.equal(permanent.job.status, 'failed');
+    assert.equal(permanent.job.errorCode, 'quota_exceeded');
+  });
 });
