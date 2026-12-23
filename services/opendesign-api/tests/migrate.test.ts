@@ -9,7 +9,7 @@ import { Client, Pool } from 'pg';
 import { createHash, randomUUID } from 'node:crypto';
 import { createDbArchiveUploadTokenStore } from '../src/archive/tokens.js';
 import { createPgDatabase } from '../src/db/types.js';
-import { legacyBaseline, listMigrationFiles, migrate } from '../src/db/migrate.js';
+import { atlasConnectionUrl, legacyBaseline, listMigrationFiles, migrate } from '../src/db/migrate.js';
 
 test('baseline requires a known contiguous prefix and deduplicates historical aliases', () => {
   const core = ['0001_init.sql', '0002_auth_sessions.sql', '0002_design_core.sql'];
@@ -22,6 +22,13 @@ test('baseline requires a known contiguous prefix and deduplicates historical al
 test('migration URLs reject search_path before connecting', async () => {
   await assert.rejects(migrate('postgres://localhost/unused?sslmode=require&search_path=other'),
     /DATABASE_URL.*search_path/);
+});
+
+test('atlasConnectionUrl strips Node pg uselibpqcompat while preserving libpq parameters', () => {
+  const cleaned = atlasConnectionUrl(
+    new URL('postgresql://user:pass@db.example.org:5432/open_design_design?sslmode=require&uselibpqcompat=true&useLibpqCompat=true&lock_timeout=5000'),
+  );
+  assert.equal(cleaned.href, 'postgresql://user:pass@db.example.org:5432/open_design_design?sslmode=require&lock_timeout=5000');
 });
 
 test('rejects duplicate numeric migration prefixes before querying the database', async (t) => {

@@ -76,6 +76,16 @@ async function clientTarget(client: Client) {
   return { url, schema };
 }
 
+// Strip Node pg-connection-string-only parameters that Go lib/pq forwards as
+// PostgreSQL server GUCs (e.g. `uselibpqcompat=true` fails with SQLSTATE 42704).
+export function atlasConnectionUrl(url: URL): URL {
+  const clean = new URL(url.href);
+  for (const key of [...clean.searchParams.keys()]) {
+    if (key.toLowerCase() === 'uselibpqcompat') clean.searchParams.delete(key);
+  }
+  return clean;
+}
+
 export async function migrate(input: string | Client, { env }: Pick<NodeJS.Process, 'env'> = process) {
   orderedMigrations(await readdir(directory));
   const { url, schema } = typeof input === 'string'
@@ -86,8 +96,9 @@ export async function migrate(input: string | Client, { env }: Pick<NodeJS.Proce
     throw new Error('DATABASE_URL does not support search_path for migrations');
   }
   url.searchParams.set('lock_timeout', '5000');
+  const atlasUrl = atlasConnectionUrl(url);
   const bootstrap = new Client({ connectionString: url.href, connectionTimeoutMillis: 10_000, lock_timeout: 5000 });
-  const args = ['--dir', pathToFileURL(directory).href, '--url', url.href, '--revisions-schema', schema];
+  const args = ['--dir', pathToFileURL(directory).href, '--url', atlasUrl.href, '--revisions-schema', schema];
   async function atlas(command: string, ...flags: string[]) {
     try {
       const { stdout } = await runCommand(env.ATLAS_BINARY ?? 'atlas', ['migrate', command, ...flags, ...args], {
@@ -98,7 +109,9 @@ export async function migrate(input: string | Client, { env }: Pick<NodeJS.Proce
       // Subprocess errors may include the full command line and database credentials.
       const { code, stderr, stdout } = error as { code?: string | number; stderr?: string; stdout?: string };
       const detail = (stderr?.trim() || stdout?.trim() || 'cannot run Atlas')
-        .replaceAll(url.href, '[database]').replace(/postgres(?:ql)?:\/\/\S+/g, '[database]');
+        .replaceAll(atlasUrl.href, '[database]')
+        .replaceAll(url.href, '[database]')
+        .replace(/postgres(?:ql)?:\/\/\S+/g, '[database]');
       throw new Error(`Atlas migrate ${command} failed (${code}): ${detail}`);
     }
   }

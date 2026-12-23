@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Client } from 'pg';
-import { legacyBaseline, migrate, orderedMigrations } from '../db/migrate.ts';
+import { atlasConnectionUrl, legacyBaseline, migrate, orderedMigrations } from '../db/migrate.ts';
 import { runtime } from './runtime.ts';
 
 test('runtime accepts any database name and rejects missing or malformed URLs', () => {
@@ -19,6 +19,13 @@ test('runtime accepts any database name and rejects missing or malformed URLs', 
 test('migration URLs reject search_path before connecting', async () => {
   await assert.rejects(migrate('postgres://localhost/unused?sslmode=require&search_path=other'),
     /DATABASE_URL.*search_path/);
+});
+
+test('atlasConnectionUrl strips Node pg uselibpqcompat while preserving libpq parameters', () => {
+  const cleaned = atlasConnectionUrl(
+    new URL('postgresql://user:pass@db.example.org:5432/open_design_tv?sslmode=require&uselibpqcompat=true&useLibpqCompat=true&lock_timeout=5000'),
+  );
+  assert.equal(cleaned.href, 'postgresql://user:pass@db.example.org:5432/open_design_tv?sslmode=require&lock_timeout=5000');
 });
 
 test('Atlas adoption requires a known contiguous OpenTV prefix', () => {
