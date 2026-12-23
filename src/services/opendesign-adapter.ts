@@ -73,6 +73,8 @@ export interface OpenDesignGatewayOptions {
   linkUrl: string;
   /** AMR service-to-service internal token sent via `x-internal-token` (NEVER as Authorization: Bearer). */
   internalToken?: string;
+  /** Optional scoped token used strictly for `/api/v1/media/*` calls (falls back to `internalToken` / `s2sApiKey`). */
+  mediaInternalToken?: string;
   /** Legacy alias for `internalToken`; still sent via `x-internal-token`. */
   s2sApiKey?: string;
   asrUrl?: string;
@@ -213,6 +215,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   private readonly apiUrl: string;
   private readonly linkUrl: string;
   private readonly internalToken: string;
+  private readonly mediaInternalToken: string;
   private readonly asrUrl?: string;
   private readonly billingSyncEnabled: boolean;
   private readonly maxRefImageBytes: number;
@@ -234,6 +237,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
     this.linkUrl = options.linkUrl.replace(/\/$/, '');
     this.internalToken = options.internalToken ?? options.s2sApiKey ?? '';
+    this.mediaInternalToken = options.mediaInternalToken ?? this.internalToken;
     this.asrUrl = options.asrUrl?.replace(/\/$/, '');
     this.billingSyncEnabled = options.billingSyncEnabled ?? false;
     this.maxRefImageBytes = options.maxRefImageBytes ?? DEFAULT_MAX_REF_IMAGE_BYTES;
@@ -257,14 +261,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.clientSource = options.clientSource ?? currentProductId();
   }
 
-  /**
-   * Builds AMR upstream-trust headers (`x-internal-token` + `x-workspace-*` 4-tuple).
-   * CRITICAL: NEVER attach `Authorization: Bearer` — AMR's `createAuthenticateRequest`
-   * prioritizes Bearer and routes it into the control-key branch instead of internal trust.
-   */
-  private buildHeaders(ctx: GatewayCallContext, extra: Record<string, string> = {}): Record<string, string> {
-    const { internalToken, workspaceHeaderName, userHeaderName, clientSource } = this;
-    return buildAmrUpstreamHeaders({ internalToken, workspaceHeaderName, userHeaderName, clientSource }, ctx, extra);
+  /** Builds AMR upstream-trust headers (`x-internal-token` + `x-workspace-*` 4-tuple; never `Authorization: Bearer`). */
+  private buildHeaders(ctx: GatewayCallContext, extra: Record<string, string> = {}, token = this.internalToken): Record<string, string> {
+    const { workspaceHeaderName, userHeaderName, clientSource } = this;
+    return buildAmrUpstreamHeaders({ internalToken: token, workspaceHeaderName, userHeaderName, clientSource }, ctx, extra);
   }
 
   private async requestJsonWithHeaders(
@@ -350,7 +350,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const fetchLiveModels = async (upstreamSignal: AbortSignal): Promise<Model[]> => {
       const readCatalog = (path: string) => this.requestJson(this.apiUrl + path, {
         method: 'GET',
-        headers: this.buildHeaders(ctx),
+        headers: this.buildHeaders(ctx, {}, this.mediaInternalToken),
         signal: upstreamSignal,
       });
       const body = await retryRead(
@@ -462,6 +462,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   }
 
   async listLinkModels(ctx: GatewayCallContext): Promise<LinkModelEntry[]> {
+    if (!this.internalToken) throw new GatewayError('unauthorized', 'OpenDesign internal token is required for Link models', { status: 401 });
     const signal = ctx.signal ?? new AbortController().signal;
     const body = await retryRead(
       () =>
@@ -510,7 +511,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       headers: this.buildHeaders(ctx, {
         'Content-Type': 'application/json',
         'Idempotency-Key': `${input.idempotencyKey}-upload`,
-      }),
+      }, this.mediaInternalToken),
       body: JSON.stringify({
         size_bytes: input.bytes.byteLength,
         mime_type: input.mimeType,
@@ -554,7 +555,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       headers: this.buildHeaders(ctx, {
         'Content-Type': 'application/json',
         'Idempotency-Key': `${input.idempotencyKey}-commit`,
-      }),
+      }, this.mediaInternalToken),
       body: '{}',
       signal: ctx.signal,
     });
@@ -754,7 +755,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           'X-Source-Product': 'openmotion',
           'X-OpenMotion-Job-Id': input.jobId,
         }),
-      }),
+      }, this.mediaInternalToken),
       body: JSON.stringify(payload),
       signal: ctx.signal,
     }).catch(async (error: unknown) => {
@@ -825,7 +826,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       () =>
         this.requestJson(taskUrl, {
           method: 'GET',
-          headers: this.buildHeaders(ctx),
+          headers: this.buildHeaders(ctx, {}, this.mediaInternalToken),
           signal,
         }),
       signal,
@@ -930,7 +931,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       >(async () => {
         const res = await this.fetcher(contentUrl, {
           method: 'GET',
-          headers: this.buildHeaders(ctx),
+          headers: this.buildHeaders(ctx, {}, this.mediaInternalToken),
           redirect: 'manual',
           signal,
         });
@@ -1010,12 +1011,10 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     ctx: GatewayCallContext,
     options?: { refresh?: boolean },
   ): Promise<GatewayBillingSummary> {
-    if (!this.billingSyncEnabled) {
-      return {
-        plan: 'cloud',
-        mediaEntitlement: 'unknown',
-        unavailable: true,
-      };
+    if (!this.billingSyncEnabled) return { plan: 'cloud', mediaEntitlement: 'unknown', unavailable: true };
+    // Split-token mode uses a readonly S2S token scoped to /api/internal/billing/summary/:appUserId.
+    if (!this.internalToken || (!ctx.appUserId && this.mediaInternalToken !== this.internalToken)) {
+      return { plan: 'unknown', mediaEntitlement: 'unknown', unavailable: true };
     }
 
     const path = ctx.appUserId
@@ -1124,9 +1123,8 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       parameters?: Record<string, unknown>;
     },
   ): Promise<TranscriptSegment[]> {
-    if (!this.asrUrl) {
-      throw featureDeferredP2('transcript.submit');
-    }
+    if (!this.asrUrl) throw featureDeferredP2('transcript.submit');
+    if (!this.internalToken) throw new GatewayError('unauthorized', 'OpenDesign internal token is required for ASR', { status: 401 });
     const form = new FormData();
     form.set(
       'file',

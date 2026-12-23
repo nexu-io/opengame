@@ -348,6 +348,13 @@ spec:
                 secretKeyRef:
                   name: openmotion-secrets
                   key: OPENDESIGN_S2S_API_KEY
+                  optional: true
+            - name: OPENDESIGN_MEDIA_INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: OPENDESIGN_MEDIA_INTERNAL_TOKEN
+                  optional: true
             - name: OPENDESIGN_ASR_URL
               valueFrom:
                 configMapKeyRef:
