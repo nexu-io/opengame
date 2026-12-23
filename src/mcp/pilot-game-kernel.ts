@@ -319,7 +319,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions (studio auto-inferred). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
+    'Run studio actions (studio auto-inferred). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (dryRun quote, quoteId, or 0-credit subAction=stitch; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
       action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
@@ -346,6 +346,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
           description: 'TV ops: replace_graph|add_node({node})|update_node({nodeId,data})|delete_node({nodeId})|connect_nodes({edge})|disconnect_nodes({edgeId|source,target})',
         },
         dryRun: { type: 'boolean' },
+        stitchOnly: { type: 'boolean' },
         quoteId: { type: 'string', minLength: 1, maxLength: 128 },
         batchId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeId: { type: 'string', minLength: 1, maxLength: 128 },
@@ -359,7 +360,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
           type: 'string',
           minLength: 1,
           maxLength: 64,
-          description: 'interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: list|get|build_workflow',
+          description: 'stage_produce: quote|execute|retake|stitch|status; interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: list|get|build_workflow',
         },
         storyId: { type: 'string', minLength: 1, maxLength: 128 },
         story: {

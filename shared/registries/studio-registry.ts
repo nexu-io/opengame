@@ -695,7 +695,7 @@ const tvStudioSpec: StudioSpec = {
     },
     stage_produce: {
       id: 'stage_produce',
-      summary: 'Staged credit quote preview (dryRun=true or subAction=quote) and human-confirmed production execution, retakes (<= 20% retake cap), or timeline/FFmpeg stitch.',
+      summary: 'Staged credit quote preview (dryRun=true or subAction=quote), human-confirmed paid execution/retakes (<= 20% retake cap), or direct 0-credit FFmpeg editor stitch (subAction=stitch without quoteId).',
       readOnly: false,
       readOnlySubActions: ['quote', 'preview_quote', 'status'],
       schemaMode: 'on_demand',
@@ -709,6 +709,7 @@ const tvStudioSpec: StudioSpec = {
           batchId: shortId,
           stage: { enum: ['casting', 'keyframes', 'production', 'stitch', 'retake'] },
           dryRun: { type: 'boolean' },
+          stitchOnly: { type: 'boolean' },
           quoteId: { type: 'string', minLength: 1, maxLength: 256 },
           nodeId: shortId,
           nodeIds: { type: 'array', maxItems: 100, items: shortId },

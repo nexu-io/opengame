@@ -46,8 +46,7 @@ Always keep creative layout fast and free, and gate every paid generation step b
    - Keep each shot's `image-to-image` keyframe wired only to its participating `ref_image` anchors (never rely on implicit canvas consistency-lock fields alone). Check live video capability portrait policies on the **final connected frame inputs** before generating realistic faces (an edited, upscaled, or composited image does not inherit an unedited source's eligibility; verify one representative shot before batching).
    - Preview the keyframe stage quote, pause for explicit human confirmation, and inspect outputs for framing, continuity, and subtitle safe zones.
 4. **Stage 4 — Checkpoint C: Video Clips, Audio Stems & Final Stitch (Confirmed Quote Card):**
-   - Preview the staged quote for video generation (I2V, first-last-frame, reference-to-video, lipsync, extend, upscale), multi-speaker voiceover/SFX/BGM stems, and final stitched assembly with synced subtitles.
-   - Pause for explicit human confirmation before dispatching any paid run.
+   - Preview the staged quote for video generation (I2V, first-last-frame, reference-to-video, lipsync, extend, upscale) and multi-speaker voiceover/SFX/BGM stems, pausing for explicit human confirmation before dispatching any paid run. Once upstream video and audio clips are completed, final timeline/editor stitching runs directly at zero credits without a new quote confirmation card.
    - **Retake cap & job recovery:** Targeted shot retakes under a confirmed quote stay within the `<= 20%` retake budget cap and preserve earlier takes in take history. For uncertain or timed-out jobs, poll status and recover the existing run—never resubmit a paid job with a fresh request identifier.
    - Present the verified preview card honestly, stating actual completed vs. pending nodes without fabricating unrun verification.
 

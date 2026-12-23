@@ -215,8 +215,21 @@ export function isForbiddenPost402TvToolCall(
     if (action === 'stage_produce') {
       const params = asRecord(args?.params);
       const sub = (nonEmptyString(params?.subAction) ?? '').toLowerCase();
+      const stage = (nonEmptyString(params?.stage) ?? '').toLowerCase();
       const isReadOnly = params?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
-      if (!isReadOnly) return { forbidden: true, reason: 'paid_stage_produce_after_402' };
+      const isZeroCreditStitch =
+        !nonEmptyString(params?.quoteId)
+        && sub !== 'retake'
+        && stage !== 'retake'
+        && (
+          sub === 'stitch'
+          || stage === 'stitch'
+          || stage === 'edit'
+          || stage === 'final'
+          || stage === 'assembly'
+          || params?.stitchOnly === true
+        );
+      if (!isReadOnly && !isZeroCreditStitch) return { forbidden: true, reason: 'paid_stage_produce_after_402' };
     }
     return { forbidden: false };
   }

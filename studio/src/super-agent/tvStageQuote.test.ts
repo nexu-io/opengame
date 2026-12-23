@@ -451,4 +451,39 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(mockFetch.mock.calls[0][0]).toContain('/api/opentv/projects/proj-drama-1/canvases/canvas-1');
     expect(mockFetch.mock.calls[1][0]).toContain('/api/opentv/projects/proj-drama-1/quote-confirmations');
   });
+
+  it('suppresses clickable quote cards for 0-credit editor-only stitch previews including 2400-char truncation (OPEND-8760)', () => {
+    const editorOnlyPayload = {
+      studio: 'tv',
+      action: 'stage_produce',
+      dryRun: true,
+      confirmationRequired: false,
+      zeroCredit: true,
+      editorOnly: true,
+      costCredits: '0',
+      editorNodeIds: ['ed_ep1', 'ed_ep2'],
+      queuedJobs: 0,
+      retakeCapPercent: 20,
+      advisory: 'Editor stitch nodes run at 0 credits — dispatch directly with subAction="stitch" without quoteId.',
+      quote: {
+        quoteId: QUOTE_ID_A,
+        inputFingerprint: FINGERPRINT_A,
+        baselineCost: '0',
+        retakeCap: '0',
+        reservedCost: '0',
+        confirmed: false,
+        canvasId: 'canvas-1',
+        expectedRevision: '19',
+        batchId: 'stage-stitch',
+        pricedNodeIds: [],
+        editorOnly: true,
+        editorNodeIds: ['ed_ep1', 'ed_ep2'],
+      },
+    };
+    const fullSerialized = JSON.stringify(editorOnlyPayload);
+    expect(parseTvStageQuoteFromToolEvent(makeQuoteEvent({ outputPreview: fullSerialized }), [TV_ARTIFACT])).toBeNull();
+
+    const truncated2400 = (fullSerialized.slice(0, -1) + `,"padding":"${'x'.repeat(2600)}"`).slice(0, 2400);
+    expect(parseTvStageQuoteFromToolEvent(makeQuoteEvent({ outputPreview: truncated2400 }), [TV_ARTIFACT])).toBeNull();
+  });
 });

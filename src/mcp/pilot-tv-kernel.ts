@@ -225,12 +225,48 @@ export function canonicalQuoteNodeScope(
 }
 
 const GENERATABLE_QUOTED_TV_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
+const PURE_EDITOR_TV_NODE_TYPES = new Set(['editor', 'stitch']);
+const BILLABLE_OR_MEDIA_TV_NODE_TYPES = new Set(['video', 'image', 'audio', '3d', 'text', 'script']);
 const NON_BILLABLE_QUOTED_TV_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group', 'stage3d']);
 
 function isGeneratablePricedTvNode(node: TvCanvasGraphNode): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
   const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
   return !rawKind || GENERATABLE_QUOTED_TV_NODE_TYPES.has(rawKind);
+}
+
+function isStrictPureEditorTvNode(node: TvCanvasGraphNode): boolean {
+  if (typeof node.data?.model === 'string' && node.data.model.trim().length > 0) return false;
+  const topKind = typeof node.type === 'string' ? node.type.trim().toLowerCase() : '';
+  const dataKind = typeof node.data?.nodeType === 'string' ? node.data.nodeType.trim().toLowerCase() : '';
+  const resolved = topKind || dataKind;
+  if (!PURE_EDITOR_TV_NODE_TYPES.has(resolved)) return false;
+  if (topKind && !PURE_EDITOR_TV_NODE_TYPES.has(topKind)) return false;
+  if (dataKind && !PURE_EDITOR_TV_NODE_TYPES.has(dataKind)) return false;
+  return true;
+}
+
+function isBillableOrMediaTvNode(node: TvCanvasGraphNode): boolean {
+  if (isGeneratablePricedTvNode(node)) return true;
+  if (typeof node.data?.model === 'string' && node.data.model.trim().length > 0) return true;
+  const topKind = typeof node.type === 'string' ? node.type.trim().toLowerCase() : '';
+  const dataKind = typeof node.data?.nodeType === 'string' ? node.data.nodeType.trim().toLowerCase() : '';
+  return BILLABLE_OR_MEDIA_TV_NODE_TYPES.has(topKind) || BILLABLE_OR_MEDIA_TV_NODE_TYPES.has(dataKind);
+}
+
+function hasRenderableTvEditorInput(node: TvCanvasGraphNode, graph: TvCanvasGraphDocument | undefined): boolean {
+  const tl = node.data?.editorTimeline;
+  if (tl && typeof tl === 'object' && Array.isArray((tl as Record<string, unknown>).clips) && ((tl as Record<string, unknown>).clips as unknown[]).length > 0) {
+    return true;
+  }
+  const nodesById = new Map((graph?.nodes ?? []).map(n => [n.id, n]));
+  return (graph?.edges ?? []).some(e => {
+    if (e.target !== node.id) return false;
+    const src = nodesById.get(e.source);
+    if (!src) return false;
+    const k = String(src.type ?? src.data?.nodeType ?? '').trim().toLowerCase();
+    return k === 'video' || k === 'image' || k === 'editor';
+  });
 }
 
 function isNonBillableQuotedTvNode(node: TvCanvasGraphNode): boolean {
@@ -1502,18 +1538,29 @@ export async function dispatchPilotTvTool(
         const stage: TvInternalQuotePreviewRequest['stage'] | undefined = rawStage
           ? CANONICAL_TV_STAGES.has(rawStage)
             ? (rawStage as TvInternalQuotePreviewRequest['stage'])
-            : isDryRun
-              ? TV_STAGE_ALIASES[rawStage]
-              : (rawStage as TvInternalQuotePreviewRequest['stage'])
+            : TV_STAGE_ALIASES[rawStage] ?? (isDryRun ? undefined : (rawStage as TvInternalQuotePreviewRequest['stage']))
           : undefined;
+        const stitchOnly = params.stitchOnly === true;
+        const isRetakeAction = subAction === 'retake' || stage === 'retake';
+        const effectiveStageForDryRun: TvInternalQuotePreviewRequest['stage'] | undefined =
+          stitchOnly && !isRetakeAction
+            ? 'stitch'
+            : stage
+              ? stage
+              : subAction === 'stitch'
+                ? 'stitch'
+                : undefined;
+        const explicitStitchIntent = !isRetakeAction && (subAction === 'stitch' || stage === 'stitch' || stitchOnly);
         const batchId =
           typeof rawBatchId === 'string' && rawBatchId.trim()
             ? rawBatchId.trim()
             : typeof rawBatchId === 'number' && Number.isFinite(rawBatchId)
               ? String(rawBatchId)
-              : stage
-                ? `stage-${stage}`
-                : 'stage-default';
+              : effectiveStageForDryRun
+                ? `stage-${effectiveStageForDryRun}`
+                : stage
+                  ? `stage-${stage}`
+                  : 'stage-default';
         const rawNodeIdInput = params.nodeId;
         if (rawNodeIdInput !== undefined && (typeof rawNodeIdInput !== 'string' || !rawNodeIdInput.trim())) {
           throw new ToolInputError(
@@ -1538,97 +1585,49 @@ export async function dispatchPilotTvTool(
               : undefined;
         let nodeIds: string[] | undefined;
         if (rawNodeIdsInput !== undefined) {
-          if (!Array.isArray(rawNodeIdsInput) || rawNodeIdsInput.length === 0) {
+          if (!Array.isArray(rawNodeIdsInput)) {
             throw new ToolInputError(
-              'INVALID_BATCH: params.nodeIds must be a non-empty array of node IDs; omit nodeIds to quote the full canvas.',
+              'INVALID_BATCH: params.nodeIds must be a non-empty array of node IDs; pass subAction="stitch" (or stitchOnly=true) for 0-credit editor stitching, or omit nodeIds to quote unfinished paid nodes.',
               'nodeIds',
               'invalid_format',
             );
           }
-          const cleaned = rawNodeIdsInput
-            .map(v => (typeof v === 'string' ? v.trim() : ''))
-            .filter(Boolean);
-          if (cleaned.length !== rawNodeIdsInput.length) {
-            throw new ToolInputError('params.nodeIds must contain non-empty node ID strings.', 'nodeIds', 'invalid_format');
-          }
-          if (cleaned.length > TV_QUOTE_MAX_NODES) {
-            throw new ToolInputError(`params.nodeIds supports at most ${TV_QUOTE_MAX_NODES} nodes per quote.`, 'nodeIds', 'invalid_format');
-          }
-          for (const item of cleaned) {
-            if (!TV_NODE_ID_RE.test(item)) {
+          if (rawNodeIdsInput.length === 0) {
+            if (!explicitStitchIntent) {
               throw new ToolInputError(
-                `Invalid node ID "${item}" in params.nodeIds (must match 1-128 word/hyphen characters).`,
+                'INVALID_BATCH: params.nodeIds must be a non-empty array of node IDs; pass subAction="stitch" (or stitchOnly=true) for 0-credit editor stitching, or omit nodeIds to quote unfinished paid nodes.',
                 'nodeIds',
                 'invalid_format',
               );
             }
+          } else {
+            const cleaned = rawNodeIdsInput
+              .map(v => (typeof v === 'string' ? v.trim() : ''))
+              .filter(Boolean);
+            if (cleaned.length !== rawNodeIdsInput.length) {
+              throw new ToolInputError('params.nodeIds must contain non-empty node ID strings.', 'nodeIds', 'invalid_format');
+            }
+            if (cleaned.length > TV_QUOTE_MAX_NODES) {
+              throw new ToolInputError(`params.nodeIds supports at most ${TV_QUOTE_MAX_NODES} nodes per quote.`, 'nodeIds', 'invalid_format');
+            }
+            for (const item of cleaned) {
+              if (!TV_NODE_ID_RE.test(item)) {
+                throw new ToolInputError(
+                  `Invalid node ID "${item}" in params.nodeIds (must match 1-128 word/hyphen characters).`,
+                  'nodeIds',
+                  'invalid_format',
+                );
+              }
+            }
+            nodeIds = [...new Set(cleaned)].sort();
           }
-          nodeIds = [...new Set(cleaned)].sort();
         }
-        const isRetakeAction = subAction === 'retake' || stage === 'retake';
         if (!isRetakeAction && nodeId && nodeIds && !(nodeIds.length === 1 && nodeIds[0] === nodeId)) {
           throw new ToolInputError(
             'Do not pass conflicting params.nodeId and params.nodeIds together; use params.nodeId for one node or params.nodeIds for a subset.',
             'nodeIds',
             'invalid_combination',
           );
-        }
-
-        const isExplicitStitchAction =
-          !isDryRun
-          && (subAction === 'stitch' || params.stitchOnly === true || stage === 'stitch');
-
-        const dispatchZeroCreditEditorStitch = async (targetEditorNodeId?: string) => {
-          requireTvScopes(auth, ['projects:write']);
-          const port = requireTvPort(tvPort);
-          if (!port.stitchEditor) {
-            throw new CloudError('SERVICE_UNAVAILABLE', 'TV zero-credit editor stitch service is unavailable.', {
-              status: 503,
-              applied: false,
-            });
-          }
-          const editorTimeline = isPlainRecord(params.editorTimeline)
-            ? params.editorTimeline
-            : isPlainRecord(params.timeline)
-              ? params.timeline
-              : undefined;
-          const packaging = isPlainRecord(params.packaging) ? params.packaging : undefined;
-          const hasExplicitRev =
-            (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
-            || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
-          const stitchRes = await port.stitchEditor(actor, {
-            ...(requestId ? { requestId } : {}),
-            workspaceId: actor.workspaceId,
-            memberId: actor.memberId,
-            role: actor.role,
-            projectId,
-            ...(canvasId ? { canvasId } : {}),
-            ...(targetEditorNodeId ?? nodeId ? { nodeId: targetEditorNodeId ?? nodeId } : {}),
-            ...(hasExplicitRev ? { expectedRevision: assertTvRevision(params.expectedRevision) } : {}),
-            ...(editorTimeline ? { editorTimeline } : {}),
-            ...(packaging ? { packaging } : {}),
-            ...(Array.isArray(params.subtitles) ? { subtitles: params.subtitles as TvInternalEditorStitchRequest['subtitles'] } : {}),
-            ...(typeof params.subtitlesSrt === 'string' ? { subtitlesSrt: params.subtitlesSrt } : {}),
-            ...(typeof params.burnSubtitles === 'boolean' ? { burnSubtitles: params.burnSubtitles } : {}),
-            ...(typeof params.keepClipAudio === 'boolean' ? { keepClipAudio: params.keepClipAudio } : {}),
-            ...(typeof params.fps === 'number' && Number.isFinite(params.fps) ? { fps: params.fps } : {}),
-          });
-          return {
-            workId: projectId,
-            result: {
-              ...stitchRes,
-              studio: 'tv',
-              action: 'stage_produce',
-              subAction: 'stitch',
-              zeroCredit: true,
-              confirmationRequired: false,
-              embedPath: stitchRes.embedPath || buildTvEmbedPath(stitchRes.projectId, stitchRes.canvasId),
-            },
-          };
-        };
-
-        if (isExplicitStitchAction) {
-          return dispatchZeroCreditEditorStitch(nodeId ?? (nodeIds?.length === 1 ? nodeIds[0] : undefined));
         }
 
         if (isDryRun) {
@@ -1640,43 +1639,79 @@ export async function dispatchPilotTvTool(
             || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
           let expectedRevision = hasExplicitRev ? assertTvRevision(params.expectedRevision) : '';
           let dryRunCanvas: TvInternalCanvasRecord | undefined;
-          if (!canvasId || !expectedRevision || stage === 'stitch' || nodeId || nodeIds) {
+          if (!canvasId || !expectedRevision || effectiveStageForDryRun === 'stitch' || nodeId || nodeIds) {
             dryRunCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
             if (!canvasId) canvasId = dryRunCanvas.canvasId;
             if (!expectedRevision) expectedRevision = assertTvRevision(dryRunCanvas.revision);
           }
-          // 0-credit editor-only quote preview: inform caller directly instead of failing INVALID_BATCH (OPEND-8745).
+
+          // 0-credit pure-editor quote preview (OPEND-8745 + OPEND-8760): never calls previewQuote or bills paid nodes.
           const dryRunTargetIds = nodeIds ?? (nodeId ? [nodeId] : undefined);
-          const dryRunNodesById = new Map((dryRunCanvas?.graph?.nodes ?? []).map(n => [n.id, n]));
-          const targetsAreEditorOnly =
-            stage === 'stitch'
-            || (Boolean(dryRunTargetIds?.length) && dryRunTargetIds!.every(id => {
+          const dryRunNodes = dryRunCanvas?.graph?.nodes ?? [];
+          const dryRunNodesById = new Map(dryRunNodes.map(n => [n.id, n]));
+          const explicitPureEditorsOnly =
+            Boolean(dryRunTargetIds?.length)
+            && dryRunTargetIds!.every(id => {
               const target = dryRunNodesById.get(id);
-              const kind = target ? nodeType(target) : '';
-              return kind === 'editor' || kind === 'stitch';
-            }));
-          if (targetsAreEditorOnly) {
-            const editorNodeId =
-              dryRunTargetIds?.[0]
-              ?? (dryRunCanvas?.graph?.nodes ?? []).find(n => {
-                const k = nodeType(n);
-                return k === 'editor' || k === 'stitch';
-              })?.id;
+              return target !== undefined && isStrictPureEditorTvNode(target);
+            });
+          const stitchStageWithoutTargets = effectiveStageForDryRun === 'stitch' && !dryRunTargetIds?.length;
+
+          if (explicitPureEditorsOnly || stitchStageWithoutTargets) {
+            const candidateEditors = explicitPureEditorsOnly
+              ? dryRunTargetIds!.map(id => dryRunNodesById.get(id)!)
+              : dryRunNodes.filter(isStrictPureEditorTvNode);
+            if (candidateEditors.length === 0) {
+              throw new CloudError(
+                'INVALID_ARGUMENT',
+                `NO_EDITOR_NODE: Canvas "${canvasId}" has no pure editor node to stitch.`,
+                { status: 400, applied: false, details: { legacyCode: 'NO_EDITOR_NODE', queuedJobs: 0 } },
+              );
+            }
+            const readyEditors = candidateEditors.filter(n => hasRenderableTvEditorInput(n, dryRunCanvas?.graph));
+            const disconnectedEditors = candidateEditors.filter(n => !hasRenderableTvEditorInput(n, dryRunCanvas?.graph));
+            if (explicitPureEditorsOnly && disconnectedEditors.length > 0) {
+              throw new CloudError(
+                'INVALID_ARGUMENT',
+                `EDITOR_NO_VIDEO_CLIPS: Editor node(s) ${disconnectedEditors.map(n => n.id).join(', ')} have no wired upstream video clips or timeline clips to stitch.`,
+                {
+                  status: 400,
+                  applied: false,
+                  details: {
+                    legacyCode: 'EDITOR_NO_VIDEO_CLIPS',
+                    unconnectedEditorNodeIds: disconnectedEditors.map(n => n.id),
+                    queuedJobs: 0,
+                  },
+                },
+              );
+            }
+            if (readyEditors.length === 0) {
+              throw new CloudError(
+                'INVALID_ARGUMENT',
+                `EDITOR_NO_VIDEO_CLIPS: Canvas "${canvasId}" has no editor node with wired upstream video clips to stitch.`,
+                { status: 400, applied: false, details: { legacyCode: 'EDITOR_NO_VIDEO_CLIPS', queuedJobs: 0 } },
+              );
+            }
+            const editorNodeIds = readyEditors.map(n => n.id);
             return {
               workId: projectId,
               result: {
                 studio: 'tv',
                 action: 'stage_produce',
                 dryRun: true,
-                zeroCredit: true,
                 confirmationRequired: false,
+                zeroCredit: true,
+                editorOnly: true,
+                costCredits: '0',
+                editorNodeIds,
+                ...(editorNodeIds.length === 1 ? { nodeId: editorNodeIds[0] } : {}),
                 queuedJobs: 0,
-                ...(editorNodeId ? { nodeId: editorNodeId } : {}),
-                advisory:
-                  'Editor stitching uses local FFmpeg at 0 credits and requires no human quote confirmation. Call stage_produce with params.subAction="stitch" (optionally with editorTimeline, packaging, and subtitles) to render directly.',
+                retakeCapPercent: 100 / TV_RETAKE_CAP_DIVISOR,
+                advisory: `Editor stitch node(s) (${editorNodeIds.join(', ')}) run local FFmpeg at 0 credits and require no quote confirmation. Dispatch directly with stage_produce params.subAction="stitch" (without quoteId).`,
               },
             };
           }
+
           const quote = await port.previewQuote(actor, {
             workspaceId: actor.workspaceId,
             memberId: actor.memberId,
@@ -1684,20 +1719,25 @@ export async function dispatchPilotTvTool(
             canvasId,
             expectedRevision,
             batchId,
-            ...(stage ? { stage } : {}),
+            ...(effectiveStageForDryRun ? { stage: effectiveStageForDryRun } : {}),
             ...(nodeId ? { nodeId } : {}),
             ...(nodeIds ? { nodeIds } : {}),
           });
           const estimateOnly = params.estimateOnly === true;
+          const editorOnly = quote.editorOnly === true;
           const alreadyCovered = quote.alreadyCovered === true;
-          const confirmationRequired = !estimateOnly && !alreadyCovered;
+          const confirmationRequired = !editorOnly && !estimateOnly && !alreadyCovered;
           const activeCount = quote.activeNodeIds?.length ?? 0;
           const completedCount = quote.completedNodeIds?.length ?? 0;
-          const advisory = alreadyCovered
-            ? `All ${quote.pricedNodeIds?.length ?? 0} quoted node(s) are already covered (${activeCount} running/queued, ${completedCount} completed). No confirmation card was emitted; do NOT ask the user to confirm again.`
-            : estimateOnly
-              ? 'Read-only credit estimate (estimateOnly=true). No confirmation card was emitted.'
-              : undefined;
+          const editorIds = quote.editorNodeIds ?? [];
+          const readyEditors = quote.readyEditorNodeIds ?? [];
+          const advisory = editorOnly
+            ? `Editor stitch node(s) (${editorIds.join(', ') || 'editor'}) run at 0 credits and require no quote confirmation. Call stage_produce with params.subAction="stitch" (without quoteId) to start stitching directly.`
+            : alreadyCovered
+              ? `All ${quote.pricedNodeIds?.length ?? 0} quoted node(s) are already covered (${activeCount} running/queued, ${completedCount} completed). No confirmation card was emitted; do NOT ask the user to confirm again.${readyEditors.length > 0 ? ` Ready editor node(s) (${readyEditors.join(', ')}) can be stitched directly at 0 credits via stage_produce with params.subAction="stitch" (no quoteId required).` : ''}`
+              : estimateOnly
+                ? 'Read-only credit estimate (estimateOnly=true). No confirmation card was emitted.'
+                : undefined;
           return {
             workId: projectId,
             result: {
@@ -1705,7 +1745,9 @@ export async function dispatchPilotTvTool(
               action: 'stage_produce',
               dryRun: true,
               confirmationRequired,
+              ...(editorOnly ? { zeroCredit: true, editorOnly: true, costCredits: '0', editorNodeIds: editorIds } : {}),
               ...(alreadyCovered ? { alreadyCovered: true } : {}),
+              ...(readyEditors.length > 0 ? { readyEditorNodeIds: readyEditors } : {}),
               ...(estimateOnly ? { estimateOnly: true } : {}),
               ...(advisory ? { advisory } : {}),
               queuedJobs: 0,
@@ -1716,19 +1758,193 @@ export async function dispatchPilotTvTool(
         }
 
         const quoteId = typeof params.quoteId === 'string' ? params.quoteId.trim() : '';
-        // If caller targeted ONLY an editor node without quoteId, auto-route to 0-credit direct stitch (OPEND-8745).
-        if (!quoteId && (nodeId || (nodeIds && nodeIds.length === 1))) {
-          const candidateId = nodeId ?? nodeIds![0];
-          const port = requireTvPort(tvPort);
-          if (port.stitchEditor) {
-            const liveCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
-            const target = (liveCanvas.graph?.nodes ?? []).find(n => n.id === candidateId);
-            const targetKind = target ? nodeType(target) : '';
-            if (targetKind === 'editor' || targetKind === 'stitch') {
-              if (!canvasId) canvasId = liveCanvas.canvasId;
-              return dispatchZeroCreditEditorStitch(candidateId);
-            }
+
+        // OPEND-8760 + OPEND-8745: Evaluate missing quoteId BEFORE requiring paid-only expectedRevision/canvasId/requestId.
+        // Only verified 100% pure editor nodes (or explicit stitch intent targeting pure editors) may dispatch
+        // directly at 0 credits via port.stitchEditor; ANY billable/mixed/disguised node hard-fails with 409 QUOTE_CONFIRMATION_REQUIRED.
+        if (!quoteId) {
+          if (isRetakeAction) {
+            throw new CloudError(
+              'FORBIDDEN',
+              'QUOTE_CONFIRMATION_REQUIRED: Retakes require a human-confirmed quoteId. Call stage_produce with dryRun=true first to surface the credit quote card.',
+              {
+                status: 409,
+                applied: false,
+                details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', queuedJobs: 0 },
+              },
+            );
           }
+
+          const requestedExecutionIds = nodeIds ?? (nodeId ? [nodeId] : undefined);
+          if (!explicitStitchIntent && !requestedExecutionIds) {
+            throw new CloudError(
+              'FORBIDDEN',
+              'QUOTE_CONFIRMATION_REQUIRED: Paid TV production requires a human-confirmed quoteId. Call stage_produce with dryRun=true first to surface the credit quote card, or pass subAction="stitch" for 0-credit editor stitching.',
+              {
+                status: 409,
+                applied: false,
+                details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', queuedJobs: 0 },
+              },
+            );
+          }
+
+          requireTvScopes(auth, ['projects:write']);
+          const port = requireTvPort(tvPort);
+          const hasExplicitRev =
+            (typeof params.expectedRevision === 'string' && params.expectedRevision.trim().length > 0)
+            || (typeof params.expectedRevision === 'number' && Number.isFinite(params.expectedRevision));
+          const requestedRevision = hasExplicitRev ? assertTvRevision(params.expectedRevision) : undefined;
+
+          const liveCanvas = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
+          if (!canvasId) canvasId = liveCanvas.canvasId;
+          const stitchRevision = assertTvRevision(liveCanvas.revision);
+          if (requestedRevision && stitchRevision !== requestedRevision) {
+            throw new CloudError(
+              'VERSION_CONFLICT',
+              `REVISION_CONFLICT: Canvas revision changed (expected ${requestedRevision}, actual ${stitchRevision}). Refresh canvas state before stitching.`,
+              {
+                status: 409,
+                applied: false,
+                details: {
+                  legacyCode: 'REVISION_CONFLICT',
+                  expectedRevision: requestedRevision,
+                  currentRevision: stitchRevision,
+                  queuedJobs: 0,
+                },
+              },
+            );
+          }
+
+          const nodesById = new Map((liveCanvas.graph?.nodes ?? []).map(n => [n.id, n]));
+          let verifiedEditorIds: string[] | undefined;
+          if (requestedExecutionIds && requestedExecutionIds.length > 0) {
+            const missingIds: string[] = [];
+            const billableIds: string[] = [];
+            const nonEditorIds: string[] = [];
+            for (const id of requestedExecutionIds) {
+              const found = nodesById.get(id);
+              if (!found) {
+                missingIds.push(id);
+              } else if (isBillableOrMediaTvNode(found)) {
+                billableIds.push(id);
+              } else if (!isStrictPureEditorTvNode(found)) {
+                nonEditorIds.push(id);
+              }
+            }
+            if (billableIds.length > 0) {
+              throw new CloudError(
+                'FORBIDDEN',
+                `QUOTE_CONFIRMATION_REQUIRED: Paid or billable node(s) (${billableIds.join(', ')}) cannot bypass quote confirmation via 0-credit stitch. Call stage_produce with dryRun=true first to surface the credit quote card.`,
+                {
+                  status: 409,
+                  applied: false,
+                  details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', billableNodeIds: billableIds, queuedJobs: 0 },
+                },
+              );
+            }
+            if (missingIds.length > 0) {
+              if (!explicitStitchIntent) {
+                throw new CloudError(
+                  'FORBIDDEN',
+                  'QUOTE_CONFIRMATION_REQUIRED: Paid TV production requires a human-confirmed quoteId.',
+                  {
+                    status: 409,
+                    applied: false,
+                    details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', queuedJobs: 0 },
+                  },
+                );
+              }
+              throw new CloudError(
+                'NOT_FOUND',
+                `EDITOR_NODE_NOT_FOUND: Requested stitch target node(s) not found on canvas "${canvasId}": ${missingIds.join(', ')}.`,
+                {
+                  status: 404,
+                  applied: false,
+                  details: { legacyCode: 'EDITOR_NODE_NOT_FOUND', missingNodeIds: missingIds, queuedJobs: 0 },
+                },
+              );
+            }
+            if (nonEditorIds.length > 0) {
+              if (!explicitStitchIntent) {
+                throw new CloudError(
+                  'FORBIDDEN',
+                  'QUOTE_CONFIRMATION_REQUIRED: Paid TV production requires a human-confirmed quoteId.',
+                  {
+                    status: 409,
+                    applied: false,
+                    details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', queuedJobs: 0 },
+                  },
+                );
+              }
+              throw new CloudError(
+                'INVALID_ARGUMENT',
+                `INVALID_STITCH_TARGET: Node(s) ${nonEditorIds.join(', ')} are not pure editor nodes and cannot be stitched directly.`,
+                {
+                  status: 400,
+                  applied: false,
+                  details: { legacyCode: 'INVALID_STITCH_TARGET', invalidNodeIds: nonEditorIds, queuedJobs: 0 },
+                },
+              );
+            }
+            verifiedEditorIds = requestedExecutionIds;
+          }
+
+          if (!port.stitchEditor) {
+            throw new CloudError(
+              'SERVICE_UNAVAILABLE',
+              'TV zero-credit editor stitch service is unavailable.',
+              { status: 503, applied: false, details: { legacyCode: 'MEDIA_WORKER_UNAVAILABLE', queuedJobs: 0 } },
+            );
+          }
+
+          const editorTimeline = isPlainRecord(params.editorTimeline)
+            ? params.editorTimeline
+            : isPlainRecord(params.timeline)
+              ? params.timeline
+              : undefined;
+          const packaging = isPlainRecord(params.packaging) ? params.packaging : undefined;
+          const stitchRes = await port.stitchEditor(actor, {
+            ...(requestId ? { requestId } : {}),
+            workspaceId: actor.workspaceId,
+            ...(actor.workspaceType ? { workspaceType: actor.workspaceType } : {}),
+            memberId: actor.memberId,
+            role: actor.role,
+            projectId,
+            canvasId,
+            expectedRevision: stitchRevision,
+            ...(verifiedEditorIds && verifiedEditorIds.length === 1
+              ? { nodeId: verifiedEditorIds[0] }
+              : verifiedEditorIds && verifiedEditorIds.length > 1
+                ? { nodeIds: verifiedEditorIds }
+                : {}),
+            ...(editorTimeline ? { editorTimeline } : {}),
+            ...(packaging ? { packaging } : {}),
+            ...(Array.isArray(params.subtitles) ? { subtitles: params.subtitles as TvInternalEditorStitchRequest['subtitles'] } : {}),
+            ...(typeof params.subtitlesSrt === 'string' ? { subtitlesSrt: params.subtitlesSrt } : {}),
+            ...(typeof params.burnSubtitles === 'boolean' ? { burnSubtitles: params.burnSubtitles } : {}),
+            ...(typeof params.keepClipAudio === 'boolean' ? { keepClipAudio: params.keepClipAudio } : {}),
+            ...(typeof params.fps === 'number' && Number.isFinite(params.fps) ? { fps: params.fps } : {}),
+          });
+          const resolvedEditorIds = stitchRes.editorNodeIds ?? (stitchRes.nodeId ? [stitchRes.nodeId] : []);
+          const resolvedJobIds = stitchRes.jobIds ?? (stitchRes.jobId ? [stitchRes.jobId] : []);
+          return {
+            workId: projectId,
+            result: {
+              ...stitchRes,
+              studio: 'tv',
+              action: 'stage_produce',
+              subAction: 'stitch',
+              dryRun: false,
+              stage: 'stitch',
+              zeroCredit: true,
+              costCredits: '0',
+              confirmationRequired: false,
+              executedRunId: stitchRes.executedRunId ?? stitchRes.runId,
+              editorNodeIds: resolvedEditorIds,
+              jobIds: resolvedJobIds,
+              embedPath: stitchRes.embedPath || buildTvEmbedPath(stitchRes.projectId, stitchRes.canvasId),
+            },
+          };
         }
 
         const expectedRevision = assertTvRevision(params.expectedRevision);
@@ -1740,17 +1956,6 @@ export async function dispatchPilotTvTool(
         requireTvScopes(auth, ['projects:write', 'media:generate']);
         if (!requestId) {
           throw new ToolInputError('requestId is required for paid stage_produce execution.', 'requestId', 'missing');
-        }
-        if (!quoteId) {
-          throw new CloudError(
-            'FORBIDDEN',
-            'QUOTE_CONFIRMATION_REQUIRED: Paid TV production requires a human-confirmed quoteId. Call stage_produce with dryRun=true first to surface the credit quote card.',
-            {
-              status: 409,
-              applied: false,
-              details: { legacyCode: 'QUOTE_CONFIRMATION_REQUIRED', queuedJobs: 0 },
-            },
-          );
         }
 
         const port = requireTvPort(tvPort);
@@ -2231,6 +2436,13 @@ function mapInternalTvError(status: number, body: unknown): CloudError {
       legacyCode: code,
       ...(rawIssues.length > 0 ? { issues: rec.issues } : {}),
       ...(typeof rec.currentRevision === 'string' ? { currentRevision: rec.currentRevision } : {}),
+      ...(Array.isArray(rec.billableNodeIds) ? { billableNodeIds: rec.billableNodeIds } : {}),
+      ...(Array.isArray(rec.editorNodeIds) ? { editorNodeIds: rec.editorNodeIds } : {}),
+      ...(Array.isArray(rec.readyEditorNodeIds) ? { readyEditorNodeIds: rec.readyEditorNodeIds } : {}),
+      ...(Array.isArray(rec.missingNodeIds) ? { missingNodeIds: rec.missingNodeIds } : {}),
+      ...(Array.isArray(rec.invalidNodeIds) ? { invalidNodeIds: rec.invalidNodeIds } : {}),
+      ...(Array.isArray(rec.missingAssets) ? { missingAssets: rec.missingAssets } : {}),
+      ...(isPlainRecord(rec.missingUpstreamByEditor) ? { missingUpstreamByEditor: rec.missingUpstreamByEditor } : {}),
     },
   });
 }
