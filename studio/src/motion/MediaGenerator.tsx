@@ -5,6 +5,10 @@ import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
+import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
+import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
+import { peekCachedGateway } from './gatewayCache';
+import { getPrivateCacheEpoch } from './swrCache';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
 import { useArtifactViewActive } from './ArtifactViewState';
@@ -23,17 +27,42 @@ import { openEntitlementModal } from './entitlementModalBus';
 import { trackV2ElementClicked } from './trackingV2';
 import { requestedProject } from './workspaceRouting';
 
-export function generationParameters(model: Model, ratio: string, duration: number, extra: Record<string, unknown>) {
+export function generationParameters(
+  model: Model,
+  ratio: string,
+  duration: number,
+  extra: Record<string, unknown>,
+) {
   const [w, h] = ratio.split(':').map(Number);
   if (model.provider === 'codex') return { aspect_ratio: ratio, ...extra };
   if (model.provider === 'atlascloud') {
     if (model.modality === 'image') return { size: `${Math.round(1024 * Math.min(1, w / h) / 16) * 16}*${Math.round(1024 * Math.min(1, h / w) / 16) * 16}`, ...extra };
-    if (model.modality === 'video') return { ratio, duration, resolution: '720p', ...extra };
+    if (model.modality === 'video') {
+      return resolveVideoSubmissionParameters(model, { ratio, duration, resolution: '720p', ...extra }, false);
+    }
   }
   if (model.provider === 'fal' && model.modelId.startsWith('fal-ai/flux/')) return { image_size: { width: Math.round(1024 * Math.min(1, w / h) / 16) * 16, height: Math.round(1024 * Math.min(1, h / w) / 16) * 16 }, ...extra };
   if (model.provider === 'fal' && model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video') {
     if (!['16:9', '9:16', '1:1'].includes(ratio) || duration < 1 || duration > 10) throw new Error('Wan 2.2 supports 16:9, 9:16 or 1:1 and 1–10 seconds in this preset.');
-    return { aspect_ratio: ratio, num_frames: Math.round(duration * 16) + 1, frames_per_second: 16, ...extra };
+    return resolveVideoSubmissionParameters(model, { aspect_ratio: ratio, num_frames: Math.round(duration * 16) + 1, frames_per_second: 16, ...extra }, false);
+  }
+  if (model.modality === 'video') {
+    const parameters: Record<string, unknown> = { ...extra };
+    const fields = (model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+    const suppressRatio = usesInputImageRatio(model, false, parameters);
+    if (!suppressRatio && parameters.ratio === undefined && fields.some(field => field.key === 'ratio')) {
+      parameters.ratio = ratio;
+    }
+    if (parameters.aspect_ratio === undefined && fields.some(field => field.key === 'aspect_ratio')) {
+      parameters.aspect_ratio = ratio;
+    }
+    if (parameters.duration === undefined && fields.some(field => field.key === 'duration')) {
+      parameters.duration = duration;
+    }
+    const resolved = resolveGenerationParameters(model, parameters, false);
+    applyVideoDisplayedDefaults(model, parameters, resolved, false);
+    validateGenerationOptions(model, { ...resolved, ...parameters }, false);
+    return parameters;
   }
   return extra;
 }
@@ -56,7 +85,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const [kind, setKind] = useState<Kind>(request.modality === 'audio' ? 'music' : request.modality ?? 'image');
   const [prompt, setPrompt] = useState(request.prompt ?? ''), [selected, setSelected] = useState('');
   const [ratio, setRatio] = useState('16:9'), [count, setCount] = useState(1);
-  const [start, setStart] = useState(request.placement?.start ?? 0), [duration, setDuration] = useState(request.placement?.duration ?? 3);
+  const [start, setStart] = useState(request.placement?.start ?? 0), [duration, setDuration] = useState(request.placement?.duration ?? (request.modality === 'video' ? 5 : 3));
+  const [ratioTouched, setRatioTouched] = useState(false), [durationTouched, setDurationTouched] = useState(false);
   const [params, setParams] = useState('{}'), [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [placed, setPlaced] = useState<string[]>([]);
   const actionPending = useRef(false);
@@ -110,17 +140,34 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     void refresh(); const timer = window.setInterval(() => void refresh(), 1500);
     return () => { active = false; clearInterval(timer); };
   }, [projectId, request]);
-  useEffect(() => {
-    if (activeProjectId !== openingSession.current.projectId || activeSession !== openingSession.current.epoch) return;
-    const previous = usePlayerStore.getState().rangeSelection;
-    const owned = { t0: start, t1: start + duration };
-    if (request.target?.projectId === activeProjectId) usePlayerStore.setState({ rangeSelection: owned });
-    return () => { const now = usePlayerStore.getState(); if (now.timelineProjectId === openingSession.current.projectId && now.timelineSessionEpoch === openingSession.current.epoch && now.rangeSelection === owned) usePlayerStore.setState({ rangeSelection: previous }); };
-  }, [request.target, start, duration, activeProjectId, activeSession]);
   const choices = data?.models.filter(m => m.modality === mediaKind && (!editing || m.supportsImageReference) && (kind !== 'voice' || m.mode === 'text-to-speech') && (kind !== 'music' || m.mode !== 'text-to-speech')) ?? [];
   const available = (model: Model) => isModelRunnableOnProvider(model, data?.status.providers ?? []);
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
+  let parsedExtra: Record<string, unknown> | undefined;
+  if (kind === 'video') {
+    try {
+      const candidate = JSON.parse(params);
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsedExtra = candidate as Record<string, unknown>;
+      }
+    } catch {
+      // fail-open: keep existing control display while Advanced JSON is edited; submit() reports syntax errors
+    }
+  }
+  const controls = resolveMediaGeneratorVideoControls(model, ratio, duration, {
+    ratioTouched,
+    durationTouched,
+    extra: kind === 'video' ? parsedExtra : undefined,
+  });
+  const placementDuration = kind === 'video' ? controls.duration : duration;
+  useEffect(() => {
+    if (activeProjectId !== openingSession.current.projectId || activeSession !== openingSession.current.epoch) return;
+    const previous = usePlayerStore.getState().rangeSelection;
+    const owned = { t0: start, t1: start + placementDuration };
+    if (request.target?.projectId === activeProjectId) usePlayerStore.setState({ rangeSelection: owned });
+    return () => { const now = usePlayerStore.getState(); if (now.timelineProjectId === openingSession.current.projectId && now.timelineSessionEpoch === openingSession.current.epoch && now.rangeSelection === owned) usePlayerStore.setState({ rangeSelection: previous }); };
+  }, [request.target, start, placementDuration, activeProjectId, activeSession]);
   const accountProvider = data?.status.providers.find(p => p.id === 'account');
   const selectedProvider = model ? data?.status.providers.find(p => p.id === model.provider) : undefined;
   const accountNotIncluded = Boolean(
@@ -141,18 +188,31 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     if (!model) return;
     setBusy(true); setError('');
     try {
-      if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(duration) || duration < 0.1 || duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
+      const submitEpoch = getPrivateCacheEpoch();
       const extra = JSON.parse(params);
       if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(t('Advanced parameters must be a JSON object'));
-      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, ratio, duration, extra), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
+      const submitControls = resolveMediaGeneratorVideoControls(model, ratio, duration, {
+        ratioTouched,
+        durationTouched,
+        extra: kind === 'video' ? (extra as Record<string, unknown>) : undefined,
+      });
+      if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(submitControls.duration) || submitControls.duration < 0.1 || submitControls.duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
+      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, submitControls.ratio, submitControls.duration, extra as Record<string, unknown>), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
+        if (getPrivateCacheEpoch() !== submitEpoch) {
+          throw new DOMException('The active workspace changed.', 'AbortError');
+        }
         const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
+        if (getPrivateCacheEpoch() !== submitEpoch) {
+          throw new DOMException('The active workspace changed.', 'AbortError');
+        }
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
     } catch (e) {
+      if (isAbortError(e)) return;
       const msg = e instanceof Error ? e.message : String(e);
       if (mountedRef.current) setError(msg);
       if (autoRetry) throw e;
@@ -175,17 +235,31 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   }
   submitRef.current = submit;
   async function retryFailedJob(failedJob: GenerationJob) {
+    const accountEpoch = getPrivateCacheEpoch();
+    const hasRef = Boolean(failedJob.reference?.path);
+    const retryParameters = await resolveRetryVideoParameters({
+      model: failedJob.model,
+      modality: failedJob.modality,
+      parameters: failedJob.parameters,
+      references: hasRef ? [{}] : [],
+      hasFirstFrameInput: hasRef,
+      cachedModels: [...(data?.models ?? []), ...(peekCachedGateway()?.models ?? [])],
+      getEpoch: getPrivateCacheEpoch,
+      loadCatalogModels: async () => (await loadGateway()).models,
+    });
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
     const { job } = await generateAsset({
       modality: failedJob.modality,
       model: failedJob.model.id,
       mode: failedJob.model.mode,
       prompt: failedJob.prompt,
       projectId: failedJob.projectId ?? (projectId || undefined),
-      parameters: failedJob.parameters,
+      parameters: retryParameters,
       ...(failedJob.reference?.path ? { referenceAsset: failedJob.reference.path } : {}),
       ...(failedJob.usage ? { usage: failedJob.usage } : {}),
       idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
     });
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
     if (mountedRef.current) {
       setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
     }
@@ -205,7 +279,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (current.projectId !== job.projectId || target.projectId !== job.projectId || activeProject && activeProject !== target.projectId) throw new TimelineMediaActionError('project-changed');
       dispatched = true;
       if (action === 'place') {
-        await target.place(asset, { start, duration, track: request.placement?.track ?? 0 });
+        await target.place(asset, { start, duration: placementDuration, track: request.placement?.track ?? 0 });
         setPlaced(previous => [...previous, asset]);
       } else {
         await target.replace!(asset, request.selection!);
@@ -247,16 +321,16 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const visibleJobs = editing ? jobs.filter(job => job.reference?.path === request.selection?.path) : jobs;
   return <aside ref={popover.ref} className="motion-generator motion-media-surface" style={popover.style} role="dialog" aria-labelledby="media-generator-title" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}>
     <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row">{modelProvidersEnabled && <Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button>}<IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
-    {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
+    {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); setRatioTouched(false); setDurationTouched(false); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
     <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
-    <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => setSelected(event.target.value)} aria-label={t('Generation model')}>
+    <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => { setSelected(event.target.value); setRatioTouched(false); setDurationTouched(false); }} aria-label={t('Generation model')}>
       {!model && <option value="">{t('Choose a model')}</option>}{choices.map(m => <option key={m.id} value={m.id}>{m.label} · {m.provider}{available(m) ? '' : ` · ${t('Unavailable')}`}</option>)}
-    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape} title={supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={ratio} onChange={event => setRatio(event.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select></label>}
+    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape || Boolean(controls.ratioOverridden)} title={controls.ratioOverridden ? t('Overridden by advanced parameters (JSON)') : supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={controls.ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}>{controls.ratioOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>}
     <label>{t('How many')}<select value={count} onChange={event => setCount(Number(event.target.value))}>{[1, 2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label></div>
-    <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}<input type="number" disabled={editing} min={0.1} max={600} step={0.1} value={duration} onChange={event => setDuration(Math.max(0.1, Number(event.target.value)))} /></label></div>
+    <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}{controls.durationChoices ? <select disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} value={String(controls.duration)} onChange={event => { setDuration(Number(event.target.value)); setDurationTouched(true); }}>{controls.durationChoices.map(value => <option key={value} value={String(value)}>{value}s</option>)}</select> : <input type="number" disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} min={controls.durationMin ?? 0.1} max={controls.durationMax ?? 600} step={controls.durationStep ?? 0.1} value={placementDuration} onChange={event => { setDuration(Math.max(0.1, Number(event.target.value))); setDurationTouched(true); }} />}</label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
-    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
+    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + placementDuration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
     {accountNotIncluded ? (
       <StudioFreeGateCard
         pageName="studio"

@@ -2,7 +2,7 @@
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { GenerationParameters, durationTicks, emptyParameters, parameterInputImageRatio, requestParameters, shotParameters } from './GenerationParameters';
+import { GenerationParameters, durationTicks, emptyParameters, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters } from './GenerationParameters';
 import { generationOptions, resolveSpeechVoice, sanitizeSpeechVoiceParameters } from '../../../shared/generation-options';
 import { SoundParameters } from './SoundParameters';
 import type { Model } from '../../../shared/gateway';
@@ -557,4 +557,164 @@ it('passes the Year-End resolution hint entry from its exposure through its clic
     container.remove();
     vi.useRealTimers();
   }
+});
+
+it('submits displayed default video parameters for happywan, Seedance 2.6, and Magi-2 while preserving overrides and auto duration', () => {
+  const happywanBase: Model = {
+    id: 'opendesign:happywan',
+    provider: 'opendesign',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    nativeOptions: {
+      durations: [5, -1, 2, 3, 4, ...Array.from({ length: 40 }, (_, i) => i + 6)],
+      resolutions: ['720p', '480p', '1080p'],
+      ratios: ['16:9', '9:16', '1:1'],
+    },
+  };
+  const happywan: Model = { ...happywanBase, generationOptions: generationOptions(happywanBase) };
+  expect(requestParameters(emptyParameters, happywan, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+
+  // Envelope with sentinel default (-1) or null default still resolves and submits the displayed positive default.
+  const happywanEnvelopeBase: Model = {
+    ...happywanBase,
+    nativeOptions: {
+      supports_auto_duration: true,
+      durations: { values: [5, -1, 2, 3, 4, 6, 7, 8, 9, 10], default: -1 },
+      resolutions: { values: ['720p', '480p', '1080p'], default: null },
+      ratios: { values: ['16:9', '9:16'], default: null },
+    },
+  };
+  const happywanEnvelope: Model = { ...happywanEnvelopeBase, generationOptions: generationOptions(happywanEnvelopeBase) };
+  expect(requestParameters(emptyParameters, happywanEnvelope, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+
+  // Seedance 2.6 submits displayed 720p, 16:9, 5s, and audio toggle default when untouched; first-frame omits ratio.
+  const seedance26Base: Model = {
+    id: 'opendesign:doubao-seedance-2-6-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-261215',
+    label: 'Seedance 2.6',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    maxInputImages: 30,
+    nativeOptions: {
+      ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
+      resolutions: ['720p', '1080p', '4K'],
+      durations: { values: Array.from({ length: 27 }, (_, i) => i + 4), default: 5 },
+      supports_auto_duration: false,
+    },
+  };
+  const seedance26: Model = { ...seedance26Base, generationOptions: generationOptions(seedance26Base) };
+  expect(requestParameters(emptyParameters, seedance26, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+    generate_audio: true,
+  });
+  expect(requestParameters(emptyParameters, seedance26, [{ role: 'first_frame' }])).toEqual({
+    resolution: '720p',
+    duration: 5,
+    generate_audio: true,
+  });
+
+  // Magi-2 submits displayed 5s, 1080p, 16:9 without injecting generate_audio (always-on audio).
+  const magi2Base: Model = {
+    id: 'opendesign:magi-2',
+    provider: 'opendesign',
+    modelId: 'magi-2',
+    label: 'Magi-2',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    nativeOptions: {
+      ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'],
+      resolutions: ['1080p'],
+      durations: [5, 4, ...Array.from({ length: 25 }, (_, i) => i + 6)],
+    },
+  };
+  const magi2: Model = { ...magi2Base, generationOptions: generationOptions(magi2Base) };
+  expect(requestParameters(emptyParameters, magi2, false)).toEqual({
+    ratio: '16:9',
+    resolution: '1080p',
+    duration: 5,
+  });
+
+  // User manual overrides and advanced JSON overrides win over displayed defaults.
+  expect(requestParameters({ values: { duration: 10, resolution: '1080p' }, advanced: '{"ratio":"9:16","seed":42}' }, seedance26, false)).toEqual({
+    ratio: '9:16',
+    resolution: '1080p',
+    duration: 10,
+    generate_audio: true,
+    seed: 42,
+  });
+
+  // Saved valid model.defaults are preserved rather than overwritten by field.default.
+  const happywanSaved: Model = { ...happywan, defaults: { duration: 8, resolution: '1080p' } };
+  expect(requestParameters(emptyParameters, happywanSaved, false)).toEqual({
+    ratio: '16:9',
+    resolution: '1080p',
+    duration: 8,
+  });
+
+  // Explicit auto duration (-1) with a reference video is preserved when supports_auto_duration is true.
+  const autoJsonDraft = { values: {}, advanced: '{"duration":-1,"videos":[{"asset_id":"vid_ref_1"}]}' };
+  expect(requestParameters(autoJsonDraft, happywanEnvelope, false)).toEqual({
+    duration: -1,
+    videos: [{ asset_id: 'vid_ref_1' }],
+    ratio: '16:9',
+    resolution: '720p',
+  });
+  const autoValueDraft = sanitizeParameterDraft({ values: { duration: -1 }, advanced: '{"videos":[{"asset_id":"vid_ref_1"}]}' }, happywanEnvelope, false);
+  expect(autoValueDraft.values.duration).toBe(-1);
+  expect(requestParameters(autoValueDraft, happywanEnvelope, false)).toEqual({
+    duration: -1,
+    videos: [{ asset_id: 'vid_ref_1' }],
+    ratio: '16:9',
+    resolution: '720p',
+  });
+
+  // Non-allowlisted models declaring first_frame_requires_adaptive_ratio suppress fixed default ratio on first_frame,
+  // while keeping ratio for text-to-video and reference images.
+  const flaggedBase: Model = {
+    id: 'opendesign:doubao-seedance-2-6-flash-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-flash-261215',
+    label: 'Seedance 2.6 Flash',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    maxInputImages: 10,
+    nativeOptions: {
+      first_frame_requires_adaptive_ratio: true,
+      ratios: ['16:9', '9:16', 'adaptive'],
+      resolutions: ['720p', '1080p'],
+      durations: [5, 10],
+    },
+  };
+  const flagged: Model = { ...flaggedBase, generationOptions: generationOptions(flaggedBase) };
+  expect(requestParameters(emptyParameters, flagged, [{ role: 'first_frame' }])).toEqual({
+    resolution: '720p',
+    duration: 5,
+  });
+  expect(requestParameters(emptyParameters, flagged, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+  expect(requestParameters(emptyParameters, flagged, [{ role: 'reference' }])).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
 });

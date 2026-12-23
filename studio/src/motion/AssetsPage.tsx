@@ -39,6 +39,8 @@ import { readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
+import { peekCachedGateway } from './gatewayCache';
+import { assertRetryEpoch, buildRetryAssetRequest } from './videoSubmissionDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
@@ -593,19 +595,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
   const retryFailedJob = async (job: GenerationJob) => {
-    const { job: next } = await assetRequest<{ job: GenerationJob }>({
-      action: 'generate',
-      requestId: crypto.randomUUID(),
-      modality: job.modality,
-      prompt: job.prompt,
-      model: job.model.id,
-      mode: job.model.mode,
-      parameters: job.parameters,
-      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
-      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
-      ...(job.library && !job.library.createNew ? { assetId: job.library.assetId, parentVersionId: job.library.parentVersionId } : {}),
-      references: job.library?.references ?? [],
+    const accountEpoch = getPrivateCacheEpoch();
+    const request = await buildRetryAssetRequest(job, [...(studio?.catalog.catalog?.models ?? []), ...(peekCachedGateway()?.models ?? [])], getPrivateCacheEpoch, async () => {
+      const mod = await import('./gatewayClient');
+      return typeof mod.loadGateway === 'function' ? (await mod.loadGateway()).models : undefined;
     });
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch);
+    const { job: next } = await assetRequest<{ job: GenerationJob }>(request);
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch);
     registerGeneratedJob(next);
   };
   const retryFailedSoundJob = async (job: GenerationJob) => {

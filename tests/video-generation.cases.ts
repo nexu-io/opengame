@@ -82,3 +82,31 @@ test('first-frame ratio policy leaves other providers, models and image editing 
     assert.deepEqual(resolveGenerationParameters(model, { ratio: '4:3' }, true), { ratio: '4:3' });
   }
 });
+
+test('OPEND-8393: non-allowlisted models declaring first_frame_requires_adaptive_ratio suppress fixed ratio on first_frame only', () => {
+  const flagged: Model = {
+    id: 'opendesign:doubao-seedance-2-6-flash-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-flash-261215',
+    label: 'Seedance 2.6 Flash',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    defaults: { ratio: '16:9', duration: 5 },
+    nativeOptions: {
+      first_frame_requires_adaptive_ratio: true,
+      ratios: ['16:9', '9:16', 'adaptive'],
+      resolutions: ['720p', '1080p'],
+      durations: [5, 10],
+    },
+  };
+  assert.equal(usesInputImageRatio(flagged, [{ role: 'first_frame' }]), true);
+  assert.equal(usesInputImageRatio(flagged, [{}]), true);
+  assert.equal(usesInputImageRatio(flagged, true), true);
+  assert.equal(usesInputImageRatio(flagged, false, { images: [{ asset_id: 'ma_1', role: 'first_frame' }] }), true);
+  assert.equal(usesInputImageRatio(flagged, [{ role: 'reference' }]), false);
+  assert.equal(usesInputImageRatio(flagged, false), false);
+  assert.throws(() => resolveGenerationParameters(flagged, { ratio: '16:9' }, [{ role: 'first_frame' }]), /First-frame video/);
+  assert.deepEqual(resolveGenerationParameters(flagged, {}, [{ role: 'first_frame' }]), { duration: 5 });
+  assert.deepEqual(resolveGenerationParameters(flagged, { ratio: '9:16' }, [{ role: 'reference' }]), { ratio: '9:16', duration: 5 });
+});

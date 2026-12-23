@@ -173,17 +173,29 @@ export function hasGenerationImage(input: GenerationImageInput): boolean {
 
 /** Keep pinned roles separate from parameters.images, which contains provider asset IDs. */
 export function usesInputImageRatio(
-  model: Pick<Model, 'provider' | 'modality' | 'modelId' | 'defaults'>,
+  model: Pick<Model, 'provider' | 'modality' | 'modelId' | 'defaults' | 'nativeOptions'>,
   input: GenerationImageInput,
   parameters: Record<string, unknown> = {},
 ): boolean {
-  if (model.modality !== 'video' || !['opendesign', 'account'].includes(model.provider) || !isAmrFirstFrameRatioModel(model.modelId)) {
+  if (model.modality !== 'video') {
+    return false;
+  }
+  const explicitAdaptiveFlag = typeof model.nativeOptions?.first_frame_requires_adaptive_ratio === 'boolean'
+    ? model.nativeOptions.first_frame_requires_adaptive_ratio
+    : typeof model.nativeOptions?.firstFrameRequiresAdaptiveRatio === 'boolean'
+      ? model.nativeOptions.firstFrameRequiresAdaptiveRatio
+      : undefined;
+  const openDesignAllowlisted = ['opendesign', 'account'].includes(model.provider) && isAmrFirstFrameRatioModel(model.modelId);
+  const requiresAdaptive = explicitAdaptiveFlag ?? openDesignAllowlisted;
+  if (!requiresAdaptive) {
     return false;
   }
   const images = { ...model.defaults, ...parameters }.images;
   const isFrame = (image: unknown) => isRecord(image) && (image.role === 'first_frame' || image.role === 'last_frame');
   if (Array.isArray(images) && images.some(isFrame)) return true;
-  if (!amrRequiresFrameRoleForRatio(model.modelId)) return hasGenerationImage(input);
+  if (openDesignAllowlisted && !amrRequiresFrameRoleForRatio(model.modelId) && explicitAdaptiveFlag === undefined) {
+    return hasGenerationImage(input);
+  }
   if (typeof input === 'boolean') {
     const hasExplicitNonFrameImages = Array.isArray(images)
       && images.length > 0

@@ -183,7 +183,7 @@ function publishedStrings(raw: unknown, fallbackFirst = false): { values: string
   const rawDefault = typeof envelope?.default === 'string' ? envelope.default.trim() : undefined;
   const fallback = rawDefault && values.includes(rawDefault)
     ? rawDefault
-    : fallbackFirst && Array.isArray(raw) ? values[0] : undefined;
+    : fallbackFirst ? values[0] : undefined;
   return { values, ...(fallback !== undefined ? { default: fallback } : {}) };
 }
 
@@ -199,7 +199,7 @@ function publishedDurations(raw: unknown): { values: number[]; default?: number;
     ? envelope.default
     : typeof envelope?.default === 'number' && envelope.default <= 0
       ? (unique.includes(5) ? 5 : unique[0])
-      : Array.isArray(raw) ? unique[0] : undefined;
+      : unique[0];
   const values = unique.sort((a, b) => a - b);
   const contiguous = values.length > 4 && values.every((v, i) => v === values[0] + i);
   return { values, ...(fallback !== undefined ? { default: fallback } : {}), contiguous };
@@ -255,7 +255,7 @@ function publishedImageProfiles(model: Model, isEdit = false): PublishedImagePro
 
 /** Only allow duration=-1 when the backend explicitly advertises `supports_auto_duration: true`.
  * Raw `-1` values leaked into `capabilities.durations` (e.g. happywan) are rejected by AMR's positive-int validator. */
-function supportsAutoVideoDuration(model: Model): boolean {
+export function supportsAutoVideoDuration(model: Model): boolean {
   return model.modality === 'video' && model.nativeOptions?.supports_auto_duration === true;
 }
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetsPage } from './AssetsPage';
 import type { AssetComposer } from './AssetComposer';
 import { assetRequest } from './assetClient';
-import { gatewayRequest } from './gatewayClient';
+import { gatewayRequest, loadGateway } from './gatewayClient';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob } from '../../../shared/gateway';
 import type { AssetChatSummary } from './assetTasks';
@@ -13,7 +13,7 @@ import type { AssetChatSummary } from './assetTasks';
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)), formatDate: () => 'Nov 15' }) }));
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
+vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(), loadGateway: vi.fn() }));
 vi.mock('./game/gameCatalogRuntime', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: async () => ({ games: [] }) } };
@@ -68,6 +68,245 @@ async function selectTask(title: string) {
   const row = [...document.querySelectorAll<HTMLButtonElement>('.om-task-item')].find(node => node.textContent?.includes(title));
   expect(row).toBeDefined(); await act(async () => row!.click()); await flush();
 }
+
+it('fills missing displayed video defaults when replaying historical failed jobs without overriding explicit parameters', async () => {
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const { saveCachedGateway, clearGatewayCacheState, getGatewayCacheGeneration } = await import('./gatewayCache');
+  const { setClientCacheOverrideForTest } = await import('../utils/clientCacheMode');
+  setClientCacheOverrideForTest(true);
+  const happywanBase = {
+    id: 'opendesign:happywan',
+    provider: 'opendesign',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    modality: 'video' as const,
+    mode: 'text-to-video',
+    source: 'live' as const,
+    nativeOptions: {
+      supports_auto_duration: true,
+      durations: [5, -1, 2, 3, 4, 6, 7, 8, 9, 10],
+      resolutions: ['720p', '480p', '1080p'],
+      ratios: ['16:9', '9:16'],
+    },
+  };
+  const happywanFull = { ...happywanBase, generationOptions: generationOptions(happywanBase) };
+  const seedanceBase = {
+    id: 'opendesign:doubao-seedance-2-6-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-261215',
+    label: 'Seedance 2.6',
+    modality: 'video' as const,
+    mode: 'text-to-video',
+    source: 'live' as const,
+    nativeOptions: {
+      ratios: ['16:9', '9:16', 'adaptive'],
+      resolutions: ['720p', '1080p', '4K'],
+      durations: { values: [4, 5, 6, 7, 8, 9, 10], default: 5 },
+      supports_auto_duration: false,
+    },
+  };
+  const seedanceFull = { ...seedanceBase, generationOptions: generationOptions(seedanceBase) };
+  const flaggedBase = {
+    id: 'opendesign:doubao-seedance-2-6-flash-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-flash-261215',
+    label: 'Seedance 2.6 Flash',
+    modality: 'video' as const,
+    mode: 'text-to-video',
+    source: 'live' as const,
+    nativeOptions: {
+      first_frame_requires_adaptive_ratio: true,
+      ratios: ['16:9', '9:16', 'adaptive'],
+      resolutions: ['720p', '1080p'],
+      durations: [5, 10],
+    },
+  };
+  const flaggedFull = { ...flaggedBase, generationOptions: generationOptions(flaggedBase) };
+
+  saveCachedGateway({
+    status: { providers: [{ id: 'opendesign', available: true }], agents: [], routes: {}, capabilities: [] },
+    models: [happywanFull, seedanceFull, flaggedFull],
+  }, getGatewayCacheGeneration());
+
+  const generateCalls: Record<string, unknown>[] = [];
+  vi.mocked(assetRequest).mockImplementation(async args => {
+    if (args.action === 'jobs') return { jobs: structuredClone(jobs) };
+    if (args.action === 'list') return { assets: [structuredClone(asset)], total: 1, nextOffset: null };
+    if (args.action === 'get') return { asset: structuredClone(asset) };
+    if (args.action === 'generate') {
+      generateCalls.push(args);
+      return { job: { ...job('retried-' + generateCalls.length, 60, 'queued'), modality: 'video' } };
+    }
+    throw new Error(`Unexpected action ${args.action}`);
+  });
+
+  // Historical pre-fix jobs: stripped job.model without nativeOptions, plus explicit partial overrides & first_frame reference.
+  const preFixHappywan: GenerationJob = {
+    ...job('old-happywan', 20, 'failed'),
+    modality: 'video',
+    prompt: 'Sunset ocean',
+    model: { id: 'opendesign:happywan', provider: 'opendesign', modelId: 'happywan', label: 'HappyWan', modality: 'video', mode: 'text-to-video', source: 'live' },
+    parameters: {},
+    library: undefined,
+    saveToLibrary: true,
+  };
+  const preFixSeedancePartial: GenerationJob = {
+    ...job('old-seedance', 21, 'failed'),
+    modality: 'video',
+    prompt: 'Neon city',
+    model: seedanceFull,
+    parameters: { duration: 10 },
+    library: undefined,
+    saveToLibrary: true,
+  };
+  const preFixFlaggedFirstFrame: GenerationJob = {
+    ...job('old-flagged', 22, 'failed'),
+    modality: 'video',
+    prompt: 'Animate still',
+    model: flaggedFull,
+    parameters: {},
+    library: { assetId: asset.id, parentVersionId: 'v1', createNew: true, references: [{ assetId: asset.id, versionId: 'v1', role: 'first_frame' }] },
+  };
+  const preFixAutoRefVideo: GenerationJob = {
+    ...job('old-auto-ref', 23, 'failed'),
+    modality: 'video',
+    prompt: 'Extend clip',
+    model: happywanFull,
+    parameters: { duration: -1, videos: [{ asset_id: 'vid_ref_1' }] },
+    library: undefined,
+    saveToLibrary: true,
+  };
+
+  jobs = [preFixHappywan, preFixSeedancePartial, preFixFlaggedFirstFrame, preFixAutoRefVideo];
+  try {
+    await render();
+    await selectTask('Sunset ocean');
+    await act(async () => composer.onRetryJob!(preFixHappywan));
+    await act(async () => composer.onRetryJob!(preFixSeedancePartial));
+    await act(async () => composer.onRetryJob!(preFixFlaggedFirstFrame));
+    await act(async () => composer.onRetryJob!(preFixAutoRefVideo));
+
+    expect(generateCalls[0]?.parameters).toEqual({
+      ratio: '16:9',
+      resolution: '720p',
+      duration: 5,
+    });
+    expect(generateCalls[1]?.parameters).toEqual({
+      duration: 10,
+      ratio: '16:9',
+      resolution: '720p',
+      generate_audio: true,
+    });
+    expect(generateCalls[2]?.parameters).toEqual({
+      resolution: '720p',
+      duration: 5,
+    });
+    expect(generateCalls[3]?.parameters).toEqual({
+      duration: -1,
+      videos: [{ asset_id: 'vid_ref_1' }],
+      ratio: '16:9',
+      resolution: '720p',
+    });
+  } finally {
+    clearGatewayCacheState();
+    setClientCacheOverrideForTest(null);
+  }
+});
+
+it('propagates AbortError and blocks incomplete retries on non-Abort catalog failure while allowing complete explicit historical retries', async () => {
+  const { clearGatewayCacheState } = await import('./gatewayCache');
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  clearGatewayCacheState();
+  setPrivateSwrIdentity({ userId: 'u1', workspaceId: 'ws-1' });
+
+  const generateCalls: Record<string, unknown>[] = [];
+  vi.mocked(assetRequest).mockImplementation(async args => {
+    if (args.action === 'jobs') return { jobs: structuredClone(jobs) };
+    if (args.action === 'list') return { assets: [structuredClone(asset)], total: 1, nextOffset: null };
+    if (args.action === 'get') return { asset: structuredClone(asset) };
+    if (args.action === 'generate') {
+      generateCalls.push(args);
+      return { job: { ...job('retried-' + generateCalls.length, 60, 'queued'), modality: 'video' } };
+    }
+    throw new Error(`Unexpected action ${args.action}`);
+  });
+
+  const strippedIncompleteJob: GenerationJob = {
+    ...job('old-stripped-incomplete', 20, 'failed'),
+    modality: 'video',
+    prompt: 'Incomplete historical job',
+    model: { id: 'opendesign:happywan', provider: 'opendesign', modelId: 'happywan', label: 'HappyWan', modality: 'video', mode: 'text-to-video', source: 'live' },
+    parameters: {},
+    library: undefined,
+    saveToLibrary: true,
+  };
+  const strippedCompleteJob: GenerationJob = {
+    ...strippedIncompleteJob,
+    id: 'old-stripped-complete',
+    prompt: 'Complete historical job',
+    parameters: { duration: 10, resolution: '720p', ratio: '16:9' },
+  };
+  jobs = [strippedIncompleteJob, strippedCompleteJob];
+
+  try {
+    await render();
+    await selectTask('Incomplete historical job');
+
+    // 1) Workspace-switch AbortError during catalog hydration must abort and never call assetRequest(generate).
+    vi.mocked(loadGateway).mockRejectedValueOnce(new DOMException('The active workspace changed.', 'AbortError'));
+    await expect(composer.onRetryJob!(strippedIncompleteJob)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(generateCalls).toHaveLength(0);
+
+    // 2) Non-Abort hydration failure (503) blocks incomplete historical retry instead of sending missing defaults.
+    vi.mocked(loadGateway).mockRejectedValueOnce(new Error('Catalog temporarily unavailable'));
+    await expect(composer.onRetryJob!(strippedIncompleteJob)).rejects.toThrow(/Catalog temporarily unavailable/);
+    expect(generateCalls).toHaveLength(0);
+
+    // 3) Non-Abort hydration failure does NOT block a historical job that already has complete explicit video parameters.
+    vi.mocked(loadGateway).mockRejectedValueOnce(new Error('Catalog temporarily unavailable'));
+    await act(async () => composer.onRetryJob!(strippedCompleteJob));
+    expect(generateCalls).toHaveLength(1);
+    expect(generateCalls[0]?.parameters).toEqual({ duration: 10, resolution: '720p', ratio: '16:9' });
+
+    // 4) Catalog HTTP 200 missing the target model rejects incomplete retries, while allowing complete explicit retries.
+    vi.mocked(loadGateway).mockResolvedValueOnce({
+      status: { providers: [{ id: 'opendesign', available: true }], agents: [], routes: {}, capabilities: [] },
+      models: [],
+    });
+    await expect(composer.onRetryJob!(strippedIncompleteJob)).rejects.toThrow(/metadata is unavailable/);
+    expect(generateCalls).toHaveLength(1);
+
+    vi.mocked(loadGateway).mockResolvedValueOnce({
+      status: { providers: [{ id: 'opendesign', available: true }], agents: [], routes: {}, capabilities: [] },
+      models: [],
+    });
+    await act(async () => composer.onRetryJob!(strippedCompleteJob));
+    expect(generateCalls).toHaveLength(2);
+    expect(generateCalls[1]?.parameters).toEqual({ duration: 10, resolution: '720p', ratio: '16:9' });
+
+    // 5) Workspace switch during cached/async retry helper continuation must abort and never call assetRequest(generate).
+    const cachedHydratedJob: GenerationJob = {
+      ...strippedCompleteJob,
+      id: 'cached-hydrated-retry',
+      model: {
+        ...strippedCompleteJob.model,
+        nativeOptions: {
+          durations: { values: [5, 10], default: 5 },
+          resolutions: { values: ['720p', '1080p'], default: '720p' },
+          ratios: { values: ['16:9', '9:16'], default: '16:9' },
+        },
+      },
+    };
+    const callsBeforeSwitch = generateCalls.length;
+    const retryPending = composer.onRetryJob!(cachedHydratedJob);
+    setPrivateSwrIdentity({ userId: 'u2', workspaceId: 'ws-2' });
+    await expect(retryPending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(generateCalls).toHaveLength(callsBeforeSwitch);
+  } finally {
+    clearGatewayCacheState();
+    setPrivateSwrIdentity(null);
+  }
+});
 
 it('keeps a submitted task visible after closing the editor and resumes it beside the exact selected version', async () => {
   await render(); await click('Selected picture');

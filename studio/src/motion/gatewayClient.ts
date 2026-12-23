@@ -218,6 +218,41 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
   });
 }
 /** Shared entry point for future property panels and other editor consumers. */
-export function generateAsset(input: GenerateInput) {
+export async function generateAsset(input: GenerateInput) {
+  const modelId = input.model?.trim();
+  if (input.modality === 'video' && modelId) {
+    const accountEpoch = getPrivateCacheEpoch();
+    const references: readonly { role?: string }[] = input.referenceAsset ? [{}] : (input.library?.references ?? []);
+    const hasFirstFrameInput = Boolean(input.referenceAsset)
+      || references.some(ref => ref.role === 'first_frame' || ref.role === 'last_frame')
+      || (references.length === 1 && !references[0]?.role);
+    let model = getFreshCachedGateway({ prefetch: true })?.models.find(entry => entry.id === modelId);
+    const defaultsPromise = import('./videoSubmissionDefaults');
+    if (!model) {
+      try {
+        const loaded = await loadGateway();
+        assertGatewayAccount(accountEpoch);
+        const { hasCompleteExplicitVideoParameters } = await defaultsPromise;
+        assertGatewayAccount(accountEpoch);
+        model = loaded.models.find(entry => entry.id === modelId);
+        if (!model && !hasCompleteExplicitVideoParameters(input.parameters, hasFirstFrameInput)) {
+          throw new Error(`Model ${modelId} metadata is unavailable to resolve required video parameters.`);
+        }
+      } catch (error) {
+        if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError') throw error;
+        assertGatewayAccount(accountEpoch);
+        const { hasCompleteExplicitVideoParameters } = await defaultsPromise;
+        assertGatewayAccount(accountEpoch);
+        if (!hasCompleteExplicitVideoParameters(input.parameters, hasFirstFrameInput)) throw error;
+      }
+    }
+    if (model) {
+      const { resolveVideoSubmissionParameters } = await defaultsPromise;
+      assertGatewayAccount(accountEpoch);
+      const parameters = resolveVideoSubmissionParameters(model, input.parameters, references);
+      return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', { ...input, parameters });
+    }
+    assertGatewayAccount(accountEpoch);
+  }
   return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
 }

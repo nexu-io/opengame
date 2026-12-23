@@ -1,4 +1,5 @@
 import { applyImageProfileDefaults, defaultProfileResolution } from './generationDefaults';
+import { applyVideoDisplayedDefaults, isValidDraftOptionValue } from './videoSubmissionDefaults';
 import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -69,22 +70,7 @@ export function sanitizeParameterDraft(draft: ParameterDraft, model: Model, hasI
   for (const [key, val] of entries) {
     const field = fieldByKey.get(key);
     if (!field) { changed = true; continue; }
-    let valid = false;
-    if (field.kind === 'choice') {
-      const inChoices = Boolean(field.choices?.some(choice => choice.value === val))
-        || Boolean(field.allowCustom && typeof val === 'string' && val.trim());
-      valid = inChoices && (key !== 'resolution' || !allowedResolutions || allowedResolutions.includes(String(val)));
-    } else if (field.kind === 'boolean') {
-      valid = typeof val === 'boolean';
-    } else if (field.kind === 'number') {
-      valid = typeof val === 'number' && Number.isFinite(val)
-        && (field.step !== 1 || Number.isInteger(val))
-        && (field.min === undefined || val >= field.min)
-        && (field.max === undefined || val <= field.max);
-    } else if (field.kind === 'text') {
-      valid = typeof val === 'string';
-    }
-    if (valid) nextValues[key] = val;
+    if (isValidDraftOptionValue(model, field, val, allowedResolutions)) nextValues[key] = val;
     else changed = true;
   }
   return changed ? { ...draft, values: nextValues } : draft;
@@ -135,6 +121,7 @@ export function requestParameters(draft: ParameterDraft, model?: Model, input: G
   if (!model) return parameters;
   applyImageProfileDefaults(model, parameters, hasGenerationImage(input));
   const resolved = resolveGenerationParameters(model, parameters, input);
+  applyVideoDisplayedDefaults(model, parameters, resolved, input);
   if (resolved.music_length_ms !== undefined && model.modality === 'audio') validateGenerationOptions(model, resolved);
   if (model.modality === 'image' && (parameters.aspect_ratio !== undefined || parameters.resolution !== undefined)
     && resolved.aspect_ratio !== undefined && resolved.resolution !== undefined) {
@@ -289,7 +276,9 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   let extra: Record<string, unknown> = {};
   try { extra = requestParameters({ ...draft, values: {} }); } catch { /* Submission reports invalid saved parameters. */ }
   const inputImageRatio = parameterInputImageRatio(model, draft, references ?? hasInputImage);
-  const activeOptions = (hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions;
+  const activeOptions = (model.modality === 'image' && hasInputImage ? generationOptions(model, true) : undefined)
+    ?? model.generationOptions
+    ?? generationOptions(model, false);
   const fields = (activeOptions?.fields ?? []).filter(field => (!inputImageRatio || field.key !== 'ratio') && !hidden.includes(field.key));
   const aspectField = fields.find(field => field.key === 'aspect_ratio');
   const activeAspectRatio = draft.values.aspect_ratio ?? extra.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default;

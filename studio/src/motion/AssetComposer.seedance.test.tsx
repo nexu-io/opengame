@@ -144,3 +144,83 @@ it('tags a single unroled uploaded reference as reference in Seedance 2.6 Refere
     container.remove();
   }
 });
+
+it('submits displayed default video parameters without touching controls for happywan, Seedance 2.6, and Magi-2', async () => {
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const makeModel = (modelId: string, label: string, nativeOptions: Record<string, unknown>): Model => {
+    const base: Model = {
+      id: `opendesign:${modelId}`,
+      provider: 'opendesign',
+      modelId,
+      label,
+      modality: 'video',
+      mode: 'text-to-video',
+      source: 'live',
+      nativeOptions,
+    };
+    return { ...base, generationOptions: generationOptions(base) };
+  };
+
+  const cases = [
+    {
+      model: makeModel('happywan', 'HappyWan', {
+        durations: [5, -1, 2, 3, 4, ...Array.from({ length: 40 }, (_, i) => i + 6)],
+        resolutions: ['720p', '480p', '1080p'],
+        ratios: ['16:9', '9:16', '1:1'],
+      }),
+      expected: { ratio: '16:9', resolution: '720p', duration: 5 },
+    },
+    {
+      model: makeModel('doubao-seedance-2-6-261215', 'Seedance 2.6', {
+        ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
+        resolutions: ['720p', '1080p', '4K'],
+        durations: { default: 5, values: Array.from({ length: 27 }, (_, i) => i + 4) },
+        supports_auto_duration: false,
+      }),
+      expected: { ratio: '16:9', resolution: '720p', duration: 5, generate_audio: true },
+    },
+    {
+      model: makeModel('magi-2', 'Magi-2', {
+        ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'],
+        resolutions: ['1080p'],
+        durations: [5, 4, ...Array.from({ length: 25 }, (_, i) => i + 6)],
+      }),
+      expected: { ratio: '16:9', resolution: '1080p', duration: 5 },
+    },
+  ] as const;
+
+  for (const { model, expected } of cases) {
+    generate.mockReset();
+    generate.mockResolvedValue({ job: { id: `job-${model.modelId}` } });
+    const catalog = {
+      catalog: { models: [model], status: { providers: [{ id: 'opendesign', available: true }], routes: { video: model.id } } },
+      failed: false,
+      retry: vi.fn(),
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<AssetComposer
+        active
+        draft={{ modality: 'video', model: model.id, prompt: 'A sunset over coastal cliffs', references: [] }}
+        setDraft={vi.fn()} agentReferences={[]} setAgentReferences={vi.fn()} jobs={[]} mode="direct" onMode={vi.fn()}
+        taskIds={{}} selectingTask={false} history={{ tasks: [], loading: false, onRetry: vi.fn(), onSelect: vi.fn() }}
+        onNew={vi.fn()} onChatChanged={vi.fn()} onChatStarted={vi.fn()} onCancel={vi.fn()}
+        onView={vi.fn()} onReference={vi.fn()} onCreated={vi.fn()} onError={vi.fn()} onClose={vi.fn()}
+        studio={{ catalog, chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-video', model.id) }}
+      />));
+      const strip = container.querySelector('.om-video-param-strip')?.textContent ?? '';
+      expect(strip).toContain(`${expected.duration}s`);
+      expect(strip).toContain(expected.resolution);
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        model: model.id,
+        parameters: expected,
+      }));
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  }
+});
