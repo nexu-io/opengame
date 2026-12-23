@@ -1,3 +1,4 @@
+import { RouteLoadingFallback } from './RouteLoadingFallback';
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
@@ -7,7 +8,6 @@ import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { findScenarioRouting } from '../motion/routingMeta';
-import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { useI18n } from '../i18n/I18n';
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AssetDraft } from '../motion/AssetComposer';
@@ -51,20 +51,13 @@ import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
 
-function RouteLoadingFallback() {
-  return (
-    <div className="motion-route-skeleton" role="status" aria-busy="true">
-      <OpenDesignLoadingMark height={32} />
-    </div>
-  );
-}
-
 /** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
 function RouteSurface({ children }: { children: ReactNode }) {
   return <RouteErrorBoundary>{children}</RouteErrorBoundary>;
 }
 
 export type RouteViewportProps = {
+  motionEntry?: import('../motion/cloudMotionEntry').CloudMotionEntry;
   page: WorkspacePage;
   projectId?: string;
   source: WorkspaceSource | null;
@@ -116,6 +109,7 @@ export type RouteViewportProps = {
 export function RouteViewport({
   page,
   projectId,
+  motionEntry,
   source,
   fromExplore,
   fromSuperAgent,
@@ -639,10 +633,11 @@ export function RouteViewport({
         <RouteSurface>
           <LazySuperAgentWorkspace
             active={unifiedSuperAgentActive}
+            motionEntry={motionEntry}
             chatId={gameStudioActive ? null : page.superAgentChat}
             homeVisit={agentHomeVisit}
             requestedModeExplicit={Boolean(selectedAgentMode && selectedAgentMode === (gameStudioActive ? 'game' : page.superAgentMode))}
-            requestedMode={gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
+            requestedMode={motionEntry ? null : gameStudioActive ? 'game' : (page.superAgentMode ?? null)}
             requestedDesignModule={gameStudioActive ? null : (page.superAgentDesignModule ?? null)}
             requestedGameId={(gameStudioActive || (page.superAgent && page.superAgentMode === 'game')) ? (page.gameId ?? null) : null}
             requestedGamePublicationId={gameStudioActive ? page.gamePublicationId : undefined}
@@ -656,6 +651,7 @@ export function RouteViewport({
             browseGameNews={page.gameNews}
             isGameStudioRoute={gameStudioActive}
             onChangeRequestedMode={(mode, designModule) => {
+              if (motionEntry) return;
               navigatePage(
                 {
                   superAgent: true,

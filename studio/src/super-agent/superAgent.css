@@ -1,3 +1,4 @@
+@import './viewerResizer.css';
 @import './composerInput.css';
 @import './motionComposer.css';
 
@@ -666,6 +667,12 @@
 .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot {
   flex: 1 1 340px;
   min-width: min(320px, 100%);
+}
+
+/* Use the stage's minimum chat width and let the editor grow until dragged.
+   Keep the same specificity so the stacked layout below still takes over. */
+.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-center-slot:where([data-motion-auto-width]) {
+  flex: 0 0 0;
 }
 
 .om-sa-stream {
@@ -3378,64 +3385,6 @@ button.om-sa-stream-title:hover:not(:disabled) {
   padding-top: var(--motion-space-10);
 }
 
-/* Split resizer: 1px hairline with wider invisible hit target */
-.om-sa-resizer {
-  position: relative;
-  width: 1px;
-  flex: 0 0 1px;
-  cursor: col-resize;
-  background: var(--sa-divider);
-  transition: background var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.om-sa-resizer::after {
-  content: '';
-  position: absolute;
-  inset: 0 -4px;
-  cursor: col-resize;
-  z-index: 5;
-}
-
-.om-sa-resizer:hover,
-.om-sa-resizer:focus-visible {
-  background: var(--motion-accent);
-  outline: none;
-}
-
-.om-sa-resizer--horizontal {
-  width: 100%;
-  cursor: row-resize;
-  touch-action: none;
-}
-
-.om-sa-resizer--horizontal::after {
-  inset: calc(-1 * var(--motion-space-8)) 0;
-  cursor: inherit;
-}
-
-.om-sa-resizer--horizontal::before {
-  content: '';
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-start: 50%;
-  transform: translate(-50%, -50%);
-  width: var(--motion-space-32);
-  height: var(--motion-space-4);
-  border-radius: var(--motion-radius-full);
-  background: var(--motion-muted);
-  pointer-events: none;
-}
-
-.om-sa-resizer--horizontal:is(:hover, :active, :focus-visible)::before {
-  background: var(--motion-accent);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .om-sa-resizer--horizontal {
-    transition: none;
-  }
-}
-
 /* Right-hand Browser Artifact Viewer */
 .om-sa-viewer-slot {
   display: flex;
@@ -3447,7 +3396,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   background: var(--motion-bg);
 }
 
-.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+.om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:is(:not([style]), [data-motion-auto-width]) {
   flex: 2.333 1 640px;
 }
 
@@ -3494,14 +3443,22 @@ button.om-sa-stream-title:hover:not(:disabled) {
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-center-slot .om-sa-stream-head {
   min-height: 44px;
   background: var(--motion-bg);
-  border-bottom: 1px solid var(--sa-divider);
+  border-bottom: 1px solid var(--sa-pane-divider, var(--sa-divider));
+}
+
+.om-super-agent[data-cloud-motion-editor] > .om-sa-resizer {
+  background: var(--sa-pane-divider, var(--sa-divider));
+}
+
+.om-super-agent[data-cloud-motion-editor] > .om-sa-resizer:is(:hover, :active, :focus-visible) {
+  background: var(--motion-accent);
 }
 
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-tabs-bar {
   min-height: 44px;
   padding: var(--motion-space-6) var(--motion-space-10);
   background: light-dark(var(--motion-panel), var(--motion-bg));
-  border-bottom: 1px solid var(--sa-divider);
+  border-bottom: 1px solid var(--sa-pane-divider, var(--sa-divider));
 }
 
 .om-super-agent[data-viewer-open]:not([data-viewer-expanded]) > .om-sa-viewer-slot .om-sa-viewer-toolbar {
@@ -6247,7 +6204,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   }
 
   .om-sa-viewer-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:is(:not([style]), [data-motion-auto-width]) {
     min-width: 0;
     min-height: 0;
     width: 100%;
@@ -6284,7 +6241,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   }
 
   .om-sa-viewer-slot,
-  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:not([style]) {
+  .om-super-agent[data-viewer-open][data-stage-viewer]:not([data-viewer-expanded]) > .om-sa-viewer-slot:is(:not([style]), [data-motion-auto-width]) {
     min-width: 0;
     min-height: 0;
     width: 100%;

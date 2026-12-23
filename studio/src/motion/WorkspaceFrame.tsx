@@ -13,7 +13,8 @@ import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFea
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
-import isMobile from 'ismobilejs';
+import { isCloudMotionWeb, type CloudMotionEntry } from './cloudMotionEntry';
+import { useWorkspaceViewport } from './useWorkspaceViewport';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
@@ -52,6 +53,7 @@ import {
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { setObservabilityContext } from '@openmotion/observability/browser';
+import { workspacePageName } from './workspacePageName';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
@@ -96,7 +98,7 @@ import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
 import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
-import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent } from './WorkspaceChromeContext';
+import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type MotionWorkspaceTarget } from './WorkspaceChromeContext';
 export { WorkspaceGoogleOneTap };
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
@@ -115,6 +117,7 @@ export { useWorkspaceChrome, useOptionalWorkspaceChrome, type EditorGuard } from
 const AUTO_RESUME_RETRY_DELAYS_MS = [1_000, 3_000, 6_000] as const;
 
 type WorkspaceFrameProps = {
+  motionEntry?: CloudMotionEntry;
   children: ReactNode; waitForSaves: () => Promise<void>; projectId?: string; sessionId?: string; blocked?: boolean; message?: string; saveState?: string; onLibraryClose?: () => void; onNavigate?: (targetHref?: string, opened?: WorkspaceRoute) => void; onInvalidProject?: (projectId: string) => void;
 };
 
@@ -130,7 +133,7 @@ export function WorkspaceFrame(props: WorkspaceFrameProps) {
   return <WorkspaceFrameInner {...props} />;
 }
 
-function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
+function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, sessionId, blocked = false, message = '', saveState = '', onLibraryClose, onNavigate, onInvalidProject }: WorkspaceFrameProps) {
   const { t, locale } = useI18n();
   const cloudDiskless = useCloudDisklessMode();
   const localAgentsEnabled = useCloudFeatureEnabled('localAgents');
@@ -147,8 +150,15 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const routeCapabilities = dynamicRouteCatalog.catalog?.capabilities ?? peekCachedGateway()?.capabilities;
   const routeCapabilitiesRef = useRef(routeCapabilities);
   routeCapabilitiesRef.current = routeCapabilities;
-  const [page, setPage] = useState(() => readWorkspacePage(routerLocation.search, routerLocation.hash, routerLocation.pathname, routeCapabilities));
-  const [navPage, setNavPage] = useState(page);
+  const [routePage, setPage] = useState(() => readWorkspacePage(routerLocation.search, routerLocation.hash, routerLocation.pathname, routeCapabilities));
+  const [routeNavPage, setNavPage] = useState(routePage);
+  // Keep bookmarked editor URLs and their project guards while using the normal Agent surface.
+  const asMotionWorkspace = useCallback((current: typeof routePage) =>
+    motionEntry && !current.settings && !isWorkspacePageOpen(current, current.templates)
+      ? { ...current, superAgent: true, superAgentChat: motionEntry.chatId, superAgentMode: 'motion' as const }
+      : current, [motionEntry]);
+  const page = useMemo(() => asMotionWorkspace(routePage), [routePage, asMotionWorkspace]);
+  const navPage = useMemo(() => asMotionWorkspace(routeNavPage), [routeNavPage, asMotionWorkspace]);
   const [selectedAgentMode, setSelectedAgentMode] = useState<string | null>(() => routerLocation.state?.selectedAgentMode ?? null);
   const [source, setSource] = useState(() => readLocationWorkspaceSource(routerLocation.state));
   const [isRoutePending, startRouteTransition] = useTransition();
@@ -162,6 +172,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const connectionsOpen = libraryRequested || detailOnly;
   const hostChrome = window.parent !== window && new URLSearchParams(routerLocation.search).get('hostChrome') === '1';
   const showProjectNavigation = !hostChrome;
+  const cloudMotionWeb = isCloudMotionWeb(cloudDiskless, routerLocation.search);
   const templatesPage = libraryRequested && !hostChrome;
   const creationLanding = !templatesPage && !settings && (
     (page.superAgent && !page.superAgentChat) || (page.specialty?.id === 'game' && !skillsOpen)
@@ -338,10 +349,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (page.templateCollection === 'black-friday') collectionSkillTrigger.current?.focus({ preventScroll: true });
     collectionSkillTrigger.current = null;
   }, [page.templateCollection, page.skill]);
-  const [narrow, setNarrow] = useState(() => window.innerWidth < 768);
-  const [mobileViewport, setMobileViewport] = useState(() => window.innerWidth < 640);
-  const [phone] = useState(() => isMobile(window.navigator).phone);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [motionDrawer, setMotionDrawer] = useState<MotionWorkspaceTarget | null>(null);
+  const closeMotionDrawer = useCallback(() => setMotionDrawer(null), []);
+  useEffect(closeMotionDrawer, [routerLocation.key, closeMotionDrawer]);
   const [appSidebarOpen, setAppSidebarOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('openmotion.app-sidebar.open');
@@ -351,6 +362,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     return true;
   });
   const [appSidebarDrawerOpen, setAppSidebarDrawerOpen] = useState(false);
+  const { narrow, mobileViewport, phone } = useWorkspaceViewport(setSidebarOpen, setAppSidebarDrawerOpen);
   useEffect(() => setAppSidebarDrawerOpen(false), [routerLocation.key]);
   const updateAppSidebarOpen = useCallback((next: boolean) => {
     setAppSidebarOpen(next);
@@ -363,36 +375,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
+  const activePageName = workspacePageName(page, templatesPage);
   useEffect(() => {
-    const activePage = settings
-      ? `settings:${settings}`
-      : assetsOpen
-        ? 'assets'
-        : skillsOpen
-          ? 'skills'
-          : templatesPage
-            ? 'templates'
-            : page.notFound
-              ? 'not_found'
-              : page.motion
-              ? 'motion'
-              : page.explore
-                ? 'explore'
-                : page.modelOverview
-                  ? 'model_overview'
-                  : page.modelHub
-                    ? 'model_hub'
-                    : page.designScene
-                      ? 'design_scene'
-                      : page.studio || page.shortDrama
-                        ? 'creative_studio'
-                        : 'editor';
-    setObservabilityContext({
-      projectId: projectId ?? null,
-      sessionId: sessionId ?? null,
-      page: activePage,
-    });
-  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio, page.shortDrama]);
+    setObservabilityContext({ projectId: projectId ?? null, sessionId: sessionId ?? null, page: activePageName });
+  }, [projectId, sessionId, activePageName]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
@@ -449,25 +435,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     window.addEventListener('motion:agents-open', open);
     return () => window.removeEventListener('motion:agents-open', open);
   }, [openSettings]);
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 767px)');
-    const mobileQuery = window.matchMedia('(max-width: 639px)');
-    const update = () => {
-      // Close the desktop list in the same render that enables the modal drawer.
-      if (query.matches) {
-        setSidebarOpen(false);
-      }
-      setAppSidebarDrawerOpen(false);
-      setNarrow(query.matches);
-      setMobileViewport(mobileQuery.matches);
-    };
-    query.addEventListener('change', update);
-    mobileQuery.addEventListener('change', update);
-    return () => {
-      query.removeEventListener('change', update);
-      mobileQuery.removeEventListener('change', update);
-    };
-  }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings('general'); }
@@ -732,7 +699,10 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     workspace,
     beforeViewChange,
     switchingDisabled,
-    () => { if (narrow) setSidebarOpen(false); },
+    () => {
+      if (motionDrawer) closeMotionDrawer();
+      if (narrow) setSidebarOpen(false);
+    },
   );
   const reconnecting = Boolean(workspace.connectionError && isConnectionFailure(workspace.connectionError));
   const workspaceNotice = workspace.errorSource === 'connection' && reconnecting ? '' : workspace.error;
@@ -830,8 +800,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     skillsOpen: chromeSkillsOpen,
     toggleSidebar,
     sidebarOpen,
+    appSidebarOpen,
+    motionWorkspaceOpen: Boolean(motionDrawer),
     navigationCollapsed,
     projectNavigation,
+    setMotionWorkspace: cloudMotionWeb ? setMotionDrawer : undefined,
     settingsOpen: chromeSettingsOpen,
   }), [
     workspace,
@@ -857,8 +830,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     chromeSkillsOpen,
     toggleSidebar,
     sidebarOpen,
+    appSidebarOpen,
+    motionDrawer,
     navigationCollapsed,
     projectNavigation,
+    cloudMotionWeb,
     chromeSettingsOpen,
   ]);
   const openSkill = (skill: string, mode?: 'sidebar-search') => {
@@ -1370,6 +1346,17 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if ((!magi2Suppressed || magi2SeenParam) && !magi2Activated) setMagi2Activated(true);
   }, [magi2Suppressed, magi2SeenParam, magi2Activated]);
 
+  const projectDrawer = (
+    <Dialog.Portal container={motionDrawer?.container} className={motionDrawer ? 'motion-editor-workspace-portal' : undefined}>
+      <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
+      <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
+        <WorkspaceSidebar archives={archives} currentId={motionDrawer?.projectId ?? projectId}
+          close={motionDrawer ? closeMotionDrawer : () => setSidebarOpen(false)}
+          onNavigate={motionDrawer ? closeMotionDrawer : undefined}
+          query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
+      </Dialog.Popup>
+    </Dialog.Portal>
+  );
   return <AgentTasksProvider activeChatId={page.superAgent ? page.superAgentChat : null}>
     <V2RouteContext.Provider value={v2RouteContextValue}>
     <WorkspaceChromeContext.Provider value={value}>
@@ -1386,6 +1373,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     <StudioConnectionToast reconnecting={reconnecting} />
     {isDesktopApp() && <Suspense fallback={null}><LazyDesktopUpdatePrompt /></Suspense>}
     {archives.manager}
+    {motionDrawer && (
+      <Dialog.Root open modal={false} onOpenChange={open => { if (!open) closeMotionDrawer(); }}>
+        {projectDrawer}
+      </Dialog.Root>
+    )}
     <Dialog.Root open={showProjectNavigation && sidebarOpen && narrow && editorActive && !mobileEditorGate} onOpenChange={setSidebarOpen}>
     <div ref={applicationRef} className="om-application" data-embedded={presentation.embedded} data-host-chrome={hostChrome} data-has-bf-banner={bfBannerVisible || undefined} data-navigation-collapsed={navigationCollapsed}>
       <div
@@ -1473,12 +1465,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                   <SidebarLoginBonusCard page={navTrackingPage} guest={hostedAccount?.state === 'signed-out'} oneTapSettled={oneTapSettled && !campaignModalOpen} />
                 </div>}
       {isRoutePending && <div className="motion-route-progress" role="progressbar" aria-hidden="true" />}
-      <Dialog.Portal>
-        <Dialog.Backdrop className="hf-overlay-backdrop motion-sidebar-backdrop" />
-        <Dialog.Popup id="om-project-navigation" className="motion-sidebar-drawer" aria-label={t('Project list')} onKeyDown={event => event.stopPropagation()}>
-          <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
-        </Dialog.Popup>
-      </Dialog.Portal>
+      {!motionDrawer && projectDrawer}
       {showProjectNavigation && !narrow && editorRoute && <div id="om-project-navigation" className="om-project-navigation om-collapsible" data-collapsed={!sidebarOpen || navigationCollapsed} aria-hidden={!sidebarOpen || navigationCollapsed} inert={!sidebarOpen || navigationCollapsed}>
         <WorkspaceSidebar archives={archives} currentId={projectId} close={() => setSidebarOpen(false)} query={projectQuery} setQuery={setProjectQuery} openSettings={openSettings} openTemplates={openMotionTemplates} />
       </div>}
@@ -1514,6 +1501,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       ) : null}>
       <MediaTabsHost.Provider value={mediaTabsHost}>
       <RouteViewport
+        motionEntry={page !== routePage ? motionEntry : undefined}
         page={page}
         projectId={projectId}
         source={source}
