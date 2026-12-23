@@ -9,7 +9,12 @@ import type { Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { planSteps } from '../workers/gen/plan.ts';
 import { advance, type JobView, type Transport } from '../workers/gen/queue.ts';
-import { media as pilotMedia, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from './media.ts';
+import {
+  media as pilotMedia,
+  normalizeCloudCatalogRow,
+  prepareMediaEstimateSpec,
+  type CloudCatalogModelEntry,
+} from './media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from './quote-pricing.ts';
 import { quotes, selectQuotedNodes } from './quotes.ts';
 import { adaptCanvasNodesForCloud, resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
@@ -496,5 +501,72 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
     enqueued.length = 0;
     await advance(db, bus, 'ws-1', 'run-1');
     assert.equal(enqueued.includes(createdJobs[3].job_id), true, 'vid-1 advances once all parent takes settle with >= 1 succeeded');
+  });
+});
+
+describe('OPEND-8364: Catalog non-TV modality filtering & video estimate audio capability parity', () => {
+  it('excludes 3D mesh and unknown AMR modalities (e.g. Hunyuan 3D 3.6) instead of misclassifying them as image', () => {
+    assert.equal(
+      normalizeCloudCatalogRow({ id: 'hunyuan-3d-3.6', display_name: 'Hunyuan 3D 3.6', kind: '3d' }, {}),
+      null,
+    );
+    assert.equal(
+      normalizeCloudCatalogRow({ id: 'hunyuan-3d-3.6', display_name: 'Hunyuan 3D 3.6' }, {}),
+      null,
+    );
+    assert.equal(
+      normalizeCloudCatalogRow({ id: 'future-gaussian-v1', kind: 'mesh' }, {}),
+      null,
+    );
+    assert.equal(
+      normalizeCloudCatalogRow({ id: 'future-4d-gen', kind: '4d' }, {}),
+      null,
+    );
+    assert.equal(
+      normalizeCloudCatalogRow({ id: 'unknown-modality-model', kind: 'experimental_cad' }, {}),
+      null,
+    );
+
+    const validImage = normalizeCloudCatalogRow({ id: 'nano-banana-3', kind: 'image' }, {});
+    assert.equal(validImage?.modality, 'image');
+    assert.equal(validImage?.id, 'opendesign:nano-banana-3');
+
+    const legacyImageNoKind = normalizeCloudCatalogRow({ id: 'seedream-5.5' }, {});
+    assert.equal(legacyImageNoKind?.modality, 'image');
+
+    const validVideo = normalizeCloudCatalogRow({ id: 'happywan', kind: 'video' }, {});
+    assert.equal(validVideo?.modality, 'video');
+  });
+
+  it('aligns prepareMediaEstimateSpec video audio parameter with live catalog capabilities.audio', () => {
+    // Model with audio unsupported (e.g. wan-2.7 / kling-4.5-preview) omits `audio` even when generateAudio is set
+    const noAudioEst = prepareMediaEstimateSpec(
+      { model: 'opendesign:wan-2.7', nodeType: 'video', durationSec: 5, resolution: '720p', generateAudio: true },
+      {},
+      { capabilities: { audio: { values: [] } } },
+    );
+    assert.equal(noAudioEst.amrBody?.audio, undefined);
+
+    // Always-on audio model (e.g. magi-2) omits `audio: "off"` when generateAudio is false, keeps `audio: "on"` when true
+    const alwaysOnOff = prepareMediaEstimateSpec(
+      { model: 'opendesign:magi-2', nodeType: 'video', durationSec: 5, generateAudio: false },
+      {},
+      { capabilities: { audio: { values: ['on'], default: 'on' } } },
+    );
+    assert.equal(alwaysOnOff.amrBody?.audio, undefined);
+
+    const alwaysOnTrue = prepareMediaEstimateSpec(
+      { model: 'opendesign:magi-2', nodeType: 'video', durationSec: 5, generateAudio: true },
+      {},
+      { capabilities: { audio: { values: ['on'], default: 'on' } } },
+    );
+    assert.equal(alwaysOnTrue.amrBody?.audio, 'on');
+
+    // Offline/no-capabilities fallback preserves existing generateAudio -> audio mapping
+    const fallbackEst = prepareMediaEstimateSpec(
+      { model: 'opendesign:happywan', nodeType: 'video', durationSec: 5, generateAudio: false },
+      {},
+    );
+    assert.equal(fallbackEst.amrBody?.audio, 'off');
   });
 });
