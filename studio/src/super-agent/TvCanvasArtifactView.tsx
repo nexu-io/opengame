@@ -49,10 +49,19 @@ export function TvCanvasArtifactView({
 }: TvCanvasArtifactViewProps) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
+  const embedPath = useMemo(() => tvCanvasEmbedPath(url), [url]);
+  const urlWorkspaceId = useMemo(() => {
+    if (!embedPath) return undefined;
+    const withoutHash = embedPath.split('#')[0];
+    const queryIndex = withoutHash.indexOf('?');
+    if (queryIndex < 0) return undefined;
+    return readValidTvWorkspaceId(new URLSearchParams(withoutHash.slice(queryIndex + 1)).get('workspaceId'));
+  }, [embedPath]);
   const activeAccountWorkspaceId = readValidTvWorkspaceId(
     account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
-  const explicitWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  const explicitPropWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  const explicitWorkspaceId = explicitPropWorkspaceId ?? urlWorkspaceId;
   const effectiveWorkspaceId = explicitWorkspaceId ?? activeAccountWorkspaceId;
   const effectiveWriteAccess =
     !explicitWorkspaceId || explicitWorkspaceId === activeAccountWorkspaceId
@@ -105,9 +114,8 @@ export function TvCanvasArtifactView({
       lastUrlRef.current = url;
       liveCanvasRef.current = null;
     }
-    const embedPath = tvCanvasEmbedPath(url);
     if (!embedPath) return null;
-    const [rawPathname, rawSearch = ''] = embedPath.split('?');
+    const [rawPathname, rawSearch = ''] = embedPath.split('#')[0].split('?');
     const liveCanvas = liveCanvasRef.current;
     const pathname = parsedTarget && liveCanvas && liveCanvas.projectId === parsedTarget.projectId
       ? `/opentv-app/projects/${encodeURIComponent(parsedTarget.projectId)}/canvas/${encodeURIComponent(liveCanvas.canvasId)}`
@@ -118,7 +126,9 @@ export function TvCanvasArtifactView({
     params.set('pane', '1');
     params.set('theme', readTvHostTheme());
     params.set('locale', toTvLocale(locale));
-    if (effectiveWorkspaceId && !params.get('workspaceId')) {
+    if (explicitPropWorkspaceId) {
+      params.set('workspaceId', explicitPropWorkspaceId);
+    } else if (effectiveWorkspaceId && !urlWorkspaceId) {
       params.set('workspaceId', effectiveWorkspaceId);
     }
     return toPublic(`${pathname}?${params.toString()}`);
@@ -132,7 +142,7 @@ export function TvCanvasArtifactView({
 
   useEffect(
     () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId, effectiveWriteAccess),
-    [locale, effectiveWorkspaceId, effectiveWriteAccess, reloadKey],
+    [url, iframeSrc, locale, effectiveWorkspaceId, effectiveWriteAccess, reloadKey],
   );
 
   // Handle auth renewal, node-to-composer attachment, and AI Chat focus requests from the embedded canvas.

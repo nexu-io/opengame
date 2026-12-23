@@ -273,6 +273,70 @@ describe('TvCanvasArtifactView', () => {
     expect(lastSync.type).toBe('opentv:host-sync');
     expect(lastSync.workspaceId).toBe('ws-foreign-9');
     expect(lastSync.effectiveWriteAccess).toBeUndefined();
+
+    // URL workspaceId query parameter (production ArtifactBrowserPane path without workspaceId prop)
+    // must keep the URL workspaceId and omit activeWorkspace write-access when foreign,
+    // and rebind load listener when the iframe remounts on URL change.
+    const foreignUrl = '/opentv-app/projects/proj-1/canvas/canvas-2?cloud=1&embed=studio&workspaceId=ws-url-foreign';
+    act(() => {
+      activeRoot?.render(
+        <I18nProvider>
+          <TvCanvasArtifactView url={foreignUrl} title="URL Foreign Workspace Canvas" reloadKey={0} />
+        </I18nProvider>,
+      );
+    });
+    const remountedForeignFrame = container.querySelector('iframe')!;
+    expect(remountedForeignFrame).not.toBe(iframe);
+    const foreignPostSpy = vi.fn();
+    Object.defineProperty(remountedForeignFrame, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: foreignPostSpy } as unknown as Window,
+    });
+    act(() => {
+      remountedForeignFrame.dispatchEvent(new Event('load'));
+    });
+    expect(foreignPostSpy).toHaveBeenCalledTimes(1);
+    const foreignUrlSync = foreignPostSpy.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(foreignUrlSync.type).toBe('opentv:host-sync');
+    expect(foreignUrlSync.workspaceId).toBe('ws-url-foreign');
+    expect(foreignUrlSync.effectiveWriteAccess).toBeUndefined();
+
+    // Switching URL in place between two canvases in the active workspace must still rebind load sync.
+    const activeWorkspaceUrlA = '/opentv-app/projects/proj-1/canvas/canvas-a?cloud=1&embed=studio&workspaceId=ws-ext-1';
+    const activeWorkspaceUrlB = '/opentv-app/projects/proj-1/canvas/canvas-b?cloud=1&embed=studio&workspaceId=ws-ext-1';
+    act(() => {
+      activeRoot?.render(
+        <I18nProvider>
+          <TvCanvasArtifactView url={activeWorkspaceUrlA} title="Active Canvas A" reloadKey={0} />
+        </I18nProvider>,
+      );
+    });
+    const frameA = container.querySelector('iframe')!;
+    act(() => {
+      activeRoot?.render(
+        <I18nProvider>
+          <TvCanvasArtifactView url={activeWorkspaceUrlB} title="Active Canvas B" reloadKey={0} />
+        </I18nProvider>,
+      );
+    });
+    const frameB = container.querySelector('iframe')!;
+    expect(frameB).not.toBe(frameA);
+    const frameBPostSpy = vi.fn();
+    Object.defineProperty(frameB, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: frameBPostSpy } as unknown as Window,
+    });
+    act(() => {
+      frameB.dispatchEvent(new Event('load'));
+    });
+    expect(frameBPostSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'opentv:host-sync',
+        workspaceId: 'ws-ext-1',
+        effectiveWriteAccess: 'read_only',
+      }),
+      window.location.origin,
+    );
   });
 
   it.each(authPrefixes)(
