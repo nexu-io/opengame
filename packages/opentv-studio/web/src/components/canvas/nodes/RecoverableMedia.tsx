@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { isExternalAssetUrl, localAssetLocation } from '@shared/asset-urls';
 import type { AssetRef, CanvasNodeData } from '@shared/types';
@@ -7,6 +7,12 @@ import { isCloud } from '@/api/cloud';
 import { api } from '@/api/client';
 import { getUploadPreviewUrl } from '@/utils/uploadPreviewCache';
 import { useAppStore } from '@/store/useAppStore';
+import {
+  buildReadyPreviewCacheKey,
+  forgetMediaPreviewReady,
+  isMediaPreviewReady,
+  markMediaPreviewReady,
+} from './mediaReadyCache';
 import './recoverable-media.css';
 
 export function useMediaPreviewUrl(projectId: string | null, id: string, data: CanvasNodeData) {
@@ -52,7 +58,9 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   const zh = useAppStore(s => s.locale === 'zh-CN');
   const refreshHealth = useAppStore(s => s.refreshCanvasMediaHealth);
   const refreshAssets = useAppStore(s => s.refreshProjectAssets);
-  const [state, setState] = useState<State>('loading');
+  const resolvedImageUrl = asset.kind === 'image' ? api.getAssetFileUrl(projectId, asset) : '';
+  const readyCacheKey = buildReadyPreviewCacheKey(previewKey, resolvedImageUrl, asset.kind);
+  const [state, setState] = useState<State>(() => (isMediaPreviewReady(readyCacheKey) ? 'ready' : 'loading'));
   const refreshed = useRef('');
   const [candidate, setCandidate] = useState<File>();
   const [unverified, setUnverified] = useState(false);
@@ -65,6 +73,16 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
     (!location.sourceProjectId || location.sourceProjectId === projectId);
 
   useEffect(() => () => current.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (state !== 'loading') return;
+    const root = preview.current;
+    if (!root) return;
+    const img = root.querySelector<HTMLImageElement>('img');
+    if (img && img.complete && img.naturalWidth > 0 && !img.dataset.posterFailed) {
+      markMediaPreviewReady(readyCacheKey);
+      setState('ready');
+    }
+  }, [state, readyCacheKey]);
   useEffect(() => {
     onReady(state === 'ready' ? previewKey : '');
     if (state !== 'loading') return;
@@ -78,6 +96,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
       return false;
     };
     if (isMediaAlreadyReady()) {
+      markMediaPreviewReady(readyCacheKey);
       setState('ready');
       return;
     }
@@ -96,6 +115,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
       waitingForVisibility = false;
       timer = window.setTimeout(() => {
         if (isMediaAlreadyReady()) {
+          markMediaPreviewReady(readyCacheKey);
           setState('ready');
           return;
         }
@@ -135,6 +155,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
     const onVisibilityChange = () => {
       if (typeof document === 'undefined' || document.hidden) return;
       if (isMediaAlreadyReady()) {
+        markMediaPreviewReady(readyCacheKey);
         setState('ready');
         return;
       }
@@ -156,7 +177,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [state, previewKey, onReady, fallback, asset.url]);
+  }, [state, previewKey, readyCacheKey, onReady, fallback, asset.url]);
 
   async function posterUnavailable() {
     // A missing encoder must not block playback or hash every clip on pan.
@@ -175,6 +196,7 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
   }
 
   async function check(retry: boolean, file?: File) {
+    forgetMediaPreviewReady(readyCacheKey);
     if (isCloud() && !isExternalAssetUrl(asset.url)) {
       if (!retry && refreshed.current === asset.id) return setState('failed');
       refreshed.current = asset.id;
@@ -232,14 +254,22 @@ export function RecoverableMedia({ projectId, canvasId, asset, previewKey, onRea
         ref={preview}
         className="otv-original-preview"
         inert={loading}
-        onLoadCapture={event => { if (event.target instanceof HTMLImageElement && !event.target.dataset.posterFailed) setState('ready'); }}
+        onLoadCapture={event => {
+          if (event.target instanceof HTMLImageElement && !event.target.dataset.posterFailed) {
+            markMediaPreviewReady(readyCacheKey);
+            setState('ready');
+          }
+        }}
         onLoadedMetadataCapture={() => setState('ready')}
         onErrorCapture={event => {
           const thumb = event.target instanceof HTMLImageElement && event.target.dataset.thumbnail;
           // Image thumbnails retry the original. Only its failure needs recovery.
           if (thumb) setFallback(true);
           if (thumb === 'video') void posterUnavailable();
-          else if (!thumb) void check(false);
+          else if (!thumb) {
+            forgetMediaPreviewReady(readyCacheKey);
+            void check(false);
+          }
         }}
       >
         <ThumbnailFallback.Provider value={fallback}>{children}</ThumbnailFallback.Provider>

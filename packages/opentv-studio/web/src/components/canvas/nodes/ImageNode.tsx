@@ -16,6 +16,7 @@ import {
   resolveMediaStageLayout,
 } from '@/utils/nodeVisuals';
 import { useMediaPreviewUrl } from './RecoverableMedia';
+import { getCachedImageDimensions, setCachedImageDimensions } from './mediaReadyCache';
 import { NodeFrame } from './NodeFrame';
 import { activeVisualTake, measuredSpecs } from '@/utils/takeSpecs';
 
@@ -32,11 +33,15 @@ export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const isZh = locale === 'zh-CN';
 
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [naturalDims, setNaturalDims] = useState<{ url: string; width: number; height: number; scaled: boolean } | null>(null);
-
   const take = activeVisualTake(nodeData);
   const output = nodeData.outputAssets?.[0];
   const { url: imgUrl, retryPreview } = useMediaPreviewUrl(activeProjectId, id, nodeData);
+  const [naturalDims, setNaturalDims] = useState<{ url: string; width: number; height: number; scaled: boolean } | null>(
+    () => {
+      const cached = getCachedImageDimensions(imgUrl);
+      return cached ? { url: imgUrl, ...cached } : null;
+    },
+  );
   const eyebrowRight =
     output?.width && output?.height ? `${output.width} × ${output.height}` : undefined;
 
@@ -46,10 +51,12 @@ export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     const width = el.naturalWidth;
     const height = el.naturalHeight;
     if (width > 0 && height > 0) {
+      const scaled = !!el.dataset.thumbnail;
+      setCachedImageDimensions(url, { width, height, scaled });
       setNaturalDims((prev) =>
         prev && prev.url === url && prev.width === width && prev.height === height
           ? prev
-          : { url, width, height, scaled: !!el.dataset.thumbnail },
+          : { url, width, height, scaled },
       );
     }
   }, [output?.width, output?.height]);
@@ -61,7 +68,7 @@ export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     }
   }, [imgUrl, syncNaturalDimensions]);
 
-  const activeNatural = naturalDims?.url === imgUrl ? naturalDims : null;
+  const activeNatural = naturalDims?.url === imgUrl ? naturalDims : getCachedImageDimensions(imgUrl);
   const { width, cssAspect, mediaWidth, mediaHeight } = imgUrl
     ? resolveMediaStageLayout({
         aspectRatio: take?.aspectRatio ?? nodeData.aspectRatio,
