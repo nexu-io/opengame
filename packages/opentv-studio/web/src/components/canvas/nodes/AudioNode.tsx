@@ -32,6 +32,7 @@ interface AudioNodePlayerProps {
   audioUrl: string;
   durationHint?: number;
   isZh: boolean;
+  onSelect: () => void;
 }
 
 const AudioNodePlayer: React.FC<AudioNodePlayerProps> = ({
@@ -39,6 +40,7 @@ const AudioNodePlayer: React.FC<AudioNodePlayerProps> = ({
   audioUrl,
   durationHint,
   isZh,
+  onSelect,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fallbackDurationRef = useRef(durationHint ?? 0);
@@ -88,6 +90,7 @@ const AudioNodePlayer: React.FC<AudioNodePlayerProps> = ({
     : (isZh ? '静音试听' : 'Mute preview');
 
   const togglePlay = (e: React.MouseEvent) => {
+    onSelect();
     e.stopPropagation();
     const el = audioRef.current;
     if (!el) return;
@@ -161,6 +164,7 @@ const AudioNodePlayer: React.FC<AudioNodePlayerProps> = ({
           aria-label={muteLabel}
           title={muteLabel}
           onClick={(event) => {
+            onSelect();
             event.stopPropagation();
             setMuted((value) => !value);
           }}
@@ -225,6 +229,13 @@ export const AudioNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const { voice } = speechVoiceState(model, nodeData);
   const voiceDisplay = voice ? speechVoiceLabel(voice, isZh) : formatVoiceDisplay(nodeData.voiceId || nodeData.speakerVoice);
   const eyebrowRight = [modeLabel, isTts ? voiceDisplay : ''].filter(Boolean).join(' · ');
+
+  const ensureSelected = useCallback(() => {
+    const { selectedNodeIds } = useAppStore.getState();
+    if (!selected || selectedNodeIds.length !== 1 || selectedNodeIds[0] !== id) {
+      selectNode(id);
+    }
+  }, [id, selectNode, selected]);
 
   const applyQuickAudioMode = (mode: 'text-to-speech' | 'text-to-music' | 'text-to-sfx') => {
     const patch = resolveNodeModeSwitchPatch({
@@ -297,6 +308,7 @@ export const AudioNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           audioUrl={audioUrl}
           durationHint={output?.durationSec ?? nodeData.durationSec}
           isZh={isZh}
+          onSelect={ensureSelected}
         />
       ) : (
         <div className="otv-media-empty otv-media-empty-rich otv-audio-empty-rich" style={{ minHeight: 244 }}>

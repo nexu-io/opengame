@@ -30,6 +30,7 @@ import {
   resolveMediaStageLayout,
 } from '@/utils/nodeVisuals';
 import { useMediaPreviewUrl } from './RecoverableMedia';
+import { shouldToggleMediaPlayOnStageClick } from './mediaNodeSelection';
 import { NodeFrame } from './NodeFrame';
 import { activeVisualTake, measuredSpecs, outputDuration } from '@/utils/takeSpecs';
 
@@ -40,6 +41,7 @@ interface VideoTransportHudProps {
   duration: number;
   muted: boolean;
   isZh: boolean;
+  onSelect: () => void;
   onTogglePlay: (e: React.MouseEvent) => void;
   onToggleMute: (e: React.MouseEvent) => void;
 }
@@ -51,6 +53,7 @@ const VideoTransportHud: React.FC<VideoTransportHudProps> = ({
   duration,
   muted,
   isZh,
+  onSelect,
   onTogglePlay,
   onToggleMute,
 }) => {
@@ -63,7 +66,13 @@ const VideoTransportHud: React.FC<VideoTransportHudProps> = ({
   const maxDuration = duration > 0 ? duration : 1;
 
   return (
-    <div className="otv-video-hud nodrag" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="otv-video-hud nodrag"
+      onClick={(e) => {
+        onSelect();
+        e.stopPropagation();
+      }}
+    >
       <Button
         type="button"
         variant="plain"
@@ -81,8 +90,8 @@ const VideoTransportHud: React.FC<VideoTransportHudProps> = ({
         max={maxDuration}
         step={scrubberStep}
         value={Math.min(currentTime, maxDuration)}
-        onPreview={value => { ensurePlayer(); onSeekPreview(value); }}
-        onCommit={value => { ensurePlayer(); onSeekCommit(value); }}
+        onPreview={value => { onSelect(); ensurePlayer(); onSeekPreview(value); }}
+        onCommit={value => { onSelect(); ensurePlayer(); onSeekCommit(value); }}
         onTrack={onSeekEnd}
       />
       <span className="otv-video-hud-time">{formatMediaTime(duration, duration)}</span>
@@ -191,7 +200,35 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     .filter(Boolean)
     .join(' · ');
 
+  const ensureSelected = useCallback(() => {
+    const { selectedNodeIds } = useAppStore.getState();
+    if (!selected || selectedNodeIds.length !== 1 || selectedNodeIds[0] !== id) {
+      selectNode(id);
+    }
+  }, [id, selectNode, selected]);
+
+  const handleStageClick = (e: React.MouseEvent) => {
+    const selectedCount = useAppStore.getState().selectedNodeIds.length;
+    if (!shouldToggleMediaPlayOnStageClick({
+      selected,
+      selectedCount,
+      shiftKey: e.shiftKey,
+      metaKey: e.metaKey,
+      ctrlKey: e.ctrlKey,
+    })) {
+      // Let React Flow handle node selection (and multi-select) without starting playback.
+      return;
+    }
+    togglePlay(e);
+  };
+
+  const handleHudTogglePlay = (e: React.MouseEvent) => {
+    ensureSelected();
+    togglePlay(e);
+  };
+
   const toggleMute = (e: React.MouseEvent) => {
+    ensureSelected();
     e.stopPropagation();
     setMuted(value => !value);
   };
@@ -322,11 +359,11 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               playsInline
               loop
               onLoadedMetadata={onLoadedMetadata}
-              onClick={togglePlay}
+              onClick={handleStageClick}
             />
           ) : (
             // RecoverableMedia starts its timeout when this node mounts.
-            <MediaThumbnail src={videoUrl} kind="video" loading="eager" onLoadedMetadata={onLoadedMetadata} onClick={togglePlay} />
+            <MediaThumbnail src={videoUrl} kind="video" loading="eager" onLoadedMetadata={onLoadedMetadata} onClick={handleStageClick} />
           )}
 
           {/* LibTV-style overlaid minimal transport bar */}
@@ -337,7 +374,8 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             duration={duration}
             muted={muted}
             isZh={isZh}
-            onTogglePlay={togglePlay}
+            onSelect={ensureSelected}
+            onTogglePlay={handleHudTogglePlay}
             onToggleMute={toggleMute}
           />
         </div>
