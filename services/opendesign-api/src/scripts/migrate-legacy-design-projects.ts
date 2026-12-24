@@ -668,8 +668,10 @@ export async function runLegacyDesignMigration(
         }
       }
 
-      // Embedded comments lack separate author IDs. Attribute them to the project
-      // owner's membership while preserving the legacy author's display name.
+      // Legacy embedded comments only store a role enum (`author: 'user' | 'agent'`),
+      // not a separate author user ID or display name. Attribute them to the project
+      // owner's membership and keep `author_display_name` empty rather than leaking
+      // the role enum into the UI author label.
       for (const [commentId, { comment, bodyText }] of comments) {
         const anchor = comment.anchor && typeof comment.anchor === 'object' ? (comment.anchor as Record<string, unknown>) : {};
         const filePath = typeof anchor.filePath === 'string' ? anchor.filePath : 'index.html';
@@ -686,7 +688,7 @@ export async function runLegacyDesignMigration(
             row.project_id,
             row.canonical_app_user_id,
             memberId,
-            typeof comment.author === 'string' ? comment.author.trim() : '',
+            '',
             filePath,
             JSON.stringify(anchor),
             bodyText,

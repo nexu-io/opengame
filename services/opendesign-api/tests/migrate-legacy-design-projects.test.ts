@@ -374,7 +374,7 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
           updatedAt: t1.toISOString(),
           trashedAt: null,
         },
-        comments: [{ id: 'c1', author: '  Alice  ', text: 'Needs polish', status: 'open', createdAt: t1.toISOString() }],
+        comments: [{ id: 'c1', author: 'user', text: 'Needs polish', status: 'open', createdAt: t1.toISOString() }],
         updated_at: t1,
         canonical_workspace_id: 'ws_amr_1',
         workspace_type: 'personal',
@@ -448,7 +448,7 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
   assert.equal(targetDb.versions.get('proj-1:1')?.created_by_member_id, 'member-1');
   assert.deepEqual(targetDb.comments.get('c1'), {
     comment_id: 'c1', project_id: 'proj-1', body: 'Needs polish',
-    author_app_user_id: 'user_amr_1', author_member_id: 'member-1', author_display_name: 'Alice',
+    author_app_user_id: 'user_amr_1', author_member_id: 'member-1', author_display_name: '',
   });
   assert.equal(pass1.insertedProjects, 2);
   assert.equal(pass1.insertedVersions, 2);
@@ -466,7 +466,7 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
   };
   sourceState.projects[0]!.updated_at = t2;
   sourceState.projects[0]!.comments.push(
-    { id: 'c2', text: 'New' }, { id: 'c2', text: 'Duplicate' }, { id: '  ', text: 'Invalid' }, { id: 'c3', text: '' },
+    { id: 'c2', author: 'agent', text: 'New' }, { id: 'c2', author: 'user', text: 'Duplicate' }, { id: '  ', text: 'Invalid' }, { id: 'c3', text: '' },
   );
   sourceState.exports.push({
     export_id: 'exp-2',
