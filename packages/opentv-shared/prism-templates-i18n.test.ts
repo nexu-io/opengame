@@ -8,6 +8,7 @@ import {
 import { getLocalizedInteractiveTemplates } from './interactive-templates.ts';
 import { getMaterialPresetPromptSnippet, OFFICIAL_MATERIAL_PRESETS } from './material-presets.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from './builtin-workflow-templates.ts';
+import { reconcileSpeechVoiceForCatalog, speechVoices } from './speech-voices.ts';
 
 test('resolveTemplateLocalization maps all 11 UI locales onto Prism keys and never leaks zh-CN to non-zh locales (OPEND-8765)', () => {
   const pub: PrismTemplatePublicationDoc = {
@@ -140,7 +141,43 @@ test('OPEND-8875: built-in short-drama & comic-changan workflow templates expose
       assert.equal(model.includes('gemini-2.5-flash-tts'), false, `${tpl.id}/${node.id} must not default to English Gemini TTS`);
     }
     const tts = tpl.nodes.find(n => n.type === 'audio');
-    assert.equal((tts?.data as Record<string, unknown>)?.model, 'byteplus-tts-2');
-    assert.match(String((tts?.data as Record<string, unknown>)?.voiceId ?? ''), /^zh_/);
+    const ttsData = (tts?.data as Record<string, unknown>) ?? {};
+    assert.equal(ttsData.model, 'byteplus-tts-2');
+    const validVoices = speechVoices('byteplus-tts-2').map(v => v.value);
+    assert.ok(
+      validVoices.includes(String(ttsData.voiceId ?? '')),
+      `${tpl.id} voiceId "${String(ttsData.voiceId)}" must be a valid live BytePlus voice`,
+    );
+    assert.ok(
+      validVoices.includes(String(ttsData.speakerVoice ?? '')),
+      `${tpl.id} speakerVoice "${String(ttsData.speakerVoice)}" must be a valid live BytePlus voice`,
+    );
   }
+});
+
+test('OPEND-8875: reconcileSpeechVoiceForCatalog dynamically maps stale, cross-provider, and semantic voices while preserving language and gender', () => {
+  const liveBytePlus = [
+    'zh_female_vv_uranus_bigtts',
+    'zh_male_m191_uranus_bigtts',
+    'zh_female_xiaohe_uranus_bigtts',
+    'en_female_stokie_uranus_bigtts',
+    'en_male_tim_uranus_bigtts',
+  ];
+  const liveElevenLabs = [
+    '21m00Tcm4TlvDq8ikWAM', // Rachel (female)
+    'JBFqnCBsd6RMkjVDRZzb', // George (male)
+  ];
+
+  // Exact match passes through untouched
+  assert.equal(reconcileSpeechVoiceForCatalog('zh_female_xiaohe_uranus_bigtts', liveBytePlus), 'zh_female_xiaohe_uranus_bigtts');
+  // Stale/renamed Chinese male voice preserves zh + male instead of falling back to voices[0] (zh_female)
+  assert.equal(reconcileSpeechVoiceForCatalog('zh_male_retired_uranus_bigtts', liveBytePlus), 'zh_male_m191_uranus_bigtts');
+  // Cross-provider Gemini male preset ("Puck") maps to a male voice on both BytePlus and ElevenLabs
+  assert.equal(reconcileSpeechVoiceForCatalog('Puck', liveBytePlus), 'zh_male_m191_uranus_bigtts');
+  assert.equal(reconcileSpeechVoiceForCatalog('Puck', liveElevenLabs), 'JBFqnCBsd6RMkjVDRZzb');
+  // Semantic male aliases must NOT false-match "zh_female_*" via substring "male" inside "female"
+  assert.equal(reconcileSpeechVoiceForCatalog('male_deep', liveBytePlus), 'zh_male_m191_uranus_bigtts');
+  assert.equal(reconcileSpeechVoiceForCatalog('narrator_elder', liveBytePlus), 'zh_male_m191_uranus_bigtts');
+  assert.equal(reconcileSpeechVoiceForCatalog('male_en', liveBytePlus), 'en_male_tim_uranus_bigtts');
+  assert.equal(reconcileSpeechVoiceForCatalog('female_en', liveBytePlus), 'en_female_stokie_uranus_bigtts');
 });

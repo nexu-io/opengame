@@ -6,6 +6,7 @@
  * the studio-agnostic Pilot event stream translator (`gateway/cloud/pilot/events.ts`).
  */
 
+import { isSfxModelText } from '../../../shared/audio-kind.ts';
 import { defaultCapabilities } from '../../../shared/capability-registry.ts';
 
 export const SHELL_PROGRESS_TOOLS: ReadonlySet<string> = new Set([
@@ -300,6 +301,8 @@ const STANDALONE_AUDIO_MODE_RE = /^(?:text[-_ ]?to[-_ ]?(?:audio|speech|music|sf
 const STANDALONE_AUDIO_CAPABILITY_RE = /^(?:sound[-_ ]?effects?|sfx|music|speech|tts|voice[-_ ]?(?:clone|changer|over)?|dubbing|stems|asr(?:[-_ ].*)?|transcribe(?:[-_ ].*)?|audio[-_ ].+|text[-_ ]?to[-_ ]?(?:audio|speech|music|sfx|sound[-_ ]?effects?))$/i;
 const STANDALONE_VISUAL_HINT_RE = /^(?:image|video|3d|3d[-_ ].*|world|mesh|character|text[-_ ]?to[-_ ]?(?:image|video)|image[-_ ]?(?:to[-_ ]?video|edit)|camera[-_ ]?control|multi[-_ ]?shot|(?:.*[-_ ])?native[-_ ]?audio)$/i;
 const STANDALONE_AUDIO_FILE_RE = /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i;
+const STANDALONE_VISUAL_MODEL_RE = /(?:^|[:/_-])(?:nano-banana|gpt-image|seedream|imagen|flux|midjourney|seedance|happywan|kling|wan|magi|minimax-h\d|veo|sora|runway|luma|pika|hy-3d|tripo|meshy)(?:$|[:/_-])/i;
+const STANDALONE_AUDIO_MODEL_RE = /(?:^|[:/_-])(?:byteplus-tts|doubao-tts|elevenlabs-(?:v3|sound|music|tts)|seed-audio|kokoro|whisper|minimax-speech|.*[-_]tts(?:[-_].*)?|.*[-_]music(?:[-_].*)?)(?:$|[:/_-])/i;
 
 /**
  * True when a direct paid media call (`generate_media` / `opendesign_capability_run`) targets
@@ -338,9 +341,15 @@ export function isDirectStandaloneAudioOnlyMediaCall(
   ) {
     return true;
   }
-  const filename = nonEmptyString(args.filename) ?? nonEmptyString(args.path) ?? nonEmptyString(args.outputPath);
-  if (allHints.length === 0 && filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
-    return true;
+  if (allHints.length === 0) {
+    const model = nonEmptyString(args.model) ?? nonEmptyString(args.modelId);
+    if (model && !STANDALONE_VISUAL_MODEL_RE.test(model) && (isSfxModelText(model) || STANDALONE_AUDIO_MODEL_RE.test(model))) {
+      return true;
+    }
+    const filename = nonEmptyString(args.filename) ?? nonEmptyString(args.path) ?? nonEmptyString(args.outputPath);
+    if (filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
+      return true;
+    }
   }
   return false;
 }

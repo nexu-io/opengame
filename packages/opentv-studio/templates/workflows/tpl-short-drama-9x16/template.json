@@ -134,8 +134,8 @@
         "status": "idle",
         "model": "byteplus-tts-2",
         "mode": "text-to-speech",
-        "voiceId": "zh_male_taocheng_uranus_bigtts",
-        "speakerVoice": "zh_male_taocheng_uranus_bigtts",
+        "voiceId": "zh_male_m191_uranus_bigtts",
+        "speakerVoice": "zh_male_m191_uranus_bigtts",
         "audioTrackKind": "voiceover",
         "dialogueText": "信号只有三十秒，告诉我芯片现在在谁手里。",
         "prompt": "信号只有三十秒，告诉我芯片现在在谁手里。"

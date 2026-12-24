@@ -2907,5 +2907,143 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(postListRes.status, 200);
     const listedStories = ((await postListRes.json()) as { stories: Array<{ id: string }> }).stories;
     assert.deepEqual(listedStories.map(s => s.id), ['story-z-newer', 'story-a-older']);
+
+    // 4. OPEND-8872 + OPEND-8874 edge cases:
+    //    - partial nested `choiceTrigger` patch preserves untouched `triggerAtMs`/`timeoutChoiceId`
+    //    - round-tripping `[inline-media-omitted]` on `coverUrl` & `cast[].referenceUrl` restores persisted media cleanly
+    stories.get('story-a-older')!.draft.cast = [
+      { id: 'cast-1', name: 'Lin Ye', referenceUrl: firstNodeSvgUrl },
+    ];
+    const nestedPatchRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'update',
+        params: {
+          storyId: 'story-a-older',
+          story: {
+            coverUrl: '[inline-media-omitted]',
+            cast: [{ id: 'cast-1', name: 'Lin Ye Updated', referenceUrl: '[inline-media-omitted]' }],
+            nodes: [{ id: firstNodeId, choiceTrigger: { countdownMs: 9500 } }],
+          },
+        },
+      }),
+    });
+    assert.equal(nestedPatchRes.status, 200);
+    const persistedAfterNested = stories.get('story-a-older')!.draft as {
+      coverUrl?: string;
+      cast?: Array<{ id: string; name: string; referenceUrl?: string }>;
+      nodes: Array<{ choiceTrigger?: Record<string, unknown> }>;
+    };
+    assert.ok(persistedAfterNested.coverUrl?.startsWith('data:image/svg+xml'));
+    assert.equal(persistedAfterNested.cast?.[0]?.name, 'Lin Ye Updated');
+    assert.equal(persistedAfterNested.cast?.[0]?.referenceUrl, firstNodeSvgUrl);
+    assert.deepEqual(persistedAfterNested.nodes[0].choiceTrigger, {
+      mode: 'at_time',
+      triggerAtMs: 2500,
+      countdownMs: 9500,
+      timeoutChoiceId: 'c-timeout',
+      timeoutTargetNodeId: persistedNodesBefore[1].id,
+      pauseOnPrompt: true,
+    });
+  });
+
+  it('OPEND-8875: POST /canvases instantiating built-in workflow templates adapts models & TTS voices against live catalog', async () => {
+    const token = 'test-internal-token-tpl-live';
+    let persistedGraph: { nodes: Array<{ id: string; type: string; data: Record<string, unknown> }> } | undefined;
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.includes('pg_advisory_xact_lock')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('FROM tv_internal_canvas_requests')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('INSERT INTO tv_projects')) {
+          return { rows: [{ id: 'p-tpl-live', title: 'Neon Rain' }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_canvases')) {
+          persistedGraph = JSON.parse(String(params[3]));
+          return { rows: [{ id: 'c-tpl-live', revision: '1' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      release() {},
+    };
+    const mockPool = {
+      query: mockClient.query,
+      async connect() {
+        return mockClient;
+      },
+    } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      fetchTemplates: async () => new Response('offline', { status: 503 }),
+      listCloudModels: async () => [
+        {
+          id: 'opendesign:nano-banana-3',
+          name: 'Nano Banana 3',
+          displayName: 'Nano Banana 3',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'image',
+          categories: ['Image'],
+          description: '',
+          supportedModes: ['text-to-image', 'image-to-image'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:doubao-seedance-2-0-260128',
+          name: 'Seedance 2.0',
+          displayName: 'Seedance 2.0',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'video',
+          categories: ['Video'],
+          description: '',
+          supportedModes: ['image-to-video'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:byteplus-tts-2',
+          name: 'BytePlus TTS 2',
+          displayName: 'BytePlus TTS 2',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'audio',
+          audioSubKind: 'tts',
+          voices: ['zh_female_vv_uranus_bigtts', 'zh_male_nextgen_uranus_bigtts'],
+          defaultVoice: 'zh_female_vv_uranus_bigtts',
+          categories: ['Audio'],
+          description: '',
+          supportedModes: ['text-to-speech'],
+          source: 'live',
+        },
+      ],
+    });
+
+    const res = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tpl-live-1',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        name: '霓虹雨夜测试',
+        templateId: 'tpl-short-drama-9x16',
+      }),
+    });
+    assert.equal(res.status, 201);
+    assert.ok(persistedGraph);
+    const clip = persistedGraph!.nodes.find(n => n.id === 'n-clip-1');
+    const tts = persistedGraph!.nodes.find(n => n.id === 'n-tts-1');
+    assert.equal(clip?.data.model, 'opendesign:doubao-seedance-2-0-260128');
+    assert.equal(tts?.data.model, 'opendesign:byteplus-tts-2');
+    assert.equal(
+      tts?.data.voiceId,
+      'zh_male_nextgen_uranus_bigtts',
+      'SuperAgent template creation must reconcile TTS voice dynamically against live catalog male voices',
+    );
   });
 });

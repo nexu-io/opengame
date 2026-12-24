@@ -75,3 +75,33 @@ test('OPEND-8742: sanitizeSpokenTtsText strips stage/voice directions while pres
     '纯正文台词不被误删。',
   );
 });
+
+test('OPEND-8875: planSteps speechVoice preserves male/female traits on semantic aliases, stale voice IDs, and speakerVoice fallback', () => {
+  const catalog = [
+    {
+      id: 'opendesign:byteplus-tts-2',
+      name: 'BytePlus TTS 2',
+      displayName: 'BytePlus TTS 2',
+      providerId: 'opendesign-account' as const,
+      providerKind: 'opendesign-account' as const,
+      modality: 'audio' as const,
+      audioSubKind: 'tts' as const,
+      voices: ['zh_female_vv_uranus_bigtts', 'zh_male_m191_uranus_bigtts', 'en_male_tim_uranus_bigtts'],
+      defaultVoice: 'zh_female_vv_uranus_bigtts',
+      categories: ['Audio'],
+      description: '',
+      supportedModes: ['text-to-speech'],
+      source: 'live' as const,
+    },
+  ];
+  const nodes: CanvasNode[] = [
+    makeNode('tts-semantic-male', 'audio', { model: 'opendesign:byteplus-tts-2', mode: 'text-to-speech', voiceId: 'male_deep', prompt: '你好' }),
+    makeNode('tts-stale-male', 'audio', { model: 'opendesign:byteplus-tts-2', mode: 'text-to-speech', voiceId: 'zh_male_retired_uranus_bigtts', prompt: '你好' }),
+    makeNode('tts-speaker-fallback', 'audio', { model: 'opendesign:byteplus-tts-2', mode: 'text-to-speech', speakerVoice: 'en_male_tim_uranus_bigtts', prompt: 'Hello' }),
+  ];
+  const steps = planSteps({ nodes, edges: [] }, undefined, catalog);
+  const byId = new Map(steps.map(s => [s.nodeId, JSON.parse(s.body) as { voice: string }]));
+  assert.equal(byId.get('tts-semantic-male')?.voice, 'zh_male_m191_uranus_bigtts');
+  assert.equal(byId.get('tts-stale-male')?.voice, 'zh_male_m191_uranus_bigtts');
+  assert.equal(byId.get('tts-speaker-fallback')?.voice, 'en_male_tim_uranus_bigtts');
+});

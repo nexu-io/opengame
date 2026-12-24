@@ -200,6 +200,76 @@ describe('OPEND-8454: Prism/desktop template model adaptation & actionable prici
     assert.equal(adapted[7].data.model, undefined, 'editor node remains unpriced');
   });
 
+  it('OPEND-8875: adaptCanvasNodesForCloud dynamically reconciles stale or cross-provider TTS voices against live catalog voices', () => {
+    const liveWithAudio: CloudCatalogModelEntry[] = [
+      ...LIVE_CATALOG,
+      {
+        id: 'opendesign:byteplus-tts-2',
+        name: 'BytePlus TTS 2',
+        displayName: 'BytePlus TTS 2',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'audio',
+        audioSubKind: 'tts',
+        voices: ['zh_female_vv_uranus_bigtts', 'zh_male_m191_uranus_bigtts', 'zh_female_xiaohe_uranus_bigtts'],
+        defaultVoice: 'zh_female_vv_uranus_bigtts',
+        categories: ['Audio'],
+        description: '',
+        supportedModes: ['text-to-speech'],
+        source: 'live',
+      },
+    ];
+    const ttsNodes: CanvasNode[] = [
+      {
+        id: 'tts-stale-male',
+        type: 'audio',
+        position: { x: 0, y: 0 },
+        data: {
+          nodeType: 'audio',
+          label: 'Male VO',
+          model: 'byteplus-tts-2',
+          mode: 'text-to-speech',
+          voiceId: 'zh_male_retired_uranus_bigtts',
+          speakerVoice: 'zh_male_retired_uranus_bigtts',
+          status: 'idle',
+        } as CanvasNode['data'],
+      },
+      {
+        id: 'tts-legacy-gemini',
+        type: 'audio',
+        position: { x: 0, y: 0 },
+        data: {
+          nodeType: 'audio',
+          label: 'Legacy Gemini VO',
+          model: 'google/gemini-2.5-flash-tts',
+          mode: 'text-to-speech',
+          voiceId: 'Puck',
+          status: 'idle',
+        } as CanvasNode['data'],
+      },
+      {
+        id: 'tts-valid',
+        type: 'audio',
+        position: { x: 0, y: 0 },
+        data: {
+          nodeType: 'audio',
+          label: 'Valid VO',
+          model: 'opendesign:byteplus-tts-2',
+          mode: 'text-to-speech',
+          voiceId: 'zh_female_xiaohe_uranus_bigtts',
+          status: 'idle',
+        } as CanvasNode['data'],
+      },
+    ];
+    const adapted = adaptCanvasNodesForCloud(ttsNodes, liveWithAudio);
+    assert.equal(adapted[0].data.model, 'opendesign:byteplus-tts-2');
+    assert.equal((adapted[0].data as Record<string, unknown>).voiceId, 'zh_male_m191_uranus_bigtts');
+    assert.equal((adapted[0].data as Record<string, unknown>).speakerVoice, 'zh_male_m191_uranus_bigtts');
+    assert.equal(adapted[1].data.model, 'opendesign:byteplus-tts-2');
+    assert.equal((adapted[1].data as Record<string, unknown>).voiceId, 'zh_male_m191_uranus_bigtts');
+    assert.equal((adapted[2].data as Record<string, unknown>).voiceId, 'zh_female_xiaohe_uranus_bigtts');
+  });
+
   it('remaps historical saved canvases containing legacy libtv/image & star-video2.5 in quotes and planSteps while refusing unknown models like sound-effects', async () => {
     assert.equal(resolveKnownLegacyTemplateModelSlug('libtv/image', LIVE_CATALOG), 'nano-banana-3');
     assert.equal(resolveKnownLegacyTemplateModelSlug('star-video2.5', LIVE_CATALOG), 'doubao-seedance-2-5-260628');

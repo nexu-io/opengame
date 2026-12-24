@@ -602,7 +602,11 @@ export function createCloudTemplateCatalog(request = fetch, cloudMedia?: Pick<Me
     if (catalogOutcome.status === 'fulfilled') {
       liveCatalog = catalogOutcome.value;
     }
-    const catalogSig = liveCatalog ? liveCatalog.map(m => m.id).join(',') : '';
+    const catalogSig = liveCatalog
+      ? liveCatalog
+          .map(m => (m.voices?.length ? `${m.id}:${m.defaultVoice ?? ''}:${m.voices.join('|')}` : m.id))
+          .join(',')
+      : '';
     const cacheKey = `${locale ?? ''}\0${catalogSig}`;
     const hit = adaptedCache.get(cacheKey);
     if (hit) return hit;

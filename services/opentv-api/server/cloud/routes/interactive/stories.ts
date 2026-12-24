@@ -108,7 +108,7 @@ export async function list(db: Pool, c: Request) {
     LEFT JOIN tv_interactive_stories s USING(workspace_id,project_id)
     WHERE p.workspace_id=$1 AND ($2::text IS NULL OR p.project_id=$2)
       AND ${tvProjectReadableSql('p.', '$3', '$4')}
-    ORDER BY s.draft->>'updatedAt' DESC, s.story_id`, [actor.workspaceId, project, wsType, actor.memberId]);
+    ORDER BY s.draft->>'updatedAt' DESC NULLS LAST, s.story_id`, [actor.workspaceId, project, wsType, actor.memberId]);
   if (project && !rows.length) return c.notFound();
   const stories = rows.flatMap(row => {
     const parsed = storySchema.safeParse(row.draft);
