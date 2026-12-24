@@ -327,6 +327,14 @@ export async function runLegacyDesignMigration(
   // Read legacy data strictly inside a READ ONLY transaction on opengame PG.
   await sourceDb.query('BEGIN READ ONLY');
   try {
+    // Subsequent exports do not bump the parent project's updated_at. Include
+    // their parents so the normal owner preflight and parent insert still run.
+    const exportWindow = windowStartIso && options.includeExports ? `
+      OR EXISTS (
+        SELECT 1 FROM public.design_exports e
+         WHERE e.workspace_id = dp.workspace_id AND e.user_id = dp.user_id
+           AND e.project_id = dp.project_id AND e.created_at >= $1
+      )` : '';
     const projectSql = `
       SELECT
         dp.workspace_id,
@@ -342,7 +350,7 @@ export async function runLegacyDesignMigration(
       FROM public.design_projects dp
       LEFT JOIN public.workspaces w ON w.id = dp.workspace_id
       LEFT JOIN public.users u ON u.id = dp.user_id
-      ${windowStartIso ? 'WHERE dp.updated_at >= $1' : ''}
+      ${windowStartIso ? 'WHERE dp.updated_at >= $1' : ''}${exportWindow}
       ORDER BY dp.updated_at ASC, dp.project_id ASC
     `;
     const projectRes = await sourceDb.query<LegacyProjectRow>(projectSql, windowStartIso ? [windowStartIso] : []);

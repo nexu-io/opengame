@@ -79,7 +79,9 @@ function createFakeSourceDb(state: {
       }
       if (normalized.includes('FROM public.design_projects dp')) {
         const since = params[0] ? Date.parse(String(params[0])) : null;
-        const rows = state.projects.filter(p => (since === null ? true : p.updated_at.getTime() >= since));
+        const includeRecentExports = normalized.includes('FROM public.design_exports e') && normalized.includes('e.created_at >= $1');
+        const rows = state.projects.filter(p => since === null || p.updated_at.getTime() >= since ||
+          (includeRecentExports && state.exports.some(e => e.project_id === p.project_id && e.created_at.getTime() >= since)));
         return makeResult(rows as unknown as T[]);
       }
       if (normalized.includes('FROM public.design_project_versions')) {
@@ -688,4 +690,30 @@ test('ambiguous active memberships fail closed and AMR query errors roll back', 
   }), /lookup failed/);
   assert.deepEqual(failed.calls, ['BEGIN READ ONLY', 'SELECT', 'ROLLBACK']);
   assert.equal(target.projects.size, 0);
+});
+
+test('incremental export discovery includes unchanged parents only when exports are requested', async () => {
+  const { state, sourceDb, targetDb, target } = createMigrationFixture();
+  const memberMap = { 'ws:app': 'member' };
+  await runLegacyDesignMigration(sourceDb, targetDb, { mode: 'full', memberMap, includeExports: true });
+  const sinceIso = '2026-12-22T00:00:00Z';
+  state.exports.push({ ...state.exports[0]!, export_id: 'new', created_at: new Date(sinceIso) });
+  const options = { mode: 'incremental' as const, sinceIso, overlapMinutes: 0, memberMap };
+  const disabled = await runLegacyDesignMigration(sourceDb, targetDb, options);
+  assert.equal(disabled.scannedProjects, 0);
+  const dry = await runLegacyDesignMigration(sourceDb, targetDb, { ...options, includeExports: true, dryRun: true });
+  assert.equal(dry.insertedExports, 1);
+  assert.equal(target.exportsMap.size, 1);
+  const actual = await runLegacyDesignMigration(sourceDb, targetDb, { ...options, includeExports: true });
+  assert.equal(actual.insertedExports, 1);
+  assert.equal(actual.updatedProjects, 0);
+  assert.equal(target.exportsMap.get('new')?.project_id, 'p');
+  const repeat = await runLegacyDesignMigration(sourceDb, targetDb, { ...options, includeExports: true });
+  assert.equal(repeat.insertedExports, 0);
+  const empty = createFakeTargetDb();
+  const catchup = await runLegacyDesignMigration(sourceDb, empty as unknown as Pick<Client, 'query'>, {
+    ...options, includeExports: true,
+  });
+  assert.equal(catchup.insertedProjects, 1);
+  assert.equal(catchup.insertedExports, 2);
 });
