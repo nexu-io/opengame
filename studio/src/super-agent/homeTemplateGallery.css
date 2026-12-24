@@ -149,3 +149,18 @@
   .om-home-template-group[data-recommended] .om-home-template-grid > :nth-child(n+5) { display: none; }
   .om-home-template-heading h3 { font-size: var(--motion-text-heading); }
 }
+
+/* Keep the vertical frame and title visible even without hover. */
+.om-home-template-group[data-category="social"] .om-home-template-skeleton,
+.om-home-template-group[data-category="social"] .om-hub-showcase-media {
+  aspect-ratio: 9 / 16;
+}
+.om-home-template-group[data-category="social"] .om-hub-showcase-media::after,
+.om-home-template-group[data-category="social"] .om-hub-showcase-overlay {
+  opacity: 1;
+  transform: none;
+  color: var(--motion-black-friday-ink-light);
+}
+.om-home-template-group[data-category="social"] .om-home-template-card:hover .om-hub-showcase-media img {
+  transform: none;
+}

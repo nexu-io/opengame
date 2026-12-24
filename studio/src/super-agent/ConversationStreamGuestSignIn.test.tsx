@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // OPEND-6277: a cloud guest has no runnable Agent, so the send button signs them in instead of sitting
 // disabled with no explanation, and the prompt comes back after the sign-in page round trip.
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
@@ -11,7 +11,11 @@ import { I18nProvider } from '../i18n/I18n';
 import type { AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import type { GameCard } from '../../../shared/game-contract';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { ConversationStream, type AgentSelection } from './ConversationStream';
+import { HomeSocialRemixContext } from './HomeSocialRemixContext';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import type { SuperAgentDraftSeed } from './optimisticHandoff';
 import { subscribeEntitlementModal, type EntitlementModalRequest } from '../motion/entitlementModalBus';
 
 const cloudState = vi.hoisted(() => ({ guest: true }));
@@ -68,7 +72,15 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
+  overrides?: {
+    runtimes?: AgentRuntimeInfo[];
+    selection?: AgentSelection;
+    key?: number;
+    mode?: 'game' | 'image' | 'motion' | null;
+    draftSeed?: SuperAgentDraftSeed;
+    attachments?: SuperAgentResourceAttachment[];
+    homeTemplates?: ReactNode;
+  },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -87,8 +99,9 @@ function render(
           sidebarOpen={false}
           viewerOpen={false}
           counts={null}
-          attachments={[]}
-          {...(promptText !== undefined ? { draftSeed: { id, text: promptText } } : {})}
+          attachments={overrides?.attachments ?? []}
+          homeTemplates={overrides?.homeTemplates}
+          draftSeed={overrides?.draftSeed ?? (promptText !== undefined ? { id, text: promptText } : undefined)}
           {...(gameTemplate ? { gameTemplateSeed: { id, game: gameTemplate } } : {})}
           agents={[]}
           {...(overrides?.runtimes ? { runtimes: overrides.runtimes } : {})}
@@ -269,24 +282,130 @@ it('keeps the plain disabled send for a signed-in visitor without a runnable Age
   expect(startAccountLogin).not.toHaveBeenCalled();
 });
 
-it('shows cloud models to a cloud guest while still triggering sign-in on send button click', async () => {
-  const cloudRuntime: AgentRuntimeInfo = {
-    id: PILOT_RUNTIME_ID,
-    kind: 'remote-service',
-    name: 'Cloud',
-    status: 'online',
-    agents: [{
-      id: PILOT_AGENT_ID,
-      label: 'Cloud',
-      bin: PILOT_AGENT_ID,
-      icon: 'cloud',
-      website: '',
-      installed: true,
-      auth: 'signed-in',
-      models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
-    }],
-    runnableAgentIds: [PILOT_AGENT_ID],
+const cloudRuntime: AgentRuntimeInfo = {
+  id: PILOT_RUNTIME_ID,
+  kind: 'remote-service',
+  name: 'Cloud',
+  status: 'online',
+  agents: [{
+    id: PILOT_AGENT_ID,
+    label: 'Cloud',
+    bin: PILOT_AGENT_ID,
+    icon: 'cloud',
+    website: '',
+    installed: true,
+    auth: 'signed-in',
+    models: [{ id: 'vela/claude-haiku-5.5', label: 'Claude Haiku 5.5', source: 'cli', default: true }],
+  }],
+  runnableAgentIds: [PILOT_AGENT_ID],
+};
+
+it.each(['keep', 'remove', 'expand'] as const)('replaces only the old video preset when switching templates (%s chip)', async action => {
+  cloudState.guest = false;
+  const photo: SuperAgentResourceAttachment = {
+    id: 'portrait', kind: 'file', rootKey: 'upload', title: 'photo.jpg', mimeType: 'image/jpeg',
   };
+  let remix: (draft: SuperAgentHandoffPayload) => void;
+  const { onSend } = render('Keep the white paws.', undefined, {
+    mode: null,
+    attachments: [photo],
+    runtimes: [cloudRuntime],
+    selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
+    homeTemplates: <HomeSocialRemixContext.Consumer>{apply => {
+      if (apply) remix = apply;
+      return null;
+    }}</HomeSocialRemixContext.Consumer>,
+  });
+  await flush();
+  const first = { title: 'First', text: 'Start in the snow.\nEnd indoors.', seedPrompt: 'Make a snow scene.' };
+  const second = { title: 'Second', text: 'New storyboard.', seedPrompt: 'Make a portrait.' };
+  await act(async () => remix({ prompt: first.seedPrompt + '\nAdd a scarf.', storyboard: first }));
+  const chip = () => container!.querySelector<HTMLElement>('.om-sa-template-chip');
+  expect(chip()?.textContent).toBe(first.title);
+  if (action !== 'keep') {
+    const button = action === 'remove' ? '.om-sa-chip-remove' : '.om-sa-chip-main';
+    await act(async () => chip()!.querySelector<HTMLButtonElement>(button)!.click());
+    expect(chip()).toBeNull();
+  }
+  await act(async () => remix({ prompt: second.seedPrompt + '\nUse daylight.', storyboard: second }));
+  expect(chip()?.textContent).toBe(second.title);
+  expect(onSend).not.toHaveBeenCalled();
+  await act(async () => sendButton()!.click());
+  await flush();
+  expect(onSend).toHaveBeenCalledTimes(1);
+  expect(onSend).toHaveBeenCalledWith(
+    'Keep the white paws.\nAdd a scarf.\nMake a portrait.\nUse daylight.\n\nNew storyboard.',
+    expect.objectContaining({ overrideAttachments: [photo] }),
+  );
+});
+
+it.each(['keep', 'remove', 'expand'] as const)('restores a video storyboard on sign-in and waits for Send (%s chip)', async action => {
+  const text = 'Turn my pet photo into a short video.';
+  const storyboard = { title: 'Pet story', text: 'Vertical 9:16\n0–3s: The lid opens.\n3–10s: The puppy jumps out.',
+    ...(action === 'keep' ? { uploadLabel: 'Upload person or pet photo', seedPrompt: text } : {}) };
+  const uploadLabel = storyboard.uploadLabel ?? 'Upload pet photo';
+  const chip = () => container!.querySelector<HTMLElement>('.om-sa-template-chip');
+  const editor = () => container!.querySelector('.om-sa-composer-editor')?.textContent;
+  const modalRequests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => modalRequests.push(request));
+  try {
+    const guest = render(undefined, undefined, {
+      mode: null,
+      draftSeed: { id: seedId++, text, storyboard },
+    });
+    await flush();
+    expect(chip()?.textContent).toBe(storyboard.title);
+    expect(editor()).toBe(text);
+    expect(guest.onSend).not.toHaveBeenCalled();
+    await act(async () => sendButton()!.click());
+    expect(guest.onSend).not.toHaveBeenCalled();
+    expect(modalRequests).toHaveLength(1);
+    modalRequests[0].onBeforeAuthRedirect?.();
+    expect(JSON.parse(sessionStorage.getItem(DRAFT_KEY)!)).toMatchObject({ text, modeId: null, storyboard });
+
+    cloudState.guest = false;
+    const options = {
+      key: seedId++,
+      mode: null,
+      runtimes: [cloudRuntime],
+      selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },
+    };
+    const restored = render(undefined, undefined, options);
+    await flush();
+    expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
+    expect(chip()?.textContent).toBe(storyboard.title);
+    expect(editor()).toBe(text);
+    expect(container!.textContent).toContain(uploadLabel);
+    expect(container!.querySelector('input[type="file"][accept="image/png,image/jpeg,image/webp"]')).toBeTruthy();
+    expect(restored.onSend).not.toHaveBeenCalled();
+
+    const photo: SuperAgentResourceAttachment = {
+      id: 'pet-photo', kind: 'file', rootKey: 'upload', title: 'puppy.jpg', mimeType: 'image/jpeg',
+    };
+    const { onSend } = render(undefined, undefined, { ...options, attachments: [photo] });
+    await flush();
+    expect(chip()?.textContent).toBe(storyboard.title);
+    expect(container!.textContent).not.toContain(uploadLabel);
+    if (action !== 'keep') {
+      const button = action === 'remove' ? '.om-sa-chip-remove' : '.om-sa-chip-main';
+      await act(async () => chip()!.querySelector<HTMLButtonElement>(button)!.click());
+      expect(chip()).toBeNull();
+      if (action === 'expand') expect(editor()).toContain('The puppy jumps out.');
+    }
+    expect(onSend).not.toHaveBeenCalled();
+    await act(async () => sendButton()!.click());
+    await flush();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith(
+      action === 'remove' ? text : `${text}\n\n${storyboard.text}`,
+      expect.objectContaining({ interactionTrack: 'direct', supportsChoiceCard: false, overrideAttachments: [photo] }),
+    );
+  } finally {
+    unsubscribe();
+  }
+});
+
+it('shows cloud models to a cloud guest while still triggering sign-in on send button click', async () => {
   const { onSend } = render('Build a space shooter', undefined, {
     runtimes: [cloudRuntime],
     selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'vela/claude-haiku-5.5', reasoning: 'default' },

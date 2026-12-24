@@ -93,6 +93,12 @@ const rawConfigSchema = z.object({
   AMR_EMBEDDED_AUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   PRISM_CONTENT_ENV: z.preprocess(value => value === '' ? undefined : value, z.enum(['dev', 'prod']).optional()),
   PRISM_PUBLIC_ORIGIN: optionalUrl,
+  // Test-lane opt-in. Partial or malformed settings leave the preview disabled.
+  OPS_PREVIEW_SITE: z.string().optional(),
+  OPS_PREVIEW_CATALOG: z.string().optional(),
+  OPS_PREVIEW_RESOURCE: z.string().optional(),
+  OPS_PREVIEW_PUBLICATION: z.string().optional(),
+  OPS_PREVIEW_RECIPE: z.string().optional(),
   PRISM_CATALOG_READINESS_TIMEOUT_MS: z.preprocess(
     value => typeof value === 'string' && value.trim() === '' ? undefined : value,
     z.coerce.number().int().min(0).max(30_000).optional(),

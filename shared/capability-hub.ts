@@ -247,6 +247,14 @@ export type SuperAgentMotionHandoffOptions = {
 
 export type SuperAgentHandoffPayload = {
   prompt: string;
+  /** Optional visible, removable storyboard. Only included in text on manual send. */
+  storyboard?: {
+    title: string;
+    text: string;
+    uploadLabel?: string;
+    /** The preset sentence only. Keep freeform notes when replacing the template. */
+    seedPrompt?: string;
+  };
   /** Optional Skill/workflow execution context passed to the Agent behind the scenes without cluttering the user's visible message. */
   hiddenInstructions?: string;
   attachments?: SuperAgentResourceAttachment[];

@@ -416,6 +416,7 @@ import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
+import { createSocialTemplatePreview } from '../routes/social-template-preview.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
 import { createOnboardingRoutes } from '../routes/onboarding.ts';
@@ -4316,6 +4317,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //    Read-only catalog discovery is public; clone/open require authenticated workspace.
   // -------------------------------------------------------------------------
 
+  const socialPreview = createSocialTemplatePreview(config, appOriginUrl);
+  if (socialPreview) app.get('/motion-api/social-template-preview', c => socialPreview.handle(c.req.raw));
+
   app.use('/api/templates/:id/clone', authWithWelcome);
   app.use('/api/templates/:id/open', authWithWelcome);
   app.use('/motion-api/templates/:id/clone', authWithWelcome);
@@ -5936,8 +5940,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
         },
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
+      const socialPreviewAttr = socialPreview?.visible(c.req.raw)
+        ? ('linkOnly' in socialPreview ? ' data-social-preview="link"' : ' data-social-preview="1"') : '';
       const studioHtml = renderedHtml.replace('</head>',
-        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
+        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${socialPreviewAttr}${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
       const document = legacyDocument ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
       const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');

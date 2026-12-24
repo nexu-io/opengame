@@ -1,3 +1,4 @@
+import { storyboardPreviewEnabled } from '../utils/storyboardPreviewEnabled';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import type {
@@ -41,6 +42,7 @@ export type QueuedAutoSendHandoff = {
 };
 
 export type SuperAgentDraftSeed = {
+  storyboard?: SuperAgentHandoffPayload['storyboard'];
   id: number;
   text: string;
   requestId?: string;
@@ -61,6 +63,7 @@ export function buildHandoffDraftSeed(
   return {
     id,
     text: payload.prompt,
+    ...(storyboardPreviewEnabled && payload.storyboard ? { storyboard: payload.storyboard } : {}),
     ...(payload.requestId ? { requestId: payload.requestId } : {}),
     ...(includeGameBrief && payload.gameBriefRequestId ? { gameBriefRequestId: payload.gameBriefRequestId } : {}),
     ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),

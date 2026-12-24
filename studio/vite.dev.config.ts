@@ -2,6 +2,7 @@ import { defineConfig, mergeConfig, type Plugin, type ProxyOptions, type UserCon
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ClientRequest, IncomingMessage, ServerResponse } from 'node:http';
 import studioConfig from './vite.config';
+import { opsSocialPreview } from './opsSocialPreview.ts';
 import { randomUUID } from 'node:crypto';
 import { isReservedBackendPath, isSpaRoutePath } from '../shared/spa-routes.ts';
 import { DEV_CALLBACK_PATH, supportsDevLogin } from './devStudioLogin.ts';
@@ -344,5 +345,5 @@ function openmotionStudioDevBackendPlugin(): Plugin {
 }
 
 export default mergeConfig(studioConfig, defineConfig({
-  plugins: [openmotionStudioDevBackendPlugin()],
+  plugins: [opsSocialPreview(), openmotionStudioDevBackendPlugin()],
 }));

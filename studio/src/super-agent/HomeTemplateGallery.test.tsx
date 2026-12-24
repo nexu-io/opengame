@@ -11,6 +11,7 @@ import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
+import { HomeSocialRemixContext } from './HomeSocialRemixContext';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
@@ -76,6 +77,7 @@ afterEach(() => {
   setCloudAuthHint(null);
   setCachedCloudDisklessMode(null);
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
@@ -164,6 +166,152 @@ test('recommendations group previews in category order and More removes the two-
   expect(group('motion')).toBeNull();
   await click('[data-tab-id="recommended"]');
   expect(group('motion').querySelectorAll('article')).toHaveLength(8);
+});
+
+const socialPreview = {
+  id: 'surprise-unboxing', title: '意外开箱', poster: '/poster.jpg', previewVideo: '/pet.mp4', brief: 'one long shot',
+};
+
+const loadPreview = vi.hoisted(() => vi.fn());
+vi.mock('../utils/socialPreviewSource', () => ({ loadPreviewSource: loadPreview }));
+
+async function renderSocialGallery(locale: 'en' | 'zh-CN', source: unknown = socialPreview) {
+  vi.stubEnv('VITE_SOCIAL_PREVIEW', 'true');
+  loadPreview.mockResolvedValue(source);
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  const remix = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider key={locale} initialLocale={locale}>
+      <HomeSocialRemixContext.Provider value={remix}>
+        <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} />
+      </HomeSocialRemixContext.Provider>
+    </I18nProvider>,
+  ));
+  await act(async () => vi.dynamicImportSettled());
+  return remix;
+}
+
+async function enterText(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+test.each(['zh-CN', 'en'] as const)('the social link opens a catalog with independent video drafts (%s)', async locale => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', '/agent?preview=social');
+    const cards = Array.from({ length: 9 }, (_, i) => String(i + 1)).map(id => ({
+      id, title: '视频 ' + id, poster: '/' + id + '.jpg', previewVideo: '/' + id + '.mp4',
+      brief: '分镜 ' + id, briefEn: 'Storyboard ' + id, badge: '短片', tags: ['tag-' + id], seconds: 12,
+      form: { upload: '上传照片', hint: '请选择照片', example: '添加围巾' },
+      zh: { scene: '场景 ' + id, prompt: '应用 ' + id },
+      en: { title: 'Clip ' + id, scene: 'Scene ' + id, badge: 'Clip', hint: 'Pick a photo',
+        example: 'Add a scarf', upload: 'Upload photo', prompt: 'Apply ' + id },
+    }));
+    const remix = await renderSocialGallery(locale, cards);
+    const zh = locale === 'zh-CN';
+    expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('social');
+    expect(group('social').querySelectorAll('.om-home-template-card')).toHaveLength(9);
+    expect(group('social').querySelector('video')).toBeNull();
+    await enterText(host.querySelector<HTMLInputElement>('input')!, 'tag-9');
+    expect(group('social').querySelectorAll('.om-home-template-card')).toHaveLength(1);
+    await click('[data-category="social"] .om-home-template-card');
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('video')?.getAttribute('src')).toBe('/9.mp4');
+    expect(dialog.textContent).toContain(zh ? '请选择照片' : 'Pick a photo');
+    expect(dialog.querySelector('textarea')?.placeholder).toBe(zh ? '添加围巾' : 'Add a scarf');
+    await enterText(dialog.querySelector('textarea')!, 'leaves');
+    expect(remix).not.toHaveBeenCalled();
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+    expect(remix).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: (zh ? '应用 9' : 'Apply 9') + '\nleaves', autoSend: false, newChat: false,
+      storyboard: expect.objectContaining({
+        text: zh ? '分镜 9' : 'Storyboard 9', uploadLabel: zh ? '上传照片' : 'Upload photo',
+      }),
+    }));
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});
+
+test('the social preview follows Slides and keeps the default gallery and video collections intact', async () => {
+  const remix = await renderSocialGallery('en');
+  expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('recommended');
+  const tabs = [...host.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const slides = tabs.findIndex(tab => tab.dataset.tabId === 'deck');
+  expect(slides).toBeGreaterThan(-1);
+  expect(tabs[slides + 1]?.dataset.tabId).toBe('social');
+  expect(tabs[slides + 1]?.textContent).toBe('Viral on Social');
+  await click('[data-tab-id="social"]');
+  expect(host.querySelectorAll('[data-category]')).toHaveLength(1);
+  expect(group('social').querySelector('img')?.getAttribute('src')).toBe(socialPreview.poster);
+  await click('[data-tab-id="deck"]');
+  expect(group('social')).toBeNull();
+  expect(group('deck').querySelector('[data-design-template]')).not.toBeNull();
+  await click('[data-tab-id="video"]');
+  expect(group('social')).toBeNull();
+  expect(group('video').querySelector('img')?.getAttribute('src')).toBe('/leaf.webp');
+  expect(group('video').querySelector('img[src="/poster.jpg"]')).toBeNull();
+  expect(remix).not.toHaveBeenCalled();
+});
+
+test('the social tab filters by localized template name without leaving its category', async () => {
+  await renderSocialGallery('zh-CN');
+  expect(host.querySelector('[data-tab-id="social"]')?.textContent).toBe('社媒爆款');
+  await click('[data-tab-id="social"]');
+  const input = host.querySelector<HTMLInputElement>('input')!;
+  await enterText(input, 'unrelated template');
+  expect(host.querySelector('.om-home-template-card')).toBeNull();
+  await enterText(input, '意外开箱');
+  expect(group('social').querySelectorAll('.om-home-template-card')).toHaveLength(1);
+  expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('social');
+});
+
+test('a direct link opens the social tab and cancelling the preview leaves the composer untouched', async () => {
+  const original = window.location.href;
+  try {
+    window.history.replaceState(null, '', '/agent?preview=surprise-unboxing');
+    const remix = await renderSocialGallery('en');
+    expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-tab-id')).toBe('social');
+    await click('[data-category="social"] .om-home-template-card');
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(remix).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState(null, '', original);
+  }
+});
+
+test.each(['', '小狗开箱后举起爪子'])('the preview only hands a storyboard to the home composer after Remix (%j)', async idea => {
+  const remix = await renderSocialGallery('zh-CN');
+  await click('[data-tab-id="social"]');
+  await click('[data-category="social"] .om-home-template-card');
+  await act(async () => vi.dynamicImportSettled());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.querySelector('video')?.getAttribute('src')).toBe(socialPreview.previewVideo);
+  expect(dialog.textContent).toContain(socialPreview.title);
+  expect(dialog.textContent).toContain('暮色星星派对');
+  const notes = dialog.querySelector('textarea')!;
+  expect(notes.value).toBe('');
+  if (idea) await enterText(notes, idea);
+  expect(remix).not.toHaveBeenCalled();
+  await act(async () => dialog.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(remix).toHaveBeenCalledTimes(1);
+  const [draft] = remix.mock.calls[0]!;
+  expect(draft.storyboard.title).toContain(socialPreview.title);
+  expect(draft.storyboard.text).toContain(socialPreview.brief);
+  expect(draft.prompt).toContain('宠物照');
+  if (idea) expect(draft.prompt).toContain(idea);
+  expect(draft.autoSend).not.toBe(true);
+  expect(draft.newChat).not.toBe(true);
+  expect(onNavigate).not.toHaveBeenCalled();
 });
 
 test.each([

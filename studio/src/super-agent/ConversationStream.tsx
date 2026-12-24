@@ -3,6 +3,9 @@ import { SessionActions } from '../contexts/SessionActions';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { HomeSocialRemixContext } from './HomeSocialRemixContext';
+import { storyboardPreviewEnabled } from '../utils/storyboardPreviewEnabled';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -122,7 +125,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -174,6 +177,7 @@ import { hasUntouchedExample, manualDraft, type ComposerExample } from './compos
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
 type GuestSendDraft = {
+  storyboard?: SuperAgentDraftSeed['storyboard'];
   text: string;
   example: boolean;
   gameTemplate: GameCard | null;
@@ -192,7 +196,34 @@ const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio
 
 export type DraftStudio = 'create' | 'game' | 'motion' | 'design';
 
+type ComposerStoryboard = NonNullable<SuperAgentDraftSeed['storyboard']> & { detached?: 'expanded' | 'removed' };
+
+// A previous template can sit between hand-written lines or inline image mentions.
+// Remove only the unedited preset and any unchanged storyboard expanded into the editor.
+function withoutStoryboard(draft: ComposerSnapshot, storyboard: ComposerStoryboard): ComposerSnapshot {
+  const remove = (text: string, block: string, separator: string) => {
+    const start = text.lastIndexOf(block);
+    if (start < 0 || (start && text[start - 1] !== '\n')) return text;
+    const before = text.slice(0, start);
+    const after = text.slice(start + block.length);
+    if (after && !after.startsWith('\n')) return text;
+    if (before.endsWith(separator)) {
+      return before.slice(0, -separator.length) + after;
+    }
+    return before + after.replace(/^\n/, '');
+  };
+  const segments = draft.segments.map(segment => {
+    if (segment.type !== 'text') return segment;
+    const text = storyboard.detached === 'expanded'
+      ? remove(segment.text, storyboard.text, '\n\n') : segment.text;
+    return { ...segment, text: remove(text, storyboard.seedPrompt!, '\n') };
+  });
+  const text = segments.map(segment => segment.type === 'text' ? segment.text : '@' + segment.label).join('');
+  return { ...draft, segments, text };
+}
+
 type ComposerDraft = ComposerSnapshot & {
+  storyboard?: ComposerStoryboard;
   attachments: SuperAgentResourceAttachment[];
   hiddenInstructions?: string;
   contextTags?: SuperAgentContextTag[];
@@ -369,6 +400,7 @@ export function ConversationStream({
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
   draftSeed?: {
+    storyboard?: SuperAgentDraftSeed['storyboard'];
     id: number;
     text: string;
     requestId?: string;
@@ -517,6 +549,7 @@ export function ConversationStream({
   const gameDraftReady = useGameDraftReady();
   const cloudGuest = useIsKnownCloudGuest();
   const [text, setText] = useState('');
+  const [storyboard, setStoryboard] = useState<ComposerStoryboard>();
   const [segments, setSegments] = useState<SuperAgentPromptSegment[]>([]);
   const [inlineMentions, setInlineMentions] = useState<SuperAgentResourceAttachment[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -788,6 +821,7 @@ export function ConversationStream({
     seededThisCommitRef.current = true;
     exampleDraftRef.current = null;
     setSelectedStarter(null);
+    setStoryboard(storyboardPreviewEnabled ? draftSeed.storyboard : undefined);
     setText(draftSeed.text);
     setSegments([]);
     setInlineMentions([]);
@@ -827,6 +861,7 @@ export function ConversationStream({
       pendingDraftRequestIdRef.current = null;
       exampleDraftRef.current = null;
       setSelectedStarter(null);
+      setStoryboard(undefined);
       setText('');
       setSegments([]);
       setInlineMentions([]);
@@ -896,7 +931,8 @@ export function ConversationStream({
     const editor = composerRef.current;
     if (!editor) return '';
     const draft = editor.getSnapshot();
-    const manual = manualDraft(draft, exampleDraftRef.current);
+    const manual = storyboardPreviewEnabled && storyboard?.seedPrompt
+      ? withoutStoryboard(draft, storyboard) : manualDraft(draft, exampleDraftRef.current);
     if (!manual.text.trim() && !manual.mentions.length) {
       fillExampleDraft(next, action === 'remix' ? 'game' : 'suggestion');
       return next;
@@ -914,7 +950,7 @@ export function ConversationStream({
       ...(suffix ? [{ type: 'text' as const, text: suffix }] : []),
     ], manual.mentions);
     return combined;
-  }, [fillExampleDraft]);
+  }, [fillExampleDraft, storyboard]);
 
   const clearExampleContext = useCallback(() => {
     pendingHiddenInstructionsRef.current = undefined;
@@ -1011,6 +1047,13 @@ export function ConversationStream({
   }, [chat, onSend]);
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
+  // Use standard chat attachments. Cinema mode treats an input photo as frame one.
+  const canUseStoryboard = storyboardPreviewEnabled && !activeMode && !selectedStarterId
+    && !modeOptions.gameTemplate && !chat?.messages.length && !editingQueuedId;
+  const activeStoryboard = canUseStoryboard && !storyboard?.detached ? storyboard : undefined;
+  useEffect(() => {
+    if (storyboard && !canUseStoryboard && !seededThisCommitRef.current) setStoryboard(undefined);
+  }, [storyboard, canUseStoryboard]);
   const pendingApprovals = chat?.approvals ?? [];
   const hasPendingApproval = pendingApprovals.length > 0;
   useImperativeHandle(catalogComposerRef, () => (conversationId, prompt) => {
@@ -1108,6 +1151,7 @@ export function ConversationStream({
     updateModeOptions(game ?? { gameTemplate: null, gameGenre: null, gameOrientation: null }, ['gameTemplate']);
   }, [updateModeOptions]);
   const applyHomeExample = useCallback((next: string, starter?: StudioPromptStarter) => {
+    setStoryboard(undefined);
     clearExampleContext();
     setSelectedStarter(starter?.projectTemplate ? starter.id : null);
     if (isHomeComposer) setHomeGame(starter ? gameStarterOptions(starter) : null);
@@ -1115,8 +1159,20 @@ export function ConversationStream({
     focusModeComposer();
   }, [applyDraftExample, clearExampleContext, focusModeComposer, isHomeComposer, setHomeGame]);
 
+  const applyHomeSocialTemplate = useCallback((draft: SuperAgentHandoffPayload) => {
+    if (!storyboardPreviewEnabled || !isHomeComposer || !draft.storyboard) return;
+    applyHomeExample(draft.prompt);
+    setStoryboard(draft.storyboard);
+    // Let the dialog release focus before returning the docked editor to its original slot.
+    requestAnimationFrame(() => {
+      if (listRef.current) listRef.current.scrollTop = 0;
+      focusModeComposer();
+    });
+  }, [applyHomeExample, focusModeComposer, isHomeComposer]);
+
   const captureComposerDraft = (content: ComposerSnapshot, resources: SuperAgentResourceAttachment[]): ComposerDraft => ({
     ...content,
+    storyboard,
     attachments: resources,
     hiddenInstructions: pendingHiddenInstructionsRef.current,
     contextTags: pendingContextTagsRef.current,
@@ -1130,6 +1186,7 @@ export function ConversationStream({
 
   const applyComposerDraft = (snapshot: ComposerDraft, resetHistory = false) => {
     setSelectedStarter(snapshot.starter);
+    setStoryboard(snapshot.storyboard);
     exampleDraftRef.current = snapshot.example;
     setText(snapshot.text);
     setSegments(snapshot.segments);
@@ -1340,7 +1397,7 @@ export function ConversationStream({
   const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
-  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
+  const guestDraftIdentity = JSON.stringify([effectiveScopeKey, activeStoryboard?.title, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
@@ -1348,7 +1405,7 @@ export function ConversationStream({
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
     const entryId = pickerEntryId ?? newTrackingId();
     const studioId = pickerEntryId ? pickerStudioId : activeMode?.id === 'game' ? 'game' : undefined;
-    const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
+    const mediaDraft = Boolean(activeStoryboard) || activeMode?.id === 'image' || activeMode?.id === 'audio'
       || activeMode?.id === 'motion' || activeMode?.id === 'media'
       || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
     if (!pickerEntryId) {
@@ -1366,6 +1423,7 @@ export function ConversationStream({
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
     const draft: GuestSendDraft = {
+      storyboard: activeStoryboard,
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
       gameTemplate,
@@ -1561,6 +1619,7 @@ export function ConversationStream({
     setEditingQueuedId(null);
     if (restoredStudioRef.current || (prevId && !chat && draftStudio)) return;
     if (prevId && prevId !== chat?.id && !seededThisCommitRef.current) {
+      setStoryboard(undefined);
       setText('');
       setSegments([]);
       setInlineMentions([]);
@@ -1649,6 +1708,15 @@ export function ConversationStream({
       || (activeMode?.id === 'design' && designReferenceUrl(modeOptionsRef.current)),
     );
     if (!saved || chat?.messages.length || draftSeed || gameTemplateSeed || hasLiveDraft || (gameDraftReady && hasDraft)) return;
+    if (storyboardPreviewEnabled && !saved.modeId && typeof saved.storyboard?.title === 'string'
+      && typeof saved.storyboard.text === 'string') {
+      const { title, text, seedPrompt, uploadLabel } = saved.storyboard;
+      setStoryboard({
+        title, text,
+        ...(typeof seedPrompt === 'string' ? { seedPrompt } : {}),
+        ...(typeof uploadLabel === 'string' ? { uploadLabel } : {}),
+      });
+    }
     if (saved.modeOptions) {
       replaceModeOptions({ ...DEFAULT_MODE_COMPOSER_OPTIONS, ...saved.modeOptions });
       appliedMoneyDefaultPortraitRef.current = saved.appliedMoneyDefaultPortrait === true;
@@ -1695,7 +1763,10 @@ export function ConversationStream({
   const clearStarterForTemplate = useCallback((items: readonly SuperAgentResourceAttachment[]) => {
     if (!items.some(isExplicitProjectTemplate)) return;
     if (isHomeComposer || starterStudio === 'motion') setSelectedStarter(null);
-    if (isHomeComposer) setHomeGame(null);
+    if (isHomeComposer) {
+      setStoryboard(undefined);
+      setHomeGame(null);
+    }
   }, [isHomeComposer, starterStudio, setHomeGame]);
 
   const updatePickedResources = useCallback((items: SuperAgentResourceAttachment[]) => {
@@ -2011,6 +2082,7 @@ export function ConversationStream({
 
   const handleCancelEditQueued = () => {
     setEditingQueuedId(null);
+    setStoryboard(undefined);
     setText('');
     setSegments([]);
     setInlineMentions([]);
@@ -2024,6 +2096,7 @@ export function ConversationStream({
 
   const clearComposerAfterSubmit = (options?: { clearAttachments?: boolean; resetMode?: boolean }) => {
     invalidatePendingUploads();
+    setStoryboard(undefined);
     setText('');
     setSegments([]);
     setInlineMentions([]);
@@ -2497,12 +2570,14 @@ export function ConversationStream({
         ? communityRemixPrompt(selectedGameTemplate)
         : '';
       const cloudGameFirstSendId = getCachedCloudDisklessMode() ? gameFirstSendId : undefined;
-      const rawBody = [snapText.trim(), communityRemix].filter(Boolean).join('\n\n')
+      // Keep visible recipe text and inline picture mentions in sync for cloud turns.
+      const supplement = activeStoryboard?.text || communityRemix;
+      const rawBody = [snapText.trim(), supplement].filter(Boolean).join('\n\n')
         || annotationSummary || cloneUrl || templatePrompt || (submitMode?.id === 'game' ? gameBrief : '')
         || snap.mentions.map(item => `@${item.title}`).join(' ')
         || (hasMotionMedia ? cappedAttachments.filter(isMotionMedia).map(item => `@${item.title}`).join(' ') : '');
-      const bodySegments = outgoingSegments && communityRemix
-        ? [...outgoingSegments, { type: 'text' as const, text: `\n\n${communityRemix}` }]
+      const bodySegments = outgoingSegments && supplement
+        ? [...outgoingSegments, { type: 'text' as const, text: `\n\n${supplement}` }]
         : outgoingSegments;
       // Add the catalog reference only on Send, outside the draft snapshot. If the tray is full,
       // the local create call and cloud instructions still carry the template ID without displacing files.
@@ -2701,6 +2776,7 @@ export function ConversationStream({
         && outgoingAttachments.length === 0
         && !initialArtifact
         && !communityRemix
+        && !activeStoryboard
         && !pendingHiddenInstructionsRef.current
         && isEligibleCreativeAlignMode;
       const activeCardDraft =
@@ -3454,7 +3530,11 @@ export function ConversationStream({
           ) : (
             <CreationHome
               active={active}
-              templates={homeTemplates}
+              templates={homeTemplates && storyboardPreviewEnabled && isHomeComposer ? (
+                <HomeSocialRemixContext.Provider value={applyHomeSocialTemplate}>
+                  {homeTemplates}
+                </HomeSocialRemixContext.Provider>
+              ) : homeTemplates}
               onHomePrompt={applyHomeExample}
               composer={landingComposer}
               examples={isHomeComposer && showPromptStarters && (
@@ -3840,11 +3920,40 @@ export function ConversationStream({
           )}
           {(() => {
             const trayTemplate = starterTemplateLabel ? null : templateChip;
-            const totalTrayCount = trayAttachments.length + (trayTemplate ? 1 : 0);
+            const totalTrayCount = trayAttachments.length + (trayTemplate ? 1 : 0) + (activeStoryboard ? 1 : 0);
             if (!totalTrayCount) return null;
             return (
               <div className="om-sa-composer-chips">
                 {trayTemplate}
+                {activeStoryboard && (
+                  <ComposerAttachmentChip
+                    className="om-sa-template-chip"
+                    icon="clapperboard-line"
+                    title={activeStoryboard.title}
+                    removeLabel={t('Remove {title}', { title: activeStoryboard.title })}
+                    onRemove={() => setStoryboard({ ...activeStoryboard, detached: 'removed' })}
+                    onPreview={() => {
+                      if (!composerRef.current) return;
+                      composerRef.current.appendPrompt(activeStoryboard.text);
+                      setStoryboard({ ...activeStoryboard, detached: 'expanded' });
+                    }}
+                  />
+                )}
+                {activeStoryboard && !attachments.length && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-sa-attachment-chip"
+                    disabled={uploading || loading || startingSignIn || hasPendingApproval}
+                    onClick={() => {
+                      if (signInToSend) void startSignInToSend();
+                      else uploadInputRef.current?.click();
+                    }}
+                  >
+                    <RemixIcon name="image-line" size={13} />
+                    {activeStoryboard.uploadLabel || (locale.startsWith('zh') ? '上传宠物照' : 'Upload pet photo')}
+                  </Button>
+                )}
                 {trayAttachments.map(att => {
                   const key = resourceKey(att);
                   const isBrowserAnnotation = att.kind === 'browser-annotation';
@@ -4241,7 +4350,8 @@ export function ConversationStream({
           <input
             ref={uploadInputRef}
             type="file"
-            multiple
+            accept={activeStoryboard ? 'image/png,image/jpeg,image/webp' : undefined}
+            multiple={!activeStoryboard}
             hidden
             onChange={event => void runUploads({ files: event.target.files })}
           />

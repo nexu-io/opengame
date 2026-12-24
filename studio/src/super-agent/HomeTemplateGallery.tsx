@@ -1,6 +1,6 @@
 import { CategoryStrip } from '../motion/CategoryStrip';
 import { stageFilterBar } from '../utils/stageFilterBar';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -32,6 +32,8 @@ import { newTrackingId } from '../motion/reporting';
 import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from '../motion/trackingV2';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { socialGalleryEnabled, storyboardPreviewEnabled } from '../utils/storyboardPreviewEnabled';
+import { HomeSocialRemixContext } from './HomeSocialRemixContext';
 import { loadDesignTemplateSummaries } from './composerCatalog';
 import { HOME_FEATURED_HAPPYWAN_VIDEOS, HOME_FEATURED_IMAGES } from './homeFeaturedMedia';
 import { buildCinemaCardsByCategory, buildImageCardsByCategory } from './ModeResourceShowcase';
@@ -48,6 +50,7 @@ const categories = [
   { id: 'mobile-app', label: 'App prototype' },
   { id: 'prototype', label: 'Web page' },
   { id: 'deck', label: 'Slides' },
+  ...(storyboardPreviewEnabled ? [{ id: 'social', label: 'Viral on Social' }] as const : []),
   { id: 'document', label: 'Document' },
   { id: 'webgl', label: 'WebGL' },
 ] as const;
@@ -67,6 +70,7 @@ const featuredGames = [
 });
 
 type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
+  social?: { video: string; open: () => void };
   community?: { hubId: ModelHubId; aspectRatio: number; video?: string; durationSec?: number };
 };
 
@@ -142,7 +146,7 @@ const SEARCH_TRACK_DEBOUNCE_MS = 400;
 
 function mapCategoryToStudio(category: Category): NonNullable<Parameters<typeof trackV2ElementClicked>[1]>['studio'] {
   if (category === 'game') return 'game';
-  if (category === 'motion' || category === 'video') return 'motion';
+  if (category === 'motion' || category === 'video' || category === 'social') return 'motion';
   return 'design';
 }
 
@@ -151,6 +155,7 @@ function mapFilterToV2Category(filter: Filter): Parameters<typeof trackV2SearchF
     case 'recommended': return 'all';
     case 'game': return 'game';
     case 'motion': return 'motion';
+    case 'social':
     case 'video': return 'video';
     case 'prototype':
     case 'mobile-app': return 'prototype';
@@ -194,9 +199,9 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
   const badge = item.subtitle[0];
   const cinema = item.cinemaTemplate;
   const community = item.community;
-  const video = cinema?.video ?? community?.video;
-  const poster = featuredPosters.get(item.id) ?? item.poster;
-  const preview = featuredVideoPreviews.get(cinema?.id ?? item.id);
+  const video = item.social?.video ?? cinema?.video ?? community?.video;
+  const poster = item.social ? item.poster : featuredPosters.get(item.id) ?? item.poster;
+  const preview = item.social ? undefined : featuredVideoPreviews.get(cinema?.id ?? item.id);
   const near = useNearViewport(card, active && Boolean(video) && playing, {
     rootSelector: '.om-sa-messages',
     rootMargin: '0px',
@@ -238,7 +243,8 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
 
   const applyPrompt = () => {
     stopPlayback();
-    trackGalleryTemplateClick(kind, item.id, position);
+    trackGalleryTemplateClick(item.social ? 'social' : kind, item.id, position);
+    if (item.social) return item.social.open();
     const options = item.optionsPatch;
     const model = kind === 'image' ? options?.imageModelId : options?.videoModelId;
     // A model hub denotes a family. Only concrete model IDs can be pinned in the editor URL.
@@ -291,7 +297,7 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
         {badge && <span className="om-hub-showcase-model-tag">{t(badge)}</span>}
         <span className="om-hub-showcase-overlay">
           <strong className="om-hub-showcase-title" title={title}>{title}</strong>
-          <span className="om-hub-showcase-cta">{remix}</span>
+          {item.social ? <RemixIcon name="play-fill" size={18} /> : <span className="om-hub-showcase-cta">{remix}</span>}
         </span>
       </span>
     </Button>
@@ -317,6 +323,30 @@ function MotionCards({ active, items }: { active: boolean; items: GalleryTemplat
   </div>;
 }
 
+type SocialPreview = {
+  entries: Awaited<ReturnType<typeof import('./socialPreview').loadSocialPreview>>;
+  Dialog: typeof import('./HomeSocialDialog').HomeSocialDialog;
+};
+
+function useSocialPreview(enabled: boolean) {
+  const [preview, setPreview] = useState<SocialPreview>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!enabled || preview) return;
+    const controller = new AbortController();
+    setFailed(false);
+    Promise.all([
+      import('./socialPreview').then(module => module.loadSocialPreview(controller.signal)),
+      import('./HomeSocialDialog'),
+    ]).then(([entries, module]) => {
+      if (!controller.signal.aborted) setPreview({ entries, Dialog: module.HomeSocialDialog });
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [enabled, attempt, preview]);
+  return { preview, retry: failed ? () => setAttempt(value => value + 1) : undefined };
+}
+
 type Group = {
   count: number;
   grid: ReactNode;
@@ -326,7 +356,10 @@ type Group = {
 };
 
 function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: GalleryProps,
-  enabled: boolean, filter: Filter, query: string, limit: number) {
+  enabled: boolean, filter: Filter, query: string, limit: number, remix: React.ContextType<typeof HomeSocialRemixContext>) {
+  const social = useSocialPreview(Boolean(remix && enabled));
+  const [socialId, setSocialId] = useState<string>();
+  useEffect(() => { if (!active) setSocialId(undefined); }, [active]);
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
@@ -370,13 +403,37 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
     };
   }, [locale]);
 
-  const available = categories.filter(({ id }) => id === 'game' ? gamesEnabled
+  const available = categories.filter(({ id }) => id === 'social' ? Boolean(remix)
+    : id === 'game' ? gamesEnabled
     : id === 'motion' || id === 'image' || id === 'video' || designEnabled);
   const needle = query.toLocaleLowerCase();
   const matches = (...fields: (string | undefined)[]) => !needle || fields.some(field => field?.toLocaleLowerCase().includes(needle));
   const size = filter === 'recommended' ? 8 : limit;
 
   function group(id: Category): Group {
+    if (storyboardPreviewEnabled && id === 'social') {
+      if (!social.preview || !remix) return { count: 0, pending: !social.retry, retry: social.retry, grid: null };
+      const { entries, Dialog } = social.preview;
+      const zh = locale.startsWith('zh');
+      const list = entries.filter(({ card }) => matches(card.id, card.titleZh, card.titleEn, card.zh.scene,
+        card.en.scene, card.zh.badge, card.en.badge, card.tags, '社媒爆款', 'Viral on Social'));
+      const selected = list.find(({ card }) => card.id === socialId);
+      return {
+        count: list.length,
+        grid: <div className="om-home-template-grid">
+          {list.slice(0, size).map(({ card }, index) => (
+            <PromptCard key={card.id} active={active && !selected} kind="video" position={index + 1} onNavigate={onNavigate}
+              item={{ id: card.id, poster: card.poster, title: zh ? card.titleZh : card.titleEn,
+                subtitle: [zh ? card.zh.badge : card.en.badge], prompt: '',
+                social: { video: card.previewVideo, open: () => setSocialId(card.id) } }} />
+          ))}
+          {selected && <Dialog key={selected.card.id} card={selected.card} onClose={() => setSocialId(undefined)} onRemix={idea => {
+            setSocialId(undefined);
+            remix(selected.draft(idea, zh));
+          }} />}
+        </div>,
+      };
+    }
     if (id === 'game') {
       const list = !browseGames ? featuredGames : cloud ? games.page.games : [...communityGames, ...localGames].filter(game =>
         matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
@@ -429,17 +486,29 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
 export function HomeTemplateGallery(props: GalleryProps) {
   const { active } = props;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const remix = useContext(HomeSocialRemixContext);
+  const socialEnabled = Boolean(socialGalleryEnabled() && remix);
+  const [directPreview] = useState(() => socialEnabled && typeof window !== 'undefined'
+    && ['social', 'surprise-unboxing'].includes(new URLSearchParams(window.location.search).get('preview') ?? ''));
   const titleId = useId();
   const [section, setSection] = useState<HTMLElement | null>(null);
   const [heading, setHeading] = useState<HTMLDivElement | null>(null);
   // scrollIntoView rounds fractional offsets. A sliver of the heading must not unpin the next tab.
   const headingVisible = useNearViewport(heading, active, { rootSelector: '.om-sa-messages', rootMargin: '-1px 0px 0px' });
-  const [filter, setFilter] = useState<Filter>('recommended');
+  const [filter, setFilter] = useState<Filter>(directPreview ? 'social' : 'recommended');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(batch);
   const near = useNearViewport(section, active, { rootMargin: '360px' });
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(directPreview);
+  useEffect(() => {
+    if (!directPreview || !section) return;
+    const frame = requestAnimationFrame(() => {
+      section.scrollIntoView?.({ block: 'start' });
+      section.querySelector<HTMLElement>('[data-tab-id="social"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [directPreview, section]);
   useEffect(() => { if (near && section) setStarted(true); }, [near, section]);
   useEffect(() => {
     if (!active || !started) return;
@@ -448,10 +517,12 @@ export function HomeTemplateGallery(props: GalleryProps) {
       { viewKey: 'home_template_gallery', studio: 'super_agent' },
     );
   }, [active, started]);
-  const { available, group } = useTemplateGroups(props, active && started, filter, search.trim(), limit);
+  const { available, group } = useTemplateGroups(props, active && started, filter, search.trim(), limit, socialEnabled ? remix : null);
   const selected = available.some(item => item.id === filter) ? filter : 'recommended';
   const recommended = selected === 'recommended';
-  const title = (item: typeof categories[number]) => item.id === 'motion' ? item.label : t(item.label);
+  const title = (item: typeof categories[number]) => storyboardPreviewEnabled && item.id === 'social'
+    ? (locale.startsWith('zh') ? '社媒爆款' : item.label)
+    : item.id === 'motion' ? item.label : t(item.label);
   const tabs = useRef<HTMLDivElement>(null);
 
   const choose = (next: Filter) => {
