@@ -360,7 +360,7 @@ export function cloudApp(
 
   const presence = createOpenTvPresenceStore(env);
   process.once('SIGTERM', () => presence.close());
-  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
@@ -371,7 +371,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/templates', customTemplates(db));
   app.route(cloudPrefix + '/prompt', promptRoutes(amr, env));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
-  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin));
+  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
   app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
   return app;

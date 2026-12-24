@@ -7,9 +7,11 @@ import { Hono } from 'hono';
 import { Client, Pool } from 'pg';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { AssetRef, CanvasEdge, CanvasNode, NodeType } from '../../../../../packages/opentv-shared/types.ts';
+import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
 import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { start as startGenerationRun } from '../routes/generation/runs.ts';
+import { jobs as interactiveJobsRoutes } from '../routes/interactive/jobs.ts';
 import { internalSuperAgentRoutes } from '../routes/internal.ts';
 import { dispatch } from '../workers/gen/orders.ts';
 import { planSteps, type Step } from '../workers/gen/plan.ts';
@@ -831,6 +833,155 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
     assert.equal(f.state.orders.length, 1);
     const saved = [...f.state.savedPlans.values()][0]!;
     assert.equal(saved.steps[0]!.mediaInputs?.[0]?.expectedAssetId, 'asset-def-1');
+    assert.equal(saved.steps[0]!.mediaInputs?.[0]?.expectedSha256, anchorSha);
+  });
+
+  it('uses live catalog and pricing parity on interactive generate-node without rejecting unchanged catalog-dependent quotes', async () => {
+    const anchorSha = sha256Hex('interactive-anchor-v1');
+    const catalogEntry = makeCatalogEntry('doubao-seedance-2-5-260628', 'video', {
+      aspectRatios: ['16:9'],
+      resolutions: ['720p', '1080p'],
+      defaultResolution: '1080p',
+      durations: [5, 8],
+      defaultDuration: 8,
+      audio: { values: ['off', 'on'], default: 'off' },
+    });
+    const f = createQuoteFixture({
+      nodes: [
+        makeNode('anchor-img', 'image', { outputAssets: [makeAsset('asset-int-1', 'image')] }),
+        makeNode('vid-1', 'video', { model: 'opendesign:doubao-seedance-2-5-260628', prompt: 'Interactive scene' }, { x: 200, y: 0 }),
+      ],
+      edges: [{ id: 'e1', source: 'anchor-img', target: 'vid-1', targetHandle: 'first_frame' }],
+      assets: { 'asset-int-1': { blobSha256: anchorSha } },
+      catalog: [catalogEntry],
+      unitPrices: { 'doubao-seedance-2-5-260628': 20n },
+    });
+
+    const graphText = JSON.stringify(f.state.graph);
+    const fp = fingerprint('p1', { canvasId: 'c1', expectedRevision: '1', batchId: 'b-ig' }, graphText);
+    // Snapshot built WITH live catalog (duration resolves to catalog default 8, NOT fallback 5!)
+    const plannedSteps = planSteps(f.state.graph, undefined, f.state.catalog);
+    assert.equal((JSON.parse(plannedSteps[0]!.body) as { duration?: number }).duration, 8);
+    const confirmedSnap = buildConfirmedQuoteSnapshot({
+      projectId: 'p1',
+      canvasId: 'c1',
+      expectedRevision: '1',
+      batchId: 'b-ig',
+      nodeScope: null,
+      graph: f.state.graph,
+      steps: plannedSteps,
+      unitCosts: new Map([['vid-1', 20n]]),
+      specs: new Map([
+        [
+          'vid-1',
+          prepareMediaEstimateSpec(
+            { ...(f.state.graph.nodes[1]!.data as Record<string, unknown>), nodeType: 'video' },
+            process.env,
+            f.state.catalog[0],
+          ),
+        ],
+      ]),
+      assetDigests: new Map([['asset-int-1', { blobSha256: anchorSha, remoteCdnUrl: null }]]),
+    });
+    f.state.confirmations.set('quote-ig-1', {
+      quoteId: 'quote-ig-1',
+      batchId: 'b-ig',
+      nodeId: null,
+      inputFingerprint: fp,
+      executionId: fp,
+      baselineCost: 20n,
+      reservedCost: 0n,
+      confirmedSnapshot: confirmedSnap,
+    });
+    f.state.runs.set(fp, { runId: fp, revision: '1' });
+    f.state.jobs.push({ jobId: 'job-ig-1', runId: fp, nodeId: 'vid-1', status: 'queued' });
+
+    const storyDoc = createBlankStory({ projectId: 'p1', storyId: 'story-1', title: 'Test Story' });
+    const sceneId = storyDoc.nodes[0]!.id;
+    storyDoc.nodes[0]!.media = {
+      ...storyDoc.nodes[0]!.media,
+      kind: 'image',
+      sourceCanvasId: 'c1',
+      sourceCanvasNodeId: 'vid-1',
+    };
+    const baseQuery = f.db.query.bind(f.db);
+    const wrappedQuery = async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM tv_interactive_stories')) {
+        return {
+          rows: [{ project_id: 'p1', story_id: 'story-1', draft: storyDoc, owner_member_id: ACTOR.memberId }],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('FROM tv_quote_confirmations q')) {
+        const row = f.state.confirmations.get(String(params[3]));
+        return row
+          ? {
+              rows: [
+                {
+                  execution_id: row.executionId,
+                  input_fingerprint: row.inputFingerprint,
+                  batch_id: row.batchId,
+                  node_id: row.nodeId,
+                  confirmed_snapshot: row.confirmedSnapshot,
+                },
+              ],
+              rowCount: 1,
+            }
+          : { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('FROM tv_video_orders') && sql.includes('job_id=ANY')) {
+        return { rows: [], rowCount: 0 };
+      }
+      return baseQuery(sql, params);
+    };
+    const igDb = {
+      query: wrappedQuery,
+      connect: async () => ({ query: wrappedQuery, release() {} }),
+    } as unknown as Pool;
+
+    const app = new Hono<CloudEnv>();
+    app.onError((err, c) => {
+      const detail = err as Error & { status?: number; code?: string };
+      if (detail.status === 409) return c.json({ error: detail.code ?? 'conflict' }, 409);
+      throw err;
+    });
+    app.use('*', async (c, next) => {
+      c.set('actor', ACTOR);
+      c.set('sessionSecret', SESSION_SECRET);
+      await next();
+    });
+    interactiveJobsRoutes(app, igDb, f.bus, undefined, f.media);
+
+    const callGenerate = () =>
+      app.request('http://opentv.test/story-1/generate-node', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nodeId: sceneId, target: 'video', quoteId: 'quote-ig-1' }),
+      });
+
+    // 1. Live unit price drift -> 409 quote_changed, 0 orders
+    f.state.unitPrices.set('doubao-seedance-2-5-260628', 25n);
+    const priceDriftRes = await callGenerate();
+    assert.equal(priceDriftRes.status, 409);
+    assert.equal((await priceDriftRes.json() as { error: string }).error, 'quote_changed');
+    assert.equal(f.state.orders.length, 0);
+    f.state.unitPrices.set('doubao-seedance-2-5-260628', 20n);
+
+    // 2. Live catalog default duration drift (8 -> 5) -> 409 quote_changed, 0 orders
+    f.state.catalog[0]!.capabilities!.defaultDuration = 5;
+    const specDriftRes = await callGenerate();
+    assert.equal(specDriftRes.status, 409);
+    assert.equal((await specDriftRes.json() as { error: string }).error, 'quote_changed');
+    assert.equal(f.state.orders.length, 0);
+    f.state.catalog[0]!.capabilities!.defaultDuration = 8;
+
+    // 3. Unchanged catalog + price + anchor SHA -> 202 Accepted (NOT falsely rejected!)
+    const okRes = await callGenerate();
+    assert.equal(okRes.status, 202);
+    assert.equal(f.state.orders.length, 1);
+    const saved = f.state.savedPlans.get(fp)!;
+    assert.equal((JSON.parse(saved.steps[0]!.body) as { duration?: number }).duration, 8);
+    assert.equal(saved.steps[0]!.mediaInputs?.[0]?.expectedAssetId, 'asset-int-1');
     assert.equal(saved.steps[0]!.mediaInputs?.[0]?.expectedSha256, anchorSha);
   });
 

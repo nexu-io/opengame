@@ -740,6 +740,58 @@ export async function priceSelectedCanvasNodes<
   return { ...pricing, pricedSelected, specs, catalog: liveCatalog };
 }
 
+export interface DeferredQuoteMedia {
+  catalog?: QuoteMediaEstimator['catalog'];
+  estimate?: QuoteMediaEstimator['estimate'];
+  estimateUnit?: QuoteMediaEstimator['estimateUnit'];
+  prepareEstimate?: QuoteMediaEstimator['prepareEstimate'];
+}
+
+export interface DeferredQuoteVerification {
+  catalog?: readonly CloudCatalogModelEntry[];
+  unitCosts?: ReadonlyMap<string, bigint>;
+  specs?: ReadonlyMap<string, PreparedMediaEstimateSpec>;
+}
+
+export async function resolveDeferredQuoteVerification(
+  graph: {
+    nodes: readonly { id: string; type?: string; data?: Record<string, unknown> }[];
+    edges?: readonly { source?: string; target?: string }[];
+  },
+  pricedNodes: readonly CanvasNode[],
+  media: DeferredQuoteMedia | undefined,
+  actor: WorkspaceActor,
+  options: { needsCatalog: boolean; needsPricing: boolean },
+): Promise<DeferredQuoteVerification> {
+  const catalog = options.needsCatalog && typeof media?.catalog === 'function'
+    ? await media.catalog(actor)
+    : [];
+  let unitCosts: ReadonlyMap<string, bigint> | undefined;
+  let specs: ReadonlyMap<string, PreparedMediaEstimateSpec> | undefined;
+  if (options.needsPricing && media && (typeof media.estimate === 'function' || typeof media.estimateUnit === 'function')) {
+    const estimator: QuoteMediaEstimator = {
+      estimate: media.estimate ?? media.estimateUnit!,
+      ...(media.estimateUnit ? { estimateUnit: media.estimateUnit } : {}),
+      ...(media.prepareEstimate ? { prepareEstimate: media.prepareEstimate } : {}),
+      ...(media.catalog ? { catalog: media.catalog } : {}),
+    };
+    const livePricing = await priceSelectedCanvasNodes(
+      graph,
+      pricedNodes.map((n) => ({
+        id: n.id,
+        type: n.type,
+        data: (n.data ?? {}) as Record<string, unknown>,
+      })),
+      estimator,
+      actor,
+      { catalog },
+    );
+    unitCosts = livePricing.unitCosts;
+    specs = livePricing.specs;
+  }
+  return { catalog, unitCosts, specs };
+}
+
 async function price(
   db: Pool,
   media: QuoteMediaEstimator,

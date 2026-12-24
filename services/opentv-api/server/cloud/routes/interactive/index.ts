@@ -10,6 +10,7 @@ import {
   canvasLinkSchema, canvasSyncSchema, createSchema, importManifestSchema, importSchema, mediaSchema,
   simulationSchema, storySchema, validationSchema,
 } from './schema.ts';
+import type { DeferredQuoteMedia } from '../../pilot/quotes.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
 import { checkTvProjectAccess, name, transaction } from '../projects/common.ts';
@@ -37,6 +38,7 @@ function createInteractiveBaseApp() {
     if (detail.status === 422 || error instanceof InvalidGraph) return c.json({ error: detail.code ?? 'invalid_graph' }, 422);
     if (detail.status === 409 || detail.code === '23505' || detail.code === '23503')
       return c.json({ error: detail.status === 409 ? detail.code : 'conflict' }, 409);
+    if (detail.status === 503) return c.json({ error: detail.code ?? 'service_unavailable' }, 503);
     throw error;
   });
   app.use('*', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: c => c.body(null, 413) }));
@@ -70,7 +72,7 @@ function createStoryAction(db: Pool) {
   };
 }
 
-function buildStoryItemsRouter(db: Pool, origin: string) {
+function buildStoryItemsRouter(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia) {
   const items = new Hono<CloudEnv>();
   items.get(item, async c => c.json(await view(db, workspace(c), await read(db, c))));
   items.put(item, async c => {
@@ -119,7 +121,7 @@ function buildStoryItemsRouter(db: Pool, origin: string) {
     simulation: simulateInteractiveStory(await read(db, c), await input(c, simulationSchema.strict())),
   }));
   releases(items, db, origin);
-  jobs(items, db);
+  jobs(items, db, undefined, undefined, cloudMedia);
   return items;
 }
 
@@ -128,7 +130,7 @@ function buildStoryItemsRouter(db: Pool, origin: string) {
  * Excludes global `/templates`, `/stories`, and top-level story wildcards so project routes
  * such as `GET/DELETE /projects/:project` and `/projects/templates` are never hijacked.
  */
-export function projectInteractive(db: Pool, origin: string) {
+export function projectInteractive(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
   app.use('*', async (c, next) => {
@@ -139,11 +141,11 @@ export function projectInteractive(db: Pool, origin: string) {
   app.post('/', c => createStory(c, 'create'));
   app.post('/import-canvas', c => createStory(c, 'canvas'));
   app.post('/import-manifest', c => createStory(c, 'manifest'));
-  app.route('/', buildStoryItemsRouter(db, origin));
+  app.route('/', buildStoryItemsRouter(db, origin, cloudMedia));
   return app;
 }
 
-export function interactive(db: Pool, origin: string) {
+export function interactive(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
   app.get('/templates', c => c.json({ templates: getLocalizedInteractiveTemplates(c.req.query('locale')) }));
@@ -152,7 +154,7 @@ export function interactive(db: Pool, origin: string) {
   app.on('POST', ['/stories/import-canvas', collection + '/import-canvas'], c => createStory(c, 'canvas'));
   app.on('POST', ['/stories/import-manifest', collection + '/import-manifest'], c => createStory(c, 'manifest'));
 
-  const items = buildStoryItemsRouter(db, origin);
+  const items = buildStoryItemsRouter(db, origin, cloudMedia);
   // The registry mounts this module at /interactive. Keep the original
   // /:story/releases route alongside the collection and scoped project URLs.
   app.route(collection, items);

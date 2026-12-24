@@ -6,13 +6,25 @@ import type { Pool } from 'pg';
 import { batchGenerateSchema, generateNodeSchema, renderVideosSchema } from './schema.ts';
 import { digest } from '../../auth/amr.ts';
 import { type CloudEnv } from '../../auth/session.ts';
-import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps, quoteBatchCounts, stageOrders } from '../../pilot/quotes.ts';
+import {
+  confirmedQuoteGraph,
+  confirmedQuoteScope,
+  hasPricedModel,
+  planQuotedSteps,
+  quoteBatchCounts,
+  resolveDeferredQuoteVerification,
+  stageOrders,
+  type DeferredQuoteMedia,
+  type DeferredQuoteVerification,
+} from '../../pilot/quotes.ts';
 import {
   collectReferencedAssetIds,
   loadProjectAssetDigests,
   parseConfirmedQuoteSnapshot,
   verifyConfirmedNodesParity,
 } from '../../pilot/quote-snapshot.ts';
+import type { CanvasEdge, CanvasNode } from '../../../../../../packages/opentv-shared/types.ts';
+import { isSpeechNode } from '../../workers/gen/plan.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { advance, jobResponse, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
@@ -27,18 +39,31 @@ const batch = batchGenerateSchema.extend(confirmation).strict();
 
 // Pilot confirmation already created the run and jobs. Attach video orders to
 // those exact jobs, never spend a second time on an independent run.
-async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean) {
+async function generate(
+  db: Pool,
+  c: Request,
+  bus: () => Transport,
+  one: boolean,
+  cloudMedia?: DeferredQuoteMedia,
+) {
+  const actor = c.get('actor');
   const ws = workspace(c);
   const options = one ? await input(c, single) : await input(c, batch);
   const { quoteId, target } = options;
   const cookie = resolveSessionSecret(c);
-  const result = await transaction(db, async tx => {
+  let deferredTarget: {
+    graph: { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+    pricedNodes: CanvasNode[];
+    needsCatalog: boolean;
+    needsPricing: boolean;
+  } | null = null;
+  const stage = (verified?: DeferredQuoteVerification) => transaction(db, async tx => {
     const story = await read(tx, c, true);
     const project = story.projectId;
     const selected = 'nodeId' in options ? [findNode(story, options.nodeId)] :
       (options.nodeIds?.map(id => findNode(story, id)) ?? story.nodes)
         .filter(n => options.onlyMissing === false || n.media.kind !== 'video');
-    if (!quoteId || !cookie) return;
+    if (!quoteId || !cookie) return undefined;
     if (target !== 'video' || !selected.length) fail(422, 'video_nodes_required');
     const canvasId = selected[0].media.sourceCanvasId;
     const ids = new Set(selected.map(n => n.media.sourceCanvasNodeId).filter((id): id is string => !!id));
@@ -47,7 +72,7 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     // Use the same lock order as generation/start, independent of the join plan.
     const { rows: [snapshot] } = await tx.query(`SELECT graph::text, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvasId]);
-    if (!snapshot) return;
+    if (!snapshot) return undefined;
     const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.node_id, q.confirmed_snapshot
       FROM tv_quote_confirmations q
       JOIN tv_auth_sessions s USING(workspace_id,auth_user_id)
@@ -56,13 +81,13 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
         AND q.revoked_at IS NULL AND q.confirmed_at<=now() AND q.expires_at>now()
         AND s.session_sha256=$5 AND s.revoked_at IS NULL AND s.expires_at>now()
         AND r.canvas_id=$6 FOR UPDATE OF q`,
-      [ws, project, c.get('actor').memberId, quoteId, digest(cookie), canvasId]);
-    if (!quote) return;
+      [ws, project, actor.memberId, quoteId, digest(cookie), canvasId]);
+    if (!quote) return undefined;
     const run = quote.execution_id;
     const scope = confirmedQuoteScope(quote);
     if (scope === undefined) fail(409, 'batch_mismatch');
     const { rows } = await tx.query<JobView>(jobView + ` AND j.run_id=$2 AND j.amr_workspace_member_id=$3 FOR UPDATE OF j`,
-      [ws, run, c.get('actor').memberId]);
+      [ws, run, actor.memberId]);
     const nodeIds = new Set(rows.map(j => j.nodeId));
     if ([...ids].some(id => !nodeIds.has(id))) fail(409, 'batch_mismatch');
     const prior = await tx.query(`SELECT job_id, node_id, modality FROM tv_video_orders
@@ -84,8 +109,30 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     }
     if ([...counts.values()].some(count => count !== 0)) fail(409, 'batch_mismatch');
     if (rows.some(job => job.status !== 'queued')) fail(409, 'job_not_queued');
-    let steps = planQuotedSteps(confirmed.graph, confirmed.allowed);
+
     const confirmedSnapshot = parseConfirmedQuoteSnapshot(quote.confirmed_snapshot);
+    const targetNodes = confirmed.graph.nodes.filter((n: CanvasNode) => confirmed.allowed.has(n.id));
+    const pricedTargetNodes = targetNodes.filter(hasPricedModel);
+    const needsCatalog = Boolean(
+      typeof cloudMedia?.catalog === 'function'
+      && targetNodes.some((n: CanvasNode) => {
+        if (isSpeechNode(n)) return true;
+        const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
+        return kind === 'image' || kind === 'video' || kind === 'audio';
+      }),
+    );
+    const needsPricing = Boolean(
+      confirmedSnapshot
+      && pricedTargetNodes.length > 0
+      && (typeof cloudMedia?.estimate === 'function' || typeof cloudMedia?.estimateUnit === 'function'),
+    );
+    if (!verified && (needsCatalog || needsPricing)) {
+      deferredTarget = { graph: confirmed.graph, pricedNodes: pricedTargetNodes, needsCatalog, needsPricing };
+      return null;
+    }
+
+    const catalog = verified?.catalog ?? [];
+    let steps = planQuotedSteps(confirmed.graph, confirmed.allowed, catalog);
     if (confirmedSnapshot) {
       const assetDigests = await loadProjectAssetDigests(
         tx,
@@ -98,23 +145,47 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
         graph: confirmed.graph,
         steps,
         assetDigests,
+        liveUnitCosts: verified?.unitCosts,
+        liveSpecs: verified?.specs,
         allowEditorSkip: true,
       });
       if (!parity.ok) fail(409, 'quote_changed');
       steps = parity.boundSteps;
     }
-    const inserted = await stageOrders(tx, c.get('actor'), project, { canvasId, batchId: quote.batch_id },
+    const inserted = await stageOrders(tx, actor, project, { canvasId, batchId: quote.batch_id },
       quoteId, run, steps, rows.map(job => ({ job_id: job.id, node_id: job.nodeId })));
     if (inserted !== rows.length) fail(409, 'batch_mismatch');
     await bus().save(ws, run, { steps, sessionHash: digest(cookie) });
     return { run };
   });
+
+  // Fetch live catalog capabilities and unit prices outside DB row locks, then re-verify atomically.
+  let result = await stage();
+  if (result === null && deferredTarget) {
+    const targetInfo = deferredTarget as {
+      graph: { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+      pricedNodes: CanvasNode[];
+      needsCatalog: boolean;
+      needsPricing: boolean;
+    };
+    const verified = await resolveDeferredQuoteVerification(targetInfo.graph, targetInfo.pricedNodes, cloudMedia, actor, {
+      needsCatalog: targetInfo.needsCatalog,
+      needsPricing: targetInfo.needsPricing,
+    });
+    result = await stage(verified);
+  }
   if (!result) return c.json({ error: 'quote_confirmation_required' }, 402);
   const jobs = result.jobs ?? await advance(db, bus(), ws, result.run);
   return c.json({ runId: result.run, jobs: jobs.map(jobResponse) }, 202);
 }
 
-export function jobs(app: Hono<CloudEnv>, db: Pool, gen?: Transport, media?: Queue<MediaJob>) {
+export function jobs(
+  app: Hono<CloudEnv>,
+  db: Pool,
+  gen?: Transport,
+  media?: Queue<MediaJob>,
+  cloudMedia?: DeferredQuoteMedia,
+) {
   function bus() {
     if (!gen) {
       gen = transport(runtime(process).env);
@@ -129,8 +200,8 @@ export function jobs(app: Hono<CloudEnv>, db: Pool, gen?: Transport, media?: Que
     }
     return media;
   }
-  app.post(item + '/generate-node', c => generate(db, c, bus, true));
-  app.post(item + '/generate-batch', c => generate(db, c, bus, false));
+  app.post(item + '/generate-node', c => generate(db, c, bus, true, cloudMedia));
+  app.post(item + '/generate-batch', c => generate(db, c, bus, false, cloudMedia));
   app.post(item + '/render-videos', async c => {
     const { nodeIds } = await input(c, renderVideosSchema.strict());
     const { workspaceId, role, memberId } = c.get('actor');

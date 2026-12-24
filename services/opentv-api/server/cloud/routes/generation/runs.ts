@@ -3,15 +3,15 @@ import type { Pool } from 'pg';
 import type { CanvasNode } from '../../../../../../packages/opentv-shared/types.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
-import type { CloudCatalogModelEntry, Media, PreparedMediaEstimateSpec } from '../../pilot/media.ts';
+import type { Media } from '../../pilot/media.ts';
 import {
   confirmedQuoteGraph,
   confirmedQuoteScope,
   hasPricedModel,
   planQuotedSteps,
-  priceSelectedCanvasNodes,
+  resolveDeferredQuoteVerification,
   runnableQuoteNodes,
-  type QuoteMediaEstimator,
+  type DeferredQuoteVerification,
 } from '../../pilot/quotes.ts';
 import {
   collectReferencedAssetIds,
@@ -32,12 +32,6 @@ interface Start {
   media?: Partial<Pick<Media, 'catalog' | 'estimate' | 'estimateUnit' | 'prepareEstimate'>>;
 }
 
-interface DeferredVerification {
-  catalog?: readonly CloudCatalogModelEntry[];
-  unitCosts?: ReadonlyMap<string, bigint>;
-  specs?: ReadonlyMap<string, PreparedMediaEstimateSpec>;
-}
-
 export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, input: Start) {
   const { workspaceId: ws, memberId, role } = actor;
   const { project, canvas, node, quoteId, sessionHash } = input;
@@ -48,7 +42,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     needsCatalog: boolean;
     needsPricing: boolean;
   } | null = null;
-  const stage = (verified?: DeferredVerification) => transaction(db, async cx => {
+  const stage = (verified?: DeferredQuoteVerification) => transaction(db, async cx => {
     // Lock in the same order as internal production, serializing per-canvas order sequences.
     const { rows: [row] } = await cx.query(`SELECT graph::text, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
@@ -184,33 +178,11 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
       needsCatalog: boolean;
       needsPricing: boolean;
     };
-    const catalog = target.needsCatalog && typeof input.media?.catalog === 'function'
-      ? await input.media.catalog(actor)
-      : [];
-    let unitCosts: ReadonlyMap<string, bigint> | undefined;
-    let specs: ReadonlyMap<string, PreparedMediaEstimateSpec> | undefined;
-    if (target.needsPricing && input.media) {
-      const estimator: QuoteMediaEstimator = {
-        estimate: input.media.estimate ?? input.media.estimateUnit!,
-        ...(input.media.estimateUnit ? { estimateUnit: input.media.estimateUnit } : {}),
-        ...(input.media.prepareEstimate ? { prepareEstimate: input.media.prepareEstimate } : {}),
-        ...(input.media.catalog ? { catalog: input.media.catalog } : {}),
-      };
-      const livePricing = await priceSelectedCanvasNodes(
-        target.graph,
-        target.pricedNodes.map((n) => ({
-          id: n.id,
-          type: n.type,
-          data: (n.data ?? {}) as Record<string, unknown>,
-        })),
-        estimator,
-        actor,
-        { catalog },
-      );
-      unitCosts = livePricing.unitCosts;
-      specs = livePricing.specs;
-    }
-    result = await stage({ catalog, unitCosts, specs });
+    const verified = await resolveDeferredQuoteVerification(target.graph, target.pricedNodes, input.media, actor, {
+      needsCatalog: target.needsCatalog,
+      needsPricing: target.needsPricing,
+    });
+    result = await stage(verified);
   }
   if (!result) throw new Error('Missing model catalog');
   if (result.created) await advance(db, bus, ws, run);
