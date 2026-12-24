@@ -315,8 +315,8 @@ export function renderTurnContext(context: TurnContext): string {
       }
     }
   }
+  if (bytes(render()) > TURN_CONTEXT_MAX_BYTES && workspaceDefaults) workspaceDefaults = '';
   const over = bytes(render()) - TURN_CONTEXT_MAX_BYTES;
   if (over > 0 && options) options = renderComposerOptions(tags, bytes(options) - over);
-  if (bytes(render()) > TURN_CONTEXT_MAX_BYTES && workspaceDefaults) workspaceDefaults = '';
   return render();
 }

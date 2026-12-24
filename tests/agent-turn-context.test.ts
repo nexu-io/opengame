@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { AttachmentRef, ModelSelection } from '@powerformer-internal/pilot-sdk';
 import {
   ENTRY_MODES,
   isEntryMode,
@@ -13,9 +14,26 @@ import {
   resolveTurnClarificationGuard,
   TURN_CONTEXT_MAX_BYTES,
   TURN_CONTEXT_MAX_OPTIONS,
+  withTurnContextWorkspaceDefaults,
   type TurnContextProject,
+  type WorkspaceDefaultModelEntry,
 } from '../shared/agent-turn-context.ts';
 import { GAMEPLAY_SCREENSHOTS_MAX, normalizeGameplayScreenshots, parseGameplayScreenshotPath } from '../shared/game-contract.ts';
+import type { PilotMediaPolicy, SuperAgentChat, SuperAgentContextTag } from '../shared/super-agent.ts';
+import { formatTurnContext } from '../gateway/cloud/pilot/input.ts';
+import {
+  runPilotTurn,
+  type PilotInputClient,
+  type PilotInputState,
+  type PilotSessions,
+  type PilotTurn,
+  type PilotTurnDeps,
+} from '../gateway/cloud/pilot/run.ts';
+import { pilotTurnIdentity } from '../gateway/cloud/pilot/turn-identity.ts';
+import {
+  filterWorkspaceDefaultModels,
+  setProcessWorkspaceDefaultMediaModelsResolver,
+} from '../gateway/cloud/pilot/workspace-defaults.ts';
 
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
 
@@ -316,4 +334,232 @@ test('renderTurnContext renders <workspace_default_models> safely, escapes label
   });
   assert.ok(bytes(overBudget) <= TURN_CONTEXT_MAX_BYTES);
   assert.match(overBudget, /<model modality="image" id="gpt-image-2\.6-sunburst">GPT Image 2\.6 Sunburst<\/model>/);
+});
+
+class RecordingPilotClient implements PilotInputClient {
+  readonly sends: Array<{ sessionId: string; requestId: string; text: string }> = [];
+  failFirstNotFound = false;
+
+  createSession(): never { throw new Error('unused'); }
+  getSession(): never { throw new Error('unused'); }
+  events(): never { throw new Error('unused'); }
+  async readHistory() { return { items: [], next: null }; }
+  cancel(_sessionId: string, requestId = 'cancel') {
+    return { requestId, execute: async () => ({ commandId: `cmd-${requestId}` }) };
+  }
+  sendInput(
+    sessionId: string,
+    text: string,
+    requestId = 'req',
+    _options?: {
+      model?: ModelSelection;
+      attachments?: readonly AttachmentRef[];
+      mcpToken?: string;
+      mcpRefreshToken?: string;
+      mcpTokenExpiresIn?: number;
+      mediaPolicy?: PilotMediaPolicy;
+    },
+  ) {
+    return {
+      requestId,
+      execute: async () => {
+        this.sends.push({ sessionId, requestId, text });
+        if (this.failFirstNotFound && this.sends.length === 1) {
+          throw Object.assign(new Error('not_found'), { code: 'not_found', uncertain: false });
+        }
+        return { commandId: `cmd-${requestId}` };
+      },
+    };
+  }
+  async getInput(_sessionId: string, requestId: string): Promise<PilotInputState> {
+    return { requestId, state: 'processing', finalCursor: null, reason: null };
+  }
+  async waitForInput(_sessionId: string, requestId: string): Promise<PilotInputState> {
+    return { requestId, state: 'completed', finalCursor: 'c-1', reason: null };
+  }
+}
+
+const WS_DEFAULTS: readonly WorkspaceDefaultModelEntry[] = [
+  { modality: 'image', modelId: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst' },
+  { modality: 'video', modelId: 'magi-2', label: 'Magi-2' },
+  { modality: 'audio', modelId: 'elevenlabs-v3', label: 'ElevenLabs V3' },
+];
+
+function makePilotChat(
+  mode: 'super-agent' | 'image' | 'design' | 'audio' | 'motion' = 'super-agent',
+  contextTags?: readonly SuperAgentContextTag[],
+): SuperAgentChat {
+  return {
+    id: 'chat-ws-defaults',
+    title: 'Dog stickers',
+    engine: 'pilot',
+    permissionMode: 'default',
+    createdAt: 0,
+    updatedAt: 0,
+    state: 'running',
+    messages: [
+      {
+        id: 'm-1',
+        role: 'user',
+        text: 'Make 9 dog stickers',
+        createdAt: 0,
+        mode,
+        ...(contextTags ? { contextTags: [...contextTags] } : {}),
+      },
+    ],
+    artifacts: [],
+    approvals: [],
+  } as SuperAgentChat;
+}
+
+function makePilotTurnDeps(
+  pilot: RecordingPilotClient,
+  resolveDefaults?: PilotTurnDeps['resolveWorkspaceDefaultMediaModels'],
+): PilotTurnDeps {
+  let sessionCount = 1;
+  const sessions: PilotSessions = {
+    async ensureSession() { return { sessionId: 's-1', fresh: false, projects: [] }; },
+    async rebuildSession() {
+      sessionCount += 1;
+      return { sessionId: `s-${sessionCount}`, fresh: true, projects: [] };
+    },
+    async sessionSummary() { return 'Earlier summary.'; },
+    createPilotClient: () => pilot,
+    async mountAttachments() {},
+    async remountProject() {},
+  };
+  return {
+    sessions,
+    readGame: async () => { throw new Error('unused'); },
+    persist: async () => {},
+    signal: new AbortController().signal,
+    sendDeadlineMs: 100,
+    resolveWorkspaceDefaultMediaModels: resolveDefaults,
+  };
+}
+
+test('filterWorkspaceDefaultModels suppresses only explicitly overridden modalities (including Auto and modelId), never default tags', () => {
+  assert.deepEqual(
+    filterWorkspaceDefaultModels(WS_DEFAULTS, [
+      { kind: 'param', optionKey: 'imageModelId', label: 'Seedream 5.0', source: 'default' },
+    ]),
+    WS_DEFAULTS,
+  );
+  assert.deepEqual(
+    filterWorkspaceDefaultModels(WS_DEFAULTS, [
+      { kind: 'param', optionKey: 'imageModelId', label: 'Auto', source: 'explicit' },
+    ]).map(d => d.modality),
+    ['video', 'audio'],
+  );
+  assert.deepEqual(
+    filterWorkspaceDefaultModels(WS_DEFAULTS, [
+      { kind: 'param', optionKey: 'videoModelId', label: 'Wan 2.7', source: 'explicit' },
+    ]).map(d => d.modality),
+    ['image', 'audio'],
+  );
+  assert.deepEqual(
+    filterWorkspaceDefaultModels(WS_DEFAULTS, [
+      { kind: 'param', optionKey: 'modelId', label: 'Custom', source: 'explicit' },
+    ]),
+    [],
+  );
+});
+
+test('runPilotTurn injects entitled <workspace_default_models>, respects explicit overrides/forbid, memoizes rebuilds, and fails open', async () => {
+  for (const mode of ['super-agent', 'image', 'design', 'audio', 'motion'] as const) {
+    const pilot = new RecordingPilotClient();
+    const turn: PilotTurn = {
+      chat: makePilotChat(mode, [{ kind: 'param', optionKey: 'imageModelId', label: 'Seedream 5.0 Pro', source: 'default' }]),
+      turnUserMessageId: 'm-1',
+    };
+    const result = await runPilotTurn(
+      turn,
+      { requestId: `req-${mode}`, text: 'Make 9 dog stickers', mediaPolicy: { version: 1, mode: 'auto' } },
+      makePilotTurnDeps(pilot, async () => WS_DEFAULTS),
+    );
+    assert.equal(result.state, 'idle');
+    assert.match(pilot.sends[0].text, /<model modality="image" id="gpt-image-2\.6-sunburst">GPT Image 2\.6 Sunburst<\/model>/);
+    assert.doesNotMatch(pilot.sends[0].text, /Seedream 5\.0 Pro/, `mode=${mode} must preserve OPEND-8683`);
+  }
+
+  // Explicit Auto suppresses only image default
+  const overridePilot = new RecordingPilotClient();
+  await runPilotTurn(
+    {
+      chat: makePilotChat('image', [{ kind: 'param', optionKey: 'imageModelId', label: 'Auto', source: 'explicit' }]),
+      turnUserMessageId: 'm-1',
+    },
+    { requestId: 'req-override', text: 'Generate sticker', mediaPolicy: { version: 1, mode: 'auto' } },
+    makePilotTurnDeps(overridePilot, async () => WS_DEFAULTS),
+  );
+  assert.doesNotMatch(overridePilot.sends[0].text, /modality="image"/);
+  assert.match(overridePilot.sends[0].text, /<model modality="video" id="magi-2">Magi-2<\/model>/);
+
+  // Forbid skips workspace default lookup
+  const forbidPilot = new RecordingPilotClient();
+  let forbidCalls = 0;
+  await runPilotTurn(
+    { chat: makePilotChat('super-agent') },
+    { requestId: 'req-forbid', text: 'Pure code canvas', mediaPolicy: { version: 1, mode: 'forbid' } },
+    makePilotTurnDeps(forbidPilot, async () => { forbidCalls += 1; return WS_DEFAULTS; }),
+  );
+  assert.equal(forbidCalls, 0);
+  assert.doesNotMatch(forbidPilot.sends[0].text, /<workspace_default_models>/);
+
+  // Rebuild memoizes once per turn; resolver errors fail open
+  const rebuildPilot = new RecordingPilotClient();
+  rebuildPilot.failFirstNotFound = true;
+  let rebuildCalls = 0;
+  const rebuildRes = await runPilotTurn(
+    { chat: makePilotChat('super-agent') },
+    { requestId: 'req-rebuild', text: 'Generate stickers', mediaPolicy: { version: 1, mode: 'auto' } },
+    makePilotTurnDeps(rebuildPilot, async () => { rebuildCalls += 1; return [WS_DEFAULTS[0]]; }),
+  );
+  assert.equal(rebuildRes.state, 'idle');
+  assert.equal(rebuildPilot.sends.length, 2);
+  assert.equal(rebuildCalls, 1);
+
+  const failingPilot = new RecordingPilotClient();
+  const failRes = await runPilotTurn(
+    { chat: makePilotChat('super-agent') },
+    { requestId: 'req-fail', text: 'Generate stickers', mediaPolicy: { version: 1, mode: 'auto' } },
+    makePilotTurnDeps(failingPilot, async () => { throw new Error('upstream timeout'); }),
+  );
+  assert.equal(failRes.state, 'idle');
+  assert.doesNotMatch(failingPilot.sends[0].text, /<workspace_default_models>/);
+});
+
+test('withTurnContextWorkspaceDefaults drops advisory defaults before squeezing explicit options and pilotTurnIdentity isolates by local owner', async () => {
+  const normal = withTurnContextWorkspaceDefaults(WS_DEFAULTS, () =>
+    formatTurnContext(
+      'super-agent', undefined, [],
+      [{ kind: 'param', optionKey: 'style', label: 'Anime', source: 'explicit' }],
+      'forbid', { path: '/workspace/projects/_outputs/', access: 'rw' },
+    ),
+  );
+  assert.ok(bytes(normal) <= TURN_CONTEXT_MAX_BYTES);
+  assert.match(normal, /<model modality="image" id="gpt-image-2\.6-sunburst">GPT Image 2\.6 Sunburst<\/model>/);
+
+  const manyOptions: SuperAgentContextTag[] = Array.from({ length: 50 }, (_, i) => ({
+    kind: 'param', optionKey: `opt_${i}`, label: `value-${'x'.repeat(65)}-${i}`, source: 'explicit',
+  }));
+  const tight = withTurnContextWorkspaceDefaults(WS_DEFAULTS, () =>
+    formatTurnContext('super-agent', undefined, [], manyOptions, 'forbid', { path: '/workspace/projects/_outputs/', access: 'rw' }),
+  );
+  assert.ok(bytes(tight) <= TURN_CONTEXT_MAX_BYTES, `got ${bytes(tight)} bytes`);
+  assert.doesNotMatch(tight, /<workspace_default_models>/);
+  assert.match(tight, /opt_49/);
+
+  const wsA = '00000000-0000-4000-8000-00000000000a';
+  const u1 = '00000000-0000-4000-8000-000000000001';
+  const seenOwners: Array<{ workspaceId: string; userId: string }> = [];
+  setProcessWorkspaceDefaultMediaModelsResolver(async owner => { seenOwners.push(owner); return [WS_DEFAULTS[0]]; });
+  try {
+    const id = pilotTurnIdentity(`/data/ws/${wsA}/u/${u1}`, '/data', { workspace: 'ext-ws', actor: 'ext-actor' } as never);
+    assert.deepEqual(await id.resolveWorkspaceDefaultMediaModels?.(), [WS_DEFAULTS[0]]);
+    assert.deepEqual(seenOwners, [{ workspaceId: wsA, userId: u1 }]);
+  } finally {
+    setProcessWorkspaceDefaultMediaModelsResolver(undefined);
+  }
+  assert.equal(pilotTurnIdentity(`/data/ws/${wsA}/u/${u1}`, '/data').resolveWorkspaceDefaultMediaModels, undefined);
 });

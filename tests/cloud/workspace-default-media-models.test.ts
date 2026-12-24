@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkspaceDefaultMediaModelsResolver } from '../src/services/workspace-default-media-models.ts';
-import { bindCloudBridgeMediaObserver } from '../src/services/cloud-media-observer.ts';
-import { pilotTurnIdentity } from '../gateway/cloud/pilot/turn-identity.ts';
-import type { Model } from '../shared/gateway.ts';
-import type { GatewayBillingSummary, GatewayCallContext } from '../src/services/model-gateway.ts';
+import { createWorkspaceDefaultMediaModelsResolver } from '../../src/services/workspace-default-media-models.ts';
+import { bindCloudBridgeMediaObserver } from '../../src/services/cloud-media-observer.ts';
+import { pilotTurnIdentity } from '../../gateway/cloud/pilot/turn-identity.ts';
+import type { MembershipResolution } from '../../src/auth/store.ts';
+import type { Model } from '../../shared/gateway.ts';
+import type { GatewayBillingSummary, GatewayCallContext } from '../../src/services/model-gateway.ts';
 
 const OWNER = { workspaceId: 'ws-1', userId: 'user-1' };
 
@@ -16,39 +17,29 @@ const PLUS_BILLING: GatewayBillingSummary = {
 };
 
 function makeMembership(overrides: {
-  defaultModels?: Record<string, string>;
+  defaultModels?: { image?: string; video?: string; audio?: string };
   externalWorkspaceId?: string;
   oidcSub?: string;
-} = {}) {
-  const workspace = {
-    id: OWNER.workspaceId,
-    name: 'Test Workspace',
-    slug: 'test-ws',
-    plan: 'pro',
-    status: 'active' as const,
-    externalWorkspaceId: overrides.externalWorkspaceId ?? 'amr-ws-1',
-    defaultModels: overrides.defaultModels ?? {},
-    createdAt: '2026-12-01T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-  };
-  const user = {
-    id: OWNER.userId,
-    email: 'dev@example.test',
-    oidcSub: overrides.oidcSub ?? 'oidc-sub-1',
-    appUserId: 'app-user-1',
-    status: 'active' as const,
-    createdAt: '2026-12-01T00:00:00.000Z',
-    updatedAt: '2026-12-01T00:00:00.000Z',
-  };
+} = {}): MembershipResolution {
   return {
-    workspace,
-    user,
-    membership: {
-      workspaceId: OWNER.workspaceId,
-      userId: OWNER.userId,
-      role: 'owner' as const,
-      createdAt: '2026-12-01T00:00:00.000Z',
+    workspace: {
+      id: OWNER.workspaceId,
+      name: 'Test Workspace',
+      slug: 'test-ws',
+      externalWorkspaceId: overrides.externalWorkspaceId ?? 'amr-ws-1',
+      ownerUserId: OWNER.userId,
+      defaultModels: overrides.defaultModels ?? {},
     },
+    user: {
+      id: OWNER.userId,
+      email: 'dev@example.test',
+      oidcSub: overrides.oidcSub ?? 'oidc-sub-1',
+      appUserId: 'app-user-1',
+      displayName: 'Dev User',
+      avatarUrl: null,
+      planTier: 'pro',
+    },
+    role: 'owner',
   };
 }
 
@@ -218,7 +209,7 @@ test('drops preview-only and wrong-modality defaults with zero fallback', async 
     },
     gateway: {
       listMediaModels: async () => [
-        liveEntry('gpt-image-2.6-sunburst', 'image', { source: 'preview' }),
+        liveEntry('gpt-image-2.6-sunburst', 'image', { source: 'builtin' }),
         liveEntry('gpt-image-2.6-flare', 'image'),
       ],
       getBillingSummary: async () => PLUS_BILLING,
@@ -318,7 +309,6 @@ test('bindCloudBridgeMediaObserver wires workspace default resolution per tenant
       findMembership: async wsId => (wsId === wsA ? recA : wsId === wsB ? recB : null),
     },
     gateway: {
-      observeMediaTask: async () => null,
       listMediaModels: async () => [
         liveEntry('gpt-image-2.6-sunburst', 'image', { label: 'GPT Image 2.6 Sunburst' }),
         liveEntry('seedream-5.5', 'image', { label: 'Seedream 5.5' }),
@@ -345,7 +335,7 @@ test('bindCloudBridgeMediaObserver wires workspace default resolution per tenant
     bindCloudBridgeMediaObserver({
       enabled: false,
       authStore: { findMembership: async () => null },
-      gateway: { observeMediaTask: async () => null },
+      gateway: {},
     });
   }
   assert.equal(pilotTurnIdentity(`/data/ws/${wsA}/u/${u1}`, '/data').resolveWorkspaceDefaultMediaModels, undefined);
