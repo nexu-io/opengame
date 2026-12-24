@@ -190,16 +190,19 @@ describe('AMR Identity Lookup, 60s Multi-Workspace Cache, Ban/503 Handling, DCR 
       });
     });
 
-    // 1. Access workspace A -> calls AMR once
-    const rA1 = await app.request('/probe', {
+    // Parallel requests from the same session need only the selected membership.
+    const coldReads = await Promise.all(Array.from({ length: 3 }, () => app.request('/probe', {
       headers: { Cookie: `om_session=${session.token}` },
-    });
-    assert.equal(rA1.status, 200);
+    })));
+    assert.deepEqual(coldReads.map(response => response.status), [200, 200, 200]);
+    assert.equal(lookupCalls.length, 1);
+    assert.equal(new URL(lookupCalls[0]).searchParams.get('includeWorkspaces'), 'false');
+    const [rA1] = coldReads;
     const bodyA1 = (await rA1.json()) as Record<string, unknown>;
     assert.equal(bodyA1.externalWorkspaceId, 'amr-ws-a');
     assert.equal(bodyA1.amrWorkspaceMemberId, 'mem-a');
     assert.equal(bodyA1.role, 'owner');
-    assert.equal(lookupCalls.length, 1);
+    for (const peer of coldReads.slice(1)) assert.deepEqual(await peer.json(), bodyA1);
 
     // 2. Access workspace B within 60s -> distinct cache key, gets mem-b + editor role!
     const rB1 = await app.request('/probe', {

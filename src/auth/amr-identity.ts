@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { IdentityRequests, LookupFailure } from './amr-identity-requests.ts';
 import {
   normalizeDesktopHandoffPlanTier,
   type DesktopHandoffPlanTier,
@@ -123,8 +124,6 @@ export function isAmrOneTapError(error: unknown): error is AmrOneTapError {
   return error instanceof AmrOneTapError;
 }
 
-type LookupFailureReason = 'timeout' | 'transport' | 'upstream_http' | 'invalid_response' | 'missing_workspace';
-
 export interface AmrWorkspaceSnapshot {
   readonly workspaceId: string;
   readonly workspaceName: string;
@@ -239,6 +238,8 @@ export class AmrIdentityClient {
   private readonly fetcher: typeof fetch;
   private readonly logger: Pick<Logger, 'warn'>;
 
+  private readonly requests = new IdentityRequests();
+
   constructor(options: AmrIdentityClientOptions) {
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
     this.internalToken = options.internalToken;
@@ -260,46 +261,39 @@ export class AmrIdentityClient {
     return Boolean(this.oneTapApiUrl && this.oneTapInternalToken);
   }
 
-  private unavailable(
-    reason: LookupFailureReason,
-    message: string,
-    context: { upstreamStatus?: number; cause?: unknown },
-  ): CloudError {
-    const diagnosticId = randomUUID();
-    this.logger.warn('AMR identity lookup unavailable', {
-      diagnosticId,
-      reason,
-      upstreamStatus: context.upstreamStatus,
-    });
-    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId }, cause: context.cause });
-  }
-
   async lookupIdentity(
     authUserId: string,
     options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean } = {},
   ): Promise<AmrIdentityLookupResult> {
     const cacheKey = amrIdentityCacheKey(authUserId, options.externalWorkspaceId);
 
-    if (this.cache && !options.bypassCache && !options.strictGame) {
-      const cached = await this.cache.get(cacheKey);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached) as AmrIdentityLookupResponse;
-          if (parsed && parsed.active === true && parsed.workspace) {
-            return { kind: 'ok', data: parsed };
-          }
-        } catch {
-          await this.cache.del(cacheKey);
-        }
-      }
+    try {
+      if (!this.cache || options.strictGame) return await this.fetchIdentity(authUserId, options);
+      return await this.requests.lookup({
+        cacheKey, authUserId, externalWorkspaceId: options.externalWorkspaceId, bypassCache: options.bypassCache,
+        cache: this.cache, cacheTtlSec: this.cacheTtlSec, timeoutMs: this.timeoutMs,
+        fetch: signal => this.fetchIdentity(authUserId, options, signal),
+      });
+    } catch (error) {
+      if (error instanceof LookupFailure) throw error.forRequest(this.logger);
+      throw error;
     }
+  }
 
+  private async fetchIdentity(
+    authUserId: string,
+    options: { externalWorkspaceId?: string | null; bypassCache?: boolean; strictGame?: boolean },
+    signal = AbortSignal.timeout(this.timeoutMs),
+  ): Promise<AmrIdentityLookupResult> {
     const url = new URL(`${this.apiUrl}/api/internal/identity/${encodeURIComponent(authUserId)}`);
     if (options.externalWorkspaceId) {
       url.searchParams.set('workspaceId', options.externalWorkspaceId);
     }
+    // Cached membership checks need only the current workspace. Login projects the full directory.
+    if (this.cache && !options.bypassCache && !options.strictGame) {
+      url.searchParams.set('includeWorkspaces', 'false');
+    }
 
-    const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
       response = await this.fetcher(url.toString(), {
@@ -312,7 +306,7 @@ export class AmrIdentityClient {
         signal,
       });
     } catch (cause) {
-      throw this.unavailable(
+      throw new LookupFailure(
         signal.aborted ? 'timeout' : 'transport',
         'Temporarily unable to verify login state with OpenDesign account service.',
         { cause },
@@ -321,7 +315,7 @@ export class AmrIdentityClient {
 
     if (response.status >= 500 || response.status === 429 ||
         (options.strictGame && response.status !== 200 && response.status !== 404)) {
-      throw this.unavailable(
+      throw new LookupFailure(
         'upstream_http',
         `OpenDesign account identity lookup failed with HTTP ${response.status}.`,
         { upstreamStatus: response.status },
@@ -332,7 +326,7 @@ export class AmrIdentityClient {
 
     if (options.strictGame && (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') ||
         !rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody))) {
-      throw this.unavailable('invalid_response', 'Invalid Game identity response.', { upstreamStatus: response.status });
+      throw new LookupFailure('invalid_response', 'Invalid Game identity response.', { upstreamStatus: response.status });
     }
     if (response.status === 404) {
       const errCode = typeof rawBody?.error === 'string' ? rawBody.error : '';
@@ -343,13 +337,13 @@ export class AmrIdentityClient {
         };
       }
       if (options.strictGame && errCode !== 'user_not_found') {
-        throw this.unavailable('invalid_response', 'Unknown Game identity response.', { upstreamStatus: response.status });
+        throw new LookupFailure('invalid_response', 'Unknown Game identity response.', { upstreamStatus: response.status });
       }
       return { kind: 'user_not_found' };
     }
 
     if (!response.ok || !rawBody) {
-      throw this.unavailable(
+      throw new LookupFailure(
         !response.ok ? 'upstream_http' : signal.aborted ? 'timeout' : 'invalid_response',
         `Unexpected identity service response HTTP ${response.status}.`,
         { upstreamStatus: response.status },
@@ -365,10 +359,10 @@ export class AmrIdentityClient {
       if (rawBody.active !== true || rawBody.status !== 'active' ||
           typeof rawBody.authUserId !== 'string' || typeof rawBody.appUserId !== 'string' ||
           typeof ws?.role !== 'string' || typeof ws.workspaceMemberId !== 'string' || typeof ws.workspaceId !== 'string') {
-        throw this.unavailable('invalid_response', 'Invalid Game identity response.', {});
+        throw new LookupFailure('invalid_response', 'Invalid Game identity response.', {});
       }
     }
-    if (rawBody.active !== true) {
+    if (rawBody.active !== true || rawBody.accessRevokedAt != null) {
       return {
         kind: 'inactive',
         status: typeof rawBody.status === 'string' ? rawBody.status : 'inactive',
@@ -377,7 +371,7 @@ export class AmrIdentityClient {
 
     const ws = rawBody.workspace as AmrWorkspaceSnapshot | null | undefined;
     if (!ws || typeof ws.workspaceId !== 'string' || typeof ws.workspaceMemberId !== 'string') {
-      throw this.unavailable('missing_workspace', 'AMR identity response missing workspace context.', {
+      throw new LookupFailure('missing_workspace', 'AMR identity response missing workspace context.', {
         upstreamStatus: response.status,
       });
     }
@@ -395,10 +389,6 @@ export class AmrIdentityClient {
         ? (rawBody.workspaces as AmrWorkspaceDirectoryEntry[])
         : undefined,
     };
-
-    if (this.cache && !options.strictGame) {
-      await this.cache.set(cacheKey, JSON.stringify(data), this.cacheTtlSec);
-    }
 
     return { kind: 'ok', data };
   }
