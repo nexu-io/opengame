@@ -1,7 +1,7 @@
 import { cardOpacity, cardWindows, speakerAppearance } from './packagingPreview';
 import { cardInk, subtitleInk } from '@shared/editor-subtitle';
 import { useStore, type StoreApi } from 'zustand';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
 import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
 import RiAspectRatioLine from 'open-design-ui/icons/aspect-ratio-line';
@@ -19,7 +19,10 @@ import RiVolumeUpLine from 'open-design-ui/icons/volume-up-line';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { EditorTimelineClip, EditorTimelineState } from '@shared/types';
+import { isExternalAssetUrl } from '@shared/asset-urls';
+import { isCloud } from '@/api/cloud';
 import { api } from '@/api/client';
+import { getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
 import { SafeZoneOverlay } from '@/components/common/SafeZoneOverlay';
 import { useI18n } from '@/store/useI18n';
 import {
@@ -124,6 +127,22 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
     count: 0,
   });
   const [readyVideoKey, setReadyVideoKey] = useState('');
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [renewingClipKey, setRenewingClipKey] = useState('');
+  const autoRenewedRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  const signedAssetVersion = useSyncExternalStore(
+    subscribeSignedAssets,
+    getSignedCacheVersion,
+    getSignedCacheVersion,
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   playingRef.current = playing;
   onPlayingRef.current = onPlayingChange;
@@ -182,7 +201,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
 
   const activeCandidates = useMemo(
     () => (activeClip ? resolveMediaCandidates(projectId, activeClip) : []),
-    [projectId, activeClip],
+    [projectId, activeClip, signedAssetVersion],
   );
   const activeMediaKey = activeClip ? `${activeClip.id}:${activeCandidates.join('|')}` : '';
   const activeFailCount = mediaFailState.key === activeMediaKey ? mediaFailState.count : 0;
@@ -190,7 +209,13 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   const activeMediaExhausted = Boolean(
     activeClip && activeFailCount >= activeCandidates.length,
   );
-  const activeVideoKey = activeClip && activeUrl ? `${activeClip.id}:${activeUrl}` : '';
+  const activeRenewOwner = activeClip ? (activeClip.sourceProjectId || projectId || '') : '';
+  const activeRenewKey =
+    isCloud() && activeClip && activeRenewOwner && activeClip.assetPath && !isExternalAssetUrl(activeClip.assetPath)
+      ? `${activeRenewOwner}:${activeClip.assetPath}`
+      : '';
+  const isRenewingActiveClip = Boolean(activeRenewKey && renewingClipKey === activeRenewKey);
+  const activeVideoKey = activeClip && activeUrl ? `${activeClip.id}:${activeUrl}:${retryNonce}` : '';
   const activePosterUrl =
     activeClip?.kind === 'video' && activeClip.sourceNodeId
       ? posterUrlByNodeId?.[activeClip.sourceNodeId]
@@ -198,7 +223,51 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   const activeVideoLoading = Boolean(
     activeClip?.kind === 'video' && activeUrl && !activeMediaExhausted && readyVideoKey !== activeVideoKey,
   );
-  const outgoingUrl = outgoingClip ? resolveMediaSrc(projectId, outgoingClip) : '';
+  const outgoingUrl = useMemo(
+    () => (outgoingClip ? resolveMediaSrc(projectId, outgoingClip) : ''),
+    [projectId, outgoingClip, signedAssetVersion],
+  );
+
+  const renewClipMedia = useCallback(
+    async (clip: Pick<EditorTimelineClip, 'assetPath' | 'sourceProjectId'>, manual: boolean) => {
+      if (!isCloud()) return;
+      const owner = clip.sourceProjectId || projectId;
+      if (!owner || !clip.assetPath || isExternalAssetUrl(clip.assetPath)) return;
+      const key = `${owner}:${clip.assetPath}`;
+      if (!manual && autoRenewedRef.current.has(key)) return;
+      autoRenewedRef.current.add(key);
+      if (mountedRef.current) setRenewingClipKey(key);
+      try {
+        await api.renewMedia(owner, clip.assetPath);
+        if (!mountedRef.current) return;
+        setMediaFailState({ key: '', count: 0 });
+        setReadyVideoKey('');
+        setRetryNonce((n) => n + 1);
+      } catch {
+        // Non-blocking: fall back to retry UI without disrupting timeline editing or other clips.
+      } finally {
+        if (mountedRef.current) {
+          setRenewingClipKey((curr) => (curr === key ? '' : curr));
+        }
+      }
+    },
+    [projectId],
+  );
+
+  useEffect(() => {
+    if (!activeClip || !activeMediaExhausted || !activeRenewKey) return;
+    if (autoRenewedRef.current.has(activeRenewKey)) return;
+    void renewClipMedia(activeClip, false);
+  }, [activeClip, activeMediaExhausted, activeRenewKey, renewClipMedia]);
+
+  const handleRetryPreview = useCallback(() => {
+    setMediaFailState({ key: activeMediaKey, count: 0 });
+    setReadyVideoKey('');
+    setRetryNonce((n) => n + 1);
+    if (activeClip && activeRenewKey) {
+      void renewClipMedia(activeClip, true);
+    }
+  }, [activeClip, activeMediaKey, activeRenewKey, renewClipMedia]);
 
   useEffect(() => {
     autoplayMutedRef.current = false;
@@ -449,8 +518,14 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                           playVideoSafely(el);
                         }
                       }}
-                      onLoadedData={() => setReadyVideoKey(activeVideoKey)}
-                      onCanPlay={() => setReadyVideoKey(activeVideoKey)}
+                      onLoadedData={() => {
+                        if (activeRenewKey) autoRenewedRef.current.delete(activeRenewKey);
+                        setReadyVideoKey(activeVideoKey);
+                      }}
+                      onCanPlay={() => {
+                        if (activeRenewKey) autoRenewedRef.current.delete(activeRenewKey);
+                        setReadyVideoKey(activeVideoKey);
+                      }}
                       onError={() => {
                         setMediaFailState((prev) => ({
                           key: activeMediaKey,
@@ -468,11 +543,14 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                   </>
                 ) : (
                   <img
-                    key={`${activeClip.id}:${activeUrl}`}
+                    key={`${activeClip.id}:${activeUrl}:${retryNonce}`}
                     src={activeUrl}
                     alt={activeClip.label}
                     draggable={false}
                     style={{ filter: getPreviewCssFilter(activeClip) }}
+                    onLoad={() => {
+                      if (activeRenewKey) autoRenewedRef.current.delete(activeRenewKey);
+                    }}
                     onError={() => {
                       setMediaFailState((prev) => ({
                         key: activeMediaKey,
@@ -482,6 +560,11 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                     onClick={() => onPlayingChange(!playing)}
                   />
                 )}
+              </div>
+            ) : isRenewingActiveClip ? (
+              <div className="otv-ve-stage-empty" role="status" aria-live="polite">
+                <RiLoader4Line size={24} className="otv-spin" aria-hidden="true" />
+                <span>{isZh ? '正在刷新素材预览…' : 'Refreshing media preview…'}</span>
               </div>
             ) : (
               <div className="otv-ve-stage-empty">
@@ -504,7 +587,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                     type="button"
                     variant="secondary"
                     size="xs"
-                    onClick={() => setMediaFailState({ key: activeMediaKey, count: 0 })}
+                    onClick={handleRetryPreview}
                   >
                     <span>{isZh ? '重新加载预览' : 'Retry preview'}</span>
                   </Button>
@@ -585,9 +668,12 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
           if (!src) return null;
           return (
             <audio
-              key={clip.id}
+              key={`${clip.id}:${src}`}
               src={src}
               preload="auto"
+              onError={() => {
+                void renewClipMedia(clip, false);
+              }}
               ref={(node) => {
                 if (node) audioRefsMap.current.set(clip.id, node);
                 else audioRefsMap.current.delete(clip.id);

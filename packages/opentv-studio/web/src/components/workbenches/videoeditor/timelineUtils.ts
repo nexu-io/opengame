@@ -1,4 +1,4 @@
-import { buildAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
+import { buildAssetUrl, isExpiredSignedAssetUrl, isExpiringSignedAssetUrl, isExternalAssetUrl, localAssetLocation, timelineThumbnailUrl } from '../../../../../../../packages/opentv-shared/asset-urls.ts';
 import { extractNodeSubtitleCues } from '../../../utils/editorSubtitles.ts';
 import { classifyImageNodeRole } from '../../canvas/canvasGuardrails.ts';
 import type {
@@ -495,7 +495,8 @@ export function buildInitialTimelineFromCanvas(
             ? node.data.durationSec
             : DEFAULT_IMAGE_DURATION_SEC);
       const durationSec = roundSec(Math.max(MIN_CLIP_DURATION_SEC, rawDuration));
-      const thumbUrl = projectId ? buildAssetUrl(projectId, asset) : asset.url;
+      const rawThumbUrl = projectId ? buildAssetUrl(projectId, asset) : asset.url;
+      const thumbUrl = rawThumbUrl && !isExpiringSignedAssetUrl(rawThumbUrl) ? rawThumbUrl : undefined;
 
       clips.push({
         id: `clip-${node.id}-${clipCounter}`,
@@ -1177,9 +1178,16 @@ export function resolveTimelineClipMediaCandidates(
     : '';
   const thumbnail = timelineThumbnailUrl(clip);
   if (!thumbnail) return assetUrl ? [assetUrl] : [];
+  const expiringThumb = isExpiringSignedAssetUrl(thumbnail);
+  // Drop already-expired cloud presigned URLs persisted on legacy timeline clips so
+  // playback never wastes a load attempt on a guaranteed 403.
+  if (expiringThumb && isExpiredSignedAssetUrl(thumbnail)) {
+    return assetUrl ? [assetUrl] : [];
+  }
   const thumbUrl = resolveUrl(projectId, thumbnail);
   const thumbOwner = localAssetLocation({ relativePath: '', url: thumbnail }).sourceProjectId;
-  const preferThumb = isExternalAssetUrl(thumbnail) || (thumbOwner && thumbOwner !== projectId);
+  // Never prioritize a short-lived cloud presigned thumbnail ahead of a freshly signed assetUrl.
+  const preferThumb = (!expiringThumb && isExternalAssetUrl(thumbnail)) || (thumbOwner && thumbOwner !== projectId);
   const ordered = preferThumb ? [thumbUrl, assetUrl] : [assetUrl, thumbUrl];
   const seen = new Set<string>();
   const out: string[] = [];

@@ -5,11 +5,15 @@ import {
   MAX_PERSISTED_SIGNED_ENTRIES,
   SIGNED_ASSET_STORAGE_PREFIX,
   assetItem,
+  getSignedCacheVersion,
   seedSignedAssetUrls,
   signedUrl,
+  subscribeSignedAssets,
   type AssetRow,
 } from '../web/src/api/cloudAssetCache.ts';
-import { signAssets } from '../web/src/api/cloudAssets.ts';
+import { signAssets, signCanvases } from '../web/src/api/cloudAssets.ts';
+import { isExpiredSignedAssetUrl, isExpiringSignedAssetUrl } from '../../opentv-shared/asset-urls.ts';
+import { resolveTimelineClipMediaCandidates } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
 
 function installMemorySessionStorage() {
   const store = new Map<string, string>();
@@ -161,6 +165,172 @@ test('signed URLs persist across same-workspace reloads in sessionStorage, respe
     ss.setThrowOnSet(true);
     seedSignedAssetUrls([{ projectId: 'proj-b', assetId: 'a-quota', url: 'https://s3.example.test/quota?X-Amz-Expires=900' }]);
     assert.equal(signedUrl('proj-b', 'a-quota'), 'https://s3.example.test/quota?X-Amz-Expires=900');
+  } finally {
+    switchWorkspace(undefined);
+    ss.restore();
+  }
+});
+
+test('editor timeline signing, cache notifications, prefixed UUID lookup, and expiring presigned thumbnail guard', async () => {
+  const ss = installMemorySessionStorage();
+  try {
+    switchWorkspace('ws_editor_preview');
+    const uuid1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const uuid2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const futureExpiry = new Date(Date.now() + 15 * 60_000).toISOString();
+    const freshUrl1 = 'https://s3.example.test/ws/ws_editor_preview/blobs/111?X-Amz-Date=20991224T000000Z&X-Amz-Expires=900&X-Amz-Signature=s1';
+    const freshUrl2 = 'https://s3.example.test/ws/ws_editor_preview/blobs/222?X-Amz-Date=20991224T000000Z&X-Amz-Expires=900&X-Amz-Signature=s2';
+    const expiredPresigned = 'https://s3.example.test/ws/ws_editor_preview/blobs/old?X-Amz-Date=20200101T000000Z&X-Amz-Expires=900&X-Amz-Signature=dead';
+    const permanentCdn = 'https://cdn.example.test/templates/clip-1.mp4';
+
+    assert.equal(isExpiringSignedAssetUrl(freshUrl1), true);
+    assert.equal(isExpiredSignedAssetUrl(freshUrl1), false);
+    assert.equal(isExpiringSignedAssetUrl(expiredPresigned), true);
+    assert.equal(isExpiredSignedAssetUrl(expiredPresigned), true);
+    assert.equal(isExpiringSignedAssetUrl(permanentCdn), false);
+    assert.equal(isExpiredSignedAssetUrl(permanentCdn), false);
+
+    // Subscribing notifies on signAssets writes, never on signedUrl reads.
+    let ticks = 0;
+    const beforeVersion = getSignedCacheVersion();
+    const unsubscribe = subscribeSignedAssets(() => {
+      ticks += 1;
+    });
+    assert.equal(signedUrl('proj-main', `assets/${uuid1}.mp4`), '');
+    assert.equal(ticks, 0);
+
+    // signCanvases collects editorTimeline.clips (including cross-project sourceProjectId) and lastRenderedAssetPath.
+    const requestedBatches: Array<{ projectId: string; assetIds: string[] }> = [];
+    await signCanvases(
+      async <T,>(_path: string, init?: RequestInit) => {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { projectId: string; assetIds: string[] };
+        requestedBatches.push(payload);
+        const urls: Record<string, { url: string; expiresAt: string }> = {};
+        for (const id of payload.assetIds) {
+          if (id.includes(uuid1)) urls[id] = { url: freshUrl1, expiresAt: futureExpiry };
+          if (id.includes(uuid2)) urls[id] = { url: freshUrl2, expiresAt: futureExpiry };
+        }
+        return { urls } as T;
+      },
+      [
+        {
+          id: 'c1',
+          projectId: 'proj-main',
+          name: 'Canvas 1',
+          createdAt: '',
+          updatedAt: '',
+          edges: [],
+          nodes: [
+            {
+              id: 'ed-1',
+              type: 'editor',
+              position: { x: 0, y: 0 },
+              data: {
+                label: 'Editor',
+                editorTimeline: {
+                  aspectRatio: '16:9',
+                  resolution: '720p',
+                  fps: 24,
+                  clips: [
+                    {
+                      id: 'clip-1',
+                      label: '片段1',
+                      track: 'video',
+                      kind: 'video',
+                      assetPath: `${uuid1}.mp4`,
+                      startSec: 0,
+                      durationSec: 8,
+                    },
+                    {
+                      id: 'clip-2',
+                      label: '片段2·两块糖',
+                      track: 'video',
+                      kind: 'video',
+                      assetPath: `${uuid2}.mp4`,
+                      sourceProjectId: 'proj-cross',
+                      startSec: 8,
+                      durationSec: 8,
+                    },
+                  ],
+                  subtitles: [],
+                },
+              },
+            },
+          ],
+        },
+      ],
+    );
+    unsubscribe();
+
+    assert.ok(getSignedCacheVersion() > beforeVersion);
+    assert.ok(ticks >= 1);
+    assert.ok(requestedBatches.some(b => b.projectId === 'proj-main' && b.assetIds.includes(uuid1)));
+    assert.ok(requestedBatches.some(b => b.projectId === 'proj-cross' && b.assetIds.includes(uuid2)));
+    // Directory-prefixed paths resolve via UUID leaf fallback to cached entry.
+    assert.equal(signedUrl('proj-main', `assets/${uuid1}.mp4`), freshUrl1);
+    assert.equal(signedUrl('proj-cross', `remote/${uuid2}.mp4`), freshUrl2);
+
+    // resolveTimelineClipMediaCandidates drops expired presigned thumbnailUrl, prioritizes fresh assetUrl
+    // over unexpired presigned thumbnailUrl, and preserves non-expiring external CDN URL priority.
+    const resolveFake = (pid: string | null | undefined, ref: string | { relativePath?: string; url?: string; sourceProjectId?: string }) => {
+      if (typeof ref === 'string') return ref;
+      return ref.relativePath ? signedUrl(ref.sourceProjectId || pid || '', ref.relativePath) : (ref.url ?? '');
+    };
+    assert.deepEqual(
+      resolveTimelineClipMediaCandidates(
+        'proj-main',
+        { assetPath: `${uuid1}.mp4`, thumbnailUrl: expiredPresigned },
+        resolveFake,
+      ),
+      [freshUrl1],
+    );
+    assert.deepEqual(
+      resolveTimelineClipMediaCandidates(
+        'proj-main',
+        { assetPath: `${uuid1}.mp4`, thumbnailUrl: freshUrl2 },
+        resolveFake,
+      ),
+      [freshUrl1, freshUrl2],
+    );
+    assert.deepEqual(
+      resolveTimelineClipMediaCandidates(
+        'proj-main',
+        { assetPath: `${uuid1}.mp4`, thumbnailUrl: permanentCdn },
+        resolveFake,
+      ),
+      [permanentCdn, freshUrl1],
+    );
+
+    // Background batch signAssets skips a failing chunk and continues remaining chunks, while explicit refresh=true throws.
+    let chunkIndex = 0;
+    const manyIds = Array.from({ length: 105 }, (_, i) => `chunk-asset-${i}`);
+    await signAssets(
+      async <T,>(_path: string, init?: RequestInit) => {
+        chunkIndex += 1;
+        if (chunkIndex === 1) throw new Error('HTTP 404');
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { assetIds: string[] };
+        const urls = Object.fromEntries(payload.assetIds.map(id => [id, { url: freshUrl1, expiresAt: futureExpiry }]));
+        return { urls } as T;
+      },
+      'proj-chunk',
+      manyIds,
+      false,
+    );
+    assert.equal(chunkIndex, 2);
+    assert.equal(signedUrl('proj-chunk', 'chunk-asset-104'), freshUrl1);
+
+    await assert.rejects(
+      () =>
+        signAssets(
+          async () => {
+            throw new Error('HTTP 404');
+          },
+          'proj-chunk',
+          ['missing-single'],
+          true,
+        ),
+      /HTTP 404/,
+    );
   } finally {
     switchWorkspace(undefined);
     ss.restore();

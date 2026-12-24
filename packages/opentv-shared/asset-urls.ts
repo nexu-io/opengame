@@ -17,6 +17,56 @@ export function isExternalAssetUrl(url?: string): boolean {
   return !!url && /^(?:https?:\/\/|data:|blob:)/i.test(url);
 }
 
+const AMZ_DATE_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+
+/**
+ * Returns true when `url` is a short-lived cloud presigned storage URL (e.g. AWS S3 SigV4
+ * with `X-Amz-Signature` / `X-Amz-Expires` / `X-Amz-Credential`) that expires after minutes
+ * and must not be persisted into durable canvas/timeline drafts or prioritized over fresh URLs.
+ */
+export function isExpiringSignedAssetUrl(url?: string): boolean {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.searchParams.has('X-Amz-Signature')
+      || parsed.searchParams.has('X-Amz-Expires')
+      || parsed.searchParams.has('X-Amz-Credential');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true when `url` is an expiring cloud presigned URL whose embedded signature expiry
+ * has already elapsed (within `safetyBufferMs`). Returns false for non-expiring URLs or URLs
+ * without a parseable `X-Amz-Date` + `X-Amz-Expires` pair.
+ */
+export function isExpiredSignedAssetUrl(
+  url?: string,
+  nowMs = Date.now(),
+  safetyBufferMs = 60_000,
+): boolean {
+  if (!isExpiringSignedAssetUrl(url)) return false;
+  try {
+    const parsed = new URL(url!);
+    const amzExpires = Number(parsed.searchParams.get('X-Amz-Expires'));
+    const amzDate = parsed.searchParams.get('X-Amz-Date');
+    const match = amzDate ? AMZ_DATE_RE.exec(amzDate) : null;
+    if (!match || !Number.isFinite(amzExpires) || amzExpires <= 0) return false;
+    const signedAtMs = Date.UTC(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5]),
+      Number(match[6]),
+    );
+    return Number.isFinite(signedAtMs) && signedAtMs + amzExpires * 1000 <= nowMs + safetyBufferMs;
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeRelativeAssetPath(value: string): boolean {
   return typeof value === 'string' && !!value.trim() && !value.includes('\0') && !value.includes('\\')
     && !/^[a-z][a-z\d+.-]*:/i.test(value)

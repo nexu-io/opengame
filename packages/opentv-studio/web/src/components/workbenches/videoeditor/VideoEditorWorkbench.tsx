@@ -6,7 +6,7 @@ import { PortalContainer } from '@/productRoot';
 import { BRAND } from '@shared/brand';
 import { createStore } from 'zustand';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import { EditorSaveStatus, useEditorSave } from './EditorSaveStatus';
 import RiCloseLine from 'open-design-ui/icons/close-line';
@@ -26,7 +26,9 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTrigger } from 'open-design-ui/tabs';
 import type { AssetItem, AssetRef, CanvasNode, EditorTimelineClip, EditorTimelineState, EditorTrackKind } from '@shared/types';
+import { isExpiringSignedAssetUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
+import { getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
 import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -207,6 +209,11 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const [editorRoot, setEditorRoot] = useState<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastRenderedSignatureRef = useRef<string | null>(timeline.lastRenderedSignature ?? null);
+  const signedAssetVersion = useSyncExternalStore(
+    subscribeSignedAssets,
+    getSignedCacheVersion,
+    getSignedCacheVersion,
+  );
 
   // Hydrate assets when opening
   useEffect(() => {
@@ -245,12 +252,19 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   }, [activeProjectId]);
 
   // Check unique files on open and when sources change, not on every trim or drag.
+  // Also pre-sign all timeline clips (including older takes and cross-project clips) so cloud
+  // preview and timeline thumbnails never stall on unsigned or expired presigned URLs.
   useEffect(() => {
+    if (activeProjectId && timelineRef.current.clips.length > 0) {
+      void api.signTimelineAssets(activeProjectId, timelineRef.current.clips).catch(() => {
+        // Non-blocking: individual clip preview auto-renewal still recovers on demand.
+      });
+    }
     void checkSources().catch(() => {
       // Export retries the check and reports connectivity errors.
     });
     return () => sourceCheck.current?.abort();
-  }, [checkSources, sourceSignature]);
+  }, [activeProjectId, checkSources, sourceSignature]);
 
   const missingClipIds = useMemo(() => new Set(timeline.clips
     .filter(clip => missingSources.has(sourceKey(clip))).map(clip => clip.id)),
@@ -551,7 +565,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       if (url) out[node.id] = url;
     }
     return out;
-  }, [canvas, activeProjectId]);
+  }, [canvas, activeProjectId, signedAssetVersion]);
 
   const canvasMediaEntries = useMemo(
     () => canvasMedia.filter(({ asset }) => matchesMediaTarget(asset.kind, mediaTarget)),
@@ -614,7 +628,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       0,
     );
 
-    const thumbUrl = activeProjectId ? api.getAssetFileUrl(activeProjectId, asset) : asset.url;
+    const rawThumbUrl = activeProjectId ? api.getAssetFileUrl(activeProjectId, asset) : asset.url;
+    const thumbUrl = rawThumbUrl && !isExpiringSignedAssetUrl(rawThumbUrl) ? rawThumbUrl : undefined;
     const newClip: EditorTimelineClip = {
       id: `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       label: opts?.label || asset.name || 'Clip',

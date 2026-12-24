@@ -126,6 +126,21 @@ export function normalizeGeneratedAssetId(assetId: string) {
   return assetId.replace(generatedAssetExtRe, '$1');
 }
 
+/**
+ * Returns ordered candidate `tv_project_assets.asset_id` keys for a canvas/timeline asset path
+ * (handling bare UUIDs, `<uuid>.<ext>`, and directory-prefixed paths like `assets/<id>` or
+ * `remote/<id>` consistently across `/assets/sign`, `/assets/file`, `/assets/download-url`,
+ * and `/stitch`).
+ */
+export function resolveAssetLookupCandidates(rawId: string): string[] {
+  const trimmed = rawId.trim().replace(/^\/+/, '');
+  if (!trimmed) return [];
+  const normalized = normalizeGeneratedAssetId(trimmed);
+  const leaf = trimmed.split('/').pop() ?? trimmed;
+  const leafNormalized = normalizeGeneratedAssetId(leaf);
+  return [...new Set([trimmed, normalized, leaf, leafNormalized].filter(Boolean))];
+}
+
 export async function assetDownloadUrl(
   c: Context<CloudEnv>,
   db: Pool,
@@ -138,17 +153,18 @@ export async function assetDownloadUrl(
   if (!store) throw new Error('Missing application storage');
   const actor = c.get('actor');
   const workspace = actor.workspaceId;
-  const normalized = normalizeGeneratedAssetId(asset);
+  const candidates = resolveAssetLookupCandidates(asset);
+  if (!candidates.length) return c.body(null, 404);
   const { rows } = await db.query<Media & { exact?: boolean }>(
     `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
       (a.asset_id = $3) AS exact
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
     LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = ANY($4::text[]))
       AND ${tvProjectReadableSql('p.', '$5', '$6')}
     ORDER BY exact DESC LIMIT 1`,
-    [workspace, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+    [workspace, project, asset, candidates, actor.workspaceType ?? 'personal', actor.memberId],
   );
   if (!rows.length) return c.body(null, 404);
   const filename = requestedFilename?.trim() || asset;
@@ -165,17 +181,18 @@ export async function assetDownloadUrl(
 export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string, asset?: string) {
   if (!asset || project === internalProjectId) return c.body(null, 404);
   const actor = c.get('actor');
-  const normalized = normalizeGeneratedAssetId(asset);
+  const candidates = resolveAssetLookupCandidates(asset);
+  if (!candidates.length) return c.body(null, 404);
   const { rows } = await db.query<Media & { exact?: boolean }>(
     `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
       (a.asset_id = $3) AS exact
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
     LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = ANY($4::text[]))
       AND ${tvProjectReadableSql('p.', '$5', '$6')}
     ORDER BY exact DESC LIMIT 1`,
-    [actor.workspaceId, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+    [actor.workspaceId, project, asset, candidates, actor.workspaceType ?? 'personal', actor.memberId],
   );
   return file(c, db, rows[0], asset);
 }

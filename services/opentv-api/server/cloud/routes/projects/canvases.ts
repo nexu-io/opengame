@@ -10,7 +10,7 @@ import type { Media } from '../../pilot/media.ts';
 import { redis } from '../../runtime.ts';
 import { stitchProgressKey, type MediaJob } from '../../workers/media/jobs.ts';
 import { transport, type Transport } from '../../workers/gen/queue.ts';
-import { normalizeGeneratedAssetId, signed, stores } from '../assets/media.ts';
+import { resolveAssetLookupCandidates, signed, stores } from '../assets/media.ts';
 import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './bind-asset.ts';
 import { applyNodeMutationWithDownstreamStale, publishCanvasUpdated } from './canvas-mutations.ts';
 import { body, checkTvProjectAccess, router, transaction, tvProjectReadableSql } from './common.ts';
@@ -441,13 +441,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       return c.json({ error: 'No generated video clips available to stitch.' }, 400);
     }
 
-    const assetCandidates = (rawId: string): string[] => {
-      const normalized = normalizeGeneratedAssetId(rawId);
-      const leaf = rawId.split('/').pop() ?? rawId;
-      const leafNormalized = normalizeGeneratedAssetId(leaf);
-      return [...new Set([rawId, normalized, leaf, leafNormalized].filter(Boolean))];
-    };
-    const lookupIds = [...new Set([...plan.clips, ...plan.audio].flatMap(assetCandidates))];
+    const lookupIds = [...new Set([...plan.clips, ...plan.audio].flatMap(resolveAssetLookupCandidates))];
     const assetRows = await db.query<{ asset_id: string }>(
       `SELECT asset_id FROM tv_project_assets
        WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[])`,
@@ -455,7 +449,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     );
     const existingSet = new Set(assetRows.rows.map(r => r.asset_id));
     const resolveCanonicalAssetId = (rawId: string): string | null => {
-      for (const candidate of assetCandidates(rawId)) {
+      for (const candidate of resolveAssetLookupCandidates(rawId)) {
         if (existingSet.has(candidate)) return candidate;
       }
       return null;
