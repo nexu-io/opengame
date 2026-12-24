@@ -347,7 +347,7 @@ export function AssetsGuestEmptyState({ suppressViewTracking = false }: { suppre
             hook_id: 'onboarding_signin',
             entry_id: clickedEntryId,
           });
-          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
+          openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId }, { signInClickReported: true });
         }}
       >
         <RemixIcon name="login-box-line" size={16} />

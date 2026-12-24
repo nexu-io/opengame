@@ -386,7 +386,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies, hostedPopupMeta, hostedPopupOrigin } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -5903,7 +5903,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Validate the selected browser session before including authenticated editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const embeddedAuth = Boolean(embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity);
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
+      const popupOrigin = notFoundRoute || previewHostRequests.has(c.req.raw) ? null : hostedPopupOrigin(config, publicOrigin, requestUrl);
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${hostedPopupMeta(config, popupOrigin)}${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
@@ -5926,11 +5927,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
-      const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
-      const document = legacyDocument ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
+      const document = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
       const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
-      const documentSecurityHeaders = documentPolicy(publicOrigin, allowSameOriginEmbed);
+      const documentSecurityHeaders = documentPolicy(publicOrigin, allowSameOriginEmbed, Boolean(popupOrigin));
       const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
         bytes,
         c.req.header('accept-encoding'),

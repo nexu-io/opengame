@@ -1,3 +1,5 @@
+import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
+import { hostedPopupApi } from '../utils/hostedPopup';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { dispatchPrivateAccountChanged } from './swrCache';
 import { useEffect, useRef, useState } from 'react';
@@ -48,7 +50,7 @@ export interface EntitlementPromoModalProps {
 }
 
 export function EntitlementPromoModal(props: EntitlementPromoModalProps) {
-  if (props.mode === 'guest' && isEmbeddedAuthEnabled() && !isDesktopApp()) return <EmbeddedLoginModal {...props} />;
+  if (props.mode === 'guest' && (hostedPopupApi || isEmbeddedAuthEnabled()) && !isDesktopApp()) return <EmbeddedLoginModal {...props} />;
   return <EntitlementMarketingModal {...props} />;
 }
 
@@ -179,26 +181,7 @@ function EntitlementMarketingModal({
   const handlePrimaryCta = () => {
     if (busy) return;
     setBusy(true);
-    void trackMotion('ui_click', {
-      page_name: 'studio',
-      area: 'entitlement_modal',
-      element: isGuest ? 'sign_in' : 'view_plans',
-      hook_id: hookId,
-      entry_id: entryId,
-      ...attrFields,
-    });
-    trackV2ElementClicked(
-      {
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'entitlement_gate',
-        element: isGuest ? 'sign_in' : 'upgrade',
-        hook_id: normalizeHookId(hookId),
-        entry_id: entryId,
-        ...templateTrackingIds(attribution),
-      },
-      { studio: attribution?.studioId ?? routeCtx.studio },
-    );
+    reportEntitlementPrimaryClick(isGuest, hookId, entryId, attribution, routeCtx);
     if (isGuest) {
       const fullPageUrl = buildLoginUrl(returnTo, { hookId, entryId });
       if (preferPopup && !isDesktopApp()) {

@@ -18,6 +18,9 @@ export type AuthPopupOutcome =
   | { readonly kind: 'timeout' };
 
 export interface OpenAuthPopupOptions {
+  /** Reserve the window in the click, then navigate after the provider returns its authorization URL. */
+  readonly prepareUrl?: () => Promise<string>;
+  readonly requireWindowSource?: boolean;
   /** Cancel only this caller's attempt, without affecting a replacement popup. */
   readonly signal?: AbortSignal;
   /** Optional caller-supplied attempt correlation id (auto-generated when omitted). */
@@ -208,11 +211,12 @@ export function openAuthPopup(
   const handleSignal = (raw: unknown) => {
     if (!isAuthPopupResultMessage(raw)) return;
     if (!matchesAttempt(raw)) return;
-    finish({ kind: raw.status }, true);
+    finish({ kind: raw.status === 'provider-error' ? 'cancelled' : raw.status }, true);
   };
 
   const onMessage = (event: MessageEvent) => {
     if (event.origin !== expectedOrigin) return;
+    if (options.requireWindowSource && (!popupRef || event.source !== popupRef)) return;
     if (popupRef && event.source && event.source !== popupRef) return;
     if (motionLaneEnabled() && event.source && event.source === popupRef &&
         event.data?.type === 'om:account-switch-start' && event.data.attemptId === attemptId &&
@@ -285,7 +289,7 @@ export function openAuthPopup(
 
   let opened: Window | null = null;
   try {
-    opened = window.open(targetUrl, `${POPUP_WINDOW_NAME_PREFIX}${attemptId}`, buildPopupFeatures());
+    opened = window.open(options.prepareUrl ? 'about:blank' : targetUrl, `${POPUP_WINDOW_NAME_PREFIX}${attemptId}`, buildPopupFeatures());
   } catch {
     opened = null;
   }
@@ -300,6 +304,11 @@ export function openAuthPopup(
   }
 
   popupRef = opened;
+  if (options.prepareUrl) {
+    void options.prepareUrl().then(destination => {
+      if (!settled && !opened.closed) opened.location.replace(destination);
+    }).catch(() => finish({ kind: 'error' }, true));
+  }
   try {
     opened.focus();
   } catch {

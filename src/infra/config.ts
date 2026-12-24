@@ -21,7 +21,7 @@ import {
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
-import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
+import { normalizeStrictHttpsCspOrigin, studioCspEnforced } from './studio-csp.ts';
 import { mergedSiteEnvSchema, mergedSiteOrigins, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -84,6 +84,7 @@ const rawConfigSchema = z.object({
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE: booleanEnv.optional(),
+  STUDIO_HOSTED_POPUP_ORIGIN: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE_ORIGIN: z.string().min(1).optional(),
   AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
   // Runtime kill switch for the post-sign-in AMR browser session sync (`/auth/amr-session/sync`).
@@ -391,6 +392,28 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (!hasIsolatedStudioContentOrigins(config) ||
         !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: origin })) {
       throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires isolated HTTPS app and content hostnames.');
+    }
+  }
+  if (config.STUDIO_HOSTED_POPUP_ORIGIN) {
+    const site = config.STUDIO_HOSTED_POPUP_ORIGIN;
+    const sites = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
+    if (!config.APP_MERGED_SITE_PASSTHROUGH || !sites.includes(site) || normalizeStrictHttpsCspOrigin(site) !== site ||
+        new URL(site).hostname === new URL(config.APP_PUBLIC_ORIGIN).hostname) {
+      throw new Error('INVALID_CONFIG: STUDIO_HOSTED_POPUP_ORIGIN requires one registered HTTPS passthrough site distinct from the legacy host.');
+    }
+    if (!studioCspEnforced(config, site) || !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: site })) {
+      throw new Error('INVALID_CONFIG: STUDIO_HOSTED_POPUP_ORIGIN requires enforced CSP on that exact origin and isolated content hosts.');
+    }
+    if (config.AMR_EMBEDDED_AUTH_ENABLED || config.AUTH_MODE !== 'oidc' || !config.OIDC_ISSUER) {
+      throw new Error('INVALID_CONFIG: STUDIO_HOSTED_POPUP_ORIGIN requires OIDC and AMR_EMBEDDED_AUTH_ENABLED=false.');
+    }
+    // Never enable credential entry from the general API default. Keep hosted navigation
+    // available when the explicit endpoint is missing or outside the trusted issuer origin.
+    const api = normalizeStrictHttpsCspOrigin(env.OPENDESIGN_API_URL);
+    if (!api || api !== config.OPENDESIGN_API_URL || api !== new URL(config.OIDC_ISSUER).origin ||
+        sites.includes(api) || api === new URL(config.APP_PUBLIC_ORIGIN).origin ||
+        !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: api })) {
+      config.STUDIO_HOSTED_POPUP_ORIGIN = undefined;
     }
   }
   if (isProductionCloud) {

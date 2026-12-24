@@ -37,7 +37,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
   });
 }
 
-async function createOidcHarness(options: { motionLane?: boolean; failTokenExchange?: boolean; configOverrides?: Record<string, string | undefined> } = {}) {
+async function createOidcHarness(options: { gateway?: Record<string, string>; motionLane?: boolean; failTokenExchange?: boolean; configOverrides?: Record<string, string | undefined> } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const publicJwk = await exportJWK(publicKey);
   const kid = 'popup-test-kid-1';
@@ -95,7 +95,7 @@ async function createOidcHarness(options: { motionLane?: boolean; failTokenExcha
   app.route('/', createAuthRoutes({ config, store, cache, oidc, motionLane: options.motionLane }));
 
   async function authorizeLogin(path: string, run?: (res: Response) => Promise<string>, cookie?: string) {
-    const res = await app.request(path, cookie ? { headers: { Cookie: cookie } } : {});
+    const res = await app.request(path, { headers: { ...options.gateway, ...(cookie && { Cookie: cookie }) } });
     assert.equal(res.status, run ? 200 : 302);
     const location = run ? await run(res) : res.headers.get('location')!;
     const authorize = new URL(location);
@@ -861,4 +861,68 @@ describe('Hosted OIDC failure responses stay as users saw them before diagnostic
       assert.equal(await res.text(), 'Internal Server Error');
     }
   });
+});
+
+
+it('keeps the hosted window sessionless and only lets the same account complete one bound silent exchange', async () => {
+  const site = 'https://studio.example.test';
+  const gateway = { host: 'gateway.example.test', 'x-od-public-origin': site };
+  const harness = await createOidcHarness({ gateway, configOverrides: {
+    APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_GATEWAY_HOST: gateway.host, APP_MERGED_SITE_PASSTHROUGH: 'true',
+    STUDIO_CSP_ENFORCE_ORIGIN: site, STUDIO_HOSTED_POPUP_ORIGIN: site, TRUST_PROXY_HOPS: '1',
+    PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', OPENDESIGN_API_URL: 'https://idp.example.test',
+  } });
+  const { app, authorizeLogin, selectSubject } = harness;
+  const complete = async (state: string, cookie: string) => app.request('/auth/callback?code=fixture&state=' + encodeURIComponent(state), {
+    headers: { ...gateway, cookie },
+  });
+  const cookiePair = (res: Response, prefix: string) => {
+    const pair = res.headers.getSetCookie().find(value => value.startsWith(prefix))?.split(';')[0];
+    assert.ok(pair);
+    return pair;
+  };
+  const probe = async (id: string, cookie: string, merged = true) => {
+    const response = await app.request('/auth/session', { headers: { ...(merged && gateway), cookie, 'x-studio-popup-id': id } });
+    return response.json() as Promise<{ authenticated: boolean; popupReady?: boolean }>;
+  };
+  for (const [error, status] of [['login_required', 'error'], ['access_denied', 'cancelled']] as const) {
+    const popup = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=studio_cancel');
+    const response = await app.request('/auth/callback?error=' + error + '&state=' + encodeURIComponent(popup.state), {
+      headers: { ...gateway, cookie: cookiePair(popup.res, 'om_oidc_tx=') },
+    });
+    assert.ok((await response.text()).includes('status: "' + status + '"'));
+    assert.equal(harness.store.sessions.size, 0);
+  }
+  for (const scenario of ['match', 'switched', 'signed-out']) {
+    const id = 'studio_' + scenario;
+    selectSubject('first');
+    const interactive = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=' + id);
+    const intent = cookiePair(interactive.res, 'om_oidc_intent=');
+    assert.equal(interactive.authorize.searchParams.get('redirect_uri'), site + '/studio/auth/callback');
+    const response = await complete(interactive.state, intent + '; ' + cookiePair(interactive.res, 'om_oidc_tx='));
+    assert.equal(response.status, 200);
+    assert.equal(harness.store.sessions.size, 0);
+    assert.equal((await probe(id, intent)).popupReady, true);
+    assert.equal((await probe(id, '')).popupReady, false);
+    assert.equal((await probe(id + 'other', intent)).popupReady, false);
+    assert.equal((await probe(id, intent, false)).popupReady, undefined);
+    const exchange = async () => {
+      const returnTo = '/auth/silent-complete?popup_id=' + id;
+      const silent = await authorizeLogin('/auth/login?prompt=none&returnTo=' + encodeURIComponent(returnTo), undefined, intent);
+      if (scenario === 'switched') selectSubject('other');
+      const binding = scenario === 'signed-out' ? 'om_oidc_intent=changed' : intent;
+      return complete(silent.state, binding + '; ' + cookiePair(silent.res, 'om_oidc_silent_'));
+    };
+    const result = await exchange();
+    if (scenario === 'match') {
+      assert.equal(result.headers.get('location'), '/auth/silent-complete?popup_id=' + id);
+      const session = cookiePair(result, 'om_sso_session_');
+      assert.equal((await probe(id, intent + '; ' + session)).authenticated, true);
+      assert.match((await exchange()).headers.get('location') ?? '', /od_sso=miss/);
+      harness.store.sessions.clear();
+    } else {
+      assert.match(result.headers.get('location') ?? '', /od_sso=miss/);
+      assert.equal(harness.store.sessions.size, 0);
+    }
+  }
 });
