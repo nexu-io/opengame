@@ -670,10 +670,10 @@ export async function priceSelectedCanvasNodes<
   let catalogInFlight: Promise<CloudCatalogModelEntry[] | undefined> | undefined;
   const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
     if (catalogLoaded) return liveCatalog;
+    if (catalogInFlight) return catalogInFlight;
     // Allow one retry after a failed upfront load (e.g. transient catalog hiccup recovered
     // by the time estimateUnit catches a validation error) while bounding total calls to 2.
     if (catalogAttempts >= 2) return liveCatalog;
-    if (catalogInFlight) return catalogInFlight;
     catalogAttempts += 1;
     if (typeof media.catalog === 'function') {
       catalogInFlight = media.catalog(actor)
