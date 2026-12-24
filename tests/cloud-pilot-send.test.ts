@@ -2724,6 +2724,60 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     'native-audio (video modality) must trigger canvas bypass guard in ask-mode TV canvas chats',
   );
 
+  // 7c. OPEND-8871: a successful stage_produce(dryRun=true) quote followed in the SAME turn by a
+  //     standalone audio/SFX capability call (including draft phase before args arrive) MUST pass
+  //     without tripping the visual canvas bypass guard or aborting the turn.
+  const dualTrackSfxReasons: string[] = [];
+  const dualTrackSfxTranslator = createPilotEventTranslator(async () => {}, 'turn-dual-track-sfx', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { dualTrackSfxReasons.push(reason); },
+  });
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-1',
+      type: 'assistant',
+      text: 'Quoting canvas transition shot first',
+      calls: [
+        { id: 'dt-sp', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'p1', params: { dryRun: true } } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-2',
+      type: 'tool',
+      callId: 'dt-sp',
+      name: 'opendesign_studio_action',
+      outcome: 'ok',
+      text: JSON.stringify({ studio: 'tv', action: 'stage_produce', dryRun: true, quote: { quoteId: 'q1' } }),
+    },
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'dt-sfx', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating 5s bell sfx' }],
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-3',
+      type: 'assistant',
+      text: 'Generating standalone 5s bell SFX',
+      calls: [
+        { id: 'dt-sfx', name: 'opendesign_capability_run', arguments: { capabilityId: 'sound-effects', modality: 'audio', prompt: 'ancient bronze temple bell', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(dualTrackSfxReasons, [], 'OPEND-8871: standalone SFX after successful stage_produce(dryRun=true) must not trip bypass guard');
+
+  // 7d. Visual fallback AFTER a failed stage_produce MUST still trigger standalone_media_fallback_after_stage_produce.
   const postQuoteReasons: string[] = [];
   const postQuoteTranslator = createPilotEventTranslator(async () => {}, 'turn-post-quote', undefined, {
     isTvConversation: () => true,
@@ -2744,10 +2798,27 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     },
   } as unknown as StreamUpdate);
   await postQuoteTranslator.apply({
-    kind: 'draft',
-    text: '',
-    reset: false,
-    tools: [{ callId: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', text: 'Fallback media' }],
+    kind: 'settled',
+    event: {
+      cursor: 'pq-2',
+      type: 'tool',
+      callId: 'pq-sp',
+      name: 'opendesign_studio_action',
+      outcome: 'error',
+      text: JSON.stringify({ studio: 'tv', action: 'stage_produce', ok: false, error: 'QUOTE_FAILED' }),
+    },
+  } as unknown as StreamUpdate);
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-3',
+      type: 'assistant',
+      text: 'Falling back to direct image generation outside canvas',
+      calls: [
+        { id: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', arguments: { capabilityId: 'text-to-image', prompt: 'fallback keyframe', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
   } as unknown as StreamUpdate);
   assert.deepEqual(postQuoteReasons, ['standalone_media_fallback_after_stage_produce']);
 });

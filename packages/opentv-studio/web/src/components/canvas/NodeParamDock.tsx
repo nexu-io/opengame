@@ -389,6 +389,23 @@ interface NodeParamDockProps {
   embedded?: boolean;
 }
 
+const TTS_EMOTION_OPTIONS = [
+  { value: 'neutral', zh: '自然', en: 'Neutral' },
+  { value: 'warm', zh: '温暖', en: 'Warm' },
+  { value: 'solemn', zh: '沉稳', en: 'Solemn' },
+  { value: 'tense', zh: '紧张', en: 'Tense' },
+  { value: 'sad', zh: '悲伤', en: 'Sad' },
+  { value: 'angry', zh: '愤怒', en: 'Angry' },
+  { value: 'excited', zh: '激昂', en: 'Excited' },
+] as const;
+
+const TTS_SPEED_OPTIONS = [
+  { value: 0.8, label: '0.8x' },
+  { value: 1.0, label: '1.0x' },
+  { value: 1.15, label: '1.15x' },
+  { value: 1.3, label: '1.3x' },
+] as const;
+
 function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   state: ReturnType<typeof speechVoiceState>;
   data: CanvasNode['data'];
@@ -397,6 +414,12 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   cancel: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
+  const [emotionDraft, setEmotionDraft] = useState<string>(
+    typeof data.emotion === 'string' && data.emotion.trim() ? data.emotion.trim() : 'neutral',
+  );
+  const [speedDraft, setSpeedDraft] = useState<number>(
+    typeof data.speed === 'number' && Number.isFinite(data.speed) ? data.speed : 1.0,
+  );
   const [refreshing, setRefreshing] = useState(false);
   const { voice, voices, requested, blocked, source } = state;
   const selected = draft ?? voice;
@@ -405,6 +428,13 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   const sample = selected && data.takeHistory?.findLast(take =>
     take.voiceId === selected && take.modelId === data.model && take.providerId === data.providerId,
   )?.outputAssets?.find(asset => asset.kind === 'audio' && asset.role === 'voiceover');
+  const currentEmotion = typeof data.emotion === 'string' && data.emotion.trim() ? data.emotion.trim() : 'neutral';
+  const currentSpeed = typeof data.speed === 'number' && Number.isFinite(data.speed) ? data.speed : 1.0;
+  const prosodyChanged = emotionDraft !== currentEmotion || Math.abs(speedDraft - currentSpeed) > 0.001;
+  const canConfirm = Boolean(
+    (draft?.trim() && (state.acceptsVoiceId || voices.includes(draft)))
+    || (prosodyChanged && (Boolean(selected) || !blocked)),
+  );
   return (
     <div className="otv-form-stack" style={{ gap: 'var(--od-space-8)', overflowWrap: 'anywhere' }}>
       <strong>{isZh ? '本镜音色' : 'Voice for this shot'}</strong>
@@ -427,9 +457,43 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
           ))}
         </div>
       )}
+      <div className="otv-form-stack" style={{ gap: 'var(--od-space-4)' }}>
+        <span className="otv-subtle">{isZh ? '情绪表达 (emotion)' : 'Emotion'}</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-4)' }}>
+          {TTS_EMOTION_OPTIONS.map(opt => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant="plain"
+              aria-pressed={emotionDraft === opt.value}
+              className={cn('otv-chip', emotionDraft === opt.value && 'active')}
+              onClick={() => setEmotionDraft(opt.value)}
+            >
+              {isZh ? opt.zh : opt.en}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="otv-form-stack" style={{ gap: 'var(--od-space-4)' }}>
+        <span className="otv-subtle">{isZh ? '语速 (speed)' : 'Speed'}</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-4)' }}>
+          {TTS_SPEED_OPTIONS.map(opt => (
+            <Button
+              key={opt.value}
+              type="button"
+              variant="plain"
+              aria-pressed={Math.abs(speedDraft - opt.value) < 0.01}
+              className={cn('otv-chip', Math.abs(speedDraft - opt.value) < 0.01 && 'active')}
+              onClick={() => setSpeedDraft(opt.value)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
       {blocked && state.canUseBuiltIn && (
         <Button type="button" size="xs" variant="primary"
-          onClick={() => apply({ voiceId: '', speakerVoice: '', voiceSource: 'built-in' })}>
+          onClick={() => apply({ voiceId: '', speakerVoice: '', voiceSource: 'built-in', emotion: emotionDraft, speed: speedDraft })}>
           {isZh ? '本镜使用内置音色' : 'Use built-in voice for this shot'}
         </Button>
       )}
@@ -460,13 +524,17 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
           {isZh ? '恢复原模型' : 'Restore model'} · {speechVoiceLabel(previous.voiceId, isZh)}
         </Button>
       )}
-      {(voices.length > 0 || state.acceptsVoiceId) && (
+      {(voices.length > 0 || state.acceptsVoiceId || prosodyChanged) && (
         <>
           <span className="otv-subtle">{isZh ? '只改本镜，确认后不会自动生成。' : 'Only this shot changes. Generating is a separate step.'}</span>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--od-space-4)' }}>
             <Button type="button" size="xs" variant="plain" onClick={cancel}>{isZh ? '取消' : 'Cancel'}</Button>
-            <Button type="button" size="xs" variant="primary" disabled={!draft?.trim() || (!state.acceptsVoiceId && !voices.includes(draft))}
-              onClick={() => apply({ voiceId: draft, speakerVoice: draft })}>
+            <Button type="button" size="xs" variant="primary" disabled={!canConfirm}
+              onClick={() => apply({
+                ...(draft?.trim() ? { voiceId: draft.trim(), speakerVoice: draft.trim() } : {}),
+                emotion: emotionDraft,
+                speed: speedDraft,
+              })}>
               {isZh ? '确认音色' : 'Confirm voice'}
             </Button>
           </div>
