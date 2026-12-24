@@ -2,12 +2,16 @@ import { prismGuideFiles } from '../../shared/template-motion-guide-document.ts'
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
-import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+import { isStudioHome } from '../../shared/merged-studio-path.ts';
+import { studioCspEnforced, DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 
-function studioCspEnforced(config: AppConfig, publicOrigin: string): boolean {
-  return config.STUDIO_CSP_ENFORCE_ORIGIN
-    ? config.STUDIO_CSP_ENFORCE_ORIGIN === publicOrigin
-    : config.STUDIO_CSP_ENFORCE === true;
+export function hostedPopupOrigin(config: AppConfig, publicOrigin: string, url: URL): string | null {
+  if (publicOrigin !== config.STUDIO_HOSTED_POPUP_ORIGIN || !studioCspEnforced(config, publicOrigin)) return null;
+  if (['embed', 'preview', 'hostChrome', 'share', 'play', 'game', 'work'].some(key => url.searchParams.has(key))) return null;
+  if (/^(?:404|preview|share|play|work)$/.test(url.searchParams.get('page') ?? '')) return null;
+  const home = isStudioHome(url.pathname.replace(/^\/studios\//, '/'));
+  return home || /^\/(?:index\.html|agent|explore|create|studios|settings|assets|editor(?:\/[a-zA-Z0-9_-]+)?)?\/?$/.test(url.pathname)
+    ? config.OPENDESIGN_API_URL : null;
 }
 
 export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {

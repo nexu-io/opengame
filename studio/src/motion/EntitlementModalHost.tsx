@@ -114,7 +114,7 @@ export function EntitlementModalHost() {
         },
         {
           studio: active.request.attribution?.studioId ?? activeCtx?.studio ?? fallbackArrival?.studio,
-          workType: active.request.attribution?.modality === 'video' ? 'motion' : undefined,
+          workType: active.request.attribution?.workType ?? (active.request.attribution?.modality === 'video' ? 'motion' : undefined),
           viewKey,
         },
       );

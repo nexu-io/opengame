@@ -1,7 +1,8 @@
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
 export type { RegisteredLoginErrorCode } from './oneTapErrors';
 import { activeSignupGrant } from '../../../shared/signup-grant';
-import { useEffect, useRef, useState } from 'react';
+import { hostedPopupApi, hostedPopupPending, subscribeHostedPopup } from '../utils/hostedPopup';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -121,7 +122,7 @@ type StoredAttribution = {
 let oneTapGeneration = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
-
+subscribeHostedPopup(() => { if (hostedPopupPending()) cancelLocalOneTapRuntime(); });
 function createFetchSignal(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   return AbortSignal.any([parentSignal, timeoutSignal]);
@@ -721,6 +722,7 @@ export function useMotionGoogleOneTap({
     };
   }, []);
 
+  const popupPending = useSyncExternalStore(subscribeHostedPopup, hostedPopupPending, () => false);
   const silentSyncPending = useOdSilentSignInPending();
   const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
   useEffect(() => {
@@ -728,11 +730,9 @@ export function useMotionGoogleOneTap({
     window.addEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
     return () => window.removeEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
   }, []);
-  const challengeReadyRef = useRef(onChallengeReady);
+  const challengeReadyRef = useRef(onChallengeReady), buttonReadyRef = useRef(onButtonReady), stayOnPageRef = useRef(stayOnPage);
   challengeReadyRef.current = onChallengeReady;
-  const buttonReadyRef = useRef(onButtonReady);
   buttonReadyRef.current = onButtonReady;
-  const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const oneTapSupported =
     (!silentSyncPending || Boolean(explicitButton)) &&
@@ -742,7 +742,7 @@ export function useMotionGoogleOneTap({
     !isCloudOneTapDisabled() &&
     typeof window !== 'undefined' &&
     window.parent === window &&
-    !isKnownCrawler();
+    !isKnownCrawler() && !popupPending && !(hostedPopupApi && modalOpen);
   const eligible = oneTapSupported && documentVisible && !accountError &&
     account !== null &&
     account.state === 'signed-out' &&

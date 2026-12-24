@@ -49,6 +49,21 @@ describe('popupAuth', () => {
     expect(outcome).toEqual({ kind: 'blocked' });
   });
 
+  it('requires the exact provider window as well as the origin and current attempt', async () => {
+    const popup = createMockPopup() as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(popup);
+    const attemptId = 'studio_current_attempt';
+    const result = openAuthPopup('/auth/login', { attemptId, requireWindowSource: true });
+    const data = { type: AUTH_POPUP_MESSAGE_TYPE, status: 'error', attemptId, ts: Date.now() };
+    const origin = window.location.origin;
+    deliverPopupMessage(window, { data, origin, source: null });
+    deliverPopupMessage(window, { data, origin, source: window });
+    deliverPopupMessage(window, { data, origin: 'https://other.example.test', source: popup });
+    deliverPopupMessage(window, { data: { ...data, attemptId: 'studio_previous_attempt' }, origin, source: popup });
+    deliverPopupMessage(window, { data: { ...data, status: 'success' }, origin, source: popup });
+    await expect(result).resolves.toEqual({ kind: 'success' });
+  });
+
   it('cleans up only the aborted attempt, not a replacement popup', async () => {
     const first = createMockPopup();
     const second = createMockPopup();
