@@ -1,8 +1,9 @@
 /**
  * Standalone offline two-phase migration CLI: copies legacy Design Studio metadata
- * from `opengame` PostgreSQL (`public.design_projects`, `public.design_project_versions`)
- * into the independent `opendesign` PostgreSQL database (`design_projects`,
- * `design_project_versions`, optional `design_project_comments`).
+ * from `opengame` PostgreSQL (`public.design_projects`, `public.design_project_versions`,
+ * optional `public.design_exports`) into the independent `opendesign` PostgreSQL database
+ * (`design_projects`, `design_project_versions`, optional `design_project_comments` and
+ * `design_superagent_exports`).
  *
  * Zero file copying: reuses existing `shelf_project_id` references in shared AMR Shelf.
  * Never imported or executed inside the online `opendesign-api` HTTP request path.
@@ -10,11 +11,13 @@
  * Usage:
  *   Pass 1 (after dark release, before cutover):
  *     OPENGAME_DATABASE_URL=... OPENDESIGN_DATABASE_URL=... \
- *       node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js --mode=full
+ *       node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js \
+ *         --mode=full --include-comments --include-exports
  *
  *   Pass 2 (immediately after cutover closes legacy `/motion-api/design/*` writes):
  *     OPENGAME_DATABASE_URL=... OPENDESIGN_DATABASE_URL=... \
- *       node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js --mode=incremental --since=<T1_ISO>
+ *       node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js \
+ *         --mode=incremental --since=<T1_ISO> --include-comments --include-exports
  */
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +28,7 @@ export interface LegacyMigrationOptions {
   sinceIso?: string;
   overlapMinutes?: number;
   includeComments?: boolean;
+  includeExports?: boolean;
   dryRun?: boolean;
 }
 
@@ -39,6 +43,7 @@ export interface LegacyMigrationReport {
   skippedProjects: number;
   insertedVersions: number;
   insertedComments: number;
+  insertedExports: number;
 }
 
 interface LegacyProjectRow {
@@ -60,6 +65,70 @@ interface LegacyVersionRow {
   number: number;
   data: Record<string, unknown>;
   created_at: Date;
+}
+
+interface LegacyExportRow {
+  export_id: string;
+  project_id: string;
+  format: string;
+  shelf_project_id: string;
+  shelf_path: string;
+  shelf_revision: string;
+  data: Record<string, unknown>;
+  created_at: Date;
+}
+
+interface ExistingTargetProjectRow {
+  project_id: string;
+  head_revision: string;
+  current_version_id: string | null;
+  title: string;
+  entry_path: string;
+  exports_shelf_project_id: string | null;
+  updated_at: Date | string;
+  deleted_at: Date | string | null;
+}
+
+function sameOptionalTimestamp(a: Date | string | null, b: Date | null): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  const aDate = a instanceof Date ? a : toTimestamp(a, new Date(NaN));
+  return Number.isFinite(aDate.getTime()) && aDate.getTime() === b.getTime();
+}
+
+export function shouldUpdateExistingProject(
+  existing: ExistingTargetProjectRow,
+  incoming: {
+    highestRevision: bigint;
+    currentVersionId: string | null;
+    title: string;
+    entryPath: string;
+    exportsShelfProjectId: string | null;
+    updatedAt: Date;
+    deletedAt: Date | null;
+  },
+): 'advance_revision' | 'sync_metadata' | 'none' {
+  const targetHead = BigInt(existing.head_revision);
+  if (incoming.highestRevision > targetHead) {
+    return 'advance_revision';
+  }
+  if (incoming.highestRevision < targetHead) {
+    // Never overwrite a project that has already moved ahead via the new entrypoint.
+    return 'none';
+  }
+  const existingUpdatedAt = existing.updated_at instanceof Date
+    ? existing.updated_at
+    : toTimestamp(existing.updated_at, new Date(0));
+  if (incoming.updatedAt.getTime() <= existingUpdatedAt.getTime()) {
+    return 'none';
+  }
+  const metadataChanged =
+    existing.title !== incoming.title ||
+    existing.entry_path !== incoming.entryPath ||
+    !sameOptionalTimestamp(existing.deleted_at, incoming.deletedAt) ||
+    (incoming.currentVersionId !== null && existing.current_version_id !== incoming.currentVersionId) ||
+    (incoming.exportsShelfProjectId !== null && existing.exports_shelf_project_id !== incoming.exportsShelfProjectId);
+  return metadataChanged ? 'sync_metadata' : 'none';
 }
 
 function mapLegacyVersionSource(raw: unknown): 'init' | 'manual' | 'visual' | 'agent' | 'restore' | 'fork' | 'import' {
@@ -128,6 +197,7 @@ export async function runLegacyDesignMigration(
 
   let legacyProjects: LegacyProjectRow[] = [];
   const versionsByProject = new Map<string, LegacyVersionRow[]>();
+  const exportsByProject = new Map<string, LegacyExportRow[]>();
 
   // Read legacy data strictly inside a READ ONLY transaction on opengame PG.
   await sourceDb.query('BEGIN READ ONLY');
@@ -167,6 +237,21 @@ export async function runLegacyDesignMigration(
         list.push(ver);
         versionsByProject.set(ver.project_id, list);
       }
+
+      if (options.includeExports) {
+        const exportRes = await sourceDb.query<LegacyExportRow>(
+          `SELECT export_id, project_id, format, shelf_project_id, shelf_path, shelf_revision, data, created_at
+             FROM public.design_exports
+            WHERE project_id = ANY($1::text[])
+            ORDER BY project_id ASC, created_at ASC, export_id ASC`,
+          [projectIds],
+        );
+        for (const exp of exportRes.rows) {
+          const list = exportsByProject.get(exp.project_id) ?? [];
+          list.push(exp);
+          exportsByProject.set(exp.project_id, list);
+        }
+      }
     }
     await sourceDb.query('COMMIT');
   } catch (error) {
@@ -185,6 +270,7 @@ export async function runLegacyDesignMigration(
     skippedProjects: 0,
     insertedVersions: 0,
     insertedComments: 0,
+    insertedExports: 0,
   };
 
   for (const row of legacyProjects) {
@@ -214,35 +300,60 @@ export async function runLegacyDesignMigration(
       ? data.exportsShelfProjectId.trim()
       : null;
     const visibility = row.workspace_type === 'team' ? 'team' : 'private';
-    const createdAt = toTimestamp(data.createdAt, row.updated_at);
-    const updatedAt = toTimestamp(data.updatedAt, row.updated_at);
-    const deletedAt = data.trashedAt ? toTimestamp(data.trashedAt, row.updated_at) : null;
+    const rowUpdatedAt = row.updated_at instanceof Date ? row.updated_at : toTimestamp(row.updated_at, new Date());
+    const dataUpdatedAt = toTimestamp(data.updatedAt, rowUpdatedAt);
+    const createdAt = toTimestamp(data.createdAt, rowUpdatedAt);
+    const updatedAt = dataUpdatedAt.getTime() >= rowUpdatedAt.getTime() ? dataUpdatedAt : rowUpdatedAt;
+    const deletedAt = data.trashedAt ? toTimestamp(data.trashedAt, updatedAt) : null;
+    const legacyExports = options.includeExports ? (exportsByProject.get(row.project_id) ?? []) : [];
 
     if (options.dryRun) {
-      const existing = await targetDb.query<{ project_id: string; head_revision: string; updated_at: Date }>(
-        'SELECT project_id, head_revision, updated_at FROM design_projects WHERE project_id = $1',
+      const existingRes = await targetDb.query<ExistingTargetProjectRow>(
+        `SELECT project_id, head_revision, current_version_id, title, entry_path,
+                exports_shelf_project_id, updated_at, deleted_at
+           FROM design_projects
+          WHERE project_id = $1`,
         [row.project_id],
       );
-      if (!existing.rows.length) {
+      const existing = existingRes.rows[0];
+      if (!existing) {
         report.insertedProjects += 1;
         report.insertedVersions += legacyVersions.length;
-      } else if (BigInt(existing.rows[0]!.head_revision) < highestRevision) {
-        report.updatedProjects += 1;
+        report.insertedExports += legacyExports.length;
       } else {
-        report.skippedProjects += 1;
+        const action = shouldUpdateExistingProject(existing, {
+          highestRevision,
+          currentVersionId: row.current_version_id,
+          title,
+          entryPath,
+          exportsShelfProjectId,
+          updatedAt,
+          deletedAt,
+        });
+        if (action !== 'none') {
+          report.updatedProjects += 1;
+        } else {
+          report.skippedProjects += 1;
+        }
+        if (legacyExports.length > 0) {
+          const existingExpRes = await targetDb.query<{ export_id: string }>(
+            'SELECT export_id FROM design_superagent_exports WHERE project_id = $1',
+            [row.project_id],
+          );
+          const existingExpIds = new Set(existingExpRes.rows.map(r => r.export_id));
+          report.insertedExports += legacyExports.filter(exp => !existingExpIds.has(exp.export_id)).length;
+        }
       }
       continue;
     }
 
     await targetDb.query('BEGIN');
     try {
-      const existingRes = await targetDb.query<{
-        project_id: string;
-        head_revision: string;
-        current_version_id: string | null;
-        updated_at: Date;
-      }>(
-        'SELECT project_id, head_revision, current_version_id, updated_at FROM design_projects WHERE project_id = $1 FOR UPDATE',
+      const existingRes = await targetDb.query<ExistingTargetProjectRow>(
+        `SELECT project_id, head_revision, current_version_id, title, entry_path,
+                exports_shelf_project_id, updated_at, deleted_at
+           FROM design_projects
+          WHERE project_id = $1 FOR UPDATE`,
         [row.project_id],
       );
 
@@ -328,9 +439,19 @@ export async function runLegacyDesignMigration(
       report.insertedVersions += addedVersionCount;
 
       if (!isNewProject && existing) {
-        // Only advance head_revision/current_version_id if the project has NOT been mutated ahead by the new entrypoint.
-        const targetHead = BigInt(existing.head_revision);
-        if (highestRevision > targetHead) {
+        // Advance head_revision or sync non-revision metadata (title, entry_path, trash/restore,
+        // current_version_id, exports_shelf_project_id) only if the project has NOT been mutated ahead
+        // by the new entrypoint.
+        const action = shouldUpdateExistingProject(existing, {
+          highestRevision,
+          currentVersionId: row.current_version_id,
+          title,
+          entryPath,
+          exportsShelfProjectId,
+          updatedAt,
+          deletedAt,
+        });
+        if (action === 'advance_revision') {
           const targetCurrentVersion = row.current_version_id ?? existing.current_version_id;
           await targetDb.query(
             `UPDATE design_projects
@@ -338,16 +459,76 @@ export async function runLegacyDesignMigration(
                     current_version_id = COALESCE($3, current_version_id),
                     title = $4,
                     entry_path = $5,
+                    exports_shelf_project_id = COALESCE($6, exports_shelf_project_id),
+                    updated_at = GREATEST(updated_at, $7),
+                    deleted_at = $8
+              WHERE project_id = $1`,
+            [
+              row.project_id,
+              String(highestRevision),
+              targetCurrentVersion,
+              title,
+              entryPath,
+              exportsShelfProjectId,
+              updatedAt,
+              deletedAt,
+            ],
+          );
+          report.updatedProjects += 1;
+        } else if (action === 'sync_metadata') {
+          const targetCurrentVersion = row.current_version_id ?? existing.current_version_id;
+          await targetDb.query(
+            `UPDATE design_projects
+                SET current_version_id = COALESCE($2, current_version_id),
+                    title = $3,
+                    entry_path = $4,
+                    exports_shelf_project_id = COALESCE($5, exports_shelf_project_id),
                     updated_at = GREATEST(updated_at, $6),
                     deleted_at = $7
               WHERE project_id = $1`,
-            [row.project_id, String(highestRevision), targetCurrentVersion, title, entryPath, updatedAt, deletedAt],
+            [
+              row.project_id,
+              targetCurrentVersion,
+              title,
+              entryPath,
+              exportsShelfProjectId,
+              updatedAt,
+              deletedAt,
+            ],
           );
           report.updatedProjects += 1;
         } else if (addedVersionCount > 0) {
           report.updatedProjects += 1;
         } else {
           report.skippedProjects += 1;
+        }
+      }
+
+      if (legacyExports.length > 0) {
+        for (const exp of legacyExports) {
+          const expRecord = exp.data && typeof exp.data === 'object' ? exp.data : {};
+          const expCreatedAt = toTimestamp(expRecord.createdAt, exp.created_at);
+          const eInsert = await targetDb.query(
+            `INSERT INTO design_superagent_exports
+              (export_id, project_id, workspace_id, owner_app_user_id, format,
+               shelf_project_id, shelf_path, shelf_revision, record, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+             ON CONFLICT (export_id) DO NOTHING
+             RETURNING export_id`,
+            [
+              exp.export_id,
+              row.project_id,
+              row.canonical_workspace_id,
+              row.canonical_app_user_id,
+              exp.format,
+              exp.shelf_project_id,
+              exp.shelf_path,
+              exp.shelf_revision,
+              JSON.stringify(expRecord),
+              expCreatedAt,
+            ],
+          );
+          if (eInsert.rows.length > 0) report.insertedExports += 1;
         }
       }
 
@@ -396,11 +577,12 @@ export async function runLegacyDesignMigration(
   return report;
 }
 
-function parseCliArgs(argv: string[]): LegacyMigrationOptions {
+export function parseCliArgs(argv: string[]): LegacyMigrationOptions {
   let mode: 'full' | 'incremental' = 'full';
   let sinceIso: string | undefined;
   let overlapMinutes = 5;
   let includeComments = false;
+  let includeExports = false;
   let dryRun = false;
 
   for (const arg of argv) {
@@ -416,6 +598,8 @@ function parseCliArgs(argv: string[]): LegacyMigrationOptions {
       overlapMinutes = Number(arg.slice('--overlap-minutes='.length));
     } else if (arg === '--include-comments') {
       includeComments = true;
+    } else if (arg === '--include-exports') {
+      includeExports = true;
     } else if (arg === '--dry-run') {
       dryRun = true;
     }
@@ -426,6 +610,7 @@ function parseCliArgs(argv: string[]): LegacyMigrationOptions {
     ...(sinceIso !== undefined ? { sinceIso } : {}),
     overlapMinutes,
     includeComments,
+    includeExports,
     dryRun,
   };
 }
