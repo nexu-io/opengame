@@ -266,6 +266,24 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
         }
         return { rows: [], rowCount: count } as unknown as QueryResult;
       }
+      if (/SELECT j\.job_id AS id, j\.run_id AS "runId"/i.test(normalized) && /j\.job_id = ANY\(\$2::text\[\]\)/i.test(normalized)) {
+        const [ws, jobIds] = params as [string, string[]];
+        const idSet = new Set(jobIds);
+        const matched = jobs
+          .filter(j => j.workspaceId === ws && idSet.has(j.jobId))
+          .map(j => ({
+            id: j.jobId,
+            runId: j.runId,
+            projectId: j.projectId,
+            runCreatedAt: new Date(1_700_000_000_000 + (runs.get(j.runId)?.createdSeq ?? 0) * 1000).toISOString(),
+            canvasId: j.canvasId,
+            nodeId: j.nodeId,
+            status: j.status,
+            errorCode: j.errorCode ?? null,
+            errorMessage: j.errorMessage ?? null,
+          }));
+        return { rows: matched, rowCount: matched.length } as unknown as QueryResult;
+      }
       if (/UPDATE tv_dag_runs r SET status = CASE/i.test(normalized)) {
         const [, runId] = params as [string, string];
         const run = runs.get(runId);

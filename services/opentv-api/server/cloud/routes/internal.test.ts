@@ -3106,7 +3106,7 @@ for (const scenario of ['worker started', 'enqueue failed', 'worker won the race
       method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
       body: JSON.stringify({ workspaceId: 'ws', memberId: 'm', canvasId: 'c' }),
     });
-    assert.equal(res.status, scenario === 'worker started' ? 202 : 500, await res.text());
+    assert.equal(res.status, scenario === 'worker started' ? 202 : 503, await res.text());
     assert.equal(runStatus, scenario === 'enqueue failed' ? 'failed' : 'running');
     assert.equal(events.length, 1);
     const { job } = JSON.parse(events[0]).payload;

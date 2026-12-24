@@ -3623,56 +3623,34 @@ export function internalSuperAgentRoutes(
         try {
           await bus.enqueueMedia(dispatchItem.payload);
           enqueuedJobIds.push(dispatchItem.jobId);
-          await bus.client
-            .publish(
-              channel(scope.workspaceId) + 'proj:' + projectId,
-              JSON.stringify({
-                type: 'job:progress',
-                projectId,
-                canvasId: dispatchItem.canvasId,
-                nodeId: dispatchItem.editorId,
-                jobId: dispatchItem.jobId,
-                payload: {
-                  job: {
-                    id: dispatchItem.jobId,
-                    runId: dispatchItem.runId,
-                    projectId,
-                    canvasId: dispatchItem.canvasId,
-                    nodeId: dispatchItem.editorId,
-                    status: 'queued',
-                  },
-                },
-                timestamp: new Date().toISOString(),
-              }),
-            )
-            .catch(() => {
-              // fail-open: SSE notification failure must not undo queued media stitch job
-            });
+          await publishJobSnapshots(db, bus.client, scope.workspaceId, [dispatchItem.jobId]).catch(() => {
+            // fail-open: SSE notification failure must not undo queued media stitch job
+          });
         } catch (error) {
           // Isolate failure strictly to un-enqueued jobs; preserve already-enqueued jobs cleanly.
           const failedJobIds = pendingDispatches.slice(i).map(item => item.jobId);
           const msg = error instanceof Error ? error.message : 'Could not queue media stitching.';
-          await db.query(
-            `UPDATE tv_jobs
-             SET status = 'failed', error_code = 'MEDIA_STITCH_ENQUEUE_FAILED', error_message = $3
-             WHERE workspace_id = $1 AND job_id = ANY($2::text[]) AND status = 'queued'`,
-            [scope.workspaceId, failedJobIds, msg.slice(0, 500)],
-          ).catch(() => {
+          await transaction(db, async tx => {
+            const failed = await tx.query(
+              `UPDATE tv_jobs
+               SET status = 'failed', error_code = 'MEDIA_STITCH_ENQUEUE_FAILED', error_message = $3
+               WHERE workspace_id = $1 AND job_id = ANY($2::text[]) AND status = 'queued'`,
+              [scope.workspaceId, failedJobIds, msg.slice(0, 500)],
+            );
+            if (activeRunIdForCleanup && failed.rowCount) {
+              await tx.query(
+                `UPDATE tv_dag_runs r SET status = CASE
+                   WHEN EXISTS (SELECT 1 FROM tv_jobs j WHERE j.workspace_id = r.workspace_id AND j.run_id = r.run_id AND j.status IN ('queued','submitting','running','cancelling')) THEN 'running'
+                   WHEN EXISTS (SELECT 1 FROM tv_jobs j WHERE j.workspace_id = r.workspace_id AND j.run_id = r.run_id AND j.status = 'failed') THEN 'failed'
+                   ELSE r.status
+                 END
+                 WHERE r.workspace_id = $1 AND r.run_id = $2`,
+                [scope.workspaceId, activeRunIdForCleanup],
+              );
+            }
+          }).catch(() => {
             // fail-open: return 503 MEDIA_STITCH_ENQUEUE_FAILED even if best-effort cleanup update fails
           });
-          if (activeRunIdForCleanup) {
-            await db.query(
-              `UPDATE tv_dag_runs r SET status = CASE
-                 WHEN EXISTS (SELECT 1 FROM tv_jobs j WHERE j.workspace_id = r.workspace_id AND j.run_id = r.run_id AND j.status IN ('queued','submitting','running','cancelling')) THEN 'running'
-                 WHEN EXISTS (SELECT 1 FROM tv_jobs j WHERE j.workspace_id = r.workspace_id AND j.run_id = r.run_id AND j.status = 'failed') THEN 'failed'
-                 ELSE r.status
-               END
-               WHERE r.workspace_id = $1 AND r.run_id = $2`,
-              [scope.workspaceId, activeRunIdForCleanup],
-            ).catch(() => {
-              // fail-open: return 503 MEDIA_STITCH_ENQUEUE_FAILED even if best-effort run status update fails
-            });
-          }
           await publishJobSnapshots(db, bus.client, scope.workspaceId, failedJobIds).catch(() => {});
           return c.json(
             {
