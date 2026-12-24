@@ -8,22 +8,44 @@
  * Zero file copying: reuses existing `shelf_project_id` references in shared AMR Shelf.
  * Never imported or executed inside the online `opendesign-api` HTTP request path.
  *
+ * Both passes (including --dry-run) require AMR_DATABASE_URL for read-only member
+ * lookup or --member-map=<path> for a JSON export. An explicit file takes precedence.
+ * Supply workspace_members rows (workspace_id, app_user_id, id, status, removed_at,
+ * updated_at, created_at) or an object keyed by "workspace_id:app_user_id" with
+ * member ID strings or { memberId, status } values. Missing owners abort before writes.
+ *
  * Usage:
  *   Pass 1 (after dark release, before cutover):
- *     OPENGAME_DATABASE_URL=... OPENDESIGN_DATABASE_URL=... \
+ *     OPENGAME_DATABASE_URL=... OPENDESIGN_DATABASE_URL=... AMR_DATABASE_URL=... \
  *       node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js \
  *         --mode=full --include-comments --include-exports
  *
  *   Pass 2 (immediately after cutover closes legacy `/motion-api/design/*` writes):
- *     OPENGAME_DATABASE_URL=... OPENDESIGN_DATABASE_URL=... \
+ *     OPENGAME_DATABASE_URL=... OPENDESIGN_DATABASE_URL=... AMR_DATABASE_URL=... \
  *       node services/opendesign-api/dist/scripts/migrate-legacy-design-projects.js \
  *         --mode=incremental --since=<T1_ISO> --include-comments --include-exports
  */
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 
+export interface WorkspaceMemberLookupRow {
+  workspace_id: string;
+  app_user_id: string;
+  id: string;
+  status: string;
+  removed_at: Date | string | null;
+  updated_at: Date | string;
+  created_at: Date | string;
+}
+
+type MemberValue = string | { memberId: string; status?: 'active' | 'removed' };
+type MemberMap = WorkspaceMemberLookupRow[] | Record<string, MemberValue> | Map<string, MemberValue>;
+
 export interface LegacyMigrationOptions {
+  amrDb?: Pick<Client, 'query'>;
+  memberMap?: MemberMap;
   mode: 'full' | 'incremental';
   sinceIso?: string;
   overlapMinutes?: number;
@@ -38,6 +60,7 @@ export interface LegacyMigrationReport {
   windowStartIso: string | null;
   dryRun: boolean;
   scannedProjects: number;
+  removedMemberProjects: number;
   insertedProjects: number;
   updatedProjects: number;
   skippedProjects: number;
@@ -178,11 +201,113 @@ function normalizeManifest(rawFiles: unknown) {
     }));
 }
 
+async function readWorkspaceMembers(db: Pick<Client, 'query'>, projects: LegacyProjectRow[]) {
+  if (!projects.length) return [];
+  const workspaceIds = [...new Set(projects.map(row => row.canonical_workspace_id))];
+  const appUserIds = [...new Set(projects.map(row => row.canonical_app_user_id))];
+  await db.query('BEGIN READ ONLY');
+  try {
+    const result = await db.query<WorkspaceMemberLookupRow>(
+      `SELECT workspace_id, app_user_id, id, status, removed_at, updated_at, created_at
+         FROM public.workspace_members
+        WHERE workspace_id = ANY($1::text[])
+          AND app_user_id = ANY($2::text[])`,
+      [workspaceIds, appUserIds],
+    );
+    await db.query('COMMIT');
+    return result.rows;
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  }
+}
+
+function memberTimestamp(value: Date | string): number {
+  const time = value instanceof Date ? value.getTime() : Date.parse(value);
+  if (!Number.isFinite(time)) throw new Error(`Invalid workspace member timestamp: ${value}`);
+  return time;
+}
+
+function resolveMemberRows(rows: WorkspaceMemberLookupRow[], keys: Set<string>) {
+  const candidates = new Map<string, WorkspaceMemberLookupRow[]>();
+  for (const row of rows) {
+    const key = `${row.workspace_id}:${row.app_user_id}`;
+    // The two ANY filters can also return unrelated workspace/user combinations.
+    if (!keys.has(key)) continue;
+    const group = candidates.get(key) ?? [];
+    group.push(row);
+    candidates.set(key, group);
+  }
+
+  const members = new Map<string, MemberValue>();
+  for (const [key, group] of candidates) {
+    const active = group.filter(row => row.status === 'active' && row.removed_at == null);
+    if (active.length > 1) throw new Error(`Ambiguous active workspace members for ${key}`);
+    if (active[0]) {
+      members.set(key, { memberId: active[0].id, status: 'active' });
+      continue;
+    }
+    const removed = group.filter(row => row.status === 'removed')
+      .sort((a, b) =>
+        memberTimestamp(b.updated_at) - memberTimestamp(a.updated_at) ||
+        memberTimestamp(b.created_at) - memberTimestamp(a.created_at) ||
+        (a.id === b.id ? 0 : a.id > b.id ? -1 : 1),
+      )[0];
+    if (removed) members.set(key, { memberId: removed.id, status: 'removed' });
+  }
+  return members;
+}
+
+async function preflightOwners(projects: LegacyProjectRow[], options: LegacyMigrationOptions) {
+  const migratable = projects.flatMap(row => {
+    const shelfProjectId = typeof row.data?.shelfProjectId === 'string' ? row.data.shelfProjectId.trim() : '';
+    const key = `${row.canonical_workspace_id}:${row.canonical_app_user_id}`;
+    return shelfProjectId ? [{ row, shelfProjectId, key }] : [];
+  });
+  const input = options.memberMap ?? await readWorkspaceMembers(options.amrDb!, migratable.map(p => p.row));
+  const members = Array.isArray(input)
+    ? resolveMemberRows(input, new Set(migratable.map(p => p.key)))
+    : input instanceof Map ? input : new Map(Object.entries(input));
+
+  const missing: { projectId: string; workspaceId: string; appUserId: string }[] = [];
+  const resolved = [];
+  for (const { row, shelfProjectId, key } of migratable) {
+    const value = members.get(key);
+    const member = typeof value === 'string' ? { memberId: value } : value;
+    const memberId = typeof member?.memberId === 'string' ? member.memberId.trim() : '';
+    if (!memberId || memberId === row.canonical_app_user_id ||
+        (member?.status !== undefined && member.status !== 'active' && member.status !== 'removed')) {
+      missing.push({ projectId: row.project_id, workspaceId: row.canonical_workspace_id, appUserId: row.canonical_app_user_id });
+      continue;
+    }
+    resolved.push({ row, shelfProjectId, memberId, removed: member?.status === 'removed' });
+  }
+  if (missing.length) throw new Error(`Missing or invalid workspace member mappings: ${JSON.stringify(missing)}`);
+  return resolved;
+}
+
+function eligibleComments(comments: unknown[]) {
+  const eligible = new Map<string, { comment: Record<string, unknown>; bodyText: string }>();
+  if (!Array.isArray(comments)) return eligible;
+  for (const raw of comments) {
+    if (!raw || typeof raw !== 'object') continue;
+    const comment = raw as Record<string, unknown>;
+    const id = typeof comment.id === 'string' ? comment.id.trim() : '';
+    const bodyText = typeof comment.text === 'string' ? comment.text : '';
+    // Match ON CONFLICT (comment_id) DO NOTHING for duplicate embedded IDs.
+    if (id && bodyText && !eligible.has(id)) eligible.set(id, { comment, bodyText });
+  }
+  return eligible;
+}
+
 export async function runLegacyDesignMigration(
   sourceDb: Pick<Client, 'query'>,
   targetDb: Pick<Client, 'query'>,
   options: LegacyMigrationOptions,
 ): Promise<LegacyMigrationReport> {
+  if (!options.amrDb && !options.memberMap) {
+    throw new Error('amrDb (AMR_DATABASE_URL) or memberMap (--member-map=<path>) is required');
+  }
   const overlapMinutes = options.overlapMinutes ?? 5;
   const watermarkIso = new Date().toISOString();
   let windowStartIso: string | null = null;
@@ -259,6 +384,7 @@ export async function runLegacyDesignMigration(
     throw error;
   }
 
+  const projects = await preflightOwners(legacyProjects, options);
   const report: LegacyMigrationReport = {
     mode: options.mode,
     watermarkIso,
@@ -267,23 +393,16 @@ export async function runLegacyDesignMigration(
     scannedProjects: legacyProjects.length,
     insertedProjects: 0,
     updatedProjects: 0,
-    skippedProjects: 0,
+    skippedProjects: legacyProjects.length - projects.length,
+    removedMemberProjects: projects.filter(p => p.removed).length,
     insertedVersions: 0,
     insertedComments: 0,
     insertedExports: 0,
   };
 
-  for (const row of legacyProjects) {
-    const data = row.data && typeof row.data === 'object' ? row.data : {};
-    const shelfProjectId = typeof data.shelfProjectId === 'string' && data.shelfProjectId.trim()
-      ? data.shelfProjectId.trim()
-      : null;
-    if (!shelfProjectId) {
-      // Legacy local-disk-only rows without Shelf backing cannot be migrated without file copy.
-      report.skippedProjects += 1;
-      continue;
-    }
-
+  for (const { row, shelfProjectId, memberId } of projects) {
+    const data = row.data;
+    const comments = eligibleComments(options.includeComments ? row.comments : []);
     const legacyVersions = versionsByProject.get(row.project_id) ?? [];
     const highestRevision = legacyVersions.reduce((max, ver) => {
       const rev = BigInt(parseShelfRevision(ver.data?.revision, ver.number));
@@ -320,6 +439,7 @@ export async function runLegacyDesignMigration(
         report.insertedProjects += 1;
         report.insertedVersions += legacyVersions.length;
         report.insertedExports += legacyExports.length;
+        report.insertedComments += comments.size;
       } else {
         const action = shouldUpdateExistingProject(existing, {
           highestRevision,
@@ -334,6 +454,14 @@ export async function runLegacyDesignMigration(
           report.updatedProjects += 1;
         } else {
           report.skippedProjects += 1;
+        }
+        if (comments.size) {
+          const existingComments = await targetDb.query<{ comment_id: string }>(
+            'SELECT comment_id FROM design_project_comments WHERE project_id = $1',
+            [row.project_id],
+          );
+          for (const { comment_id } of existingComments.rows) comments.delete(comment_id);
+          report.insertedComments += comments.size;
         }
         if (legacyExports.length > 0) {
           const existingExpRes = await targetDb.query<{ export_id: string }>(
@@ -373,7 +501,7 @@ export async function runLegacyDesignMigration(
             row.project_id,
             row.canonical_workspace_id,
             row.canonical_app_user_id,
-            row.canonical_app_user_id,
+            memberId,
             visibility,
             title,
             templateId,
@@ -427,7 +555,7 @@ export async function runLegacyDesignMigration(
             summary,
             prompt,
             row.canonical_app_user_id,
-            row.canonical_app_user_id,
+            memberId,
             JSON.stringify(filesManifest),
             vCreatedAt,
           ],
@@ -532,39 +660,35 @@ export async function runLegacyDesignMigration(
         }
       }
 
-      if (options.includeComments && Array.isArray(row.comments)) {
-        for (const rawComment of row.comments) {
-          if (!rawComment || typeof rawComment !== 'object') continue;
-          const comment = rawComment as Record<string, unknown>;
-          const commentId = typeof comment.id === 'string' && comment.id.trim() ? comment.id.trim() : null;
-          const bodyText = typeof comment.text === 'string' ? comment.text : '';
-          if (!commentId || !bodyText) continue;
-          const anchor = comment.anchor && typeof comment.anchor === 'object' ? (comment.anchor as Record<string, unknown>) : {};
-          const filePath = typeof anchor.filePath === 'string' ? anchor.filePath : 'index.html';
-          const status = comment.status === 'resolved' ? 'resolved' : 'open';
-          const cInsert = await targetDb.query(
-            `INSERT INTO design_project_comments
-              (comment_id, project_id, author_app_user_id, author_member_id, author_display_name,
-               file_path, anchor, body, status, shelf_revision, created_at, updated_at)
-             VALUES ($1,$2,$3,$4,'',$5,$6::jsonb,$7,$8,$9,$10,$11)
-             ON CONFLICT (comment_id) DO NOTHING
-             RETURNING comment_id`,
-            [
-              commentId,
-              row.project_id,
-              row.canonical_app_user_id,
-              row.canonical_app_user_id,
-              filePath,
-              JSON.stringify(anchor),
-              bodyText,
-              status,
-              String(highestRevision),
-              toTimestamp(comment.createdAt, createdAt),
-              toTimestamp(comment.updatedAt, updatedAt),
-            ],
-          );
-          if (cInsert.rows.length > 0) report.insertedComments += 1;
-        }
+      // Embedded comments lack separate author IDs. Attribute them to the project
+      // owner's membership while preserving the legacy author's display name.
+      for (const [commentId, { comment, bodyText }] of comments) {
+        const anchor = comment.anchor && typeof comment.anchor === 'object' ? (comment.anchor as Record<string, unknown>) : {};
+        const filePath = typeof anchor.filePath === 'string' ? anchor.filePath : 'index.html';
+        const status = comment.status === 'resolved' ? 'resolved' : 'open';
+        const cInsert = await targetDb.query(
+          `INSERT INTO design_project_comments
+            (comment_id, project_id, author_app_user_id, author_member_id, author_display_name,
+             file_path, anchor, body, status, shelf_revision, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12)
+           ON CONFLICT (comment_id) DO NOTHING
+           RETURNING comment_id`,
+          [
+            commentId,
+            row.project_id,
+            row.canonical_app_user_id,
+            memberId,
+            typeof comment.author === 'string' ? comment.author.trim() : '',
+            filePath,
+            JSON.stringify(anchor),
+            bodyText,
+            status,
+            String(highestRevision),
+            toTimestamp(comment.createdAt, createdAt),
+            toTimestamp(comment.updatedAt, updatedAt),
+          ],
+        );
+        if (cInsert.rows.length > 0) report.insertedComments += 1;
       }
 
       await targetDb.query('COMMIT');
@@ -577,7 +701,8 @@ export async function runLegacyDesignMigration(
   return report;
 }
 
-export function parseCliArgs(argv: string[]): LegacyMigrationOptions {
+export function parseCliArgs(argv: string[]): LegacyMigrationOptions & { memberMapPath?: string } {
+  let memberMapPath: string | undefined;
   let mode: 'full' | 'incremental' = 'full';
   let sinceIso: string | undefined;
   let overlapMinutes = 5;
@@ -596,6 +721,9 @@ export function parseCliArgs(argv: string[]): LegacyMigrationOptions {
       sinceIso = arg.slice('--since='.length);
     } else if (arg.startsWith('--overlap-minutes=')) {
       overlapMinutes = Number(arg.slice('--overlap-minutes='.length));
+    } else if (arg === '--member-map' || arg.startsWith('--member-map=')) {
+      memberMapPath = arg.slice('--member-map='.length).trim();
+      if (!memberMapPath) throw new Error('--member-map requires a JSON file path');
     } else if (arg === '--include-comments') {
       includeComments = true;
     } else if (arg === '--include-exports') {
@@ -607,6 +735,7 @@ export function parseCliArgs(argv: string[]): LegacyMigrationOptions {
 
   return {
     mode,
+    ...(memberMapPath ? { memberMapPath } : {}),
     ...(sinceIso !== undefined ? { sinceIso } : {}),
     overlapMinutes,
     includeComments,
@@ -621,14 +750,27 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!sourceUrl || !targetUrl) {
     throw new Error('OPENGAME_DATABASE_URL and OPENDESIGN_DATABASE_URL (or DATABASE_URL) are required');
   }
-  const options = parseCliArgs(process.argv.slice(2));
+  const { memberMapPath, ...options } = parseCliArgs(process.argv.slice(2));
+  const amrUrl = process.env.AMR_DATABASE_URL?.trim();
+  if (!memberMapPath && !amrUrl) throw new Error('AMR_DATABASE_URL or --member-map=<path> is required');
+  const clients: Client[] = [];
+  if (memberMapPath) {
+    const input = JSON.parse(await readFile(memberMapPath, 'utf8'));
+    if (!input || typeof input !== 'object') throw new Error('--member-map must contain an array or object');
+    options.memberMap = input;
+  } else {
+    const amrDb = new Client({ connectionString: amrUrl, connectionTimeoutMillis: 10_000 });
+    options.amrDb = amrDb;
+    clients.push(amrDb);
+  }
   const sourceDb = new Client({ connectionString: sourceUrl, connectionTimeoutMillis: 10_000 });
   const targetDb = new Client({ connectionString: targetUrl, connectionTimeoutMillis: 10_000 });
+  clients.push(sourceDb, targetDb);
   try {
-    await Promise.all([sourceDb.connect(), targetDb.connect()]);
+    await Promise.all(clients.map(client => client.connect()));
     const report = await runLegacyDesignMigration(sourceDb, targetDb, options);
     console.log(JSON.stringify(report, null, 2));
   } finally {
-    await Promise.allSettled([sourceDb.end(), targetDb.end()]);
+    await Promise.all(clients.map(client => client.end()));
   }
 }

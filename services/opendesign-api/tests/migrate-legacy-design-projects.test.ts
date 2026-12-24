@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Client, QueryResult, QueryResultRow } from 'pg';
 import {
+  type WorkspaceMemberLookupRow,
   parseCliArgs,
   runLegacyDesignMigration,
   shouldUpdateExistingProject,
@@ -96,8 +97,14 @@ function createFakeSourceDb(state: {
 
 function createFakeTargetDb() {
   const projects = new Map<string, TargetProjectState>();
-  const versions = new Map<string, { project_id: string; shelf_revision: string; version_id: string }>();
-  const comments = new Map<string, { comment_id: string; project_id: string; body: string }>();
+  const versions = new Map<string, {
+    project_id: string; shelf_revision: string; version_id: string;
+    created_by_app_user_id: string; created_by_member_id: string;
+  }>();
+  const comments = new Map<string, {
+    comment_id: string; project_id: string; body: string;
+    author_app_user_id: string; author_member_id: string; author_display_name: string;
+  }>();
   const exportsMap = new Map<
     string,
     {
@@ -127,6 +134,9 @@ function createFakeTargetDb() {
       if (normalized.startsWith('SELECT project_id, head_revision, current_version_id, title, entry_path')) {
         const row = projects.get(String(params[0]));
         return makeResult((row ? [row] : []) as unknown as T[]);
+      }
+      if (normalized.startsWith('SELECT comment_id FROM design_project_comments WHERE project_id = $1')) {
+        return makeResult([...comments.values()].filter(c => c.project_id === params[0]) as unknown as T[]);
       }
       if (normalized.startsWith('SELECT export_id FROM design_superagent_exports WHERE project_id = $1')) {
         const projectId = String(params[0]);
@@ -170,7 +180,10 @@ function createFakeTargetDb() {
         const shelfRevision = String(params[2]);
         const key = `${projectId}:${shelfRevision}`;
         if (versions.has(key)) return makeResult([] as T[]);
-        versions.set(key, { project_id: projectId, shelf_revision: shelfRevision, version_id: versionId });
+        versions.set(key, {
+          project_id: projectId, shelf_revision: shelfRevision, version_id: versionId,
+          created_by_app_user_id: String(params[7]), created_by_member_id: String(params[8]),
+        });
         return makeResult([{ version_id: versionId }] as unknown as T[]);
       }
       if (normalized.startsWith('UPDATE design_projects SET head_revision = $2')) {
@@ -227,7 +240,10 @@ function createFakeTargetDb() {
         comments.set(commentId, {
           comment_id: commentId,
           project_id: String(params[1]),
-          body: String(params[6]),
+          author_app_user_id: String(params[2]),
+          author_member_id: String(params[3]),
+          author_display_name: String(params[4]),
+          body: String(params[7]),
         });
         return makeResult([{ comment_id: commentId }] as unknown as T[]);
       }
@@ -356,7 +372,7 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
           updatedAt: t1.toISOString(),
           trashedAt: null,
         },
-        comments: [{ id: 'c1', text: 'Needs polish', status: 'open', createdAt: t1.toISOString() }],
+        comments: [{ id: 'c1', author: '  Alice  ', text: 'Needs polish', status: 'open', createdAt: t1.toISOString() }],
         updated_at: t1,
         canonical_workspace_id: 'ws_amr_1',
         workspace_type: 'personal',
@@ -416,11 +432,21 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
   const targetDb = createFakeTargetDb();
   const targetQuery = targetDb as unknown as Pick<Client, 'query'>;
 
+  const memberMap = { 'ws_amr_1:user_amr_1': 'member-1' };
   // Pass 1: full migration with comments and exports
   const pass1 = await runLegacyDesignMigration(sourceDb, targetQuery, {
+    memberMap,
     mode: 'full',
     includeComments: true,
     includeExports: true,
+  });
+  assert.equal(targetDb.projects.get('proj-1')?.owner_app_user_id, 'user_amr_1');
+  assert.equal(targetDb.projects.get('proj-1')?.owner_member_id, 'member-1');
+  assert.equal(targetDb.versions.get('proj-1:1')?.created_by_app_user_id, 'user_amr_1');
+  assert.equal(targetDb.versions.get('proj-1:1')?.created_by_member_id, 'member-1');
+  assert.deepEqual(targetDb.comments.get('c1'), {
+    comment_id: 'c1', project_id: 'proj-1', body: 'Needs polish',
+    author_app_user_id: 'user_amr_1', author_member_id: 'member-1', author_display_name: 'Alice',
   });
   assert.equal(pass1.insertedProjects, 2);
   assert.equal(pass1.insertedVersions, 2);
@@ -437,6 +463,9 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
     updatedAt: t2.toISOString(),
   };
   sourceState.projects[0]!.updated_at = t2;
+  sourceState.projects[0]!.comments.push(
+    { id: 'c2', text: 'New' }, { id: 'c2', text: 'Duplicate' }, { id: '  ', text: 'Invalid' }, { id: 'c3', text: '' },
+  );
   sourceState.exports.push({
     export_id: 'exp-2',
     project_id: 'proj-1',
@@ -461,6 +490,7 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
 
   // Dry-run matches actual Pass 2 counts
   const dryRun = await runLegacyDesignMigration(sourceDb, targetQuery, {
+    memberMap,
     mode: 'incremental',
     sinceIso: t2.toISOString(),
     overlapMinutes: 1,
@@ -471,9 +501,12 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
   assert.equal(dryRun.updatedProjects, 1);
   assert.equal(dryRun.skippedProjects, 1);
   assert.equal(dryRun.insertedExports, 1);
+  assert.equal(dryRun.insertedComments, 1);
+  assert.equal(targetDb.comments.size, 1);
 
   // Actual Pass 2 execution
   const pass2 = await runLegacyDesignMigration(sourceDb, targetQuery, {
+    memberMap,
     mode: 'incremental',
     sinceIso: t2.toISOString(),
     overlapMinutes: 1,
@@ -483,6 +516,8 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
   assert.equal(pass2.updatedProjects, 1);
   assert.equal(pass2.skippedProjects, 1);
   assert.equal(pass2.insertedExports, 1);
+  assert.equal(pass2.insertedComments, 1);
+  assert.equal(targetDb.comments.get('c2')?.author_display_name, '');
 
   const p1After = targetDb.projects.get('proj-1')!;
   assert.equal(p1After.title, 'Renamed During Cutover');
@@ -501,6 +536,7 @@ test('incremental migration syncs rename, trash/restore, and legacy exports idem
   };
   sourceState.projects[0]!.updated_at = t3;
   const pass3 = await runLegacyDesignMigration(sourceDb, targetQuery, {
+    memberMap,
     mode: 'incremental',
     sinceIso: t3.toISOString(),
     overlapMinutes: 1,
@@ -516,6 +552,7 @@ test('parseCliArgs parses --include-comments and --include-exports flags', () =>
     '--mode=incremental',
     '--since=2026-12-24T12:00:00Z',
     '--overlap-minutes=10',
+    '--member-map=/tmp/members.json',
     '--include-comments',
     '--include-exports',
     '--dry-run',
@@ -524,8 +561,131 @@ test('parseCliArgs parses --include-comments and --include-exports flags', () =>
     mode: 'incremental',
     sinceIso: '2026-12-24T12:00:00Z',
     overlapMinutes: 10,
+    memberMapPath: '/tmp/members.json',
     includeComments: true,
     includeExports: true,
     dryRun: true,
   });
+});
+
+const memberRow: WorkspaceMemberLookupRow = {
+  workspace_id: 'ws', app_user_id: 'app', id: 'member', status: 'active', removed_at: null,
+  updated_at: '2026-12-20T00:00:00Z', created_at: '2026-12-19T00:00:00Z',
+};
+const removedRow = { ...memberRow, id: 'previous', status: 'removed', removed_at: memberRow.updated_at };
+
+function createMigrationFixture() {
+  const date = new Date('2026-12-21T00:00:00Z');
+  const project = {
+    workspace_id: 'internal-ws', user_id: 'internal-user', project_id: 'p', current_version_id: 'v',
+    data: { shelfProjectId: 'shelf' }, comments: [{ id: 'c', text: 'Hello' }, { id: 'invalid', text: '' }],
+    updated_at: date, canonical_workspace_id: 'ws', canonical_app_user_id: 'app', workspace_type: 'team',
+  };
+  const state: Parameters<typeof createFakeSourceDb>[0] = {
+    projects: [project, { ...project, project_id: 'local', canonical_workspace_id: 'other',
+      canonical_app_user_id: 'other', data: { shelfProjectId: '  ' } }],
+    versions: [{ project_id: 'p', version_id: 'v', number: 1, data: {}, created_at: date }],
+    exports: [{ export_id: 'e', project_id: 'p', format: 'zip', shelf_project_id: 'exports',
+      shelf_path: 'e.zip', shelf_revision: '1', data: {}, created_at: date }],
+  };
+  const target = createFakeTargetDb();
+  const sourceDb = createFakeSourceDb(state) as unknown as Pick<Client, 'query'>;
+  const targetDb = target as unknown as Pick<Client, 'query'>;
+  return { state, project, target, sourceDb, targetDb };
+}
+
+function fakeAmr(rows: WorkspaceMemberLookupRow[] | Error) {
+  const calls: string[] = [];
+  const amrDb = {
+    async query(sql: string, params: unknown[]) {
+      calls.push(sql.trim().split(/\s+/)[0] === 'SELECT' ? 'SELECT' : sql);
+      if (['BEGIN READ ONLY', 'COMMIT', 'ROLLBACK'].includes(sql)) return makeResult([]);
+      assert.match(sql, /FROM public\.workspace_members\s+WHERE workspace_id = ANY\(\$1::text\[\]\)\s+AND app_user_id = ANY\(\$2::text\[\]\)/);
+      assert.deepEqual(params, [['ws'], ['app']]);
+      if (rows instanceof Error) throw rows;
+      return makeResult(rows);
+    },
+  } as unknown as Pick<Client, 'query'>;
+  return { amrDb, calls };
+}
+
+test('AMR reads only distinct Shelf owner IDs in a read-only transaction and prefers active membership', async () => {
+  const { state, project, sourceDb, targetDb, target } = createMigrationFixture();
+  state.projects.push({ ...project, project_id: 'p2', data: { shelfProjectId: 's2' } });
+  const { amrDb, calls } = fakeAmr([removedRow, memberRow]);
+  const report = await runLegacyDesignMigration(sourceDb, targetDb, { mode: 'full', amrDb });
+  assert.deepEqual(calls, ['BEGIN READ ONLY', 'SELECT', 'COMMIT']);
+  assert.equal(report.removedMemberProjects, 0);
+  assert.equal(report.skippedProjects, 1);
+  assert.equal(target.projects.get('p')?.owner_member_id, 'member');
+  assert.equal(target.projects.get('p2')?.owner_member_id, 'member');
+});
+
+test('AMR and JSON rows pick the latest removed member by update, creation and ID in dry-run and execution', async () => {
+  const rows = [
+    { ...removedRow, id: 'z', updated_at: new Date('2026-12-19T00:00:00Z') },
+    { ...removedRow, id: 'y', created_at: '2026-12-18T00:00:00Z' },
+    { ...removedRow, id: 'a' }, { ...removedRow, id: 'b' },
+    { ...memberRow, removed_at: '2026-12-21T00:00:00Z' },
+  ];
+  for (const input of [{ amrDb: fakeAmr(rows).amrDb }, { memberMap: JSON.parse(JSON.stringify(rows)) }]) {
+    const { sourceDb, targetDb, target } = createMigrationFixture();
+    const options = { ...input, mode: 'full' as const, includeComments: true, includeExports: true };
+    const dry = await runLegacyDesignMigration(sourceDb, targetDb, { ...options, dryRun: true });
+    assert.equal(target.projects.size, 0);
+    const actual = await runLegacyDesignMigration(sourceDb, targetDb, options);
+    for (const report of [dry, actual]) {
+      assert.equal(report.removedMemberProjects, 1);
+      assert.equal(report.insertedComments, 1);
+      assert.equal(report.insertedExports, 1);
+    }
+    assert.equal(target.projects.get('p')?.owner_member_id, 'b');
+  }
+});
+
+test('memberMap accepts Map values with explicit status and JSON rows with an active member', async () => {
+  for (const memberMap of [
+    new Map([['ws:app', { memberId: 'member', status: 'removed' as const }]]),
+    [removedRow, memberRow],
+  ]) {
+    const { sourceDb, targetDb, target } = createMigrationFixture();
+    const report = await runLegacyDesignMigration(sourceDb, targetDb, { mode: 'full', memberMap });
+    assert.equal(target.projects.get('p')?.owner_member_id, 'member');
+    assert.equal(report.removedMemberProjects, memberMap instanceof Map ? 1 : 0);
+  }
+});
+
+test('missing owners are reported together before even the first valid project can be written', async () => {
+  const { state, project, sourceDb, targetDb, target } = createMigrationFixture();
+  for (const id of ['second', 'third']) {
+    state.projects.push({ ...project, project_id: id, canonical_app_user_id: id, data: { shelfProjectId: id } });
+  }
+  await assert.rejects(runLegacyDesignMigration(sourceDb, targetDb, {
+    mode: 'full', includeComments: true, includeExports: true, memberMap: { 'ws:app': 'member', 'ws:second': '  ' },
+  }), /"projectId":"second","workspaceId":"ws","appUserId":"second".*"projectId":"third","workspaceId":"ws","appUserId":"third"/);
+  assert.deepEqual([target.projects.size, target.versions.size, target.comments.size, target.exportsMap.size], [0, 0, 0, 0]);
+});
+
+test('missing configuration fails before database access and malformed member IDs cannot be used', async () => {
+  const unused = { query: () => assert.fail('unexpected query') } as Pick<Client, 'query'>;
+  await assert.rejects(runLegacyDesignMigration(unused, unused, { mode: 'full' }), /amrDb.*memberMap/);
+  assert.throws(() => parseCliArgs(['--member-map=  ']), /JSON file path/);
+  const { sourceDb } = createMigrationFixture();
+  for (const memberMap of [{ 'ws:app': 'app' }, [{ ...memberRow, id: '' }], [{ ...memberRow, status: 'pending' }]]) {
+    await assert.rejects(runLegacyDesignMigration(sourceDb, unused, { mode: 'full', memberMap }), /Missing or invalid/);
+  }
+});
+
+test('ambiguous active memberships fail closed and AMR query errors roll back', async () => {
+  const { sourceDb, targetDb, target } = createMigrationFixture();
+  const ambiguous = fakeAmr([memberRow, { ...memberRow, id: 'another' }, removedRow]);
+  await assert.rejects(runLegacyDesignMigration(sourceDb, targetDb, {
+    mode: 'full', amrDb: ambiguous.amrDb,
+  }), /Ambiguous active workspace members for ws:app/);
+  const failed = fakeAmr(new Error('lookup failed'));
+  await assert.rejects(runLegacyDesignMigration(sourceDb, targetDb, {
+    mode: 'full', amrDb: failed.amrDb,
+  }), /lookup failed/);
+  assert.deepEqual(failed.calls, ['BEGIN READ ONLY', 'SELECT', 'ROLLBACK']);
+  assert.equal(target.projects.size, 0);
 });
