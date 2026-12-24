@@ -88,6 +88,14 @@ export type TurnContextProject = {
 export const TURN_CONTEXT_MAX_OPTIONS = 64;
 export const TURN_CONTEXT_MAX_OPTION_LENGTH = 2048;
 
+export type WorkspaceDefaultModelEntry = {
+  readonly modality: 'image' | 'video' | 'audio';
+  /** Unprefixed AMR/Pilot model ID (e.g. `gpt-image-2.6-sunburst`). */
+  readonly modelId: string;
+  /** Optional display label from the live catalog (e.g. `GPT Image 2.6 Sunburst`). */
+  readonly label?: string;
+};
+
 export type TurnContext = {
   /** Selected studio or fine-grained composer mode (default prior, never a hard lock over explicit user prompts). */
   entryMode: EntryMode;
@@ -95,6 +103,8 @@ export type TurnContext = {
   clarification?: TurnContextClarification;
   /** The composer options sent with this turn, as the user saw them (e.g. "Platformer", "Pixel art", "9:16"). */
   options?: readonly SuperAgentContextTag[];
+  /** Saved & live-entitled workspace default media models (Settings -> Default model), excluding explicitly overridden modalities. */
+  workspaceDefaults?: readonly WorkspaceDefaultModelEntry[];
   active?: TurnContextProject;
   /** In order of relevance; the first TURN_CONTEXT_MAX_REFERENCES are listed, sorted by ID. */
   references?: readonly TurnContextProject[];
@@ -202,14 +212,63 @@ export function renderComposerOptions(tags: readonly SuperAgentContextTag[], max
   return groups.join('');
 }
 
+const WORKSPACE_DEFAULT_MODALITY_ORDER = ['image', 'video', 'audio'] as const;
+const VALID_WORKSPACE_DEFAULT_MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
+
+function renderWorkspaceDefaults(entries?: readonly WorkspaceDefaultModelEntry[]): string {
+  if (!entries?.length) return '';
+  const byModality = new Map<'image' | 'video' | 'audio', WorkspaceDefaultModelEntry>();
+  for (const entry of entries) {
+    const modelId = entry.modelId.replaceAll('\0', '').trim();
+    if (!VALID_WORKSPACE_DEFAULT_MODEL_ID.test(modelId)) continue;
+    if (!byModality.has(entry.modality)) {
+      byModality.set(entry.modality, { ...entry, modelId });
+    }
+  }
+  const items: string[] = [];
+  for (const modality of WORKSPACE_DEFAULT_MODALITY_ORDER) {
+    const entry = byModality.get(modality);
+    if (!entry) continue;
+    const label = entry.label ? clip(entry.label.replaceAll('\0', '').trim(), TITLE_MAX_BYTES) : '';
+    items.push(
+      label
+        ? `<model modality="${modality}" id="${escape(entry.modelId)}">${escape(label)}</model>`
+        : `<model modality="${modality}" id="${escape(entry.modelId)}" />`,
+    );
+  }
+  if (!items.length) return '';
+  return `<workspace_default_models>Saved Settings defaults verified for this account. Precedence: explicit user message &gt; explicit requested_options (including Auto) &gt; workspace defaults &gt; discovery fallback. Pass exact id as model to opendesign_capability_run after confirming compatibility with opendesign_discover; not authorization to generate or spend.${items.join('')}</workspace_default_models>`;
+}
+
+let scopedWorkspaceDefaults: readonly WorkspaceDefaultModelEntry[] | undefined;
+
+/**
+ * Runs a synchronous turn-context render with `workspaceDefaults` injected inside `head()`
+ * so the block participates in `TURN_CONTEXT_MAX_BYTES` budgeting through a single render path.
+ */
+export function withTurnContextWorkspaceDefaults<T>(
+  entries: readonly WorkspaceDefaultModelEntry[] | undefined,
+  render: () => T,
+): T {
+  const previous = scopedWorkspaceDefaults;
+  scopedWorkspaceDefaults = entries;
+  try {
+    return render();
+  } finally {
+    scopedWorkspaceDefaults = previous;
+  }
+}
+
 /** Renders the L4 block for one turn. */
 export function renderTurnContext(context: TurnContext): string {
   const tags = context.options ?? [];
   let options = renderComposerOptions(tags);
+  let workspaceDefaults = renderWorkspaceDefaults(context.workspaceDefaults ?? scopedWorkspaceDefaults);
   const head = () => [
     `<entry_mode>${escape(context.entryMode)}</entry_mode>`,
     ...(context.clarification ? [`<clarification>${escape(context.clarification)}</clarification>`] : []),
     ...(options ? [options] : []),
+    ...(workspaceDefaults ? [workspaceDefaults] : []),
     ...(context.outputs?.access === 'rw'
       ? [`<outputs path="${escape(context.outputs.path)}">Save standalone images, audio, video and other loose files you make for the user in this folder, not in another sandbox directory: the user sees them in the conversation and in Assets. This folder is NOT a game or design project and cannot be passed as projectId; to build a game or design project when no &lt;active_project&gt; is mounted, create one first with opendesign_project_write(action="create").</outputs>`]
       : context.outputs
@@ -258,5 +317,6 @@ export function renderTurnContext(context: TurnContext): string {
   }
   const over = bytes(render()) - TURN_CONTEXT_MAX_BYTES;
   if (over > 0 && options) options = renderComposerOptions(tags, bytes(options) - over);
+  if (bytes(render()) > TURN_CONTEXT_MAX_BYTES && workspaceDefaults) workspaceDefaults = '';
   return render();
 }

@@ -281,3 +281,39 @@ test('composerTurnOptions strips unselected default media models and model-speci
   assert.match(xml, /<option key="videoParams\.aspect_ratio">9:16<\/option>/);
   assert.match(xml, /<default_options><option key="motionDuration">15s<\/option><\/default_options>/);
 });
+
+test('renderTurnContext renders <workspace_default_models> safely, escapes labels, filters invalid IDs, and survives over-budget trimming', () => {
+  const xml = renderTurnContext({
+    entryMode: 'super-agent',
+    workspaceDefaults: [
+      { modality: 'image', modelId: 'gpt-image-2.6-sunburst', label: 'GPT Image <2.6> & Sunburst' },
+      { modality: 'video', modelId: 'bad model id with spaces', label: 'Ignored' },
+      { modality: 'audio', modelId: 'elevenlabs-v3' },
+    ],
+  });
+  assert.match(xml, /<workspace_default_models>/);
+  assert.match(
+    xml,
+    /<model modality="image" id="gpt-image-2\.6-sunburst">GPT Image &lt;2\.6&gt; &amp; Sunburst<\/model>/,
+  );
+  assert.match(xml, /<model modality="audio" id="elevenlabs-v3" \/>/);
+  assert.doesNotMatch(xml, /bad model id/);
+
+  // Empty or all-invalid workspaceDefaults produces no <workspace_default_models> block
+  assert.equal(
+    renderTurnContext({
+      entryMode: 'super-agent',
+      workspaceDefaults: [{ modality: 'image', modelId: 'invalid id!' }],
+    }),
+    '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>',
+  );
+
+  // Survives over-budget reference trimming
+  const overBudget = renderTurnContext({
+    entryMode: 'super-agent',
+    workspaceDefaults: [{ modality: 'image', modelId: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst' }],
+    references: ['a', 'b', 'c', 'd', 'e'].map(id => game(id, { controls: 'c'.repeat(200), description: 'd'.repeat(2000) })),
+  });
+  assert.ok(bytes(overBudget) <= TURN_CONTEXT_MAX_BYTES);
+  assert.match(overBudget, /<model modality="image" id="gpt-image-2\.6-sunburst">GPT Image 2\.6 Sunburst<\/model>/);
+});

@@ -50,20 +50,14 @@ import {
   resolveTurnDesignScenario, resolveTurnDesignSystemIds, stripNul, tightenMediaPolicyForTv, turnOptions,
   type PilotContextProject, type PilotGame,
 } from './input.ts';
-import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
+import { TURN_CONTEXT_MAX_REFERENCES, withTurnContextWorkspaceDefaults } from '../../../shared/agent-turn-context.ts';
+import { createTurnWorkspaceDefaultsReader, filterWorkspaceDefaultModels, type PilotWorkspaceDefaultModelsResolver } from './workspace-defaults.ts';
 import { parseTvStudioArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import type { TvCanvasSummaryInput } from './tv-canvas-summary.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, isPilotModelUnavailableCode, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
-import {
-  PILOT_PROCESSING_IDLE_TIMEOUT_MS,
-  PilotProcessingTimeout,
-  PilotQueueTimeout,
-  createStreamActivityTracker,
-  waitForPilotInput,
-  type FinalPilotInput,
-} from './wait-input.ts';
+import { PILOT_PROCESSING_IDLE_TIMEOUT_MS, PilotProcessingTimeout, PilotQueueTimeout, createStreamActivityTracker, waitForPilotInput, type FinalPilotInput } from './wait-input.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -176,6 +170,8 @@ export type PilotTurnDeps = {
   readPublishRevision?: (shelfProjectId: string) => Promise<string | undefined>;
   /** Resolves the current policy at each gateway send attempt; it may tighten but never widen a snapshot. */
   resolveMediaPolicy?: () => Promise<PilotMediaPolicy>;
+  /** Resolves saved & live-entitled workspace default media models for L4 turn context injection. */
+  resolveWorkspaceDefaultMediaModels?: PilotWorkspaceDefaultModelsResolver;
   /** Rebinds the active turn and its grant before the replacement ID can be sent. False if the user stopped. */
   replaceInputRequestId?: (previous: string, next: string) => Promise<boolean>;
   /** A user Stop, distinct from the stop record written by a policy tightening. */
@@ -1308,6 +1304,7 @@ export async function runPilotTurn(
     };
 
     const publish = publishTurnAttachment(turn);
+    const readWorkspaceDefaults = createTurnWorkspaceDefaultsReader(deps.resolveWorkspaceDefaultMediaModels, mediaPolicy, signal);
 
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession, hasCompactedHistory: boolean) => {
@@ -1424,14 +1421,12 @@ export async function runPilotTurn(
           turnUserMessage?.supportsChoiceCard === true
           && turnUserMessage?.interactionTrack === 'creative-align',
       });
-      const text = formatTurnContext(
-        conversationEntryMode(chat),
-        activeContext,
-        listed,
-        turnOptions(turn),
-        clarification,
+      const options = turnOptions(turn);
+      const workspaceDefaults = filterWorkspaceDefaultModels(await readWorkspaceDefaults(), options);
+      const text = withTurnContextWorkspaceDefaults(workspaceDefaults, () => formatTurnContext(
+        conversationEntryMode(chat), activeContext, listed, options, clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
-      );
+      ));
       return { text, workId: activeRecord?.projectId, activeRecord, activeTitle: activeContext?.title, tvCanvas: activeTvCanvas };
     };
 

@@ -1,6 +1,7 @@
 import { dataDirKey, isCloudDataOwner, type CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import type { AmrPilotIdentity } from '../../../src/auth/amr-pilot-auth.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
+import { resolvePilotTurnWorkspaceDefaults } from './workspace-defaults.ts';
 
 export type PilotTurnTokenAccess = CloudDataOwner & { issuer: PilotTurnTokenIssuer };
 
@@ -27,5 +28,10 @@ export function pilotTurnIdentity(
 ) {
   const store = storeOwner(storeDir, dataDir);
   const owner = grant ? { workspaceId: grant.workspace, userId: grant.actor } : store;
-  return { owner, ...(store && issuer ? { turnToken: { ...store, issuer } } : {}) };
+  const resolveWorkspaceDefaultMediaModels = resolvePilotTurnWorkspaceDefaults(store);
+  return {
+    owner,
+    ...(store && issuer ? { turnToken: { ...store, issuer } } : {}),
+    ...(resolveWorkspaceDefaultMediaModels ? { resolveWorkspaceDefaultMediaModels } : {}),
+  };
 }
