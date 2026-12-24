@@ -1341,7 +1341,7 @@ test('the subscription page opens in the system browser through a one-time accou
   // The model hub's placement keeps its underscore, matching the Pricing link it replaces.
   const hub = await account.openSubscription(launch, { hookId: 'studio_free_gate', entryId: randomUUID(), studioId: 'model_hub', modality: 'all' });
   assert.equal(new URL(hub.url).searchParams.get('od_placement_id'), 'gui__studio__model_hub__all');
-  assert.equal(new URL(hub.url).searchParams.has('game_id'), false);
+  assert.equal(new URL(hub.url).searchParams.has('game_id'), false); assert.equal(new URL((await account.openSubscription(launch, { hookId: 'settings_subscription', entryId: randomUUID(), billing: 'recharge' })).url).searchParams.get('billing'), 'recharge');
   // A game detail free gate forwards its catalog game_id to console billing; malformed ids are omitted.
   const gameGate = await account.openSubscription(launch, { hookId: 'studio_free_gate', entryId: randomUUID(), studioId: 'game', modality: 'all', gameId: 'gold-miner' });
   assert.equal(new URL(gameGate.url).searchParams.get('game_id'), 'gold-miner');

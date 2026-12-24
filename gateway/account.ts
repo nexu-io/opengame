@@ -165,7 +165,7 @@ export type AccountAttribution = {
   modality?: unknown;
   entryFrom?: unknown;
   gameId?: unknown;
-  templateId?: unknown;
+  templateId?: unknown; billing?: unknown;
   hostContext?: HostContext;
 };
 export type MonetizationLinkOptions = {
@@ -469,7 +469,7 @@ function consoleAttributionParams(entryId: string, attribution?: AccountAttribut
   const gameId = validGameId(attribution?.gameId);
   const templateId = validTemplateId(attribution?.templateId);
   return {
-    billing: 'plan',
+    billing: attribution?.billing === 'recharge' ? 'recharge' : 'plan',
     od_origin: currentProductId(),
     od_entry_source: hookId,
     od_entry_id: attributedEntryId(entryId),

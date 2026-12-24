@@ -492,7 +492,7 @@ async function accountAttribution(req: IncomingMessage) {
     modality: body?.modality,
     entryFrom: body?.entryFrom,
     gameId: body?.gameId,
-    templateId: body?.templateId,
+    templateId: body?.templateId, billing: body?.billing,
     trackingContext: body?.trackingContext,
   };
 }
@@ -1989,7 +1989,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           modality: attribution.modality,
           entryFrom: attribution.entryFrom,
           gameId: attribution.gameId,
-          templateId: attribution.templateId,
+          templateId: attribution.templateId, billing: attribution.billing,
         }));
       }
       return json(res, 404, { error: 'Settings endpoint not found' });
