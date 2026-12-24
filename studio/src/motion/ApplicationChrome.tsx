@@ -90,6 +90,45 @@ export function workspaceSwitchExitHref(href: string): string | null {
   }
 }
 
+/**
+ * Read and consume a one-shot `?workspaceId=<id>` handoff parameter on top-level
+ * Studio entry routes (e.g. from AMR's workspace invite landing page, OPEND-8687)
+ * so already-signed-in Studio sessions switch to the newly joined workspace cleanly.
+ */
+export function readWorkspaceHandoffTarget(
+  href: string,
+): { requestedWorkspaceId: string; cleanHref: string } | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const raw = url.searchParams.get('workspaceId')?.trim() ?? '';
+    if (!raw || raw.length > 128) return null;
+    const internalPath = (url.pathname.replace(/^\/studio(?=\/|$)/, '') || '/').replace(/\/+$/, '') || '/';
+    const normalizedForExit = new URL(`${internalPath}${url.search}${url.hash}`, url.origin).href;
+    const embed = url.searchParams.get('embed');
+    if (
+      internalPath === '/oauth' ||
+      internalPath.startsWith('/oauth/') ||
+      internalPath === '/opentv-app' ||
+      internalPath.startsWith('/opentv-app/') ||
+      embed === '1' ||
+      embed === 'studio' ||
+      workspaceSwitchExitHref(normalizedForExit) !== null
+    ) {
+      return null;
+    }
+    url.searchParams.delete('workspaceId');
+    return {
+      requestedWorkspaceId: raw,
+      cleanHref: `${url.pathname}${url.search}${url.hash}`,
+    };
+  } catch {
+    // fail-open: malformed URL cannot carry a valid workspace handoff parameter.
+    return null;
+  }
+}
+
+let activeWorkspaceHandoffKey: string | null = null;
+
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
 /** Plans with nothing above them: the account menu shows no upgrade for these. Legacy `go max` / `go_max` count as Max. */
@@ -231,10 +270,10 @@ export function ApplicationAccountMenu({
       notifyProvidersChanged();
     })();
   }, [signedIn, activeWorkspace?.id]);
-  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
-    if (!workspaceId || workspaceId === activeWorkspace?.id) return;
-    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
-    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+  const performWorkspaceSwitch = async (
+    workspaceId: string,
+    options: { expectedWorkspaceId?: string; isHandoff?: boolean } = {},
+  ) => {
     manualSwitchInFlightRef.current = true;
     try {
       // Single authoritative session write with CAS guard against concurrent cross-tab switches
@@ -246,7 +285,7 @@ export function ApplicationAccountMenu({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           workspaceId,
-          ...(activeWorkspace?.id ? { expectedWorkspaceId: activeWorkspace.id } : {}),
+          ...(options.expectedWorkspaceId ? { expectedWorkspaceId: options.expectedWorkspaceId } : {}),
         }),
       });
       if (res.status === 409) {
@@ -266,8 +305,9 @@ export function ApplicationAccountMenu({
       }
       if (!res.ok) {
         // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        // For URL handoff (?workspaceId=...), fail open quietly without looping.
         manualSwitchInFlightRef.current = false;
-        void refresh(true, true);
+        if (!options.isHandoff) void refresh(true, true);
         return;
       }
       const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
@@ -284,6 +324,9 @@ export function ApplicationAccountMenu({
       if (nextWorkspace) {
         lastObservedWorkspaceIdRef.current = nextWorkspace.id;
         syncHostedActiveWorkspace(nextWorkspace);
+        if (options.isHandoff && !workspaces.some(w => w.id === nextWorkspace.id)) {
+          void refresh(true, true);
+        }
       }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
@@ -292,6 +335,37 @@ export function ApplicationAccountMenu({
     } finally {
       manualSwitchInFlightRef.current = false;
     }
+  };
+  const performWorkspaceSwitchRef = useRef(performWorkspaceSwitch);
+  performWorkspaceSwitchRef.current = performWorkspaceSwitch;
+  useEffect(() => {
+    if (!signedIn || !activeWorkspace?.id || typeof window === 'undefined') return;
+    const handoff = readWorkspaceHandoffTarget(window.location.href);
+    if (!handoff) return;
+    const { requestedWorkspaceId, cleanHref } = handoff;
+    // Strip ?workspaceId immediately so reloads never re-trigger and sibling chrome mounts see it consumed.
+    window.history.replaceState(window.history.state, '', cleanHref);
+    if (
+      activeWorkspace.id === requestedWorkspaceId ||
+      activeWorkspace.externalWorkspaceId === requestedWorkspaceId
+    ) {
+      return;
+    }
+    const handoffKey = `${account?.userId ?? ''}:${requestedWorkspaceId}`;
+    if (activeWorkspaceHandoffKey === handoffKey) return;
+    activeWorkspaceHandoffKey = handoffKey;
+    void performWorkspaceSwitchRef.current(requestedWorkspaceId, {
+      expectedWorkspaceId: activeWorkspace.id,
+      isHandoff: true,
+    }).finally(() => {
+      if (activeWorkspaceHandoffKey === handoffKey) activeWorkspaceHandoffKey = null;
+    });
+  }, [signedIn, account?.userId, activeWorkspace?.id, activeWorkspace?.externalWorkspaceId]);
+  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
+    if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    await performWorkspaceSwitch(workspaceId, { expectedWorkspaceId: activeWorkspace?.id });
   };
   const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {
     trackV2ElementClicked({

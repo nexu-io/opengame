@@ -6,7 +6,7 @@ import { cleanupMounted, mountHost, trackedRoot } from '../components/ui/mountHo
 import { ensureLocaleNamespaces, I18nProvider, LOCALE_STORAGE_KEY, translate, type Locale } from '../i18n/I18n';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
-import { ApplicationAccountMenu, workspaceSwitchExitHref } from './ApplicationChrome';
+import { ApplicationAccountMenu, readWorkspaceHandoffTarget, workspaceSwitchExitHref } from './ApplicationChrome';
 import {
   clearRecoveredWorkspaceDraft,
   readRecoveredWorkspaceDraft,
@@ -1219,4 +1219,116 @@ it('bypasses stale billing cache on window focus return after leaving the tab to
     window.dispatchEvent(new Event('focus'));
   });
   expect(accountHook.refresh).toHaveBeenCalledWith(true, false);
+});
+
+it('consumes ?workspaceId handoff on signed-in Studio entry, switches active workspace, and cleans URL (OPEND-8687)', async () => {
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio?workspaceId=ws-team-1&foo=bar#top')).toEqual({
+    requestedWorkspaceId: 'ws-team-1',
+    cleanHref: '/studio?foo=bar#top',
+  });
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio?workspaceId=ws-team-1')).toEqual({
+    requestedWorkspaceId: 'ws-team-1',
+    cleanHref: '/studio',
+  });
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio/design/projects/p1?workspaceId=ws-team-1')).toBeNull();
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/oauth/authorize?workspaceId=ws-team-1')).toBeNull();
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/opentv-app/projects/1?workspaceId=ws-team-1')).toBeNull();
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio?workspaceId=ws-team-1&embed=1')).toBeNull();
+
+  const originalHref = window.location.href;
+  window.history.replaceState(null, '', '/?workspaceId=ext-ws-team&utm=invite');
+  const switchCalls: Array<{ path: string; body: unknown }> = [];
+  let cacheInvalidations = 0;
+  const unsubscribeCache = subscribePrivateCacheInvalidation(() => {
+    cacheInvalidations += 1;
+  });
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/account/workspaces/switch')) {
+      switchCalls.push({ path: url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          activeWorkspace: {
+            id: 'ws-team-local',
+            slug: 'design-team',
+            name: 'Design Team',
+            role: 'member',
+            externalWorkspaceId: 'ext-ws-team',
+            workspaceType: 'team',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  });
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'free',
+      billingUnavailable: false,
+      user: { name: 'Amy', email: 'amy@example.test' },
+      activeWorkspace: { id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' },
+      workspaces: [{ id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' }],
+    };
+    accountHook.refresh.mockClear();
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await vi.waitFor(() => expect(cacheInvalidations).toBeGreaterThan(0));
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0]?.path.endsWith('/account/workspaces/switch')).toBe(true);
+    expect(switchCalls[0]?.body).toEqual({
+      workspaceId: 'ext-ws-team',
+      expectedWorkspaceId: 'ws-personal',
+    });
+    expect(window.location.search).toBe('?utm=invite');
+    expect(accountHook.refresh).toHaveBeenCalledWith(true, true);
+  } finally {
+    unsubscribeCache();
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', originalHref);
+  }
+});
+
+it('cleans ?workspaceId without switching when already active and fails open on 403 (OPEND-8687)', async () => {
+  const originalHref = window.location.href;
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ code: 'WORKSPACE_FORBIDDEN' }), { status: 403 }));
+  let cacheInvalidations = 0;
+  const unsubscribeCache = subscribePrivateCacheInvalidation(() => {
+    cacheInvalidations += 1;
+  });
+  try {
+    // Already active -> zero fetch calls, URL cleaned
+    window.history.replaceState(null, '', '/?workspaceId=ext-ws-personal');
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'free',
+      billingUnavailable: false,
+      user: { name: 'Amy', email: 'amy@example.test' },
+      activeWorkspace: { id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' },
+      workspaces: [{ id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' }],
+    };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Unauthorized workspace -> 403 fail-open, URL cleaned, no workspace cache invalidation
+    cleanupMounted();
+    cacheInvalidations = 0;
+    window.history.replaceState(null, '', '/?workspaceId=ext-ws-forbidden');
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(cacheInvalidations).toBe(0);
+  } finally {
+    unsubscribeCache();
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', originalHref);
+  }
 });
