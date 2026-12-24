@@ -263,6 +263,112 @@ export const INTERACTIVE_TEMPLATES: InteractiveTemplateMeta[] = definitions.map(
   topology: previewTopology(nodes, layout),
 }));
 
+const INTERACTIVE_CATEGORY_EN: Record<string, string> = {
+  悬疑: 'Suspense',
+  古风: 'Historical',
+  科幻: 'Sci-Fi',
+  冒险: 'Adventure',
+  测评: 'Quiz',
+  营销: 'Marketing',
+  剧情: 'Drama',
+  短剧: 'Short Drama',
+  互动: 'Interactive',
+};
+
+const INTERACTIVE_TEMPLATE_EN: Record<
+  string,
+  { title: string; subtitle?: string; description: string; category: string; tags: string[] }
+> = {
+  'midnight-station': {
+    title: 'Midnight Last Train',
+    subtitle: 'After midnight, every train departs for yesterday.',
+    description:
+      'Your sister, missing for ten years, stands in the rain holding a one-way ticket. You have one train ride to uncover the truth.',
+    category: 'Suspense',
+    tags: ['Suspense', 'Trust Meter', 'Hidden Ending', 'Character Control'],
+  },
+  'palace-reborn-vertical': {
+    title: 'Palace Coup at Dawn',
+    subtitle: 'Reborn on the night of your execution — eight seconds before the imperial seal falls.',
+    description:
+      'Someone swapped the imperial decree before the court. Seize the seal in open hall, or force the scribe to name the mastermind?',
+    category: 'Historical',
+    tags: ['Rebirth', 'Palace Drama', 'Timed Choice'],
+  },
+  'neon-rain-drama': {
+    title: 'Neon Rain: Memory Chip',
+    subtitle: 'A glowing memory chip in a rain-soaked alley — 30 seconds to decide its fate.',
+    description:
+      'A 9:16 vertical interactive short drama built from real OpenTV AI live-action video clips with classic choice buttons and multiple endings.',
+    category: 'Sci-Fi',
+    tags: ['AI Live-Action', 'Short Drama', 'Cyber Suspense'],
+  },
+  'fork-road': {
+    title: 'The Fork in the Road',
+    subtitle: 'One letter, two paths.',
+    description:
+      'Follow the courier and choose between the bell tower and the fireflies to reach two distinct endings.',
+    category: 'Adventure',
+    tags: ['Branching Choice', 'Starter Template', 'Two-Way Split'],
+  },
+  'quiz-gauntlet': {
+    title: 'Three-Round Timed Quiz',
+    subtitle: 'Eight seconds per question to light up the observatory.',
+    description:
+      'Answer three astronomy questions in a row to claim victory — one wrong answer or timeout sends you back.',
+    category: 'Quiz',
+    tags: ['Timed Choice', 'Quiz Challenge', 'Interactive Trivia'],
+  },
+  'personality-test': {
+    title: 'Hidden Personality Test',
+    subtitle: 'Shape an ordinary day in your own way.',
+    description:
+      'From morning commute to dinner, three everyday choices quietly tally hidden traits to reveal your persona.',
+    category: 'Quiz',
+    tags: ['Branching Choice', 'Hidden Stats', 'Multi-Ending Quiz'],
+  },
+  'unboxing-showcase': {
+    title: 'Interactive Product Unboxing',
+    subtitle: 'Unseal, wake, and pick your signature colorway.',
+    description:
+      'Tap the gift box seal, triple-tap to wake the speaker, and choose your favorite colorway to explore close-up details.',
+    category: 'Marketing',
+    tags: ['Hotspot Click', 'Rapid Tap', 'Product Showcase'],
+  },
+};
+
+function isZhLocale(locale?: string | null): boolean {
+  if (!locale) return true;
+  return locale.trim().toLowerCase().startsWith('zh');
+}
+
+export function localizeInteractiveTemplateMeta(
+  meta: InteractiveTemplateMeta,
+  locale?: string | null,
+): InteractiveTemplateMeta {
+  if (isZhLocale(locale)) return meta;
+  const en = INTERACTIVE_TEMPLATE_EN[meta.id];
+  if (en) {
+    return {
+      ...meta,
+      title: en.title,
+      ...(en.subtitle ? { subtitle: en.subtitle } : {}),
+      description: en.description,
+      category: en.category,
+      tags: en.tags,
+    };
+  }
+  const translatedCategory = meta.category ? (INTERACTIVE_CATEGORY_EN[meta.category] ?? meta.category) : meta.category;
+  return {
+    ...meta,
+    ...(translatedCategory ? { category: translatedCategory } : {}),
+  };
+}
+
+export function getLocalizedInteractiveTemplates(locale?: string | null): InteractiveTemplateMeta[] {
+  return INTERACTIVE_TEMPLATES.map(item => localizeInteractiveTemplateMeta(item, locale));
+}
+
 export function createStoryFromTemplate(templateId: string, opts: StoryOptions): InteractiveStoryDocument {
   const template = definitions.find(item => item.meta.id === templateId);
   if (!template) throw new Error(`${interactiveCopy.story.unknownTemplate} ${templateId}`);

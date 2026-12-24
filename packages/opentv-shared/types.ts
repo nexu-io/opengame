@@ -1102,6 +1102,7 @@ export interface MaterialPreset {
   nameEn: string;
   description: string;
   promptSnippet: string;
+  promptSnippetZh?: string;
   tags: string[];
   source: 'official' | 'user';
   aspectHint?: AspectRatio;

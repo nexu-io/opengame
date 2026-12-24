@@ -189,8 +189,21 @@ export function findUpstreamPosterAsset(
   return undefined;
 }
 
+const BGM_LABEL_RE = /(?:^|[\s·_-])(?:bgm|background\s*music)(?:$|[\s·_-])|配乐|背景音乐/i;
+
+function readVoDialogueText(node: Pick<CanvasNode, 'data'>): string {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  for (const candidate of [data.dialogueText, data.text, data.prompt]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return '';
+}
+
 export function importSubtitlesFromCanvas(
-  canvas?: Pick<CanvasDocument, 'nodes'> | null,
+  canvas?: Pick<CanvasDocument, 'nodes' | 'edges'> | null,
+  existingClips?: readonly EditorTimelineClip[],
 ): EditorSubtitleItem[] {
   if (!canvas?.nodes?.length) return [];
   const scriptNodes = sortNodesLeftToRight(
@@ -217,7 +230,107 @@ export function importSubtitlesFromCanvas(
       cursor = roundSec(cursor + dur);
     }
   }
+  if (subtitles.length > 0) return subtitles;
+
+  // Fallback (OPEND-8699): derive timed subtitles from voiceover audio nodes (aligned to
+  // existing A1 voiceover clip timing when available, or sequential audio durations).
+  const voNodes = sortNodesLeftToRight(
+    canvas.nodes.filter((n) => n.type === 'audio' && resolveAudioTrackKind(n) === 'audio-vo'),
+  );
+  if (voNodes.length === 0) return [];
+  const voClipByNodeId = new Map<string, EditorTimelineClip>();
+  for (const clip of existingClips ?? []) {
+    if (clip.track === 'audio-vo' && clip.sourceNodeId && !voClipByNodeId.has(clip.sourceNodeId)) {
+      voClipByNodeId.set(clip.sourceNodeId, clip);
+    }
+  }
+
+  let voCursor = 0;
+  for (const node of voNodes) {
+    const dialogue = readVoDialogueText(node);
+    const matchedClip = voClipByNodeId.get(node.id);
+    const assetDur = getNodeAudioAssets(node)[0]?.durationSec;
+    const dur = Math.max(
+      0.5,
+      matchedClip?.durationSec
+        ?? (assetDur && assetDur > 0 ? assetDur : undefined)
+        ?? (node.data.durationSec && node.data.durationSec > 0 ? node.data.durationSec : DEFAULT_AUDIO_DURATION_SEC),
+    );
+    const startSec = matchedClip ? matchedClip.startSec : voCursor;
+    if (dialogue.length > 0) {
+      subtitles.push({
+        id: `sub-vo-${node.id}`,
+        startSec: roundSec(startSec),
+        endSec: roundSec(startSec + Math.max(0.5, dur - 0.1)),
+        text: dialogue,
+      });
+    }
+    voCursor = roundSec(startSec + dur);
+  }
   return subtitles;
+}
+
+/**
+ * Reconciles legacy persisted `editorTimeline` payloads when reopening older projects:
+ * - OPEND-8708: moves misclassified BGM clips from `audio-vo` (A1) onto `audio-bgm` (A2) starting
+ *   at 0s so background music plays concurrently instead of extending total timeline duration.
+ * - OPEND-8699: hydrates empty `subtitles` from `editorNode.data` or upstream canvas script/VO nodes.
+ */
+export function reconcileSavedEditorTimeline(
+  saved: EditorTimelineState,
+  editorNode?: Pick<CanvasNode, 'id' | 'data'> | null,
+  canvas?: Pick<CanvasDocument, 'nodes' | 'edges'> | null,
+): EditorTimelineState {
+  const nodeById = new Map((canvas?.nodes ?? []).map((n) => [n.id, n]));
+  const hasExplicitBgmTrack = saved.clips.some((c) => c.track === 'audio-bgm');
+
+  let bgmCursor = 0;
+  let clipsChanged = false;
+  const reconciledClips = saved.clips.map((clip) => {
+    if (clip.track !== 'audio-vo' || clip.kind !== 'audio') return clip;
+    const sourceNode = clip.sourceNodeId ? nodeById.get(clip.sourceNodeId) : undefined;
+    const shouldBeBgm = sourceNode
+      ? resolveAudioTrackKind(sourceNode) === 'audio-bgm'
+      : !hasExplicitBgmTrack && BGM_LABEL_RE.test(clip.label ?? '');
+    if (!shouldBeBgm) return clip;
+    clipsChanged = true;
+    const startSec = roundSec(bgmCursor);
+    bgmCursor = roundSec(bgmCursor + clip.durationSec);
+    return {
+      ...clip,
+      track: 'audio-bgm' as const,
+      startSec,
+      volume: clip.volume === 1 ? 0.25 : clip.volume,
+    };
+  });
+
+  let subtitles = saved.subtitles ?? [];
+  let subtitlesChanged = false;
+  if (subtitles.length === 0) {
+    const fromNode = extractNodeSubtitleCues(editorNode?.data);
+    const hydrated = fromNode.length > 0 ? fromNode : importSubtitlesFromCanvas(canvas, reconciledClips);
+    if (hydrated.length > 0) {
+      subtitles = hydrated;
+      subtitlesChanged = true;
+    }
+  }
+
+  if (!clipsChanged && !subtitlesChanged) return saved;
+  return {
+    ...saved,
+    clips: reconciledClips,
+    subtitles,
+    ...(subtitlesChanged ? { burnSubtitles: true } : {}),
+  };
+}
+
+export function countReconciledEditorSubtitles(
+  editorNode?: Pick<CanvasNode, 'id' | 'data'> | null,
+  canvas?: Pick<CanvasDocument, 'nodes' | 'edges'> | null,
+): number {
+  const direct = extractNodeSubtitleCues(editorNode?.data);
+  if (direct.length > 0) return direct.length;
+  return importSubtitlesFromCanvas(canvas, editorNode?.data.editorTimeline?.clips).length;
 }
 
 // A probe can finish after preview metadata or a manual edit. Only resize an
@@ -423,7 +536,7 @@ export function buildInitialTimelineFromCanvas(
   }
 
   const nodeSubtitles = extractNodeSubtitleCues(editorNode?.data);
-  const subtitles = nodeSubtitles.length > 0 ? nodeSubtitles : importSubtitlesFromCanvas(canvas);
+  const subtitles = nodeSubtitles.length > 0 ? nodeSubtitles : importSubtitlesFromCanvas(canvas, clips);
   const lastRendered = editorNode?.data.outputAssets?.find((a) => a.kind === 'video');
 
   return {

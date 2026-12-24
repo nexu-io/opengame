@@ -1,7 +1,7 @@
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
 import { FrameInput, FrameConflict, useRunInput } from './RunInput';
 import { connectedSources, timelineSources } from '@shared/stitch-sources';
-import { countEditorSubtitles } from '@/utils/editorSubtitles';
+import { countReconciledEditorSubtitles, reconcileSavedEditorTimeline } from '../workbenches/videoeditor/timelineUtils';
 import { timelineStitchOptions } from '../workbenches/videoeditor/timelinePreflight';
 import { connectedStitchHint, StitchNotice } from '../common/StitchNotice';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
@@ -66,7 +66,11 @@ import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
-import { OFFICIAL_MATERIAL_PRESETS } from '@shared/material-presets';
+import {
+  getMaterialPresetAllSnippets,
+  getMaterialPresetPromptSnippet,
+  OFFICIAL_MATERIAL_PRESETS,
+} from '@shared/material-presets';
 import { findImageScenario, type ImageScenarioPreset } from '@shared/image-scenarios';
 import { getModelPresentation } from '@shared/model-presentation';
 import {
@@ -1426,20 +1430,28 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       preset.id,
     );
     const presetById = new Map(allPresets.map((p) => [p.id, p]));
-    const targetSnippet = preset.promptSnippet.trim();
+    const targetSnippet = getMaterialPresetPromptSnippet(preset, locale);
+    const targetVariants = getMaterialPresetAllSnippets(preset);
+    const targetVariantSet = new Set(targetVariants);
     const selectedSnippets = (presets: typeof node.data.presets) =>
       getAllSelectedPresetIds(presets)
-        .map((id) => presetById.get(id)?.promptSnippet.trim())
-        .filter((s): s is string => typeof s === 'string' && s.length > 0 && s !== targetSnippet);
+        .flatMap((id) => {
+          const item = presetById.get(id);
+          return item ? getMaterialPresetAllSnippets(item) : [];
+        })
+        .filter((s) => s.length > 0 && !targetVariantSet.has(s));
     let nextPrompt = node.data.prompt ?? '';
     if (selected) {
-      nextPrompt = appendPresetPromptSnippet(nextPrompt, preset.promptSnippet, selectedSnippets(node.data.presets));
+      nextPrompt = appendPresetPromptSnippet(nextPrompt, targetSnippet, selectedSnippets(node.data.presets));
     } else {
-      const stillReferenced = getAllSelectedPresetIds(nextPresets).some(
-        (id) => presetById.get(id)?.promptSnippet.trim() === targetSnippet,
-      );
+      const stillReferenced = getAllSelectedPresetIds(nextPresets).some((id) => {
+        const item = presetById.get(id);
+        return item ? getMaterialPresetAllSnippets(item).some((s) => targetVariantSet.has(s)) : false;
+      });
       if (!stillReferenced) {
-        nextPrompt = removePresetPromptSnippet(nextPrompt, preset.promptSnippet, selectedSnippets(nextPresets));
+        for (const variant of targetVariants) {
+          nextPrompt = removePresetPromptSnippet(nextPrompt, variant, selectedSnippets(nextPresets));
+        }
       }
     }
 
@@ -1466,14 +1478,20 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     const presetById = new Map(allPresets.map((p) => [p.id, p]));
     const remainingSnippets = new Set(
       getAllSelectedPresetIds(nextPresets)
-        .map((id) => presetById.get(id)?.promptSnippet.trim())
-        .filter((s): s is string => Boolean(s)),
+        .flatMap((id) => {
+          const item = presetById.get(id);
+          return item ? getMaterialPresetAllSnippets(item) : [];
+        })
+        .filter(Boolean),
     );
     const snippetsToRemove = Array.from(
       new Set(
         removedIds
-          .map((id) => presetById.get(id)?.promptSnippet.trim())
-          .filter((s): s is string => typeof s === 'string' && s.length > 0 && !remainingSnippets.has(s)),
+          .flatMap((id) => {
+            const item = presetById.get(id);
+            return item ? getMaterialPresetAllSnippets(item) : [];
+          })
+          .filter((s) => s.length > 0 && !remainingSnippets.has(s)),
       ),
     ).sort((a, b) => b.length - a.length);
 
@@ -1590,7 +1608,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
   };
 
-  const editorTimeline = node.type === 'editor' ? node.data.editorTimeline : undefined;
+  const editorTimeline =
+    node.type === 'editor' && node.data.editorTimeline
+      ? reconcileSavedEditorTimeline(node.data.editorTimeline, node, canvas)
+      : undefined;
   const editorPlan = node.type !== 'editor' ? undefined
     : editorTimeline ? timelineSources(editorTimeline) : connectedSources(canvas, node.id);
   const handleRun = () => {
@@ -2427,7 +2448,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   if (editorPlan) {
     const ar = editorTimeline?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
     const res = (editorTimeline?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
-    const subCount = countEditorSubtitles(node.data);
+    const subCount = countReconciledEditorSubtitles(node, canvas);
     const editorStitchBusy =
       isRunning ||
       stitching ||

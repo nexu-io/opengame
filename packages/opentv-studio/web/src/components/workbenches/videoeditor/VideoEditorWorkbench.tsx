@@ -47,6 +47,7 @@ import {
   importSubtitlesFromCanvas,
   MIN_CLIP_DURATION_SEC,
   matchesMediaTarget,
+  reconcileSavedEditorTimeline,
   resolveAudioTrackKind,
   resolveMediaTrack,
   type MediaTarget,
@@ -186,10 +187,10 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
   const [timeline, setTimeline] = useState<EditorTimelineState>(() => {
     if (editorNode?.data.editorTimeline) {
-      return editorNode.data.editorTimeline;
+      return reconcileSavedEditorTimeline(editorNode.data.editorTimeline, editorNode, canvas);
     }
     if (modal?.kind === 'video-editor' && modal.nodeId === effectiveNodeId && modal.initialTimeline) {
-      return modal.initialTimeline;
+      return reconcileSavedEditorTimeline(modal.initialTimeline, editorNode, canvas);
     }
     return buildInitialTimelineFromCanvas(effectiveNodeId, canvas, activeProjectId);
   });
