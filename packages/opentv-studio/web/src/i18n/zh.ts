@@ -130,8 +130,8 @@ export const zh = {
     newCanvasTitle: '新建画布创作',
     importFilesTitle: '导入本地文件创作',
     uploadFilesTitle: '上传素材创作',
-    importFilesHint: '支持图片、视频、音频、剧本与 3D',
-    uploadFilesHint: '支持图片、视频、音频与剧本',
+    importFilesHint: '支持图片、视频、音频、剧本、3D 与 .zip / .opentv.zip 项目包',
+    uploadFilesHint: '支持图片、视频、音频、剧本与 .zip / .opentv.zip 项目包',
     importFilesDropHint: '松开即可导入为画布节点',
     uploadFilesDropHint: '松开即可上传为画布节点',
     importFilesMenuItem: '导入本地文件为画布节点',
@@ -482,6 +482,65 @@ export const zh = {
         },
       ],
     },
+  },
+  canvasAudit: {
+    scriptAnchorBlocked: (roleLabel: string) =>
+      `不建议将脚本直连到${roleLabel}，整集剧情会污染基础设定图；请将脚本连向具体分镜关键帧`,
+    roleCharacter: '角色锚点',
+    roleScene: '场景锚点',
+    pollutedEdgeLabel: '勿直连设定锚点',
+    pollutedEdgeTooltip:
+      '脚本直连角色或场景锚点会把整集剧情灌入基础设定图，请点击断开此连线。',
+    disconnectEdgeAria: (label: string) => `断开「${label}」连线`,
+    disconnectEdgeFallbackAria: '断开连线',
+    aspectMismatchShort: (actual: string, expected: string) => `${actual} ≠ ${expected}`,
+    aspectMismatchTooltip: (actual: string, expected: string, width: number, height: number) =>
+      `当前产物为 ${actual}（${width}×${height}），与目标画幅 ${expected} 不一致`,
+    aspectMismatchNotice: (actual: string, expected: string, width: number, height: number) =>
+      `当前产物画幅（${actual}，${width}×${height}）与目标 ${expected} 不一致，可切换比例或重新生成`,
+    inheritedFromCanvas: '继承画布',
+    matchCanvasRatio: (ratio: string) => `同步画布 (${ratio})`,
+    triggerAria: (count: number) => `画布防呆检查：${count} 项提示`,
+    triggerLabel: (count: number) => `${count} 项检查`,
+    panelTitle: '画布防呆检查',
+    errorBadge: (count: number) => `${count} 阻断`,
+    warningBadge: (count: number) => `${count} 提示`,
+    issueScriptToAnchor: (sourceLabel: string, roleLabel: string) =>
+      `脚本「${sourceLabel}」直连了${roleLabel}`,
+    issueAspectMismatch: (actual: string, expected: string) =>
+      `产物比例 ${actual} 与目标 ${expected} 不一致`,
+    issueMissingAnchor: (missingKind: 'anchor' | 'character' | 'scene') =>
+      missingKind === 'character'
+        ? '关键帧未连接上游角色锚点'
+        : missingKind === 'scene'
+          ? '关键帧未连接上游场景锚点'
+          : '关键帧未连接上游角色/场景锚点',
+    locateNode: '定位节点',
+    disconnect: '断开',
+    disconnectedToast: '已断开脚本直连设定锚点的连线',
+  },
+  editorGuardrails: {
+    safeZoneShow: '显示安全区辅助线',
+    safeZoneHide: '隐藏安全区辅助线',
+    safeZoneTitle: '标题安全区 15%',
+    safeZoneSubtitle: '字幕安全区 20%',
+    safeZoneAction: '画面安全区',
+    syncUpstreamBtn: '一键同步上游素材',
+    syncUpstreamHint: (count: number) => `上游已有 ${count} 个就绪素材，可进入工作台同步`,
+    syncedToast: (visualCount: number, audioCount: number) =>
+      `已从上游同步 ${visualCount} 个画面与 ${audioCount} 条音频片段`,
+    syncUnfinishedToast: (missingCount: number) =>
+      `已连接的 ${missingCount} 个上游节点尚未生成完成`,
+    syncEmptyToast: '画布中暂无可同步的已生成素材',
+    templateAppliedToast: (name: string) => `已应用「${name}」预设`,
+    templateMontage: '混剪成片',
+    templateTalkingHead: '口播字幕',
+    templateDramaBatch: '批量短剧',
+    defaultSubtitleSample: '开场口播字幕示例',
+    defaultSubtitleStyleLabel: '字幕样式',
+    subtitleStyleClassic: '经典',
+    subtitleStyleCinema: '电影',
+    subtitleStyleVivid: '醒目',
   },
   voiceCompanion: voiceCompanionZh, openskydive: openskydiveZh, telemetry: zhTelemetry,
 } as const;

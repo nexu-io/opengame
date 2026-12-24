@@ -45,6 +45,32 @@ export function isRemoteReadyLiveJob(job: SuperAgentLiveMediaJob): boolean {
   return job.state === 'running' && job.stage === 'remote_ready';
 }
 
+const GENERIC_FAILURE_SUMMARIES = new Set([
+  'generation failed',
+  'generation failed.',
+  'failed',
+  'error',
+  'unknown error',
+  'cancelled',
+  'canceled',
+]);
+
+export function resolveLiveMediaFailureReason(
+  t: TranslateFn,
+  job: SuperAgentLiveMediaJob,
+): string | undefined {
+  if (job.state !== 'failed' || job.superseded) return undefined;
+  const raw = typeof job.errorSummary === 'string' ? job.errorSummary.replace(/\s+/g, ' ').trim() : '';
+  const localizedGeneric = t('Generation failed').trim().toLowerCase();
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (!GENERIC_FAILURE_SUMMARIES.has(lower) && lower !== localizedGeneric) {
+      return raw;
+    }
+  }
+  return t('No error details returned. Try again or switch model.');
+}
+
 export function formatLiveMediaStageLabel(
   t: TranslateFn,
   job: SuperAgentLiveMediaJob,

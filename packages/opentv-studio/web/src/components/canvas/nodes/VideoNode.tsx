@@ -21,7 +21,13 @@ import {
   resolveNodeModeSwitchPatch,
 } from '@/components/canvas/nodeModeSelection';
 import { pendingOrderNotice, videoOrders } from '@/i18n/video-orders';
+import {
+  detectAspectRatioMismatch,
+  resolveCanvasTargetAspectRatio,
+  resolveEffectiveNodeAspectRatio,
+} from '@/components/canvas/canvasGuardrails';
 import { canvasKey, useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/store/useI18n';
 import { formatMediaTime } from '@/utils/mediaPlayback';
 import {
   formatShortModelName,
@@ -111,7 +117,10 @@ const VideoTransportHud: React.FC<VideoTransportHudProps> = ({
 export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const nodeData = data as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
+  const { canvasAudit } = useI18n();
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const activeCanvas = useAppStore((s) => s.getActiveCanvas());
+  const projectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const models = useAppStore((s) => s.models);
   const providers = useAppStore((s) => s.providers);
   const accountStatus = useAppStore((s) => s.accountStatus);
@@ -184,6 +193,33 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   };
 
   const activeNatural = naturalDims?.url === videoUrl ? naturalDims : null;
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(activeCanvas, projectAspectRatio);
+  const effectiveAspect = resolveEffectiveNodeAspectRatio(
+    nodeData,
+    canvasTargetAspect,
+    projectAspectRatio,
+  );
+  const actualWidth = output?.width ?? activeNatural?.width;
+  const actualHeight = output?.height ?? activeNatural?.height;
+  const aspectMismatch = videoUrl
+    ? detectAspectRatioMismatch({
+        targetRatio: effectiveAspect.targetRatio,
+        width: actualWidth,
+        height: actualHeight,
+      })
+    : null;
+  const eyebrowAlert = aspectMismatch
+    ? {
+        label: canvasAudit.aspectMismatchShort(aspectMismatch.actual, aspectMismatch.expected),
+        title: canvasAudit.aspectMismatchTooltip(
+          aspectMismatch.actual,
+          aspectMismatch.expected,
+          aspectMismatch.width,
+          aspectMismatch.height,
+        ),
+        testId: 'node-aspect-mismatch-badge',
+      }
+    : undefined;
   const { width, cssAspect, mediaWidth, mediaHeight } = videoUrl
     ? resolveMediaStageLayout({
         aspectRatio: take?.aspectRatio ?? nodeData.aspectRatio,
@@ -297,7 +333,8 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       onPreview={videoUrl ? preview : undefined}
       mediaFrameless
       widthOverride={width}
-      eyebrowRight={eyebrowRight}
+      eyebrowRight={aspectMismatch ? undefined : eyebrowRight}
+      eyebrowAlert={eyebrowAlert}
       layoutSignature={`${width}:${cssAspect}`}
     >
       {switchedOrder && nodeData.status !== 'running' && nodeData.status !== 'queued' ? (

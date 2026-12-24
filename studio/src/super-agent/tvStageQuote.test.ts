@@ -253,6 +253,116 @@ describe('tvStageQuote parser & confirmation client (OPEND-8429)', () => {
     expect(cards[0]!.alreadyExecutedInChat).toBe(true);
   });
 
+  it('preserves distinct node-scope quotes sharing default batchId while deduplicating same-scope re-quotes regardless of nodeIds order', () => {
+    const QUOTE_ID_C = 'c'.repeat(128);
+    const QUOTE_ID_D = 'd'.repeat(128);
+    const makeScopedMsg = (
+      id: string,
+      quoteId: string,
+      nodeIds: string[],
+      baselineCost: string,
+      retakeCap: string,
+      batchId = 'stage-default',
+    ): SuperAgentMessage => ({
+      id,
+      role: 'tool',
+      text: '',
+      createdAt: Number(id.replace(/\D/g, '')) || 1,
+      toolEvent: makeQuoteEvent({
+        callId: `call-${id}`,
+        inputPreview: JSON.stringify({
+          studio: 'tv',
+          projectId: 'proj-drama-1',
+          action: 'stage_produce',
+          params: { dryRun: true, nodeIds },
+        }),
+        outputPreview: JSON.stringify({
+          studio: 'tv',
+          action: 'stage_produce',
+          dryRun: true,
+          confirmationRequired: true,
+          retakeCapPercent: 20,
+          quote: {
+            quoteId,
+            canvasId: 'canvas-1',
+            expectedRevision: '15',
+            batchId,
+            baselineCost,
+            retakeCap,
+            ...(nodeIds.length === 1 ? { nodeId: nodeIds[0] } : { nodeIds }),
+            pricedNodeIds: nodeIds,
+          },
+        }),
+      }),
+    });
+
+    // Multi-stage quotes sharing default `stage-default` (e.g. Stage A casting vs Stage C audio) must not overwrite each other.
+    const stageACasting = makeScopedMsg('m1', QUOTE_ID_A, ['char_cat', 'char_villain', 'scene_alley'], '600', '120');
+    const stageCAudio = makeScopedMsg('m2', QUOTE_ID_B, ['aud_vo', 'aud_bgm'], '273', '54');
+    // Re-quoting Stage A with reordered nodeIds replaces Stage A without disturbing Stage C.
+    const stageACastingRevised = makeScopedMsg('m3', QUOTE_ID_C, ['scene_alley', 'char_cat', 'char_villain'], '620', '124');
+    // Single-node sibling quotes (e.g. neon-img-2 vs neon-vid-2) also stay distinct.
+    const singleVideo = makeScopedMsg('m4', QUOTE_ID_D, ['neon-vid-2'], '4126', '825');
+
+    const cards = extractTurnTvStageQuotes(
+      [stageACasting, stageCAudio, stageACastingRevised, singleVideo],
+      [TV_ARTIFACT],
+      new Set(),
+    );
+    expect(cards.map((c) => c.quoteId)).toEqual([QUOTE_ID_B, QUOTE_ID_C, QUOTE_ID_D]);
+    expect(cards.map((c) => c.baselineCost)).toEqual(['273', '620', '4126']);
+  });
+
+  it('does not let a truncated subset quote overwrite a full-canvas quote sharing stage-default', () => {
+    const fullMsg: SuperAgentMessage = {
+      id: 'm-full',
+      role: 'tool',
+      text: '',
+      createdAt: 1,
+      toolEvent: makeQuoteEvent({
+        callId: 'c-full',
+        outputPreview: `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "quote": {
+    "quoteId": "${QUOTE_ID_A}",
+    "baselineCost": "12000",
+    "retakeCap": "2400",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "pricedNodeIds": ["n1", "n2"…`,
+      }),
+    };
+    const truncatedSubsetMsg: SuperAgentMessage = {
+      id: 'm-trunc',
+      role: 'tool',
+      text: '',
+      createdAt: 2,
+      toolEvent: makeQuoteEvent({
+        callId: 'c-trunc',
+        outputPreview: `{
+  "studio": "tv",
+  "action": "stage_produce",
+  "dryRun": true,
+  "confirmationRequired": true,
+  "quote": {
+    "quoteId": "${QUOTE_ID_B}",
+    "baselineCost": "3600",
+    "retakeCap": "720",
+    "canvasId": "canvas-1",
+    "expectedRevision": "15",
+    "batchId": "stage-default",
+    "nodeIds": ["n1", "n2"…`,
+      }),
+    };
+    const cards = extractTurnTvStageQuotes([fullMsg, truncatedSubsetMsg], [TV_ARTIFACT], new Set());
+    expect(cards).toHaveLength(2);
+    expect(cards.map((c) => c.quoteId)).toEqual([QUOTE_ID_A, QUOTE_ID_B]);
+  });
+
   it('checks GET confirmation status and maps POST confirm responses accurately', async () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ quote_id: QUOTE_ID_A }), { status: 200 }))

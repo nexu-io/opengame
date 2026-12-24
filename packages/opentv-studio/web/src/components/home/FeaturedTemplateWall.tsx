@@ -29,7 +29,7 @@ import {
   resolveTemplateMode,
   TemplateDetailModal,
 } from './TemplateDetailModal';
-import { filterVisibleCategories } from './templateHelpers';
+import { filterVisibleCategories, sanitizeTemplateDisplayText } from './templateHelpers';
 import { requestSuperAgentHandoff } from './superAgentHandoff';
 import { isStudioEmbed } from '../../utils/studioEmbed';
 import { cloudEnabled } from '../../api/cloud';
@@ -127,18 +127,18 @@ export function FeaturedTemplateWall({
         category: mappedCategory,
         kind,
         aspectRatio: tpl.aspectRatio,
-        titleZh: cn?.name?.trim() || tpl.name,
-        titleEn: en?.name?.trim() || local?.titleEn || tpl.name,
-        subtitleZh: cn?.description?.trim() || tpl.description,
-        subtitleEn: en?.description?.trim() || local?.subtitleEn || tpl.description,
-        badgeZh: cn?.badge || tpl.badge || '官方模板',
-        badgeEn: en?.badge?.trim() || local?.badgeEn || tpl.badge || 'Featured',
+        titleZh: sanitizeTemplateDisplayText(cn?.name) || sanitizeTemplateDisplayText(tpl.name),
+        titleEn: sanitizeTemplateDisplayText(en?.name) || sanitizeTemplateDisplayText(local?.titleEn) || sanitizeTemplateDisplayText(tpl.name),
+        subtitleZh: sanitizeTemplateDisplayText(cn?.description) || sanitizeTemplateDisplayText(tpl.description),
+        subtitleEn: sanitizeTemplateDisplayText(en?.description) || sanitizeTemplateDisplayText(local?.subtitleEn) || sanitizeTemplateDisplayText(tpl.description),
+        badgeZh: sanitizeTemplateDisplayText(cn?.badge) || sanitizeTemplateDisplayText(tpl.badge) || '官方模板',
+        badgeEn: sanitizeTemplateDisplayText(en?.badge) || sanitizeTemplateDisplayText(local?.badgeEn) || sanitizeTemplateDisplayText(tpl.badge) || 'Featured',
         nodeCount: tpl.nodeCount ?? tpl.nodes.length,
         estCost: tpl.estCost ?? '~$0.25',
         posterGradient: tpl.posterGradient ?? 'var(--otv-elevated)',
         posterAccent: tpl.posterAccent ?? 'var(--od-brand-primary, var(--otv-brand-primary))',
-        posterTagZh: cn?.posterTag || tpl.posterTag || tpl.tags[0] || '模板',
-        posterTagEn: en?.posterTag?.trim() || local?.posterTagEn || tpl.posterTag || 'TEMPLATE',
+        posterTagZh: sanitizeTemplateDisplayText(cn?.posterTag) || sanitizeTemplateDisplayText(tpl.posterTag) || sanitizeTemplateDisplayText(tpl.tags[0]) || '模板',
+        posterTagEn: sanitizeTemplateDisplayText(en?.posterTag) || sanitizeTemplateDisplayText(local?.posterTagEn) || sanitizeTemplateDisplayText(tpl.posterTag) || 'TEMPLATE',
         coverImage,
         coverPosition: tpl.coverImageUrl ? undefined : local?.coverPosition,
         durationLabel: tpl.durationLabel,

@@ -4,25 +4,234 @@ import type { AssetItem, WorkflowJob } from '../../../../../packages/opentv-shar
 import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
-export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'nodeId'> & {
-  status: JobStatus;
+export interface CloudJobMeta {
+  runId?: string;
+  cloudStatus?: JobStatus;
   errorCode?: string | null;
   errorMessage?: string | null;
+  createdAt?: string | null;
+  upstreamTaskId?: string | null;
+  upstreamStatus?: string | null;
+}
+
+export type TaskQueueJob = WorkflowJob & CloudJobMeta;
+
+export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId'> & {
+  nodeId?: string | null;
+  kind?: WorkflowJob['kind'];
+  status: JobStatus | WorkflowJob['status'];
+  runId?: string;
+  cloudStatus?: JobStatus;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  createdAt?: string | null;
+  runCreatedAt?: string | null;
+  startedAt?: string;
+  finishedAt?: string;
+  runningStartedAt?: string;
+  progress?: number;
+  message?: string;
+  error?: string;
+  cancellable?: boolean;
+  seq?: number;
+  queueAhead?: number;
+  queueReason?: WorkflowJob['queueReason'];
+  workflowJobId?: string;
+  upstreamTaskId?: string | null;
+  upstreamStatus?: string | null;
 };
 
-export function workflowJob(row: JobRow): WorkflowJob {
-  const status = row.status;
-  const finished = ['failed', 'cancelled', 'skipped_upstream_failed', 'succeeded'].includes(status);
-  const now = new Date().toISOString();
-  const detail = [row.errorCode, row.errorMessage].filter((v): v is string => typeof v === 'string' && v.trim().length > 0).join(': ');
+const CLOUD_JOB_STATUSES = new Set<JobStatus>([
+  'queued',
+  'submitting',
+  'running',
+  'cancelling',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'skipped_upstream_failed',
+]);
+
+const TERMINAL_WORKFLOW_STATUSES = new Set<WorkflowJob['status']>(['completed', 'error', 'cancelled', 'waiting']);
+
+function validIsoString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return Number.isFinite(Date.parse(trimmed)) ? trimmed : undefined;
+}
+
+function isStitchSentinelNodeId(nodeId: string | null | undefined): boolean {
+  return nodeId === '__stitch__' || nodeId === '';
+}
+
+export function getJobCloudMeta(job: WorkflowJob): CloudJobMeta {
+  const candidate = job as Partial<TaskQueueJob>;
   return {
-    ...row, kind: 'node', startedAt: now, finishedAt: finished ? now : undefined,
-    cancellable: !finished && status !== 'cancelling' && status !== 'submitting',
-    message: detail || status,
-    ...(detail ? { error: detail } : {}),
-    progress: finished ? 100 : status === 'queued' ? 0 : 1,
-    status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? status :
-      finished ? 'error' : status === 'queued' ? status : 'running',
+    ...(typeof candidate.runId === 'string' && candidate.runId ? { runId: candidate.runId } : {}),
+    ...(candidate.cloudStatus && CLOUD_JOB_STATUSES.has(candidate.cloudStatus)
+      ? { cloudStatus: candidate.cloudStatus }
+      : {}),
+    ...(candidate.errorCode !== undefined ? { errorCode: candidate.errorCode } : {}),
+    ...(candidate.errorMessage !== undefined ? { errorMessage: candidate.errorMessage } : {}),
+    ...(candidate.createdAt !== undefined ? { createdAt: candidate.createdAt } : {}),
+    ...(candidate.upstreamTaskId !== undefined ? { upstreamTaskId: candidate.upstreamTaskId } : {}),
+    ...(candidate.upstreamStatus !== undefined ? { upstreamStatus: candidate.upstreamStatus } : {}),
+  };
+}
+
+/**
+ * Defensively normalizes any WorkflowJob (local, SSE, or cloud stitch poll) so timestamps,
+ * terminal `finishedAt`, `cancellable`, and sentinel `'__stitch__'` node IDs are always valid.
+ */
+export function normalizeWorkflowJob(job: WorkflowJob, nowIso = new Date().toISOString()): TaskQueueJob {
+  const meta = getJobCloudMeta(job);
+  const sentinelStitch = isStitchSentinelNodeId(job.nodeId);
+  const kind: WorkflowJob['kind'] = sentinelStitch ? 'stitch' : (job.kind ?? 'node');
+  const nodeId = sentinelStitch ? undefined : (job.nodeId || undefined);
+  const isTerminal = TERMINAL_WORKFLOW_STATUSES.has(job.status);
+  const startedAt =
+    validIsoString(job.startedAt) ??
+    validIsoString(meta.createdAt) ??
+    nowIso;
+  const finishedAt = isTerminal
+    ? (validIsoString(job.finishedAt) ?? validIsoString(meta.createdAt) ?? validIsoString(job.startedAt) ?? nowIso)
+    : undefined;
+  const progress =
+    typeof job.progress === 'number' && Number.isFinite(job.progress)
+      ? Math.max(0, Math.min(100, job.progress))
+      : job.status === 'completed'
+        ? 100
+        : job.status === 'queued'
+          ? 0
+          : 1;
+  const runningStartedAt =
+    validIsoString(job.runningStartedAt) ??
+    (job.status === 'running' ? startedAt : undefined);
+
+  return {
+    ...job,
+    ...meta,
+    kind,
+    nodeId,
+    startedAt,
+    finishedAt,
+    ...(runningStartedAt ? { runningStartedAt } : {}),
+    progress: job.status === 'completed' ? 100 : progress,
+    cancellable: isTerminal ? false : (job.cancellable ?? true),
+  };
+}
+
+/**
+ * Maps a cloud `JobRow` (or an already-mapped `WorkflowJob` idempotently) into a normalized
+ * `TaskQueueJob`, preserving server `createdAt`, `runId`, structured `errorCode`/`errorMessage`,
+ * and normalizing `'__stitch__'` / `''` sentinel node IDs into `kind: 'stitch'`.
+ */
+export function workflowJob(row: JobRow, nowIso?: string): TaskQueueJob {
+  const effectiveNow = typeof nowIso === 'string' && nowIso ? nowIso : new Date().toISOString();
+  const rawStatus = row.status;
+  const cloudStatus: JobStatus | undefined =
+    row.cloudStatus && CLOUD_JOB_STATUSES.has(row.cloudStatus)
+      ? row.cloudStatus
+      : CLOUD_JOB_STATUSES.has(rawStatus as JobStatus)
+        ? (rawStatus as JobStatus)
+        : undefined;
+
+  let mappedStatus: WorkflowJob['status'];
+  switch (rawStatus) {
+    case 'succeeded':
+    case 'completed':
+      mappedStatus = 'completed';
+      break;
+    case 'failed':
+    case 'error':
+      mappedStatus = 'error';
+      break;
+    case 'cancelled':
+    case 'skipped_upstream_failed':
+      mappedStatus = 'cancelled';
+      break;
+    case 'queued':
+      mappedStatus = 'queued';
+      break;
+    case 'waiting':
+      mappedStatus = 'waiting';
+      break;
+    case 'submitting':
+    case 'running':
+    case 'cancelling':
+    default:
+      mappedStatus = 'running';
+      break;
+  }
+
+  const finished = TERMINAL_WORKFLOW_STATUSES.has(mappedStatus);
+  const createdAt = validIsoString(row.createdAt) ?? validIsoString(row.runCreatedAt);
+  const startedAt = validIsoString(row.startedAt) ?? createdAt ?? effectiveNow;
+  // Preserve server recency when `/generation/jobs` omits `finishedAt` so reload history
+  // never stamps older rows with later client clock times.
+  const finishedAt = finished
+    ? (validIsoString(row.finishedAt) ?? createdAt ?? validIsoString(row.startedAt) ?? effectiveNow)
+    : undefined;
+  const sentinelStitch = isStitchSentinelNodeId(row.nodeId);
+  const kind: WorkflowJob['kind'] = sentinelStitch ? 'stitch' : (row.kind ?? 'node');
+  const nodeId = sentinelStitch ? undefined : (row.nodeId || undefined);
+
+  const errorCode = typeof row.errorCode === 'string' && row.errorCode.trim().length > 0
+    ? row.errorCode.trim()
+    : null;
+  const errorMessage = typeof row.errorMessage === 'string' && row.errorMessage.trim().length > 0
+    ? row.errorMessage.trim()
+    : null;
+  const detail = [errorCode, errorMessage].filter((v): v is string => Boolean(v)).join(': ');
+  const existingError = typeof row.error === 'string' && row.error.trim().length > 0 ? row.error.trim() : undefined;
+  const error = mappedStatus === 'error' ? (existingError ?? (detail || undefined)) : undefined;
+
+  const progress =
+    mappedStatus === 'completed'
+      ? 100
+      : typeof row.progress === 'number' && Number.isFinite(row.progress)
+        ? Math.max(0, Math.min(100, row.progress))
+        : finished
+          ? 0
+          : mappedStatus === 'queued'
+            ? 0
+            : 1;
+
+  const cancellable =
+    typeof row.cancellable === 'boolean'
+      ? (finished ? false : row.cancellable)
+      : (!finished && rawStatus !== 'cancelling' && rawStatus !== 'submitting');
+
+  const runningStartedAt =
+    validIsoString(row.runningStartedAt) ??
+    (mappedStatus === 'running' ? startedAt : undefined);
+
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    canvasId: row.canvasId,
+    nodeId,
+    kind,
+    status: mappedStatus,
+    progress,
+    startedAt,
+    finishedAt,
+    ...(runningStartedAt ? { runningStartedAt } : {}),
+    cancellable,
+    ...(row.seq !== undefined ? { seq: row.seq } : {}),
+    ...(row.queueAhead !== undefined ? { queueAhead: row.queueAhead } : {}),
+    ...(row.queueReason !== undefined ? { queueReason: row.queueReason } : {}),
+    ...(row.workflowJobId !== undefined ? { workflowJobId: row.workflowJobId } : {}),
+    ...(row.message !== undefined ? { message: row.message } : finished ? {} : { message: rawStatus }),
+    ...(error ? { error } : {}),
+    ...(row.runId ? { runId: row.runId } : {}),
+    ...(cloudStatus ? { cloudStatus } : {}),
+    ...(errorCode ? { errorCode } : {}),
+    ...(errorMessage ? { errorMessage } : {}),
+    ...(createdAt ? { createdAt } : {}),
+    ...(row.upstreamTaskId ? { upstreamTaskId: row.upstreamTaskId } : {}),
+    ...(row.upstreamStatus ? { upstreamStatus: row.upstreamStatus } : {}),
   };
 }
 
@@ -44,9 +253,11 @@ export function normalizeCloudStitchJob(
     : terminal
       ? nowIso
       : undefined;
+  const candidateNodeId = raw.nodeId ?? fallback.nodeId;
+  const nodeId = isStitchSentinelNodeId(candidateNodeId) ? undefined : candidateNodeId;
   return {
     ...raw,
-    nodeId: raw.nodeId ?? fallback.nodeId,
+    nodeId,
     kind: raw.kind ?? 'stitch',
     progress: typeof raw.progress === 'number' ? raw.progress : raw.status === 'completed' ? 100 : 0,
     startedAt,

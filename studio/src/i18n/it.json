@@ -1891,5 +1891,10 @@
   "Join Feishu group": "Unisciti al gruppo Feishu",
   "Join Discord": "Unisciti a Discord",
   "Contact Support": "Contatta il supporto",
-  "Send feedback": "Invia feedback"
+  "Send feedback": "Invia feedback",
+  "Opening Agent…": "Apertura di Agent…",
+  "Loading project…": "Caricamento progetto…",
+  "Close Settings to continue": "Chiudi le impostazioni per continuare",
+  "Waiting for project to finish loading": "In attesa del completamento del caricamento del progetto",
+  "Busy with an active operation": "Operazione in corso"
 }

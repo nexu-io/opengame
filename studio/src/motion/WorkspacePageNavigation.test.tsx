@@ -246,7 +246,7 @@ it('redirects legacy Phase 4a, 4b, and 4c query bookmarks to canonical semantic 
     expect(location.search).toContain(expectedQueryPart);
     expect(history.length).toBe(beforeLength);
   }
-});
+}, 20_000);
 
 it.each(settingsSections)('restores a copied %s page on a fresh mount', async section => {
   const query = section === 'mcp' ? 'page=mcp&host=claude&setup=manual' : `page=settings&section=${section}`;

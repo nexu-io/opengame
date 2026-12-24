@@ -24,7 +24,13 @@ import {
 } from './ProjectCardPrimitives';
 import './assets.css';
 import './studioProjects.css';
-import { RiArrowGoBackLine, RiArrowRightSLine, RiClapperboardLine, RiDeleteBinLine, RiFilmLine, RiGroupLine, RiLayout2Line, RiLockLine } from 'open-design-ui/icons';
+import { RiArrowGoBackLine, RiArrowRightSLine, RiCheckLine, RiClapperboardLine, RiDeleteBinLine, RiFilmLine, RiGroupLine, RiLayout2Line, RiLockLine } from 'open-design-ui/icons';
+
+export type StudioProjectSelection = {
+  active: boolean;
+  isSelected: (id: string) => boolean;
+  onToggle: (id: string) => void;
+};
 
 export type StudioProjectCardActions<T> = {
   onToggleVisibility?: (project: T, nextVisibility: 'private' | 'team') => void;
@@ -658,6 +664,7 @@ function DesignProjectTile({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   active = true,
   onAuthExpired,
   t,
@@ -667,6 +674,7 @@ function DesignProjectTile({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<DesignProject>;
+  selection?: StudioProjectSelection;
   active?: boolean;
   onAuthExpired?: () => void;
   t: Translate;
@@ -675,9 +683,30 @@ function DesignProjectTile({
   const typeLabel = designScenarioLabel(project.scenario, t);
   const previewSrc = designPreviewHref(project, project.entry);
   const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+  const selecting = Boolean(selection?.active);
+  const canSelect = selecting && canManage;
+  const isSelected = canSelect && Boolean(selection?.isSelected(project.id));
   return (
-    <div className="om-asset-tile om-card" data-project-card="">
-      <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openDesignProject(project.id)}>
+    <div
+      className="om-asset-tile om-card"
+      data-project-card=""
+      data-selectable={selecting ? 'true' : undefined}
+      data-selected={isSelected ? 'true' : undefined}
+      data-select-disabled={selecting && !canManage ? 'true' : undefined}
+    >
+      <Button
+        variant="plain"
+        className="om-nav-item om-asset-open"
+        disabled={selecting && !canManage}
+        aria-pressed={canSelect ? isSelected : undefined}
+        onClick={() => {
+          if (selecting) {
+            if (canSelect) selection?.onToggle(project.id);
+            return;
+          }
+          openDesignProject(project.id);
+        }}
+      >
         <span className="om-asset-preview om-media-surface" data-kind="design">
           {previewSrc ? (
             <ScaledPreviewThumb
@@ -693,6 +722,11 @@ function DesignProjectTile({
           )}
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
+        {canSelect && (
+          <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
+            {isSelected && <RiCheckLine size={13} />}
+          </span>
+        )}
         <span className="om-asset-tile-caption">
           <strong title={project.title}>{project.title}</strong>
           <ProjectCreatorMeta
@@ -708,14 +742,16 @@ function DesignProjectTile({
           </span>
         </span>
       </Button>
-      <ProjectCardMoreMenu
-        visibility={project.visibility}
-        isTeamWorkspace={isTeamWorkspace}
-        canToggleVisibility={canManage}
-        canRename={canManage}
-        canDelete={canManage}
-        callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
-      />
+      {!selecting && (
+        <ProjectCardMoreMenu
+          visibility={project.visibility}
+          isTeamWorkspace={isTeamWorkspace}
+          canToggleVisibility={canManage}
+          canRename={canManage}
+          canDelete={canManage}
+          callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
+        />
+      )}
     </div>
   );
 }
@@ -727,6 +763,7 @@ function MotionProjectTile({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   active = true,
   t,
 }: {
@@ -736,16 +773,43 @@ function MotionProjectTile({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<SavedProject>;
+  selection?: StudioProjectSelection;
   active?: boolean;
   t: Translate;
 }) {
   const timeLabel = formatRelativeTime(project.openedAt ?? project.createdAt, t);
   const canToggleVisibility = !readOnly && (isTeamWorkspace ? project.isOwner !== false : false);
   const canMutate = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+  const selecting = Boolean(selection?.active);
+  const canSelect = selecting && canMutate;
+  const isSelected = canSelect && Boolean(selection?.isSelected(project.id));
   return (
-    <div className="om-asset-tile om-card" data-project-card="">
-      <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => navigateToMotionProject(project.id)}>
+    <div
+      className="om-asset-tile om-card"
+      data-project-card=""
+      data-selectable={selecting ? 'true' : undefined}
+      data-selected={isSelected ? 'true' : undefined}
+      data-select-disabled={selecting && !canMutate ? 'true' : undefined}
+    >
+      <Button
+        variant="plain"
+        className="om-nav-item om-asset-open"
+        disabled={selecting && !canMutate}
+        aria-pressed={canSelect ? isSelected : undefined}
+        onClick={() => {
+          if (selecting) {
+            if (canSelect) selection?.onToggle(project.id);
+            return;
+          }
+          navigateToMotionProject(project.id);
+        }}
+      >
         <MotionProjectThumb project={project} isTeamWorkspace={isTeamWorkspace} active={active} />
+        {canSelect && (
+          <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
+            {isSelected && <RiCheckLine size={13} />}
+          </span>
+        )}
         <span className="om-asset-tile-caption">
           <strong title={project.title}>{project.title}</strong>
           <ProjectCreatorMeta
@@ -761,14 +825,16 @@ function MotionProjectTile({
           </span>
         </span>
       </Button>
-      <ProjectCardMoreMenu
-        visibility={project.visibility}
-        isTeamWorkspace={isTeamWorkspace}
-        canToggleVisibility={canToggleVisibility}
-        canRename={canMutate}
-        canDelete={canMutate}
-        callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
-      />
+      {!selecting && (
+        <ProjectCardMoreMenu
+          visibility={project.visibility}
+          isTeamWorkspace={isTeamWorkspace}
+          canToggleVisibility={canToggleVisibility}
+          canRename={canMutate}
+          canDelete={canMutate}
+          callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
+        />
+      )}
     </div>
   );
 }
@@ -957,6 +1023,7 @@ export function MotionProjectsRow({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   onViewAll,
 }: {
   data: MyMotionProjects;
@@ -964,6 +1031,7 @@ export function MotionProjectsRow({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<SavedProject>;
+  selection?: StudioProjectSelection;
   onViewAll: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -988,6 +1056,7 @@ export function MotionProjectsRow({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          selection={selection}
           t={t}
         />
       ))}
@@ -1001,6 +1070,7 @@ export function DesignProjectsRow({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   onViewAll,
 }: {
   data: MyDesignProjects;
@@ -1008,6 +1078,7 @@ export function DesignProjectsRow({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<DesignProject>;
+  selection?: StudioProjectSelection;
   onViewAll: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -1031,6 +1102,7 @@ export function DesignProjectsRow({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          selection={selection}
           onAuthExpired={handleThumbAuthExpired}
           t={t}
         />

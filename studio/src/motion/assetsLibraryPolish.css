@@ -1,7 +1,9 @@
 /* Assets Library polish: card menu, selection checks, bulk action bar, version delete, dialogs, list view, and toolbar */
 [data-motion-studio] .om-asset-tile[data-has-menu],
+[data-motion-studio] .om-asset-tile[data-selectable],
 [data-motion-studio] .om-asset-tile[data-selected] { position: relative; }
 [data-motion-studio] .om-asset-tile[data-selected="true"] { border-color: var(--motion-accent); }
+[data-motion-studio] .om-asset-tile[data-select-disabled="true"] { opacity: 0.48; }
 [data-motion-studio] .om-asset-tile[data-has-menu] .om-asset-tile-caption { padding-inline-end: calc(var(--motion-space-24) + var(--motion-space-8)); }
 [data-motion-studio] .om-asset-tile .om-asset-card-menu-btn { position: absolute; bottom: var(--motion-space-10); inset-inline-end: var(--motion-space-10); z-index: 2; display: inline-grid; place-items: center; width: var(--motion-space-24); height: var(--motion-space-24); padding: 0; border: 0; border-radius: var(--motion-radius-full); background: var(--motion-raised); color: var(--motion-muted); opacity: 0; transition: opacity var(--motion-duration-fast) var(--motion-ease-out), background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out); }
 [data-motion-studio] .om-asset-tile:is(:hover, :focus-within) .om-asset-card-menu-btn,

@@ -188,6 +188,8 @@ import {
 } from '../../../shared/workspace-switch-guard';
 import { hasUntouchedExample, manualDraft, type ComposerExample } from './composerExample';
 import {
+  formatPlaceholderTitle,
+  isTvDeliverableArtifact,
   resolveChatFollowUpPlaceholder,
   selectPrimaryDeliverableArtifact,
   useRotatingFollowUpPlaceholder,
@@ -1217,7 +1219,24 @@ export function ConversationStream({
     () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
     [isHomeComposer, locale, t, randomInspirations],
   );
-  const rotatingFollowUpPlaceholder = useRotatingFollowUpPlaceholder({ active, chatId: chat?.id, isRunning, modeId: activeMode?.id ?? starterStudio, t });
+  const inferredFollowUpModeId = useMemo(() => {
+    if (activeMode?.id) return activeMode.id;
+    if (starterStudio && starterStudio !== 'default') return starterStudio;
+    const primary = chat?.artifacts ? selectPrimaryDeliverableArtifact(chat.artifacts) : undefined;
+    if (!primary) return undefined;
+    if (isTvDeliverableArtifact(primary)) return 'tv';
+    if (primary.kind === 'game-project') return 'game';
+    if (primary.kind === 'motion-project') return 'motion';
+    if (primary.kind === 'design-project') return 'design';
+    return undefined;
+  }, [activeMode?.id, starterStudio, chat?.artifacts]);
+  const rotatingFollowUpPlaceholder = useRotatingFollowUpPlaceholder({
+    active,
+    chatId: chat?.id,
+    isRunning,
+    modeId: inferredFollowUpModeId,
+    t,
+  });
   const initialStarterIndex = (isHomeComposer || starterStudio === 'motion' || starterStudio === 'design' || starterStudio === 'game') ? 0 : -1;
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const STARTER_HAND_SEEN_KEY = 'om:starter-hand-seen';
@@ -3793,7 +3812,7 @@ export function ConversationStream({
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}
               onSwitchAgent={engineId => void resendFailedTurn(engineId)}
-              onRetryTurn={() => void resendFailedTurn()}
+              onRetryTurn={() => resendFailedTurn()}
             />
             <SuspenseMountSignal onMount={scrollTimelineToBottom} />
           </Suspense>
@@ -4470,8 +4489,7 @@ export function ConversationStream({
                     : t('Send a follow-up to steer the current run…');
                 }
                 if (readOnlyDesignProject) {
-                  const rawLabel = (readOnlyDesignProject.title || chat?.title || '').split('·')[0].trim();
-                  const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+                  const shortTitle = formatPlaceholderTitle(readOnlyDesignProject.title || chat?.title);
                   if (shortTitle) {
                     return readOnlyDesignProject.canFork
                       ? t('Ask Super Agent about "{title}", or Fork first to request edits…', { title: shortTitle })

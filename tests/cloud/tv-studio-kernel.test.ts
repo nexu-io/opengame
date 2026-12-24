@@ -2587,6 +2587,187 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(nodeIndex[104].id, 'n-shot-104');
   });
 
+  it('OPEND-8749/8750 E2E: canvas_audit inherits project record.aspectRatio when graph omits it, blocks polluted anchors, and passes cleanly after incremental repair before dry-run quoting', async () => {
+    const auth = makePilotAuth();
+    let revisionNum = 1;
+    let liveGraph: TvCanvasGraphDocument = { nodes: [], edges: [] };
+    const projectAspectRatio = '16:9';
+
+    const e2ePort: PilotTvPort = {
+      ...createMockTvPort().port,
+      async getCanvas() {
+        return {
+          projectId: 'tv-proj-e2e',
+          canvasId: 'canvas-e2e',
+          name: 'Widescreen Suspense Ep 1',
+          revision: String(revisionNum),
+          aspectRatio: projectAspectRatio,
+          graph: structuredClone(liveGraph),
+          embedPath: '/opentv-app/projects/tv-proj-e2e/canvas/canvas-e2e?cloud=1&embed=studio',
+        };
+      },
+      async authorCanvas(_actor, input) {
+        if (input.graph) {
+          liveGraph = structuredClone(input.graph);
+        } else if (input.operations?.length) {
+          for (const op of input.operations) {
+            if (op.op === 'disconnect_nodes' && op.edgeId) {
+              liveGraph.edges = liveGraph.edges.filter(e => e.id !== op.edgeId);
+            } else if (op.op === 'connect_nodes' && op.edge) {
+              liveGraph.edges.push(op.edge);
+            } else if (op.op === 'update_node' && op.nodeId && op.data) {
+              const found = liveGraph.nodes.find(n => n.id === op.nodeId);
+              if (found) found.data = { ...found.data, ...op.data };
+            }
+          }
+        }
+        revisionNum += 1;
+        return {
+          requestId: input.requestId,
+          projectId: input.projectId,
+          canvasId: input.canvasId ?? 'canvas-e2e',
+          revision: String(revisionNum),
+          nodeCount: liveGraph.nodes.length,
+          edgeCount: liveGraph.edges.length,
+          graph: structuredClone(liveGraph),
+          embedPath: '/opentv-app/projects/tv-proj-e2e/canvas/canvas-e2e?cloud=1&embed=studio',
+        };
+      },
+      async previewQuote(_actor, input) {
+        return {
+          quoteId: 'q-e2e-anchors',
+          projectId: input.projectId,
+          canvasId: input.canvasId,
+          expectedRevision: input.expectedRevision,
+          batchId: input.batchId,
+          inputFingerprint: 'fp-e2e',
+          baselineCost: '400',
+          retakeCap: '80',
+          maxCost: '480',
+          currency: 'credits',
+          pricedNodeIds: input.nodeIds ?? ['char-lead', 'scene-harbor'],
+          confirmed: false,
+        };
+      },
+    };
+
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: e2ePort });
+
+    // 1. Author flawed widescreen drama graph (omits graph.aspectRatio & node aspectRatio, pollutes anchors with script, mixes TTS stage cue, leaves scene anchor orphan)
+    const authored = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-e2e',
+        canvasId: 'canvas-e2e',
+        requestId: 'req-e2e-1',
+        action: 'canvas_author',
+        params: {
+          expectedRevision: '1',
+          graph: {
+            nodes: [
+              { id: 'scr-1', type: 'script', data: { label: 'Ep 1', prompt: 'Harbor confrontation at dawn.' } },
+              { id: 'char-lead', type: 'image', data: { label: 'Lead Sheet', role: 'character', aspectRatio: '16:9', prompt: 'Neutral turnaround', model: 'nano-banana-3' } },
+              { id: 'scene-harbor', type: 'image', data: { label: 'Harbor Pier', role: 'scene', aspectRatio: '16:9', prompt: 'Misty pier at dawn', model: 'nano-banana-3' } },
+              { id: 'kf-1', type: 'image', data: { label: 'Shot 1 KF', mode: 'image-to-image', prompt: 'Lead poised at pier edge', model: 'nano-banana-3' } },
+              { id: 'vid-1', type: 'video', data: { label: 'Shot 1', mode: 'image-to-video', durationSec: 4, generateAudio: false, prompt: 'Steps forward through mist', model: 'happywan-i2v' } },
+              { id: 'vo-1', type: 'audio', data: { label: 'Shot 1 VO', audioTrackKind: 'voiceover', dialogueText: '（低沉男声，慢速）天亮之前，把证据交出来。', model: 'tts-v2' } },
+              { id: 'ed-1', type: 'editor', data: { label: 'Final Cut', aspectRatio: '16:9', subtitles: [{ startSec: 0.3, endSec: 3.2, text: '天亮之前，把证据交出来。' }] } },
+            ],
+            edges: [
+              { id: 'e-bad-char', source: 'scr-1', target: 'char-lead' },
+              { id: 'e-bad-scene', source: 'scr-1', target: 'scene-harbor' },
+              { id: 'e-char-kf1', source: 'char-lead', target: 'kf-1', targetHandle: 'ref_image' },
+              { id: 'e-kf1-v1', source: 'kf-1', target: 'vid-1', targetHandle: 'first_frame' },
+              { id: 'e-v1-ed', source: 'vid-1', target: 'ed-1' },
+              { id: 'e-vo-ed', source: 'vo-1', target: 'ed-1' },
+            ],
+          },
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(authored.isError, true, JSON.stringify(authored.structuredContent));
+
+    // 2. Run canvas_audit without params.targetAspectRatio -> inherits record.aspectRatio ('16:9') and flags all 4 defect categories
+    const auditBefore = await dispatcher.dispatch(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-proj-e2e', canvasId: 'canvas-e2e', verifier: 'canvas_audit' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(auditBefore.isError, true);
+    const beforeReport = auditBefore.structuredContent as {
+      passed: boolean;
+      stats: { targetAspectRatio?: string; errorCount: number; warningCount: number };
+      issues: Array<{ code: string; nodeId?: string; severity: string }>;
+    };
+    assert.equal(beforeReport.passed, false);
+    assert.equal(beforeReport.stats.targetAspectRatio, '16:9');
+    const beforeCodes = new Set(beforeReport.issues.map(i => i.code));
+    assert.ok(beforeCodes.has('script_anchor_pollution'));
+    assert.ok(beforeCodes.has('missing_node_aspect_ratio'));
+    assert.ok(beforeCodes.has('voiceover_stage_direction'));
+    assert.ok(beforeCodes.has('unlinked_scene_reference'));
+
+    // 3. Apply incremental repair via canvas_author
+    const repaired = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-e2e',
+        canvasId: 'canvas-e2e',
+        requestId: 'req-e2e-2',
+        action: 'canvas_author',
+        params: {
+          expectedRevision: '2',
+          operations: [
+            { op: 'disconnect_nodes', edgeId: 'e-bad-char' },
+            { op: 'disconnect_nodes', edgeId: 'e-bad-scene' },
+            { op: 'connect_nodes', edge: { id: 'e-scene-kf1', source: 'scene-harbor', target: 'kf-1', targetHandle: 'ref_image' } },
+            { op: 'update_node', nodeId: 'kf-1', data: { aspectRatio: '16:9' } },
+            { op: 'update_node', nodeId: 'vid-1', data: { aspectRatio: '16:9' } },
+            { op: 'update_node', nodeId: 'vo-1', data: { dialogueText: '天亮之前，把证据交出来。' } },
+          ],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(repaired.isError, true, JSON.stringify(repaired.structuredContent));
+
+    // 4. Re-audit -> 0 errors and 0 warnings, then dry-run anchor stage quote succeeds at 0 spend
+    const auditAfter = await dispatcher.dispatch(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-proj-e2e', canvasId: 'canvas-e2e', verifier: 'canvas_audit' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(auditAfter.isError, true);
+    const afterReport = auditAfter.structuredContent as {
+      passed: boolean;
+      stats: { errorCount: number; warningCount: number };
+      issues: unknown[];
+    };
+    assert.equal(afterReport.passed, true, JSON.stringify(afterReport.issues));
+    assert.equal(afterReport.stats.errorCount, 0);
+    assert.equal(afterReport.stats.warningCount, 0, JSON.stringify(afterReport.issues));
+
+    const dryQuote = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-e2e',
+        canvasId: 'canvas-e2e',
+        action: 'stage_produce',
+        params: { dryRun: true, stage: 'casting', nodeIds: ['char-lead', 'scene-harbor'] },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(dryQuote.isError, true, JSON.stringify(dryQuote.structuredContent));
+    const quoteResult = dryQuote.structuredContent as { dryRun: boolean; queuedJobs: number; confirmationRequired: boolean };
+    assert.equal(quoteResult.dryRun, true);
+    assert.equal(quoteResult.queuedJobs, 0);
+    assert.equal(quoteResult.confirmationRequired, true);
+  });
+
   it('presents interactive branching dramas via explicit storyId, auto-falls back on seed-only canvases, and guards invalid/missing storyIds', async () => {
     const seedOnlyGraph: TvCanvasGraphDocument = {
       aspectRatio: '9:16',

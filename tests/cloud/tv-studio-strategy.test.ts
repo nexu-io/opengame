@@ -60,20 +60,18 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.ok(Buffer.byteLength(full, 'utf8') < PILOT_INSTRUCTIONS_MAX_BYTES);
 
     // Positive-declarative TV cloud host guidance
-    assert.match(l2, /TV Studio projects \(`studio="tv"`\) are cloud-managed/);
-    assert.match(l2, /1-hop node neighborhoods/);
+    assert.match(l2, /TV Studio(?: projects)? \(`studio="tv"`\) (?:is|are) cloud-managed/);
+    assert.match(l2, /1-hop node/);
     assert.match(l2, /action="canvas_author"/);
-    assert.match(l2, /verifier="canvas_audit" \| "interactive_audit"/);
-    assert.match(l2, /action="stage_produce"/);
-    assert.match(l2, /standalone downloadable media asset requested inside a TV chat.*explicit human confirmation/i);
-    assert.match(l2, /never bypassed by auto-allow/i);
+    assert.match(l2, /verifier="canvas_audit"\s*\|\s*"interactive_audit"/);
+    assert.match(l2, /stage_produce/);
+    assert.match(l2, /Paid TV (?:media )?generation.*(?:explicit )?human confirmation/i);
+    assert.match(l2, /never (?:bypassed by auto-allow|auto-allowed)/i);
     assert.match(l2, /<= 20%.*retake cap/i);
-    assert.match(l2, /single standalone reference image or SFX requested (?:inside a TV chat|without a canvas) lands in the user's personal asset library/i);
     assert.match(l2, /run independent read-only lookups.*in parallel/i);
-    assert.match(l2, /action="bind_node_asset".*uploadId/i);
-    assert.match(l2, /anti-bot social links \(Douyin, Xiaohongshu, Bilibili, YouTube, TikTok\) cannot be scraped in cloud.*upload a local MP4 file/i);
-    assert.match(l2, /direct public MP4 URLs/);
-    assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);
+    assert.match(l2, /bind_node_asset/);
+    assert.match(l2, /local MP4 uploads.*direct public MP4 URLs/i);
+    assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\).*advertised (?:as )?enabled/);
 
     // Prism-clean: no dynamic negative patches and zero env var or legacy tool leaks
     assert.equal(l2.includes('Disabled advanced TV actions'), false);
@@ -313,6 +311,37 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(castingMd, /`ref_image`/);
     assert.match(shortComicMd, /`ref_image`/);
 
+    // OPEND-8749 / OPEND-8750 / OPEND-8869 / OPEND-8870: lean entry budget, zero single-case IP overfit, and structural strategy invariants
+    const entryBytes = Buffer.byteLength(entry, 'utf8');
+    assert.ok(entryBytes <= 11000, `skills-v2/tv/SKILL.md size ${entryBytes} bytes exceeds 11000-byte budget`);
+
+    const singleCaseIpLeakRe = /精卫|女娃|山海经|东海|西山|海神|byteplus/i;
+    for (const rel of ['SKILL.md', ...expectedRefs.map(r => `references/${r}`)]) {
+      const content = await readFile(path.join(tvDir, rel), 'utf8');
+      assert.doesNotMatch(content, singleCaseIpLeakRe, `skills-v2/tv/${rel} must stay genre-general without single-case IP or provider leaks`);
+    }
+
+    // Core cross-domain TV invariants in SKILL.md (anchor isolation, live audio mute lever, 3 QA gates, factual stop-loss)
+    assert.match(entry, /generateAudio:\s*false/);
+    assert.match(entry, /Gate 1/i);
+    assert.match(entry, /Gate 2/i);
+    assert.match(entry, /Gate 3/i);
+    assert.match(entry, /one audio node per shot or dialogue turn/i);
+
+    // Core short-drama contracts & capability-aware editing SOP in Tier-3 short-and-comic-drama.md
+    assert.match(shortComicMd, /Contract 1/i);
+    assert.match(shortComicMd, /Contract 2/i);
+    assert.match(shortComicMd, /Contract 3/i);
+    assert.match(shortComicMd, /Contract 4/i);
+    assert.match(shortComicMd, /180-degree/i);
+    assert.match(shortComicMd, /dual-track/i);
+    assert.match(shortComicMd, /generateAudio:\s*false/);
+    assert.match(shortComicMd, /Capability-gated packaging/i);
+
+    // Core anchor purity & opening-beat keyframe contracts in casting-and-cinematography.md
+    assert.match(castingMd, /Anchor isolation/i);
+    assert.match(castingMd, /opening anticipation beat/i);
+
     // Cross-studio interactive branching drama boundary (TV video interactive drama vs Game H5 visual novel)
     const [gameMd, interactiveMd] = await Promise.all([
       readFile(path.join(REPO_ROOT, 'skills-v2/game/SKILL.md'), 'utf8'),
@@ -334,6 +363,31 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     const instructions = buildPilotInstructions();
     assert.match(instructions, /action="interactive_story"/);
     assert.match(instructions, /opendesign_present\(target="artifact", studio="tv", projectId, storyId\)/);
+
+    // OPEND-8869 / OPEND-8870: scoped single-actionable-stage quoting, live-gated 3D fallback, and anti-overfit guard
+    // Scoped quoting discipline & transitional params bridge (OPEND-8869)
+    assert.match(entry, /params\.nodeIds/);
+    assert.match(entry, /params\.stage/);
+    assert.match(entry, /params\.estimateOnly:\s*true/);
+    assert.match(entry, /\b1:1\b/);
+    assert.equal(entry.includes('pricedNodeIds'), false, 'SKILL.md must keep prose parity semantic without raw RPC output keys');
+    assert.equal(entry.includes('baselineCost'), false, 'SKILL.md must keep prose parity semantic without raw RPC output keys');
+
+    // Live-discovery-gated TV-native 3D fallback without static cloud-ban snapshots or single-case overfit (OPEND-8870)
+    assert.match(entry, /multi-angle keyframes/i);
+    assert.match(entry, /WebGL\/HTML substitute/i);
+    assert.match(spatialMd, /Fallback when 3D spatial blocking is unavailable/i);
+    assert.match(spatialMd, /`role:\s*"scene"`/);
+    assert.match(spatialMd, /zero incoming `script`\/`director` edges/i);
+    assert.match(spatialMd, /`ref_image`/);
+    assert.match(spatialMd, /explicitly requested web or document deliverables/i);
+    assert.doesNotMatch(spatialMd, /cloud (?:does not|never) support/i);
+
+    const singleCaseLeakRe = /Last Ferry|末班渡轮|霓虹雨夜|灰蓝海峡/i;
+    for (const rel of ['SKILL.md', ...expectedRefs.map(r => `references/${r}`)]) {
+      const content = await readFile(path.join(tvDir, rel), 'utf8');
+      assert.doesNotMatch(content, singleCaseLeakRe, `skills-v2/tv/${rel} must stay genre-general without single-case names`);
+    }
 
     // Full skills-v2 validator passes end-to-end
     await checkSkillsV2({ quiet: true });

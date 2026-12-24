@@ -1035,6 +1035,7 @@ export async function dispatchPilotTvTool(
           (typeof params.canvasId === 'string' && params.canvasId.trim())
           || (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
           || '';
+        let recordAspectRatio: string | undefined;
         if (isPlainRecord(params.graph)) {
           graph = params.graph as unknown as TvCanvasGraphDocument;
         } else {
@@ -1042,9 +1043,21 @@ export async function dispatchPilotTvTool(
           const record = await port.getCanvas(actor, { projectId, ...(canvasId ? { canvasId } : {}) });
           graph = record.graph;
           canvasId = record.canvasId;
+          if (typeof record.aspectRatio === 'string' && record.aspectRatio.trim()) {
+            recordAspectRatio = record.aspectRatio.trim();
+          }
         }
+        const graphAspectRatio = typeof graph?.aspectRatio === 'string' && graph.aspectRatio.trim()
+          ? graph.aspectRatio.trim()
+          : undefined;
+        const effectiveTargetAspectRatio =
+          (typeof params.targetAspectRatio === 'string' && params.targetAspectRatio.trim()
+            ? params.targetAspectRatio.trim()
+            : undefined)
+          ?? graphAspectRatio
+          ?? recordAspectRatio;
         const report = runTvCanvasAudit(graph, {
-          ...(typeof params.targetAspectRatio === 'string' ? { targetAspectRatio: params.targetAspectRatio } : {}),
+          ...(effectiveTargetAspectRatio ? { targetAspectRatio: effectiveTargetAspectRatio } : {}),
           ...(typeof params.maxDurationSec === 'number' ? { maxDurationSec: params.maxDurationSec } : {}),
           ...(typeof params.maxShotDurationSec === 'number' ? { maxShotDurationSec: params.maxShotDurationSec } : {}),
         });

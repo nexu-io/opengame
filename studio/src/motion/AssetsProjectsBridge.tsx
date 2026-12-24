@@ -24,6 +24,7 @@ import {
   type AssetLibraryViewMode,
   type AssetVisibilityFilter,
   type StudioProjectCardActions,
+  type StudioProjectSelection,
   type TvProjectSummary,
 } from './StudioProjectsSection';
 import { motionApi, type SavedProject } from './useWorkspace';
@@ -323,7 +324,34 @@ export function useStudioProjectCardManager({
     </>
   );
 
-  return { designActions, motionActions, gameActions, tvActions, dialogs };
+  const removeProjectByKind = useCallback(async (kind: 'design' | 'motion' | 'game' | 'tv', id: string) => {
+    if (kind === 'design') {
+      await designClient.trashProject(id);
+    } else if (kind === 'motion') {
+      await motionApi(`/projects/${encodeURIComponent(id)}/trash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+    } else if (kind === 'game') {
+      await gameApi.delete(id);
+    } else {
+      await requestTvJson(
+        `/api/opentv/projects/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        tvWorkspaceId,
+      );
+    }
+  }, [tvWorkspaceId]);
+
+  const refreshProjectKinds = useCallback((kinds: ReadonlySet<'design' | 'motion' | 'game' | 'tv'>) => {
+    if (kinds.has('design')) refreshDesign();
+    if (kinds.has('motion')) refreshMotion();
+    if (kinds.has('game')) refreshGames?.();
+    if (kinds.has('tv')) refreshTv();
+  }, [refreshDesign, refreshGames, refreshMotion, refreshTv]);
+
+  return { designActions, motionActions, gameActions, tvActions, removeProjectByKind, refreshProjectKinds, dialogs };
 }
 
 export function TrashedDesignProjectsPanel({
@@ -413,6 +441,9 @@ export function AllStudioProjectsShelf({
   designActions,
   motionActions,
   tvActions,
+  designSelection,
+  motionSelection,
+  tvSelection,
   onViewAllDesign,
   onViewAllMotion,
   onViewAllTv,
@@ -427,6 +458,9 @@ export function AllStudioProjectsShelf({
   designActions?: StudioProjectCardActions<DesignProject>;
   motionActions?: StudioProjectCardActions<SavedProject>;
   tvActions?: StudioProjectCardActions<TvProjectCard>;
+  designSelection?: StudioProjectSelection;
+  motionSelection?: StudioProjectSelection;
+  tvSelection?: StudioProjectSelection;
   onViewAllDesign: () => void;
   onViewAllMotion: () => void;
   onViewAllTv?: () => void;
@@ -440,6 +474,7 @@ export function AllStudioProjectsShelf({
         readOnly={readOnly}
         currentUser={currentUser}
         actions={designActions}
+        selection={designSelection}
         onViewAll={onViewAllDesign}
       />
       <MotionProjectsRow
@@ -448,6 +483,7 @@ export function AllStudioProjectsShelf({
         readOnly={readOnly}
         currentUser={currentUser}
         actions={motionActions}
+        selection={motionSelection}
         onViewAll={onViewAllMotion}
       />
       {extraRow}
@@ -458,6 +494,7 @@ export function AllStudioProjectsShelf({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={tvActions}
+          selection={tvSelection}
           onViewAll={onViewAllTv}
         />
       )}

@@ -7,9 +7,11 @@ import RiStopFill from 'open-design-ui/icons/stop-fill';
 import RiTimeLine from 'open-design-ui/icons/time-line';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
-import type { NodeStatus, NodeType } from '@shared/types';
+import type { NodeStatus, NodeType, WorkflowJob } from '@shared/types';
 import { formatQueuedReason, getQueueCopy } from '@/i18n/video-orders';
+import { classifyJobMediaType } from '@/store/taskQueueEngine';
 import { useAppStore } from '@/store/useAppStore';
+import { resolveTrackedSmoothProgress, useSmoothProgressClock } from './useSmoothProgress';
 import '@/styles/loading.css';
 
 export interface OpenTvBrandLoaderProps {
@@ -127,6 +129,7 @@ export interface NodeGenerationOverlayProps {
   nodeId: string;
   nodeType: NodeType;
   status: NodeStatus;
+  activeJob?: WorkflowJob;
   isZh: boolean;
 }
 
@@ -134,6 +137,7 @@ export const NodeGenerationOverlay: React.FC<NodeGenerationOverlayProps> = ({
   nodeId,
   nodeType,
   status,
+  activeJob,
   isZh,
 }) => {
   const activeProjectId = useAppStore((s) => s.activeProjectId);
@@ -143,18 +147,21 @@ export const NodeGenerationOverlay: React.FC<NodeGenerationOverlayProps> = ({
 
   const job = useMemo(
     () =>
+      activeJob ??
       jobs.find(
         (j) =>
           j.nodeId === nodeId &&
           (!activeProjectId || j.projectId === activeProjectId) &&
           (!activeCanvasId || j.canvasId === activeCanvasId) &&
+          !j.finishedAt &&
           (j.status === 'running' || j.status === 'queued'),
       ),
-    [jobs, nodeId, activeProjectId, activeCanvasId],
+    [activeJob, jobs, nodeId, activeProjectId, activeCanvasId],
   );
 
   const effectiveStatus = job?.status ?? status;
   const isQueued = effectiveStatus === 'queued';
+  const nowMs = useSmoothProgressClock(!isQueued);
 
   const [fallbackStartMs] = useState<number>(() => Date.now());
   const [enteredRunningAt, setEnteredRunningAt] = useState<number | null>(null);
@@ -197,16 +204,43 @@ export const NodeGenerationOverlay: React.FC<NodeGenerationOverlayProps> = ({
   }, [startMs, isQueued]);
 
   const qCopy = getQueueCopy(isZh);
+  const rawJobMsg = job?.message;
   const stageMessage = isQueued
     ? formatQueuedReason(job, isZh)
-    : job?.message || qCopy.generating;
+    : rawJobMsg && rawJobMsg !== 'running' && rawJobMsg !== 'submitting' && rawJobMsg !== 'queued'
+      ? rawJobMsg
+      : qCopy.generating;
 
-  const hasDeterminateProgress =
-    !isQueued &&
-    typeof job?.progress === 'number' &&
-    Number.isFinite(job.progress) &&
-    job.progress > 0;
-  const pct = hasDeterminateProgress ? Math.min(100, Math.max(2, Math.round(job!.progress))) : 0;
+  const mediaType = classifyJobMediaType(
+    job ?? {
+      id: `node:${nodeId}`,
+      projectId: activeProjectId ?? '',
+      canvasId: activeCanvasId ?? '',
+      nodeId,
+      kind: nodeType === 'editor' ? 'stitch' : 'node',
+      status: isQueued ? 'queued' : 'running',
+      progress: 1,
+      startedAt: new Date(startMs).toISOString(),
+    },
+    { type: nodeType },
+  );
+
+  const smooth = isQueued
+    ? { percent: 0, isSimulated: false, stage: 'queued' as const }
+    : resolveTrackedSmoothProgress(
+        job ?? {
+          id: `node:${nodeId}`,
+          status: 'running',
+          progress: 1,
+          startedAt: new Date(startMs).toISOString(),
+          runningStartedAt: new Date(startMs).toISOString(),
+        },
+        mediaType,
+        nowMs,
+      );
+
+  const hasDeterminateProgress = !isQueued && smooth.percent > 0;
+  const pct = hasDeterminateProgress ? smooth.percent : 0;
 
   return (
     <div

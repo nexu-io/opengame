@@ -952,6 +952,7 @@ export function RouteViewport({
                           id: `tv:${tvProjectId}:${tvCanvasId}`,
                           kind: 'web',
                           title,
+                          subtitle: 'Short Drama Studio',
                           url: buildTvCanvasArtifactUrl(tvProjectId!, tvCanvasId!, activeTvWorkspaceId),
                         },
                       }

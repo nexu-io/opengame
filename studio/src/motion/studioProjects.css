@@ -64,19 +64,6 @@
   background: var(--motion-panel);
   border: 1px solid var(--motion-border-subtle);
 }
-.om-tv-assets-section {
-  display: grid;
-  gap: var(--motion-space-14);
-}
-.om-tv-asset-subtabs {
-  justify-self: start;
-  max-width: 100%;
-  overflow-x: auto;
-}
-[data-motion-studio] .om-choice-tabs.om-tv-asset-subtabs .om-nav-item {
-  flex: none;
-  white-space: nowrap;
-}
 
 /* Unified project card overlays & creator footer (aligned with OpenDesign Cloud cards) */
 [data-motion-studio] .om-asset-tile[data-project-card] {

@@ -1855,5 +1855,10 @@
   "Join Feishu group": "Feishu grubuna katıl",
   "Join Discord": "Discord’a katıl",
   "Contact Support": "Destek ile iletişime geç",
-  "Send feedback": "Geri bildirim gönder"
+  "Send feedback": "Geri bildirim gönder",
+  "Opening Agent…": "Agent açılıyor…",
+  "Loading project…": "Proje yükleniyor…",
+  "Close Settings to continue": "Devam etmek için Ayarları kapatın",
+  "Waiting for project to finish loading": "Projenin yüklenmesi bekleniyor",
+  "Busy with an active operation": "Devam eden bir işlem var"
 }

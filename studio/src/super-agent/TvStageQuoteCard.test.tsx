@@ -5,8 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 import { I18nProvider } from '../i18n/I18n';
+import * as accountSettings from '../motion/AccountSettings';
+import { setHostedSubscriptionAccount } from '../motion/accountOffer';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
-import { TvStageQuoteCard } from './TvStageQuoteCard';
+import * as trackingV2 from '../motion/trackingV2';
+import { estimateTvQuoteCostUsd, TV_QUOTE_CREDITS_PER_USD, TvStageQuoteCard } from './TvStageQuoteCard';
 import { resetTvQuoteConfirmationCacheForTest, type TvStageQuoteCardData } from './tvStageQuote';
 
 const QUOTE_ID = 'c'.repeat(128);
@@ -51,6 +54,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
     container.remove();
     vi.restoreAllMocks();
+    setHostedSubscriptionAccount(null);
     resetTvQuoteConfirmationCacheForTest();
     closeMonetizationGate();
   });
@@ -191,10 +195,10 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(opentvCalls).toHaveLength(0);
   });
 
-  it('opens balance gate on 402 and shows conflict error on 409 REVISION_CONFLICT', async () => {
+  it('shows conflict error on 409 REVISION_CONFLICT and offers 1-click refresh quote button', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       if (init?.method === 'GET') return new Response('', { status: 404 });
-      return new Response(JSON.stringify({ error: 'INSUFFICIENT_BALANCE' }), { status: 402 });
+      return new Response(JSON.stringify({ error: 'REVISION_CONFLICT' }), { status: 409 });
     });
 
     await act(async () => {
@@ -212,19 +216,6 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
       confirmBtn!.click();
     });
 
-    expect(getMonetizationGateSnapshot()?.kind).toBe('balance');
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Insufficient balance');
-
-    // Now test 409 REVISION_CONFLICT
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-      if (init?.method === 'GET') return new Response('', { status: 404 });
-      return new Response(JSON.stringify({ error: 'REVISION_CONFLICT' }), { status: 409 });
-    });
-
-    await act(async () => {
-      confirmBtn!.click();
-    });
-
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('expired');
     // OPEND-8758: 409 conflict replaces the primary action with a live 1-click "Refresh quote" button.
     const refreshBtn = [...container.querySelectorAll('button')].find((b) =>
@@ -232,6 +223,221 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     );
     expect(refreshBtn).toBeDefined();
     expect((refreshBtn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('converts TV quote baseline credits to USD using 10,000 credits per USD', () => {
+    expect(TV_QUOTE_CREDITS_PER_USD).toBe(10_000);
+    expect(estimateTvQuoteCostUsd('10000')).toBe(1);
+    expect(estimateTvQuoteCostUsd('2352')).toBeCloseTo(0.2352, 6);
+    expect(estimateTvQuoteCostUsd('0')).toBe(0);
+  });
+
+  it('keeps the original TV quote card when available balance covers the estimated credits', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    vi.spyOn(accountSettings, 'useAccountSummary').mockReturnValue({
+      account: { state: 'signed-in', plan: 'plus', balance: '1.00', consoleUrl: 'https://open-design.ai' },
+      error: false,
+      refresh: vi.fn(async () => undefined),
+      setAccount: vi.fn(),
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard({ baselineCost: '2352' })} isLatest />
+        </I18nProvider>,
+      );
+    });
+
+    expect(container.querySelector('.om-sa-tv-quote')).toBeTruthy();
+    expect(container.querySelector('[data-tv-quote-e07="true"]')).toBeNull();
+    expect(container.textContent).toContain('Confirm & run');
+  });
+
+  it('replaces the TV quote card with E07 when balance is lower than estimated credits and tracks studio=tv with placement IDs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    const viewSpy = vi.spyOn(trackingV2, 'trackV2ElementViewed');
+    const clickSpy = vi.spyOn(trackingV2, 'trackV2ElementClicked');
+    vi.spyOn(accountSettings, 'useAccountSummary').mockReturnValue({
+      account: { state: 'signed-in', plan: 'go', balance: '0.02', consoleUrl: 'https://open-design.ai' },
+      error: false,
+      refresh: vi.fn(async () => undefined),
+      setAccount: vi.fn(),
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard({ baselineCost: '2352' })} isLatest />
+        </I18nProvider>,
+      );
+    });
+
+    const e07Card = container.querySelector('.om-sa-action-card.om-sa-action-card-structured[data-paid="true"]');
+    expect(e07Card).toBeTruthy();
+    expect(container.querySelector('.om-sa-tv-quote')).toBeNull();
+    expect(e07Card!.textContent).toContain('Credits required to continue');
+    expect(e07Card!.textContent).toContain('Credits required');
+    expect(e07Card!.textContent).toContain('$0.02');
+
+    expect(viewSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'insufficient_balance_gate',
+      }),
+      { studio: 'tv' },
+    );
+
+    const links = [...e07Card!.querySelectorAll<HTMLAnchorElement>('a')];
+    const morePlansLink = links.find((a) => a.textContent?.includes('More plans'));
+    const topUpLink = links.find((a) => a.textContent?.includes('Top up credits'));
+    expect(morePlansLink).toBeTruthy();
+    expect(topUpLink).toBeTruthy();
+    expect(morePlansLink!.href).toContain('od_placement_id=e07_more_plans');
+    expect(topUpLink!.href).toContain('od_placement_id=e07_topup');
+
+    await act(async () => {
+      topUpLink!.addEventListener('click', (e) => e.preventDefault(), { once: true });
+      topUpLink!.click();
+    });
+    expect(clickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'recharge',
+        hook_id: 'insufficient_balance_gate',
+      }),
+      { studio: 'tv' },
+    );
+
+    await act(async () => {
+      morePlansLink!.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    });
+    expect(clickSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'chat',
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        hook_id: 'insufficient_balance_gate',
+      }),
+      { studio: 'tv' },
+    );
+  });
+
+  it('switches to E07 on 402 confirm failure and restores the original quote card when balance recovers after top-up polling', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+        if (init?.method === 'GET') return new Response('', { status: 404 });
+        return new Response(JSON.stringify({ error: 'INSUFFICIENT_BALANCE' }), { status: 402 });
+      });
+
+      let currentAccount: accountSettings.CloudAccountSummary = {
+        state: 'signed-in',
+        plan: 'plus',
+        balance: '0.50',
+        consoleUrl: 'https://open-design.ai',
+      };
+      const refreshMock = vi.fn(async () => {
+        currentAccount = { ...currentAccount, balance: '5.00' };
+        return currentAccount;
+      });
+      vi.spyOn(accountSettings, 'useAccountSummary').mockImplementation(() => ({
+        account: currentAccount,
+        error: false,
+        refresh: refreshMock,
+        setAccount: vi.fn(),
+      }));
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <TvStageQuoteCard card={makeCard({ baselineCost: '2352' })} isLatest />
+          </I18nProvider>,
+        );
+      });
+
+      const confirmBtn = [...container.querySelectorAll('button')].find((b) =>
+        b.textContent?.includes('Confirm & run'),
+      );
+      expect(confirmBtn).toBeTruthy();
+
+      await act(async () => {
+        confirmBtn!.click();
+      });
+
+      expect(getMonetizationGateSnapshot()).toBeNull();
+      expect(container.querySelector('[data-tv-quote-e07="true"]')).toBeTruthy();
+      expect(container.querySelector('.om-sa-tv-quote')).toBeNull();
+
+      const topUpLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) =>
+        a.textContent?.includes('Top up credits'),
+      );
+      expect(topUpLink).toBeTruthy();
+      await act(async () => {
+        topUpLink!.addEventListener('click', (e) => e.preventDefault(), { once: true });
+        topUpLink!.click();
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+
+      expect(refreshMock).toHaveBeenCalledWith(true);
+      expect(container.querySelector('[data-tv-quote-e07="true"]')).toBeNull();
+      expect(container.querySelector('.om-sa-tv-quote')).toBeTruthy();
+      expect(container.textContent).toContain('Confirm & run');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows team non-owner contact-owner notice and Check balance button instead of checkout CTAs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    let currentAccount: accountSettings.CloudAccountSummary = {
+      state: 'signed-in',
+      plan: 'pro',
+      balance: '0.01',
+      consoleUrl: 'https://open-design.ai',
+      activeWorkspace: {
+        id: 'ws_team_tv',
+        slug: 'alpha-tv',
+        name: 'Alpha TV',
+        role: 'editor',
+        workspaceType: 'team',
+      },
+    };
+    const refreshMock = vi.fn(async () => {
+      currentAccount = { ...currentAccount, balance: '10.00' };
+      return currentAccount;
+    });
+    vi.spyOn(accountSettings, 'useAccountSummary').mockImplementation(() => ({
+      account: currentAccount,
+      error: false,
+      refresh: refreshMock,
+      setAccount: vi.fn(),
+    }));
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard({ baselineCost: '2352' })} isLatest />
+        </I18nProvider>,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="tv-quote-contact-owner"]')?.textContent).toContain('Alpha TV');
+    expect(container.querySelectorAll('a')).toHaveLength(0);
+    const checkBtn = container.querySelector<HTMLButtonElement>('[data-testid="tv-quote-check-balance"]');
+    expect(checkBtn).toBeTruthy();
+
+    await act(async () => {
+      checkBtn!.click();
+    });
+
+    expect(refreshMock).toHaveBeenCalledWith(true);
   });
 
   it('displays human-readable node labels, partial-stage scope ratio, and offers one-click continuation after confirming a partial stage', async () => {
@@ -276,5 +482,82 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(onContinue.mock.calls[0]?.[0]).toContain('remaining unfinished nodes');
+  });
+
+  it('states base estimate plus separate retake reserve accurately in en and zh-CN without claiming baseline includes buffer', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+
+    const partialCard = makeCard({
+      baselineCost: '364',
+      retakeCap: '72',
+      retakeCapPercent: 20,
+      nodeIds: ['c1', 'c2'],
+      pricedNodeIds: ['c1', 'c2'],
+      totalCanvasNodeCount: 10,
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider key="en" initialLocale="en">
+          <TvStageQuoteCard card={partialCard} isLatest />
+        </I18nProvider>,
+      );
+    });
+    expect(container.textContent).toContain('Base estimate 364 credits');
+    expect(container.textContent).toContain('+ up to 20% / 72 credits separate retake reserve');
+    expect(container.textContent).not.toContain('includes up to');
+
+    await act(async () => {
+      root.render(
+        <I18nProvider key="zh-CN" initialLocale="zh-CN">
+          <TvStageQuoteCard card={partialCard} isLatest />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('本阶段基础预计 364 积分');
+    expect(container.textContent).toContain('另预留最高 20% / 72 积分重拍额度');
+    expect(container.textContent).not.toContain('含最高');
+
+    const remainingFinalCard = makeCard({
+      baselineCost: '364',
+      retakeCap: '72',
+      retakeCapPercent: 20,
+      nodeIds: ['c1', 'c2'],
+      pricedNodeIds: ['c1', 'c2'],
+      totalCanvasNodeCount: 10,
+      remainingUnfinishedNodeCount: 0,
+    });
+    await act(async () => {
+      root.render(
+        <I18nProvider key="zh-CN-remaining" initialLocale="zh-CN">
+          <TvStageQuoteCard card={remainingFinalCard} isLatest />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('剩余全部 2/10 个节点基础预计消耗 364 积分');
+    expect(container.textContent).toContain('另预留最高 20% / 72 积分重拍额度');
+    expect(container.textContent).not.toContain('含最高');
+
+    const zeroRetakeCard = makeCard({
+      baselineCost: '0',
+      retakeCap: '0',
+      retakeCapPercent: 20,
+      nodeIds: undefined,
+      nodeId: undefined,
+      pricedNodeIds: ['s1'],
+      totalCanvasNodeCount: undefined,
+    });
+    await act(async () => {
+      root.render(
+        <I18nProvider key="zh-CN-zero" initialLocale="zh-CN">
+          <TvStageQuoteCard card={zeroRetakeCard} isLatest />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('基础预计消耗 0 积分（另预留最高 20% 重拍额度）');
+    expect(container.textContent).not.toContain('含最高');
   });
 });

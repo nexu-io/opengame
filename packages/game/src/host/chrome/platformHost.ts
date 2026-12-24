@@ -6,3 +6,9 @@ export function isDesktopApp(): false {
 export function getDesktopBridge(): undefined {
   return undefined;
 }
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
