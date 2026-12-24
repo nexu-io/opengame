@@ -30,7 +30,13 @@ import { isExpiringSignedAssetUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
 import { isCloud } from '@/api/cloud';
 import { collectTimelineClipAssetGroups } from '@/api/cloudAssets';
-import { computeNextSignedRefreshDelayMs, getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
+import {
+  PROACTIVE_REFRESH_LEAD_MS,
+  computeNextSignedRefreshDelayMs,
+  getSignedCacheVersion,
+  signedEntryExpiresAtMs,
+  subscribeSignedAssets,
+} from '@/api/cloudAssetCache';
 import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -280,6 +286,26 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     if (!isCloud() || !activeProjectId || timelineRef.current.clips.length === 0) return;
     let cancelled = false;
     let timerId: number | undefined;
+    // If a previously failed clip was later renewed manually (e.g. via "Retry preview"),
+    // un-blacklist it so proactive refreshes keep it alive for the rest of the session.
+    const nowMs = Date.now();
+    for (const key of [...failedProactiveSignKeysRef.current]) {
+      const sep = key.indexOf(':');
+      if (sep <= 0) continue;
+      const expiresAtMs = signedEntryExpiresAtMs(key.slice(0, sep), key.slice(sep + 1));
+      if (expiresAtMs !== undefined && expiresAtMs > nowMs + PROACTIVE_REFRESH_LEAD_MS) {
+        failedProactiveSignKeysRef.current.delete(key);
+      }
+    }
+    const runRefreshAndReschedule = () => {
+      void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
+        failedKeys: failedProactiveSignKeysRef.current,
+      }).catch(() => {
+        // Non-blocking: failed keys are recorded and retried on user action or source change.
+      }).finally(() => {
+        if (!cancelled) schedule();
+      });
+    };
     const schedule = () => {
       if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
       if (timerId !== undefined) {
@@ -294,11 +320,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
       timerId = window.setTimeout(() => {
         timerId = undefined;
         if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
-        void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
-          failedKeys: failedProactiveSignKeysRef.current,
-        }).catch(() => {
-          // Non-blocking: failed keys are recorded and retried on user action or source change.
-        });
+        runRefreshAndReschedule();
       }, Math.max(5_000, Math.min(delayMs, 2_147_483_647)));
     };
     const onVisibilityChange = () => {
@@ -314,9 +336,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
         skipKeys: failedProactiveSignKeysRef.current,
       });
       if (delayMs === 0) {
-        void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
-          failedKeys: failedProactiveSignKeysRef.current,
-        }).catch(() => {});
+        runRefreshAndReschedule();
       } else {
         schedule();
       }
