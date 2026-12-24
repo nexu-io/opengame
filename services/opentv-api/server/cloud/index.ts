@@ -6,6 +6,7 @@ import { resolvePgPoolMax } from './auth/sessionCoalesce.ts';
 import { metrics } from './metrics.ts';
 import { cloudApp } from './routes/index.ts';
 import { redis, runtime } from './runtime.ts';
+import { createCloudShutdown } from './shutdown.ts';
 import { storage } from './storage/index.ts';
 
 const { env, connectionString } = runtime(process);
@@ -25,7 +26,18 @@ const probe = connection && new Redis(connection.url, {
 });
 const monitor = metrics(env, { role: 'api' });
 const amrClient = amr(env, monitor.createFetch({ spanNamePrefix: 'amr' }), monitor);
-const app = cloudApp(db, amrClient, store, env, undefined, probe, monitor);
+const shutdownController = new AbortController();
+const app = cloudApp(
+  db,
+  amrClient,
+  store,
+  env,
+  undefined,
+  probe,
+  monitor,
+  undefined,
+  shutdownController.signal,
+);
 probe?.on('error', monitor.error);
 db.on('error', monitor.error);
 const server = serve({
@@ -33,8 +45,13 @@ const server = serve({
   hostname: env.BIND_HOST || env.HOST || '0.0.0.0',
   port: Number(env.PORT || 4173),
 });
-process.once('SIGTERM', () => server.close(async () => {
+const { shutdown } = createCloudShutdown(server, shutdownController, async () => {
   probe?.disconnect();
   store.client.destroy();
-  await Promise.all([db.end(), monitor.close()]);
-}));
+  await Promise.allSettled([db.end(), monitor.close()]);
+});
+const handleSignal = () => {
+  void shutdown().catch(monitor.error);
+};
+process.once('SIGTERM', handleSignal);
+process.once('SIGINT', handleSignal);

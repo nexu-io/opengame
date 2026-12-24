@@ -67,6 +67,7 @@ export function cloudApp(
   redisProbe?: { ping(): Promise<string> },
   monitor?: CloudMonitor,
   upstreamFetch?: typeof fetch,
+  shutdownSignal?: AbortSignal,
 ) {
   const app = new Hono<CloudEnv>();
   const activeMonitor =
@@ -147,6 +148,9 @@ export function cloudApp(
   // Handshake-aligned probes (`/api/health/live`, `/api/health/ready`) + legacy `/api/opentv/health/*`.
   const liveHandler = (c: { text: (s: string) => Response }) => c.text('ok');
   const readyHandler = async (c: { text: (s: string) => Response; json: (body: unknown, status: 503) => Response }) => {
+    if (shutdownSignal?.aborted) {
+      return c.json({ error: 'Shutting down' }, 503);
+    }
     try {
       await db.query('SELECT 1 FROM tv_auth_sessions LIMIT 0');
       if ((env.REDIS_URL || redisProbe) && await redisProbe?.ping() !== 'PONG') {
@@ -341,7 +345,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
-  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
+  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);
