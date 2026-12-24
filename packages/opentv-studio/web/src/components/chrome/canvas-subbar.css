@@ -54,12 +54,12 @@
 }
 
 /* Control-height lock: override open-design-ui h-9/size-9 below 768px so controls never overflow the bar */
-.otv-row2-inner [data-odui-component='button']:not(.otv-canvas-action):not(.otv-badge) {
+.otv-row2-inner [data-odui-component='button']:not(.otv-canvas-action):not(.otv-badge):not(.otv-presence-trigger):not(.otv-visibility-pill) {
   height: var(--od-control);
   flex-shrink: 0;
 }
 
-.otv-row2[data-host-chrome='true'] .otv-row2-inner [data-odui-component='button']:not(.otv-canvas-action):not(.otv-badge) {
+.otv-row2[data-host-chrome='true'] .otv-row2-inner [data-odui-component='button']:not(.otv-canvas-action):not(.otv-badge):not(.otv-presence-trigger):not(.otv-visibility-pill) {
   height: var(--od-control-sm);
 }
 

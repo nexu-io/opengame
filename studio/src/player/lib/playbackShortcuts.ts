@@ -24,7 +24,8 @@ const PLAYBACK_SHORTCUT_IGNORED_SELECTOR = [
   "[role='button']:not([data-fullscreen-playback-surface])",
   "[role='checkbox']",
   "[role='menuitem']",
-  // Base UI's menu radio item is a `<div>`, so `button` above no longer catches it.
+  // Base UI's menu radio & checkbox items are `<div>`s, so `button` above no longer catches them.
+  "[role='menuitemcheckbox']",
   "[role='menuitemradio']",
   "[role='radio']",
   "[role='spinbutton']",

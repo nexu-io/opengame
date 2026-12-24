@@ -731,6 +731,60 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.ok(!stagedNodes.includes('n-director'), 'director node must not be staged as a generation order');
     assert.ok(stagedNodes.includes('n-editor'), 'wired editor node must be staged as a 0-credit final stitch step');
     assert.equal(savedPlanSteps, card.pricedNodeIds.length + 1);
+
+    // Scoped incremental / Run-From-Here quote with [priced video node, renderable editor node]
+    queuedNodes.length = 0;
+    stagedNodes.length = 0;
+    let scopedSteps: Array<{ nodeId: string; parents: string[]; body: string }> = [];
+    const origSave = busStub.save;
+    busStub.save = async (_ws: string, _run: string, plan: { steps: Array<{ nodeId: string; parents: string[]; body: string }> }) => {
+      scopedSteps = plan.steps;
+    };
+    const firstVideoNode = adapted.nodes.find((n) => n.type === 'video' && typeof n.data.model === 'string')!;
+    assert.ok(firstVideoNode, 'adapted template must contain a priced video node');
+    const scopedPreviewRes = await app.request('/projects/p1/quote-confirmations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-scoped-editor',
+        nodeIds: [firstVideoNode.id, 'n-editor'],
+      }),
+    });
+    assert.equal(scopedPreviewRes.status, 200);
+    const scopedCard = (await scopedPreviewRes.json()) as {
+      quoteId: string;
+      baselineCost: string;
+      nodeId?: string;
+      nodeIds?: string[];
+      pricedNodeIds: string[];
+    };
+    assert.equal(scopedCard.baselineCost, '10', 'only the priced video node incurs credit cost; editor is 0 credits');
+    assert.deepEqual(scopedCard.pricedNodeIds, [firstVideoNode.id]);
+    assert.equal(
+      scopedCard.nodeId,
+      firstVideoNode.id,
+      'canonical billable quote scope excludes non-billable editor to match internal preview/produce (OPEND-8556)',
+    );
+
+    const scopedConfirmRes = await app.request(`/projects/p1/quote-confirmations/${scopedCard.quoteId}/confirm`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-scoped-editor',
+        nodeIds: [firstVideoNode.id, 'n-editor'],
+      }),
+    });
+    assert.equal(scopedConfirmRes.status, 200);
+    assert.deepEqual(queuedNodes, [firstVideoNode.id, 'n-editor']);
+    assert.deepEqual(stagedNodes, [firstVideoNode.id, 'n-editor']);
+    const editorStep = scopedSteps.find((s) => s.nodeId === 'n-editor');
+    assert.ok(editorStep, 'scoped run must include n-editor in DAG plan');
+    assert.deepEqual(editorStep!.parents, [firstVideoNode.id], 'n-editor must wait on the newly queued clip before stitching');
+    busStub.save = origSave;
   });
 
   it('T1-08: generation SSE stream emits graceful event: reconnect before expiry', async () => {

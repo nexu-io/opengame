@@ -1,3 +1,4 @@
+import { ContextMenuCheckboxItem, ContextMenuItem } from "open-design-ui/context-menu";
 import { useI18n } from "../../i18n/I18n";
 import type { TimelineElement } from "../store/timelineElement";
 import { useTimelineEditContextOptional } from "../../contexts/TimelineEditContext";
@@ -7,10 +8,6 @@ import { useLivePreviewIframe } from "../store/previewIframeStore";
 import { clipHasSound, throwUnlessSaved, TimelineSaveError } from "./clipMenuNormalize";
 import { openAudioGainDialog } from "./audioGainDialogStore";
 import { offersDuck, readBedCarve, setDuckUnderVoice, type DuckOutcome } from "./clipMenuDuck";
-import { RiCheckLine } from "open-design-ui/icons";
-
-const ITEM_CLASS =
-  "w-full flex items-center justify-between px-3 py-1.5 text-xs text-left outline-hidden text-neutral-300 hover:bg-neutral-800 focus-visible:bg-neutral-800 cursor-pointer";
 
 const DUCK_TOAST: Record<DuckOutcome, string> = {
   ducked: "Ducks under the voice. Normalize the voice first for the most even result.",
@@ -68,31 +65,26 @@ export function ClipMenuAudioItems({
 
   if (part === "gain") {
     return (
-      <button
-        type="button"
-        role="menuitem"
-        className={ITEM_CLASS}
+      <ContextMenuItem
+        closeOnClick={false}
+        shortcut="G"
         onClick={() => {
           onClose();
           openAudioGainDialog(element);
         }}
       >
         <span>{t("Audio Gain…")}</span>
-        <span className="text-neutral-500 text-[10px] ml-3">G</span>
-      </button>
+      </ContextMenuItem>
     );
   }
   if (!offersDuck(doc, bed)) return null;
   return (
-    <button
-      type="button"
-      role="menuitemcheckbox"
-      aria-checked={ducked}
-      className={ITEM_CLASS}
-      onClick={() => void toggleDuck()}
+    <ContextMenuCheckboxItem
+      checked={ducked}
+      closeOnClick={false}
+      onCheckedChange={() => void toggleDuck()}
     >
-      <span>{t("Duck under voice")}</span>
-      <span aria-hidden="true">{ducked && <RiCheckLine size={12} />}</span>
-    </button>
+      {t("Duck under voice")}
+    </ContextMenuCheckboxItem>
   );
 }

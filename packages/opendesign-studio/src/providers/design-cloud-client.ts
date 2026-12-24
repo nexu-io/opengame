@@ -4,7 +4,7 @@ import type {
 } from '../shims/contracts';
 import { registerCloudPreviewOrigin } from '../analytics/cloud-lens';
 import { workspaceScopeHeaders } from '../collab/workspace-identity';
-import { workbenchHost } from '../platform/hosted-runtime';
+import { designApiPrefix, workbenchHost } from '../platform/hosted-runtime';
 import {
   getOrFetchDesignSession,
   getOrFetchDesignSystems,
@@ -337,7 +337,7 @@ async function sendRequest(path: string, method = 'GET', body?: object, signal?:
     ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     ...extra,
   };
-  const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(path, init));
+  const response = await (host ? host.fetch(host.apiPrefix + path, init) : fetch(designApiPrefix() + path, init));
   if (response.ok) return response;
 
   const payload = await response.json().catch(() => null);
@@ -359,14 +359,13 @@ async function json<T>(path: string, method?: string, body?: object, signal?: Ab
 }
 
 export function designLoginUrl(returnTo?: string) {
-  const login = (workbenchHost()?.apiPrefix ?? '') + '/auth/login';
+  const login = designApiPrefix() + '/auth/login';
   return returnTo ? login + '?' + new URLSearchParams({ returnTo }) : login;
 }
 
 export function logoutDesignSession() {
   invalidateDesignSessionCache();
-  const logout = (workbenchHost()?.apiPrefix ?? '') + '/auth/logout';
-  return json<{ ok?: boolean }>(logout, 'POST');
+  return json<{ ok?: boolean }>('/auth/logout', 'POST');
 }
 
 export async function getDesignAuthSession(): Promise<DesignAuthSession | null> {
@@ -583,13 +582,13 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
     listTemplates: (options?: { force?: boolean }) =>
       getOrFetchDesignTemplates(() => json<DesignTemplate[]>('/api/design/templates'), { force: options?.force }),
     buildTemplatePreviewUrl: (templateId: string) =>
-      (workbenchHost()?.apiPrefix ?? '') + '/api/design/templates/' + segment(templateId) + '/preview',
+      designApiPrefix() + '/api/design/templates/' + segment(templateId) + '/preview',
     listDesignSystems: (options?: { force?: boolean }) =>
       getOrFetchDesignSystems(() => json<DesignSystemSummary[]>('/api/design/design-systems'), { force: options?.force }),
     getDesignSystem: (id: string, signal?: AbortSignal) =>
       json<DesignSystemDetail>('/api/design/design-systems/' + segment(id), 'GET', undefined, signal),
     buildDesignSystemPreviewUrl: (id: string, page = 'colors.html') =>
-      (workbenchHost()?.apiPrefix ?? '') + '/api/design/design-systems/' + segment(id) + '/preview/' + segment(page),
+      designApiPrefix() + '/api/design/design-systems/' + segment(id) + '/preview/' + segment(page),
     listProjects: listWorkspaceProjects,
     listWorkspaceProjects,
     async createTemplateProject(input: DesignTemplateProjectInput): Promise<DesignProjectDetail> {
@@ -675,7 +674,7 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
       return json<DesignVersionRecord[]>(project(id) + '/versions?' + query, 'GET', undefined, signal);
     },
     buildProjectFileUrl: (id: string, filePath: string, options: { versionId?: string } = {}) =>
-      (workbenchHost()?.apiPrefix ?? '') + fileUrl(id, filePath, options.versionId),
+      designApiPrefix() + fileUrl(id, filePath, options.versionId),
     readProjectFile, readPreviewFile,
     async readProjectFileText(id: string, filePath: string, options?: DesignProjectFileOptions) {
       return (await readProjectFile(id, filePath, options)).text();
@@ -694,10 +693,10 @@ export function createDesignCloudClient(workspaceId: string, dev?: { userId: str
     batchUpdateCommentsStatus: (id: string, input: { commentIds: string[]; status: DesignCommentStatus }) =>
       json<DesignCommentBatchStatusResult>(project(id) + '/comments/batch-status', 'PATCH', { ...input, workspaceId }),
     buildCommentPreviewUrl: (id: string, commentId: string) =>
-      (workbenchHost()?.apiPrefix ?? '') + scoped(project(id) + '/comments/' + segment(commentId) + '/preview'),
+      designApiPrefix() + scoped(project(id) + '/comments/' + segment(commentId) + '/preview'),
     deleteComment: (id: string, commentId: string) =>
       json<{ commentId: string }>(scoped(project(id) + '/comments/' + segment(commentId)), 'DELETE'),
-    buildExportUrl: (id: string, options: DesignExportOptions) => (workbenchHost()?.apiPrefix ?? '') + exportPath(id, options),
+    buildExportUrl: (id: string, options: DesignExportOptions) => designApiPrefix() + exportPath(id, options),
     downloadExport: (id: string, options: DesignExportOptions, signal?: AbortSignal) =>
       request(exportPath(id, options), 'GET', undefined, signal, dev ? { headers: headers() } : undefined),
     getPublication,

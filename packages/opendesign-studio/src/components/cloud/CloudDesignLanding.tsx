@@ -1,5 +1,6 @@
 import { ArrowUp, Brush, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Sparkles, X } from '../../shims/lucide-icons';
-import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui';
+import { Button } from 'open-design-ui/button';
+import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
@@ -208,13 +209,13 @@ function TemplateTile({
     data-creating={isCreating ? 'true' : undefined}
     onMouseEnter={() => setHovering(true)}
     onMouseLeave={() => setHovering(false)}>
-    <button className={styles.view} onClick={onOpen}>
+    <Button type="button" variant="plain" data-variant="plain" className={styles.view} onClick={onOpen}>
       <Preview template={item} fallbackSrc={fallbackSrc} hovering={hovering} />
       <strong>{item.title}</strong><small>{meta}</small>
-    </button>
+    </Button>
     <div className={styles.actions}>
-      <button disabled={attachDisabled} onClick={onAttach}>{attachLabel}</button>
-      <button disabled={useDisabled} onClick={onUse}>{useLabel}</button>
+      <Button type="button" variant="plain" data-variant="plain" disabled={attachDisabled} onClick={onAttach}>{attachLabel}</Button>
+      <Button type="button" variant="plain" data-variant="plain" disabled={useDisabled} onClick={onUse}>{useLabel}</Button>
     </div>
   </article>;
 }
@@ -245,9 +246,9 @@ function CategoryRail({ children, active }: { children: ReactNode; active: Tab }
   }, [active]);
   const zh = locale.startsWith('zh');
   return <>
-    {left && <button aria-label={zh ? '向左滚动' : 'Scroll left'} onClick={() => rail.current?.scrollBy({ left: -300 })}><ChevronLeft size={16} /></button>}
+    {left && <Button type="button" variant="plain" data-variant="plain" aria-label={zh ? '向左滚动' : 'Scroll left'} onClick={() => rail.current?.scrollBy({ left: -300 })}><ChevronLeft size={16} /></Button>}
     <div ref={rail} className={styles.rail} dir="ltr">{children}</div>
-    {right && <button aria-label={zh ? '向右滚动' : 'Scroll right'} onClick={() => rail.current?.scrollBy({ left: 300 })}><ChevronRight size={16} /></button>}
+    {right && <Button type="button" variant="plain" data-variant="plain" aria-label={zh ? '向右滚动' : 'Scroll right'} onClick={() => rail.current?.scrollBy({ left: 300 })}><ChevronRight size={16} /></Button>}
   </>;
 }
 
@@ -461,7 +462,7 @@ export function CloudDesignLanding({
     }
   }
   function tabButton(id: Tab, name: string, count: number) {
-    return <button key={id} aria-pressed={tab === id} onClick={() => select(id)}>{name} <small>{count}</small></button>;
+    return <Button key={id} type="button" variant="plain" data-variant="plain" aria-pressed={tab === id} onClick={() => select(id)}>{name} <small>{count}</small></Button>;
   }
   function focusPrompt() {
     setGallery(undefined);
@@ -496,15 +497,15 @@ export function CloudDesignLanding({
     {!catalogOnly && <section className={styles.hero}>
       <h1>{zh ? '从视觉大片到交互 HTML，一站式设计' : 'Design anything, from visuals to live HTML'}</h1>
       <div className={styles.dock} role="group" aria-label={zh ? '设计场景' : 'Design scenarios'}>
-        {scenes.map(id => <button key={id} aria-pressed={scene === id} onClick={() => {
+        {scenes.map(id => <Button key={id} type="button" variant="plain" data-variant="plain" aria-pressed={scene === id} onClick={() => {
           setScene(id);
           setTab(id === 'image' ? 'poster' : id);
           setQuery('');
-        }}><DesignDeckArtwork id={id} /><span>{labels[id][0]}</span></button>)}
+        }}><DesignDeckArtwork id={id} /><span>{labels[id][0]}</span></Button>)}
       </div>
       <div className={styles.composer}>
-        {template && <button className={styles.chip} onClick={() => attachTemplate(undefined)}>{template.title}<X size={14} /></button>}
-        {system && <button className={styles.chip} onClick={() => attachSystem(undefined)}>{system.name}<X size={14} /></button>}
+        {template && <Button type="button" variant="plain" data-variant="plain" className={styles.chip} onClick={() => attachTemplate(undefined)}>{template.title}<X size={14} /></Button>}
+        {system && <Button type="button" variant="plain" data-variant="plain" className={styles.chip} onClick={() => attachSystem(undefined)}>{system.name}<X size={14} /></Button>}
         <textarea ref={input} disabled={composerDisabled} maxLength={32768} value={prompt} placeholder={placeholder} aria-label={label}
           onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -527,23 +528,23 @@ export function CloudDesignLanding({
             onSelect={next => attachSystem(next)}
             onPreviewAll={initialId => setGallery({ kind: 'systems', id: initialId })}
           />
-          <button type="button" disabled={composerDisabled || !ideas.length} onClick={() => {
+          <Button type="button" variant="plain" data-variant="plain" disabled={composerDisabled || !ideas.length} onClick={() => {
             trackClick('prompt_starters', 'random_inspiration', { option_value: scene });
             useIdea(ideas[Math.floor(Math.random() * ideas.length)]!);
           }}>
             <Sparkles size={14} />{zh ? '随机灵感' : 'Surprise me'}
-          </button>
+          </Button>
           <span className={styles.agent}>{hosted || pilotEnabled
             ? <><Sparkles size={14} />{hosted ? 'Super Agent' : 'Pilot'}</>
             : (zh ? '仅创建项目' : 'Create only')}</span>
-          <button className={styles.send} aria-label={t('chat.send')} disabled={!canSend} onClick={submit}><ArrowUp size={18} /></button>
+          <Button type="button" variant="plain" data-variant="plain" className={styles.send} aria-label={t('chat.send')} disabled={!canSend} onClick={submit}><ArrowUp size={18} /></Button>
         </div>
       </div>
       {scene === 'image' && <p role="status">{zh ? '云端目前支持 HTML 视觉页面和模板，暂不支持直接生成图片。' : 'Cloud creates visual HTML pages and templates. Image generation is unavailable.'}</p>}
       <div className={styles.ideas}>
-        {ideas.map((idea, i) => <button key={idea} disabled={disabled} onClick={() => useIdea(idea)}>
+        {ideas.map((idea, i) => <Button key={idea} type="button" variant="plain" data-variant="plain" disabled={disabled} onClick={() => useIdea(idea)}>
           <span aria-hidden="true" data-art={i} />{idea}
-        </button>)}
+        </Button>)}
       </div>
     </section>}
     {recentProjects.length > 0 && (
@@ -596,9 +597,9 @@ export function CloudDesignLanding({
           {scenes.map(id => {
             if (id === 'image') {
               return onSelectImageCategory ? (
-                <button key="image" aria-pressed={false} onClick={onSelectImageCategory}>
+                <Button key="image" type="button" variant="plain" data-variant="plain" aria-pressed={false} onClick={onSelectImageCategory}>
                   {labels.image[0]}
-                </button>
+                </Button>
               ) : null;
             }
             if ((catalog[id]?.length ?? 0) === 0 && tab !== id) return null;
@@ -611,11 +612,11 @@ export function CloudDesignLanding({
       </div>}
       <div className={styles.grid}>
         {tab === 'projects' ? visibleProjects?.map(renderProject) : tab === 'trash' ? visibleTrashed?.map(item => renderTrashedProject?.(item)) : tab === 'systems' ? visibleSystems.map(item =>
-          <button key={item.id} className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
+          <Button key={item.id} type="button" variant="plain" data-variant="plain" className={styles.tile} onClick={() => setGallery({ kind: 'systems', id: item.id })}>
             <span className={styles.thumb}>{item.swatches.map((color, i) => <i key={i} style={{ backgroundColor: color }} />)}</span>
             <strong>{item.name}</strong>
             {item.category && <small>{localizeMetaTag(item.category, zh)}</small>}
-          </button>) : visibleTemplates.map(item =>
+          </Button>) : visibleTemplates.map(item =>
           <TemplateTile
             key={item.templateId}
             item={item}
@@ -639,7 +640,7 @@ export function CloudDesignLanding({
       {tab === 'trash' && !trashedProjects && <p role="status">{t('common.loading')}</p>}
       {tab === 'projects' && !projects?.length && projects ? <div className={styles.empty}>
         <span>{t('designs.emptyNoProjects')}</span>
-        <button disabled={disabled} onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}><Plus size={16} />{blank}</button>
+        <Button type="button" variant="plain" data-variant="plain" disabled={disabled} onClick={() => handleCreateOrSignIn({ templateId: 'blank' }, 'design_studio', 'create', 'blank')}><Plus size={16} />{blank}</Button>
       </div> : tab === 'trash' && !trashedProjects?.length && trashedProjects ? (
         <p className={styles.empty} data-testid="cloud-trash-empty">{zh ? '回收站为空' : 'Trash is empty'}</p>
       ) : (tab === 'projects' ? visibleProjects : tab === 'trash' ? visibleTrashed : tab === 'systems' ? visibleSystems : visibleTemplates)?.length === 0 &&

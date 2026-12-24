@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
 import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV2';
@@ -239,7 +240,7 @@ export function ApplicationAccountMenu({
       // Single authoritative session write with CAS guard against concurrent cross-tab switches
       // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
       // Design resolves the same om_session via Contract 1 automatically.
-      const res = await fetch('/api/account/workspaces/switch', {
+      const res = await fetch(apiPath('/api/account/workspaces/switch'), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

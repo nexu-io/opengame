@@ -32,7 +32,7 @@ const standIns = new Map([
     export const resolvePublishableGameId = () => null;
   `],
   ['./gamePublish/gamePublishStore', 'export const gamePublishActions = {}, useGamePublishSession = () => null'],
-  ['../utils/cloudRuntime', 'export const useCloudDisklessMode = () => true'],
+  ['../utils/cloudRuntime', 'export const isKnownCloudGuest = () => false, useCloudDisklessMode = () => true'],
   ['../utils/platformHost', 'export const getDesktopBridge = () => null'],
   ['../utils/workspaceLink', 'export const openWorkspaceLink = () => null, resolveWorkspaceLink = () => null'],
 ]);

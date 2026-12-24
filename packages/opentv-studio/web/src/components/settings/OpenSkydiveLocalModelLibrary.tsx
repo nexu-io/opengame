@@ -130,7 +130,7 @@ export function OpenSkydiveLocalModelLibrary({
           <p className="otv-sc-row-desc otv-sk-set-subdesc">{t.modelsGuide}</p>
           <p className="otv-sc-row-desc otv-sk-set-subdesc">
             {t.modelsUsedPrefix.replace('{size}', formatSize(totalMb))}
-            {localModels.some(m => m.storageIncomplete) && ` · ${storageText[locale].partial}`}
+            {localModels.some(m => m.storageIncomplete) && ` · ${(storageText[locale as keyof typeof storageText] ?? storageText['en-US']).partial}`}
           </p>
         </div>
         <Button type="button" variant="ghost" size="sm" icon={<RiRefreshLine size={13} />} onClick={onRefresh}>
@@ -180,7 +180,7 @@ export function OpenSkydiveLocalModelLibrary({
                         <span className="otv-sc-pill">{t.modelsStatusInstalled}</span>
                       )}
                     </div>
-                    <div className="otv-sc-row-desc">{meta?.desc || m.role}{m.storageIncomplete && ` · ${storageText[locale].partial}`}</div>
+                    <div className="otv-sc-row-desc">{meta?.desc || m.role}{m.storageIncomplete && ` · ${(storageText[locale as keyof typeof storageText] ?? storageText['en-US']).partial}`}</div>
                     {(isDownloading || isPaused) && (
                       <div className="otv-sk-set-progress">
                         <div className="otv-sk-progress-track">

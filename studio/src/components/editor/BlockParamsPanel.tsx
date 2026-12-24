@@ -1,4 +1,5 @@
 import { IconButton } from "open-design-ui/icon-button";
+import { Slider } from "open-design-ui/slider";
 import { OverflowText } from "../ui/OverflowText";
 import { previewBlockColor } from "./blockColorDraft";
 import { ColorField } from "./propertyPanelColor";
@@ -243,22 +244,33 @@ function ParamControl({
     <div className="space-y-1">
       <OverflowText text={t(param.label)} className="block min-w-0 truncate text-[10px] font-medium text-neutral-400" />
 
-      {param.type === "number" && (
-        <div className="flex items-center gap-2">
-          <input
-            type="range"
-            min={param.min ?? 0}
-            max={param.max ?? 100}
-            step={param.step ?? 1}
-            value={value}
-            disabled={disabled}
-            aria-label={t(param.label)}
-            onChange={(e) => onChange(e.target.value)}
-            className="flex-1 disabled:cursor-not-allowed disabled:opacity-50"
-          />
-          <span className="text-[10px] text-neutral-400 w-8 text-right tabular-nums">{value}</span>
-        </div>
-      )}
+      {param.type === "number" && (() => {
+        const min = param.min ?? 0;
+        const max = param.max ?? 100;
+        const step = param.step ?? 1;
+        const parsed = Number(value);
+        const numericValue = Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : min;
+        return (
+          <div className="flex items-center gap-2">
+            <Slider
+              label={t(param.label)}
+              min={min}
+              max={max > min ? max : min + 1}
+              step={step}
+              value={numericValue}
+              disabled={disabled}
+              onPreview={(next) => onChange(String(next))}
+              onCommit={(next) => {
+                const nextValue = String(next);
+                if (nextValue !== value) onChange(nextValue);
+                onFlush();
+              }}
+              className="flex-1 data-disabled:cursor-not-allowed data-disabled:opacity-50"
+            />
+            <span className="w-8 text-right text-step-10 text-neutral-400 tabular-nums">{value}</span>
+          </div>
+        );
+      })()}
 
       {param.type === "text" && (
         <FieldInput

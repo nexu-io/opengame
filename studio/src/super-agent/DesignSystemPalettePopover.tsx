@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { CloudDesignSystemsModal } from '../../../packages/opendesign-studio/src/components/cloud/CloudCatalogGallery';
@@ -69,7 +70,7 @@ async function loadCloudDesignSystems(): Promise<PaletteDesignSystemItem[]> {
   try {
     const cached = isDesignSystemsFresh() ? peekCachedDesignSystems() : undefined;
     if (cached?.length) return cached;
-    const res = await fetch('/api/design/design-systems', { credentials: 'same-origin' });
+    const res = await fetch(apiPath('/api/design/design-systems'), { credentials: 'same-origin' });
     if (!res.ok) return [];
     const data = await res.json();
     const rawRows: unknown[] = Array.isArray(data)
@@ -213,12 +214,12 @@ export function DesignSystemPalettePopover({
       } catch {
         // Fall back to cloud endpoint if Studio catalog detail route is unavailable.
       }
-      const cloudRes = await fetch(`/api/design/design-systems/${encodeURIComponent(id)}`, { credentials: 'same-origin', signal });
+      const cloudRes = await fetch(apiPath(`/api/design/design-systems/${encodeURIComponent(id)}`), { credentials: 'same-origin', signal });
       if (!cloudRes.ok) throw new Error(`HTTP ${cloudRes.status}`);
       return cloudRes.json() as Promise<CloudDesignSystemDetail>;
     },
     buildDesignSystemPreviewUrl: (id: string, page: string) =>
-      `/api/design/design-systems/${encodeURIComponent(id)}/preview/${encodeURIComponent(page)}`,
+      apiPath(`/api/design/design-systems/${encodeURIComponent(id)}/preview/${encodeURIComponent(page)}`),
   }) as unknown as DesignCloudClient, [systems]);
 
   const handlePreviewAll = () => {

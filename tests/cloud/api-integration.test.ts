@@ -1,3 +1,4 @@
+import { projectSessionRequest, verifyProjectSessionSwitch } from './session-recovery-api-cases.ts';
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
 import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
@@ -1391,18 +1392,14 @@ describe('Cloud read ownership', () => {
       assert.equal(foreign.status, 404);
     });
 
+    const fixture = { app, authStore, config };
+    const request = projectSessionRequest(fixture);
     const writeSelection = async (owner: typeof a, method: string, pathname: string, elementIds: string[]) => {
       const session = await createBrowserSession(authStore, owner.auth);
-      return app.request(new URL(pathname, config.APP_PUBLIC_ORIGIN), {
-        method,
-        headers: {
-          Cookie: `${SESSION_COOKIE_NAME}=${session.token}`,
-          Origin: config.APP_PUBLIC_ORIGIN,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ elementIds }),
-      });
+      return request(session, pathname, method, elementIds);
     };
+
+    await verifyProjectSessionSwitch(t, fixture, createOwner);
 
     await t.test('GET /api/projects/:id/selection rejects a project in another workspace', async () => {
       const pathname = `/api/projects/${b.project.projectId}/selection`;
@@ -8731,6 +8728,23 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
       assert.equal((await app.request(raw(PROJECT_ID, otherToken))).status, 401, 'a token reads only its own project');
       const expired = signDesignPreviewToken({ projectId: PROJECT_ID, workspaceId: PROJECT_ID, userId: PROJECT_ID, nowMs: Date.now() - 2 * 3600_000 }, secret).token;
       assert.equal((await app.request(raw(PROJECT_ID, expired))).status, 401, 'an expired token is refused');
+
+      // Thumbnail iframes (`?thumb=1`) get a sandboxed transparent HTML sentinel that posts
+      // `om:thumb-auth-expired` to the parent instead of exposing raw 401 JSON in the card (OPEND-8724).
+      const expiredThumb = await app.request(`${raw(PROJECT_ID, expired)}?rev=1&thumb=1`);
+      assert.equal(expiredThumb.status, 401);
+      assert.equal(expiredThumb.headers.get('set-cookie'), null);
+      assert.match(expiredThumb.headers.get('content-type') ?? '', /^text\/html\b/i);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /frame-ancestors https:\/\/motion\.example\.test/);
+      const thumbBody = await expiredThumb.text();
+      assert.match(thumbBody, /om:thumb-auth-expired/);
+      assert.doesNotMatch(thumbBody, /UNAUTHORIZED/);
+
+      const expiredThumbHead = await app.request(`${raw(PROJECT_ID, expired)}?thumb=1`, { method: 'HEAD' });
+      assert.equal(expiredThumbHead.status, 401);
+      assert.equal(await expiredThumbHead.text(), '');
 
       // The app origin never serves project pages, and the routes that need a headless browser or the person's own
       // computer stay deferred.

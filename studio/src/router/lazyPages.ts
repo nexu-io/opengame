@@ -168,6 +168,7 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
     case 'scenarios': return 'scenarioHub';
     case 'scenario': return 'scenario';
     case 'studio': return 'creative';
+    case 'short-drama':
     case 'templates':
     case 'editor':
       return null;

@@ -2,7 +2,7 @@ name: OpenGame checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main, cloud/main]
   workflow_dispatch:
@@ -20,6 +20,9 @@ jobs:
     # Drafts use the required check's runner for the source scan only.
     if: github.event.pull_request.draft != true
     name: Source policy checks
+    permissions:
+      contents: read
+      pull-requests: read
     # Fork PR safety depends on repo fork-pr-contributor-approval=all_external_contributors; the expression also keeps forks on GitHub-hosted.
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || (vars.OD_CI_RUNNER_MODE == 'blacksmith' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04') }}
     timeout-minutes: 7
@@ -59,11 +62,19 @@ jobs:
                 any(.parameters.required_status_checks[]; .context=="standalone")) and
               all(.[]; .ruleset_id!=29571429)' >/dev/null
           echo 'trusted=true' >> "$GITHUB_OUTPUT"
+      - name: Select daily history checks
+        id: routing
+        if: >-
+          github.event_name == 'pull_request' && github.repository == 'nexu-io/opengame' &&
+          (startsWith(github.base_ref, 'daily/') ||
+           (github.base_ref == 'main' && (startsWith(github.head_ref, 'daily/') ||
+            vars.OPENGAME_DAILY_ROUTING == 'enforce')))
+        run: echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Checkout the merge tree and its parents without LFS media
         uses: actions/checkout@v6.0.2
         with:
-          # Allow a few intervening base commits before falling back to full history. Pushes can span arbitrarily many commits.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 5 || 0 }}
+          # Daily ancestry checks need main and the historical daily branches.
+          fetch-depth: ${{ github.event_name == 'pull_request' && steps.routing.outputs.enabled != 'true' && 5 || 0 }}
           lfs: false
           persist-credentials: false
       - name: Check for a stale event base
@@ -87,6 +98,11 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
+      - name: Verify daily intake or release history
+        if: steps.routing.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/daily-policy.mjs "$GITHUB_EVENT_PATH" "$GITHUB_STEP_SUMMARY"
       - name: Select checks for the changed boundary
         id: scope
         env:
@@ -130,7 +146,7 @@ jobs:
           npm run storage:check -- --final-tree
           node --test tests/repository-storage.test.ts tests/media-transfer.test.ts
           node --test tests/repository-publication.test.ts
-          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs tests/internal-sdk-policy.test.mjs tests/opentv-architecture-boundary.test.ts
+          node --test tests/template-library.test.ts tests/game-template-sdk.test.ts tests/ci-scope.test.mjs tests/internal-sdk-policy.test.mjs tests/opentv-architecture-boundary.test.ts tests/daily-policy.test.mjs
       - name: Install scanner
         run: &install-scanner node .github/scripts/motion-scan.mjs install "$RUNNER_TEMP/scanner"
       - name: Scan tracked source without publication credentials
@@ -817,6 +833,46 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
+  atlas:
+    name: Design and TV migrations
+    needs: policy
+    if: needs.policy.outputs.full == 'true' || needs.policy.outputs.opentv_only == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: atlas_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d atlas_dev"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      # Community Edition includes offline lint without requiring an Atlas Pro login.
+      - name: Validate and lint both SQL histories with Atlas v1.2.0
+        env:
+          ATLAS_NO_UPDATE_NOTIFIER: 'true'
+          DEV_URL: postgres://postgres:postgres@127.0.0.1:5432/atlas_dev?sslmode=disable
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://atlasbinaries.com/atlas/atlas-community-linux-amd64-v1.2.0 -o atlas
+          echo '19a1f09eaa5469011d2cfb07cd8bdcaa5bb39fbf7c31bd63a60ba9d9aa7f562d  atlas' | sha256sum -c -
+          chmod 0555 atlas
+          export PATH="$RUNNER_TEMP:$PATH"
+          cd "$GITHUB_WORKSPACE"
+          atlas version
+          for dir in services/opendesign-api/migrations services/opentv-api/server/db/migrations; do
+            atlas migrate validate --dir "file://$dir"
+            atlas migrate lint --dir "file://$dir" --dev-url "$DEV_URL" --latest 1
+          done
+
   cloud:
     name: Cloud backend & migrations
     needs: policy
@@ -872,7 +928,7 @@ jobs:
             tests/opendesign-kernel-unit.test.ts tests/opendesign-kernel-security.test.ts tests/kernel-v2-game-parity.test.ts \
             tests/opengame-sdk.test.ts tests/opengame-sdk-multiplatform.test.ts tests/opengame-sdk-analytics.test.ts tests/minigame-export-bridge.test.ts tests/game-sdk-ads-adapters.test.ts tests/game-sdk-lint.test.ts tests/game-sdk-preview.test.ts tests/playgama-export.test.ts tests/openpaas-sdk.test.ts \
             tests/design-catalog.test.ts tests/design-skill-cover.test.ts tests/design-system-verification.test.ts tests/scenario-content.test.ts tests/font-catalog.test.ts tests/font-import.test.ts tests/font-specimen.test.ts tests/studio-fonts.test.ts \
-            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts \
+            tests/tracking-device.test.ts tests/studio-tracking.test.ts tests/mcp-caller-surface.test.ts tests/codex-session-tracking.test.ts tests/host-session-tracking.test.ts tests/monetization-attribution.test.ts tests/kernel-v2-telemetry.test.ts tests/design-export-tracking.test.ts \
             tests/cloud-remix-roundtrip.test.ts \
             tests/prism-templates.test.ts tests/prism-game-templates.test.ts tests/game-cover-version.test.ts tests/cloud-bridge.test.ts tests/hosted-game-templates.test.ts tests/game-template-startup-preload.test.ts tests/fuzzy-search.test.ts \
             tests/cloud-pilot-send.test.ts tests/cloud-pilot-outputs-design-recovery.test.ts tests/cloud-pilot-send-e2e.test.ts tests/cloud-pilot-social-url-guard-e2e.test.ts tests/cloud-pilot-workflow-e2e.test.ts tests/cloud-pilot-sessions.test.ts tests/cloud-pilot-instructions.test.ts tests/cloud-pilot-project-mounts.test.ts tests/game-remix-persist.test.ts tests/game-remix-generated-assets.test.ts \
@@ -1037,7 +1093,7 @@ jobs:
   standalone:
     # Run after skips and failures, but release the PR concurrency group on cancellation.
     if: ${{ github.event_name != 'pull_request' || !cancelled() }}
-    needs: [policy, checks, opentv, game, cloud, cloud-unit, platform-reliability, studio, distribution, windows-shim]
+    needs: [policy, checks, opentv, atlas, game, cloud, cloud-unit, platform-reliability, studio, distribution, windows-shim]
     permissions:
       contents: read
       actions: read
@@ -1095,7 +1151,7 @@ jobs:
             (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
           const pilotPr = process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'pilot/mfe';
-          for (const job of ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim']) {
+          for (const job of ['policy', 'checks', 'opentv', 'atlas', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim']) {
             const result = results[job]?.result;
             const separateOutsidePR = job === 'platform-reliability' || job === 'cloud-unit' || job === 'studio';
             const cloudJob = job === 'cloud' || job === 'cloud-unit';
@@ -1107,7 +1163,7 @@ jobs:
               pilotPr;
             const required =
               job === 'policy' ||
-              (job === 'opentv' && opentvOnly === 'true') ||
+              ((job === 'opentv' || job === 'atlas') && opentvOnly === 'true') ||
               (job === 'checks' && gameRules === 'true') ||
               (job === 'windows-shim' && windowsShim === 'true') ||
               (full === 'true' && job !== 'opentv' && job !== 'windows-shim' && (!cloudJob || cloudTarget) &&

@@ -1,9 +1,10 @@
+import { mergedSiteOrigins } from '../auth/browser-origins.js';
 import { fileURLToPath } from 'node:url';
 import { createS3Client, s3Options } from '../storage/s3.js';
 
 export function corsOrigins(env: NodeJS.ProcessEnv) {
   const origins = new Set<string>();
-  for (const value of [env.APP_PUBLIC_ORIGIN || 'http://127.0.0.1:4173', env.PREVIEW_PUBLIC_ORIGIN,
+  for (const value of [env.APP_PUBLIC_ORIGIN || 'http://127.0.0.1:4173', env.PREVIEW_PUBLIC_ORIGIN, ...mergedSiteOrigins(env),
     ...(env.S3_CORS_ALLOWED_ORIGINS ?? '').split(',')]) {
     const origin = value?.trim();
     if (!origin || !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(origin)) continue;

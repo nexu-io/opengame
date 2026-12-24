@@ -5,6 +5,7 @@ import { confirmedSource, observeEditAssets, observeSourceRead, recentConfirmedS
 import { readStudioAssetVersion, saveOrderedStudioFile, tryStudioCommandPatches, tryStudioTextEdit } from './studioTextEdits';
 import { orderedEditFixture } from '../../tests/orderedEditFixture';
 import { setCachedCloudDisklessMode } from './cloudRuntime';
+import { buildProjectApiPath } from './projectRouting';
 import { applyTextPatch } from '../../../shared/text-patch';
 import { getStudioSaveSnapshot, trackStudioProjectSave } from './studioSaveState';
 import { RejectedCanvasGesture, StudioFileConflictError } from './studioSaveDiagnostics';
@@ -200,6 +201,77 @@ it('starts the first batch by its deadline when continuous input precedes timer 
   }
   await Promise.all(saves);
   expect(batches.map(batch => batch.length)).toEqual([21, 4]);
+});
+
+it('ODSM-112 keeps an idle save pending through a cold 503 and confirms only the recovered V2', async () => {
+  const project = 'idle-save', path = 'notes.txt';
+  const api = orderedEditFixture(project, { [path]: 'V1' });
+  const base = (await api.getVersion(path))!;
+  observe(project, path, 'V1', base);
+  vi.useFakeTimers();
+  try {
+    await vi.advanceTimersByTimeAsync(120_000);
+    const cold = Promise.withResolvers<void>();
+    api.request.mockImplementationOnce(async () => {
+      cold.resolve();
+      return new Response(null, { status: 503 });
+    });
+    const saving = saveOrderedStudioFile(project, path, 'V2', 'V1', base);
+    await vi.advanceTimersByTimeAsync(100);
+    await cold.promise;
+    expect(getStudioSaveSnapshot(project)).toMatchObject({ pending: 1, savedAt: null });
+    expect(api.files[path]).toBe('V1');
+    await vi.advanceTimersByTimeAsync(1_000);
+    const saved = await saving;
+    expect(api.request).toHaveBeenCalledTimes(2);
+    expect(api.packets).toHaveLength(1);
+    expect(api.files[path]).toBe('V2');
+    expect(saved.versions[path]).toBe(await api.getVersion(path));
+    expect(getStudioSaveSnapshot(project)).toMatchObject({ pending: 0, failed: false, savedAt: expect.any(Number) });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('ODSM-113 retries the original operation after the committed response is lost', async () => {
+  const project = 'lost-save', path = 'notes.txt';
+  const api = orderedEditFixture(project, { [path]: 'V1' });
+  const base = (await api.getVersion(path))!;
+  observe(project, path, 'V1', base);
+  const lost = Promise.withResolvers<Response>();
+  const replay = Promise.withResolvers<Response>();
+  const transport = vi.fn(async (url: string, init: RequestInit): Promise<Response> => {
+    if (transport.mock.calls.length === 1) {
+      lost.resolve(await api.request(url, init));
+      throw new TypeError('Connection reset after commit');
+    }
+    return replay.promise;
+  });
+  vi.stubGlobal('fetch', transport);
+  vi.useFakeTimers();
+  try {
+    const saving = saveOrderedStudioFile(project, path, 'V2', 'V1', base);
+    await vi.advanceTimersByTimeAsync(100);
+    const receipt = await lost.promise;
+    expect(getStudioSaveSnapshot(project)).toMatchObject({ pending: 1, savedAt: null });
+    const read = await api.request(buildProjectApiPath(project, '/files/' + path));
+    expect(await read.json()).toMatchObject({ content: 'V2', version: await api.getVersion(path) });
+    expect(transport).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(transport).toHaveBeenCalledTimes(2);
+    const [[url, first], [retryUrl, retry]] = transport.mock.calls;
+    expect(first.method).toBe('POST');
+    expect(retryUrl).toBe(url);
+    expect(retry.method).toBe(first.method);
+    expect(retry.body).toBe(first.body);
+    expect(api.packets[0][0].id).toBeTruthy();
+    replay.resolve(receipt);
+    await saving;
+    expect(confirmedSource(project, path)).toEqual({ content: 'V2', version: await api.getVersion(path) });
+    expect(getStudioSaveSnapshot(project)).toMatchObject({ pending: 0, failed: false, savedAt: expect.any(Number) });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('chains a newly created empty file across an unrelated edit in the same packet', async () => {

@@ -1,10 +1,30 @@
 /**
- * Tooltip: Base UI's tooltip in Studio tokens. The trigger is a box-less
- * `display: contents` wrapper so a disabled control still gets hover.
+ * Tooltip: Studio wrapper over `open-design-ui/tooltip` with a Base UI rich-content
+ * fallback for structured multi-line hints.
+ *
+ * Delegation matrix:
+ * - Root & trigger: always `open-design-ui/tooltip` (`Tooltip`, `TooltipTrigger`), so
+ *   toggling `description` / `preview` dynamically never unmounts or remounts `children`.
+ * - Standard label popups (single-line, `wrap`, `lines`, including `<dialog>` top-layer
+ *   via `withinDialog`, fullscreen top-layer, `portalContainer`, and `useStudioPortalContainer()`):
+ *   delegated to `open-design-ui/tooltip` (`TooltipContent`), which supports custom
+ *   `container` and `anchor` props natively.
+ * - Rich content popups (`description` or `preview`):
+ *   retained on Base UI's `Tooltip.Portal` / `Positioner` / `Popup` so heading + multi-line
+ *   body and preview artwork preserve their existing structured layout.
+ *
+ * Both paths wrap the trigger in a box-less `display: contents` span so disabled controls
+ * still receive hover, wire `aria-describedby`, defer portal mounting until first open,
+ * and auto-flip to `side="bottom"` inside `.om-app-header`.
  */
 
 import { useStudioPortalContainer } from "./PortalContainer";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
+import {
+  Tooltip as OduiTooltip,
+  TooltipContent as OduiTooltipContent,
+  TooltipTrigger as OduiTooltipTrigger,
+} from "open-design-ui/tooltip";
 import {
   cloneElement,
   useCallback,
@@ -74,6 +94,7 @@ export function Tooltip({
   const unavailable = disabled || !label;
   const isOpen = open && !unavailable;
   const mountPortal = everOpened && !unavailable;
+  const isRich = Boolean(description || preview);
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) setEverOpened(true);
@@ -83,6 +104,23 @@ export function Tooltip({
   const resolveAnchor = useCallback(() => boxRef.current?.firstElementChild ?? null, []);
   useEffect(() => { if (unavailable) setOpen(false); }, [unavailable]);
 
+  const triggerChild = isOpen
+    ? cloneElement(children, {
+        "aria-describedby": [children.props["aria-describedby"], tooltipId].filter(Boolean).join(" "),
+      })
+    : children;
+
+  const labelContent = lines ? (
+    <span
+      className="line-clamp-(--tooltip-lines)"
+      style={{ "--tooltip-lines": lines } as CSSProperties}
+    >
+      {label}
+    </span>
+  ) : (
+    label
+  );
+
   let portal: ReactNode = null;
   if (mountPortal) {
     const resolvedSide = side ?? (boxRef.current?.closest(".om-app-header") ? "bottom" : "top");
@@ -90,58 +128,78 @@ export function Tooltip({
       ?? (withinDialog ? boxRef.current?.closest("dialog") : null)
       ?? (document.fullscreenElement?.contains(boxRef.current) ? document.fullscreenElement as HTMLElement : defaultPortal);
 
-    portal = (
-      <BaseTooltip.Portal container={container}>
-        <BaseTooltip.Positioner
+    if (isRich) {
+      portal = (
+        <BaseTooltip.Portal container={container}>
+          <BaseTooltip.Positioner
+            anchor={resolveAnchor}
+            side={resolvedSide}
+            sideOffset={SIDE_OFFSET}
+            collisionPadding={VIEWPORT_MARGIN}
+            className={POSITIONER_CLASS}
+          >
+            <BaseTooltip.Popup
+              id={tooltipId}
+              role="tooltip"
+              className={cn(
+                POPUP_BASE_CLASS,
+                POPUP_WRAP_CLASS,
+                description && "px-3 py-2",
+                preview && "w-56 max-w-[calc(100vw-16px)] whitespace-normal p-2",
+              )}
+            >
+              {preview && <div aria-hidden="true" className="mb-2">{preview}</div>}
+              {description ? (
+                <>
+                  <span className="block font-semibold">{label}</span>
+                  <span className="mt-1 block whitespace-pre-line font-normal leading-normal">{description}</span>
+                </>
+              ) : (
+                labelContent
+              )}
+            </BaseTooltip.Popup>
+          </BaseTooltip.Positioner>
+        </BaseTooltip.Portal>
+      );
+    } else {
+      portal = (
+        <OduiTooltipContent
+          id={tooltipId}
+          container={container}
           anchor={resolveAnchor}
           side={resolvedSide}
           sideOffset={SIDE_OFFSET}
           collisionPadding={VIEWPORT_MARGIN}
-          className={POSITIONER_CLASS}
+          arrow={false}
+          positionerClassName={POSITIONER_CLASS}
+          className={cn(
+            "studio-tooltip",
+            lines || wrap
+              ? cn(POPUP_WRAP_CLASS, "min-h-0 rounded-md py-1 leading-normal")
+              : POPUP_SINGLE_LINE_CLASS,
+          )}
         >
-          <BaseTooltip.Popup
-            id={tooltipId}
-            role="tooltip"
-            className={cn(
-              POPUP_BASE_CLASS,
-              lines || description || wrap ? POPUP_WRAP_CLASS : POPUP_SINGLE_LINE_CLASS,
-              description && "px-3 py-2",
-              preview && "w-56 max-w-[calc(100vw-16px)] whitespace-normal p-2",
-            )}
-          >
-            {preview && <div aria-hidden="true" className="mb-2">{preview}</div>}
-            {description ? (
-              <>
-                <span className="block font-semibold">{label}</span>
-                <span className="mt-1 block whitespace-pre-line font-normal leading-normal">{description}</span>
-              </>
-            ) : lines ? (
-              <span
-                className="line-clamp-(--tooltip-lines)"
-                style={{ "--tooltip-lines": lines } as CSSProperties}
-              >
-                {label}
-              </span>
-            ) : (
-              label
-            )}
-          </BaseTooltip.Popup>
-        </BaseTooltip.Positioner>
-      </BaseTooltip.Portal>
-    );
+          {labelContent}
+        </OduiTooltipContent>
+      );
+    }
   }
 
   return (
-    <BaseTooltip.Root open={isOpen} onOpenChange={handleOpenChange} disabled={unavailable}>
-      <BaseTooltip.Trigger delay={delay} render={<span ref={boxRef} className="contents" />}>
-        {isOpen
-          ? cloneElement(children, {
-              "aria-describedby": [children.props["aria-describedby"], tooltipId].filter(Boolean).join(" "),
-            })
-          : children}
-      </BaseTooltip.Trigger>
+    // Match Base UI's initial store value (`disableHoverablePopup: false`) so mounting a
+    // closed tooltip does not trigger an extra layout sync re-render; popups stay
+    // non-interactive via `pointer-events-none`.
+    <OduiTooltip
+      open={isOpen}
+      onOpenChange={handleOpenChange}
+      disabled={unavailable}
+      disableHoverablePopup={false}
+    >
+      <OduiTooltipTrigger delay={delay} render={<span ref={boxRef} className="contents" />}>
+        {triggerChild}
+      </OduiTooltipTrigger>
       {/* Dialogs and fullscreen paint above ordinary body portals. */}
       {portal}
-    </BaseTooltip.Root>
+    </OduiTooltip>
   );
 }

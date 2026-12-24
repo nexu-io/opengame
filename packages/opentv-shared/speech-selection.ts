@@ -22,8 +22,10 @@ export function speechSelection(model: ModelDescriptor | undefined, data: Speech
     data.takeHistory?.some(take => !take.outputAssets?.length || take.outputAssets.some(hasVoiceover)) ||
     data.outputAssets?.some(hasVoiceover);
   const caps = model?.capabilities;
-  const preferred = caps?.defaultVoice;
-  const voice = requested || (!hasHistory && preferred && (caps?.voices?.length ? caps.voices : [preferred]).includes(preferred.trim())
+  const top = model as (ModelDescriptor & { voices?: string[]; defaultVoice?: string }) | undefined;
+  const voiceList = caps?.voices?.length ? caps.voices : (Array.isArray(top?.voices) ? top.voices : []);
+  const preferred = caps?.defaultVoice ?? (typeof top?.defaultVoice === 'string' ? top.defaultVoice : undefined);
+  const voice = requested || (!hasHistory && preferred && (voiceList.length ? voiceList : [preferred]).includes(preferred.trim())
     ? preferred.trim() : undefined);
   const source = requested ? data.voiceSource === 'default' ? 'default' : 'selected' : voice ? 'default' : undefined;
   return { requested, conflict, hasNamedVoice, hasHistory, voice, source } as const;

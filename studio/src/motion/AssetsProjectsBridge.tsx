@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { DesignProject } from '../../../shared/design-project';
@@ -102,7 +103,7 @@ async function requestTvJson(path: string, init: RequestInit, tvWorkspaceId?: st
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     ...(tvWorkspaceId ? { 'x-od-workspace-id': tvWorkspaceId } : {}),
   };
-  const res = await fetch(path, { ...init, credentials: 'include', headers });
+  const res = await fetch(apiPath(path), { ...init, credentials: 'include', headers });
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -132,7 +133,7 @@ export function useStudioProjectCardManager({
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<ManagedProjectTarget | null>(null);
@@ -242,7 +243,7 @@ export function useStudioProjectCardManager({
           tvWorkspaceId,
         );
         refreshTv();
-        onToast(isZh ? '已删除 TV 项目' : 'TV project deleted');
+        onToast(t('Short Drama project deleted'));
       }
       setDeleting(null);
     } catch (error) {
@@ -250,7 +251,7 @@ export function useStudioProjectCardManager({
     } finally {
       setDialogBusy(false);
     }
-  }, [deleting, dialogBusy, isZh, onToast, refreshDesign, refreshGames, refreshMotion, refreshTv, tvWorkspaceId]);
+  }, [deleting, dialogBusy, isZh, onToast, refreshDesign, refreshGames, refreshMotion, refreshTv, t, tvWorkspaceId]);
 
   const designActions = useMemo<StudioProjectCardActions<DesignProject>>(() => ({
     busyId,

@@ -38,6 +38,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/explore',
   '/create',
   '/motion',
+  '/short-drama',
   '/open',
   '/cinema',
   '/design',
@@ -315,6 +316,9 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
       case 'motion':
         query.set('page', 'motion');
         break;
+      case 'short-drama':
+        if (!second) query.set('page', 'short-drama');
+        break;
       case 'cinema':
         query.set('page', 'cinema');
         if (second && !query.has('scene')) query.set('scene', second);
@@ -347,7 +351,19 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         if (second === 'tv') {
           const isTvScene = parts.length === 3 && Boolean(third && findTechniqueStudio('tv')?.scenes.some(id => id === third));
           if (isTvScene && !query.has('scene')) query.set('scene', third);
-          else if (parts.length > 2 && !query.has('tvPath')) query.set('tvPath', '/' + parts.slice(2).join('/'));
+          else if (parts.length > 2 && !query.has('tvPath')) {
+            let tvPath = '/' + parts.slice(2).join('/');
+            if (parts[2] === 'projects' && parts[4] === 'interactive') {
+              const subQuery = new URLSearchParams();
+              const story = query.get('story')?.trim();
+              const mode = query.get('mode')?.trim().toLowerCase();
+              if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) subQuery.set('story', story);
+              if (mode === 'edit' || mode === 'split' || mode === 'play') subQuery.set('mode', mode);
+              const subSearch = subQuery.toString();
+              if (subSearch) tvPath += `?${subSearch}`;
+            }
+            query.set('tvPath', tvPath);
+          }
         } else if (second && third && !query.has('scene')) query.set('scene', third);
         else if (second === 'sound' && !third && !query.has('scene') && !query.has('home')) query.set('home', '1');
         break;

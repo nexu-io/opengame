@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Slider } from "open-design-ui/slider";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
 import { Tooltip } from "../ui";
 import { VolumeControl } from "../../player/components/VolumeControl";
@@ -21,6 +22,7 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
   const mediaCrossOrigin = mediaCrossOriginForUrl(url);
   const { t } = useI18n();
   const media = useRef<HTMLMediaElement | null>(null);
+  const lastSeekRef = useRef<number | null>(null);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -48,14 +50,33 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
     onEnded: () => setPlaying(false),
     onError: () => { setFailed(true); onError?.(); },
   };
-  const seek = <input type="range" min={0} max={duration} step={waveform ? 0.1 : "any"} value={Math.min(time, duration)} disabled={!duration || failed}
-    aria-label={t("Seek preview")} aria-valuetext={formatTime(time)} data-studio-control="seek-preview" className="w-full"
-    style={{ "--preview-progress": `${duration ? time / duration * 100 : 0}%` } as CSSProperties}
-    onChange={event => {
-      if (!media.current) return;
-      media.current.currentTime = event.currentTarget.valueAsNumber;
-      setTime(media.current.currentTime);
-    }} />;
+  const handleSeek = (next: number) => {
+    if (!media.current) return;
+    media.current.currentTime = next;
+    setTime(media.current.currentTime);
+  };
+  const seek = (
+    <div data-studio-control="seek-preview" className="w-full">
+      <Slider
+        label={t("Seek preview")}
+        min={0}
+        max={duration > 0 ? duration : 1}
+        step={waveform ? 0.1 : 0.01}
+        value={duration > 0 ? Math.min(time, duration) : 0}
+        disabled={!duration || failed}
+        onPreview={(next) => {
+          lastSeekRef.current = next;
+          handleSeek(next);
+        }}
+        onCommit={(next) => {
+          const duplicate = lastSeekRef.current === next;
+          lastSeekRef.current = null;
+          if (!duplicate) handleSeek(next);
+        }}
+        className="w-full data-disabled:cursor-default data-disabled:opacity-30"
+      />
+    </div>
+  );
   return <>
     <div className={`${audioMode ? "motion-audio-preview-surface " : ""}mx-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-[var(--motion-inset)]`}>
       {failed ? <p role="alert" className="text-step-12 text-text-2">{t("Preview failed to load")}</p>

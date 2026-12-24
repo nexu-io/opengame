@@ -9,7 +9,7 @@ import { moveProject } from '../src/collab/move.js';
 import { createProjectFromTemplate, getProjectDetail, updateProjectVisibility } from '../src/collab/projects.js';
 import { changeProjectTrash } from '../src/collab/trash.js';
 import type { DesignAuthContext } from '../src/contracts/auth.js';
-import { migrate } from '../src/db/migrate.js';
+import { listMigrationFiles, migrate } from '../src/db/migrate.js';
 import { createPgDatabase } from '../src/db/types.js';
 import { getPublicationStatus, managePublication } from '../src/share/publication.js';
 import { createSqlitePgDb } from './helpers/design-db.js';
@@ -152,11 +152,13 @@ test('Postgres serializes duplicate moves and blocks stale comments across the m
 test('Postgres preserves legacy ownership and rejects a duplicate archive move without consuming its receipt',
   { skip: !database }, async t => {
     const { client, pool } = await isolatedDatabase(t);
-    await client.query(await readFile(new URL('../migrations/0003_design_core.sql', import.meta.url), 'utf8'));
+    for (const name of (await listMigrationFiles()).slice(0, 3)) {
+      await client.query(await readFile(new URL('../migrations/' + name, import.meta.url), 'utf8'));
+    }
     await client.query(`CREATE TABLE opendesign_schema_migrations (
       version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
-    await client.query("INSERT INTO opendesign_schema_migrations (version) VALUES ('0002_design_core.sql')");
+    await client.query("INSERT INTO opendesign_schema_migrations (version) VALUES ('0001_init.sql'), ('0002_auth_sessions.sql'), ('0002_design_core.sql')");
     const { db, deps, original, home, team } = await fixture(t, createPgDatabase(pool));
     const archive = { ...deps, authorize: deps.authorizeDesign };
     const copy = (workspaceId: string) => finalizeArchiveImport(archive, {

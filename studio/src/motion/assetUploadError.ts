@@ -7,8 +7,26 @@ export class AssetUploadError extends Error {
   }
 }
 
+// A failed confirm request can race a successful commit. Recognize only known
+// media validation errors replayed from a failed ticket by confirmUploadTicket.
+const mediaTicketFailures = new Map<string, AssetUploadReason>([
+  ['Unsupported media format or dimensions', 'unsupported'],
+  ['Unsupported media type (no video or audio streams)', 'unsupported'],
+  ['Library assets must be image, video, or audio media', 'unsupported'],
+  ['File is not readable image, video, or audio media', 'unreadable'],
+  ['Media file failed decode validation', 'unreadable'],
+]);
+
+export function uploadPollError(status: number, data: { error?: string; applied?: boolean }) {
+  const reason = status === 400 && data.applied === false && data.error
+    ? mediaTicketFailures.get(data.error) : undefined;
+  return reason ? new AssetUploadError('rejected', reason) : new AssetUploadError('unknown');
+}
+
 export function uploadResponseError(status: number, data?: { error?: unknown; applied?: unknown }) {
   const message = typeof data?.error === 'string' ? data.error : '';
+  const reason = status === 400 ? mediaTicketFailures.get(message) : undefined;
+  if (reason) return new AssetUploadError('rejected', reason);
   if (status === 413 || message === 'Asset exceeds 500 MB' || message.startsWith('Asset must be a file of at most ')) return new AssetUploadError('rejected', 'size');
   if (message.startsWith('This file is not readable')
     || message.startsWith('File is not readable')

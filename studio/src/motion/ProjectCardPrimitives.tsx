@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { useEffect, useState } from 'react';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
@@ -108,6 +109,43 @@ export function ProjectCreatorMeta({
       <ProjectOwnerAvatar name={owner.name} avatarUrl={owner.avatarUrl} />
       <span className="om-project-owner-name">{owner.name}</span>
       {timeLabel && <span className="om-project-owner-time">{`· ${timeLabel}`}</span>}
+    </span>
+  );
+}
+
+export function ProjectCardCaption({
+  title,
+  ownerName,
+  ownerAvatarUrl,
+  isOwner,
+  currentUser,
+  fallbackLabel,
+  timeLabel,
+  typePill,
+}: {
+  title: string;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  isOwner?: boolean;
+  currentUser?: ProjectOwnerFallback | null;
+  fallbackLabel: string;
+  timeLabel: string;
+  typePill: string;
+}) {
+  return (
+    <span className="om-asset-tile-caption">
+      <strong title={title}>{title}</strong>
+      <ProjectCreatorMeta
+        ownerName={ownerName}
+        ownerAvatarUrl={ownerAvatarUrl}
+        isOwner={isOwner}
+        currentUser={currentUser}
+        fallbackLabel={fallbackLabel}
+        timeLabel={timeLabel}
+      />
+      <span className="om-asset-tile-meta">
+        <span className="om-asset-type-pill">{typePill}</span>
+      </span>
     </span>
   );
 }
@@ -294,19 +332,23 @@ export function ProjectDeleteDialog({
 }) {
   const { t } = useI18n();
   return (
-    <SettingsDialog onClose={() => { if (!busy) onClose(); }} title={title}>
-      <div className="om-asset-action-dialog">
-        <p className="om-muted">{description}</p>
-        {error && <p className="om-asset-action-dialog-error" role="alert">{error}</p>}
-        <div className="om-asset-action-dialog-foot">
-          <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onClose}>
-            {t('Cancel')}
-          </Button>
-          <Button size="sm" type="button" variant="danger" loading={busy} disabled={busy} onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
-        </div>
+    <Modal
+      open
+      size="sm"
+      title={title}
+      confirmVariant="danger"
+      confirmLoading={busy}
+      labels={{ cancel: t('Cancel'), confirm: confirmLabel, close: t('Close') }}
+      onOpenChange={next => { if (!next && !busy) onClose(); }}
+      onConfirm={() => {
+        onConfirm();
+        return false;
+      }}
+    >
+      <div className="flex flex-col gap-2">
+        <p className="m-0 text-text-muted">{description}</p>
+        {error && <p className="m-0 text-step-12 text-danger-ink" role="alert">{error}</p>}
       </div>
-    </SettingsDialog>
+    </Modal>
   );
 }

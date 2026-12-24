@@ -29,6 +29,7 @@ interface PilotHttpDeps {
   auth: Pick<ReturnType<typeof authRoutes>, 'requireSession' | 'browserWorkspace'> | undefined;
   service: PilotHttpService | undefined;
   appPublicOrigin: string | undefined;
+  mergedOrigins?: readonly string[];
   readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown>;
 }
 
@@ -73,7 +74,7 @@ export async function dispatchPilot(req: IncomingMessage, url: URL, deps: PilotH
   }
   const { auth, service, appPublicOrigin } = deps;
   if (!auth || !service || !appPublicOrigin) throw new CloudError('SERVICE_UNAVAILABLE', 'Pilot unavailable');
-  if (write && req.headers.origin !== new URL(appPublicOrigin).origin) {
+  if (write && ![new URL(appPublicOrigin).origin, ...(deps.mergedOrigins ?? [])].includes(req.headers.origin ?? '')) {
     throw new CloudError('FORBIDDEN', 'Same-origin request required');
   }
   const session = await auth.requireSession(req);

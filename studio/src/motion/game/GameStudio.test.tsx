@@ -351,6 +351,112 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
+  async function editDraft(value: string) {
+    const input = container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')!;
+    expect(input.disabled).toBe(false);
+    expect(input.readOnly).toBe(false);
+    await act(async () => {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // The dock mirrors React state, so changing only the DOM value cannot pass.
+    expect(container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')?.value).toBe(value);
+    expect(container.querySelector<HTMLTextAreaElement>('.om-game-dock textarea')?.value).toBe(value);
+  }
+
+  describe.each(['creation', 'template remix'] as const)('%s', action => {
+    beforeEach(() => {
+      // Exercise the template controls without loading a game from a local preview server.
+      const { settings } = window.happyDOM;
+      const previous = settings.enableIframePageLoading;
+      settings.enableIframePageLoading = false;
+      return () => { settings.enableIframePageLoading = previous; };
+    });
+
+    it.each([
+      [402, 'insufficient_balance', 'Request declined'],
+      [429, 'rate_limited', 'Too many requests'],
+      [503, 'service_unavailable', 'Service unavailable'],
+    ] as const)(`ODSM-202 handles game ${action} HTTP %i without confusing service failures with low balance`, async (status, code, error) => {
+      const remix = action === 'template remix';
+      const attempts: Array<{ url: string; body: unknown }> = [];
+      const transactions: string[] = [];
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      const initialUrl = window.location.href;
+      customFetchHandler = (url, method, init) => {
+        if (method === 'POST' && /^\/cloud-api\/games(?:\/[^/]+\/remix)?$/.test(url)) {
+          attempts.push({ url, body: JSON.parse(String(init?.body)) });
+          return jsonResponse({ error, code }, status);
+        }
+        if (/upgrade-handoff|checkout|recharge|payment|purchase|top-?up|orders/i.test(url)) {
+          transactions.push(url);
+          return jsonResponse({ error: 'Unexpected transaction' }, 400);
+        }
+        return null;
+      };
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <WorkspaceChromeContext.Provider value={makeChrome()}>
+              <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} />
+              <MonetizationGateModal />
+            </WorkspaceChromeContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+      const draft = 'Add a moonlit track to Neon Drifter';
+      await editDraft(draft);
+      if (remix) {
+        const tile = container.querySelector<HTMLButtonElement>(`[data-game-preview-id="${templateGame.id}"] .om-game-tile-cover`)!;
+        await act(async () => tile.click());
+        await flushUi();
+        expect(new URL(window.location.href).searchParams.get('game')).toBe(templateGame.id);
+        const toolbar = document.querySelector('footer[role="toolbar"][aria-label="Game actions"]')!;
+        const button = [...toolbar.querySelectorAll('button')].find(btn => btn.textContent?.includes('Remix'))!;
+        await act(async () => button.click());
+      } else {
+        await act(async () => container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!.click());
+      }
+      await flushUi();
+
+      expect(attempts).toEqual([{
+        url: remix ? `/cloud-api/games/${templateGame.id}/remix` : '/cloud-api/games',
+        body: remix ? expect.any(Object) : expect.objectContaining({ prompt: draft }),
+      }]);
+      expect(container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')?.value).toBe(draft);
+      const expectedUrl = new URL(initialUrl);
+      if (remix) expectedUrl.searchParams.set('game', templateGame.id);
+      expect(window.location.href).toBe(expectedUrl.href);
+      const dialog = document.querySelector('[data-testid="balance-gate-dialog"]');
+      const retry = 'Action not completed. Please try again.';
+      if (status === 402) {
+        expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
+        expect(dialog?.textContent).toContain('Credits required to continue');
+        expect(dialog?.querySelector('[data-testid="monetization-gate-cta"]')).not.toBeNull();
+        expect(document.body.textContent).not.toContain(retry);
+      } else {
+        expect(getMonetizationGateSnapshot()).toBeNull();
+        expect(dialog).toBeNull();
+        expect(document.body.textContent).toContain(retry);
+        if (remix) {
+          const back = document.querySelector<HTMLButtonElement>('.om-game-project [aria-label="All games"]')!;
+          await act(async () => back.click());
+          await flushUi();
+        }
+        expect(container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')?.value).toBe(draft);
+        await editDraft('Add a sunrise track with two hairpin turns');
+        expect(container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')?.disabled).toBe(false);
+        expect(window.location.href).toBe(initialUrl);
+      }
+      expect(attempts).toHaveLength(1);
+      expect(transactions).toHaveLength(0);
+      expect(open).not.toHaveBeenCalled();
+    });
+  });
+
   it('in the cloud, sends the brief and its options to the Agent instead of creating a game first', async () => {
     const posts: string[] = [];
     customFetchHandler = (url, method) => {

@@ -47,6 +47,7 @@ interface GameProjectsModule {
   copyGameRevision(options: Parameters<RecordGameTrailerFn>[0] & { runtimeRoot?: string }): Promise<{
     service: {
       recordTrailerClips(id: string, runId: string, mode: 'default' | 'playable_fail_close', hooks?: {
+        tmpDir?: string;
         onClip?: (clips: string[]) => Promise<void>;
         onPhase?: (event: GameTrailerRecordPhase) => void;
       }): Promise<{
@@ -70,7 +71,7 @@ export const recordGameTrailerWithGameProjects: RecordGameTrailerFn = async (inp
     } catch {
       // fail-open: timing is diagnostic only; a listener failure must never stop a recording or leak the copy.
     }
-    const recorded = await copy.service.recordTrailerClips(input.gameId, input.runId, input.mode, { onClip: input.onClip, onPhase: input.onPhase });
+    const recorded = await copy.service.recordTrailerClips(input.gameId, input.runId, input.mode, { tmpDir: input.tmpDir, onClip: input.onClip, onPhase: input.onPhase });
     return { ...recorded, dispose: () => copy.dispose() };
   } catch (error) {
     await copy.dispose();

@@ -121,7 +121,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
 
     expect(container.textContent).toContain('pilot.fountain');
     const scriptsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
-      btn.textContent?.startsWith('TV script'),
+      btn.textContent?.startsWith('Short Drama script'),
     )!;
     await act(async () => scriptsBtn.click());
     expect(container.textContent).toContain('pilot.fountain');
@@ -165,7 +165,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
       root.render(<TvProjectsRow data={sampleData} isTeamWorkspace onViewAll={onViewAll} />);
     });
 
-    expect(container.textContent).toContain('TV projects');
+    expect(container.textContent).toContain('Short Drama projects');
     expect(container.textContent).toContain('Cyber Neon Drama');
     const coverImg = container.querySelector<HTMLImageElement>('img.om-asset-tv-thumb');
     expect(coverImg?.getAttribute('src')).toBe('https://cdn.example.test/hero-shot.png');

@@ -12,7 +12,7 @@ import type { EntryMode } from '../../../shared/agent-projects.ts';
 import { designCatalog } from '../../../shared/design-catalog.ts';
 import type { DesignScenarioId } from '../../../shared/design-project.ts';
 import type { SuperAgentChat, SuperAgentMessage } from '../../../shared/super-agent.ts';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host.ts';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host.ts';
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { listShelfFilesAt, type ShelfClient } from '../shelf/client.ts';
 import { chatOutputsShelfProject } from '../shelf/outputs.ts';
@@ -78,7 +78,7 @@ export function isDesignOutputsRecoveryEligible(input: {
       artifact.kind === 'design-project'
       || artifact.kind === 'game-project'
       || artifact.kind === 'motion-project'
-      || isTvCanvasArtifact(artifact)
+      || isTvStudioArtifact(artifact)
     ) {
       return false;
     }

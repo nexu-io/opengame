@@ -7,6 +7,9 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "daily:start": "node scripts/daily.mjs start",
+    "daily:pr": "node scripts/daily.mjs pr",
+    "daily:migrate": "node scripts/daily.mjs migrate",
     "dev": "node --experimental-strip-types scripts/dev.mjs",
     "dev:tv": "node --experimental-strip-types scripts/dev.mjs --opentv",
     "dev:game:ui": "npm --prefix packages/game run dev --",
@@ -175,8 +178,8 @@
     "knip": "6.50.0",
     "lexical": "0.53.0",
     "mediabunny": "1.45.3",
-    "open-design-ui": "0.3.0",
-    "open-design-ui-lint": "3.0.0",
+    "open-design-ui": "0.4.0",
+    "open-design-ui-lint": "4.0.0",
     "oxlint": "1.96.0",
     "playwright": "1.65.2",
     "postcss": "8.5.32",

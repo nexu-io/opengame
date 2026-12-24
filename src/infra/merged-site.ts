@@ -253,6 +253,7 @@ const DOCUMENT_REFERENCE = /(\s(?:src|href)=["']|url\(\s*["']?)(\/(?![/\\])[^"'(
 export function rewriteMergedSiteDocument(html: string, base: PublicBase): string {
   const rewritten = html.replace(DOCUMENT_REFERENCE, (match, lead: string, path: string) => {
     const pathname = path.split(/[?#]/, 1)[0];
+    if (pathname.startsWith('/opentv-app/')) return lead + toPublic(path, base);
     if (isAssetPath(pathname)) return lead + assetPath(path, base);
     if (isAuthPath(pathname) || isSiteApiPath(pathname)) return lead + apiPath(path, base);
     return match;

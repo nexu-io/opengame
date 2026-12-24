@@ -107,14 +107,14 @@ function baseProps(overrides: Partial<AppNavigationProps> = {}): AppNavigationPr
   };
 }
 
-async function renderNav(overrides: Partial<AppNavigationProps> = {}) {
+async function renderNav(overrides: Partial<AppNavigationProps> = {}, workspaceOnly = false) {
   const props = baseProps(overrides);
   await act(async () => {
     root!.render(
       <I18nProvider initialLocale="en">
         <WorkspaceChromeContext.Provider value={chromeValue}>
           <div data-motion-studio="">
-            <AppSidebar {...props} onCollapse={noop} />
+            <AppSidebar {...props} workspaceOnly={workspaceOnly} onCollapse={noop} />
           </div>
         </WorkspaceChromeContext.Provider>
       </I18nProvider>,
@@ -128,6 +128,21 @@ function sidebarButton(label: string) {
     btn => btn.querySelector('.om-app-sidebar-item-label')?.textContent?.trim() === label,
   )!;
 }
+
+it('selects only Short Drama Studio after leaving Motion Studio', async () => {
+  const props = { currentPage: null, onOpenShortDrama: vi.fn() };
+  await renderNav({ ...props, motionActive: true }, true);
+  const shortDramaButtons = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
+    btn => btn.querySelector('.om-app-sidebar-item-label')?.textContent?.trim() === 'Short Drama Studio',
+  );
+  expect(shortDramaButtons).toHaveLength(1);
+  expect(sidebarButton('Motion Studio').getAttribute('aria-current')).toBe('page');
+  await renderNav({ ...props, shortDramaActive: true }, true);
+  const selected = container.querySelectorAll('.om-app-sidebar-item[data-active="true"]');
+  expect(selected).toHaveLength(1);
+  expect(selected[0]).toBe(sidebarButton('Short Drama Studio'));
+  expect(sidebarButton('Motion Studio').hasAttribute('aria-current')).toBe(false);
+});
 
 it('opens Super Agent creation modes and launches game creation from the navigation spotlight', async () => {
   const props = await renderNav();
@@ -158,7 +173,7 @@ it('opens Super Agent creation modes and launches game creation from the navigat
   expect(trigger.getAttribute('aria-expanded')).toBe('false');
 });
 
-const SIDEBAR_STUDIOS_EN = ['Game Studio', 'Marketing Studio', 'Motion Studio', 'TV Studio', 'Cinema Studio', 'Shorts Studio', 'Marketing Studio', 'Explainer Studio'];
+const SIDEBAR_STUDIOS_EN = ['Game Studio', 'Marketing Studio', 'Motion Studio', 'Short Drama Studio', 'Cinema Studio', 'Shorts Studio', 'Marketing Studio', 'Explainer Studio'];
 
 it('keeps Workflows and Design Studio out of the Studios list while exposing Marketing Studio (ads)', async () => {
   await renderNav();
@@ -246,7 +261,7 @@ it('localizes the sidebar studios including OpenAds and never lists Design Studi
     expect(labels, locale).toHaveLength(8);
     expect(labels, locale).not.toContain('Design Studio');
     if (locale === 'zh-CN') {
-      expect(labels).toEqual(['游戏工作室', '营销工作室', 'Motion 工作室', 'TV 工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
+      expect(labels).toEqual(['游戏工作室', '营销工作室', 'Motion 工作室', '短剧工作室', '影视工作室', '短视频工作室', '营销工作室', '讲解视频工作室']);
     }
     if (locale === 'en') expect(labels).toEqual(SIDEBAR_STUDIOS_EN);
   }

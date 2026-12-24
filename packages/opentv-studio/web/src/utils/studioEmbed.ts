@@ -4,6 +4,10 @@ const EMBED_PANE_STORAGE_KEY = 'opentv.studio.embed.pane';
 let cachedStudioEmbed: boolean | null = null;
 let cachedStudioPaneEmbed: boolean | null = null;
 
+function isPaneQueryValue(value: string | null): boolean {
+  return value === '1' || value === 'artifact';
+}
+
 export function isStudioEmbed(): boolean {
   if (cachedStudioEmbed !== null) return cachedStudioEmbed;
   if (typeof window === 'undefined') return false;
@@ -37,12 +41,12 @@ export function isStudioPaneEmbed(): boolean {
   }
   try {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('pane') === '1') {
+    if (isPaneQueryValue(params.get('pane'))) {
       window.sessionStorage?.setItem(EMBED_PANE_STORAGE_KEY, '1');
       cachedStudioPaneEmbed = true;
       return true;
     }
-    if (params.has('embed') && params.get('pane') !== '1') {
+    if (params.has('embed') && !isPaneQueryValue(params.get('pane'))) {
       window.sessionStorage?.removeItem(EMBED_PANE_STORAGE_KEY);
       cachedStudioPaneEmbed = false;
       return false;
@@ -56,4 +60,11 @@ export function isStudioPaneEmbed(): boolean {
   }
   cachedStudioPaneEmbed = false;
   return false;
+}
+
+export const isArtifactPaneEmbed = isStudioPaneEmbed;
+
+export function resetStudioEmbedCache(): void {
+  cachedStudioEmbed = null;
+  cachedStudioPaneEmbed = null;
 }

@@ -61,6 +61,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
+COPY shared/public-base.ts shared/public-base.ts
 COPY packages/opentv-studio packages/opentv-studio
 WORKDIR /workspace/packages/opentv-studio
 RUN ln -s /workspace/packages/opentv-studio/node_modules /workspace/node_modules && \
@@ -229,7 +230,7 @@ FROM prod-base AS api
 # The managed public endpoint is restricted to first-party cloud origins.
 # Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
 ARG OPENGAME_SENTRY_DSN=managed
-ARG MANAGED_WEB_DSN=https://82deeb244ba18f9298d7f1c3199d9693@o4507205453414400.ingest.us.sentry.io/4512621233307648
+ARG MANAGED_WEB_DSN=https://fbf1a6b5b39198cdf97edb229e50d43e@o4507205453414400.ingest.us.sentry.io/4512643265396736
 ARG OPENGAME_SENTRY_ENVIRONMENT=
 RUN --mount=type=bind,target=/source \
     if [ "$APP_PRODUCT" = opengame ]; then \

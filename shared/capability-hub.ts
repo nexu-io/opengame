@@ -258,6 +258,8 @@ export type SuperAgentHandoffPayload = {
   motionOptions?: SuperAgentMotionHandoffOptions;
   /** Optional per-handoff permission mode override (e.g. TV Studio home handoff). */
   permissionMode?: 'on-request' | 'auto';
+  /** Optional per-handoff cloud Agent LLM model override chosen in a Studio home composer (OPEND-8768). */
+  modelId?: string;
   title?: string;
   autoSend?: boolean;
   /** Caller-owned idempotency key for deduplicating new-chat sends and manual retries. */

@@ -53,6 +53,7 @@ describe('createAppRouter semantic route handles', () => {
     ['/explore/product-films', 'explore', true, true],
     ['/create/text-to-image', 'studio', false, true],
     ['/motion', 'motion', false, true],
+    ['/short-drama', 'short-drama', false, true],
     ['/cinema', 'cinema', false, true],
     ['/cinema/text-to-video', 'studio', false, true],
     ['/design', 'design', false, true],

@@ -33,7 +33,7 @@ import RiSparklingLine from 'open-design-ui/icons/sparkling-line';
 import RiUploadLine from 'open-design-ui/icons/upload-line';
 import RiVideoAddLine from 'open-design-ui/icons/video-add-line';
 import { getStoryNodeProductionStage } from '@shared/interactive-engine';
-import { INTERACTIVE_TEMPLATES } from '@shared/interactive-templates';
+import { getLocalizedInteractiveTemplates, localizeInteractiveTemplateMeta } from '@shared/interactive-templates';
 import { validateInteractiveStory } from '@shared/interactive-validator';
 import type { InteractiveShareStatusResponse } from '@shared/interactive-share';
 import type {
@@ -45,6 +45,7 @@ import { interactiveApi, InteractiveExportBlockedError } from '@/api/interactive
 import { PortalContainer } from '@/productRoot';
 import { buildWorkspacePath } from '@/router/paths';
 import { canvasKey, useAppStore } from '@/store/useAppStore';
+import { isStudioPaneEmbed } from '@/utils/studioEmbed';
 import { trackUiClick } from '@/tracking/tracert';
 import { InteractivePlayer, type InteractivePlayerHandle } from './InteractivePlayer';
 import { InteractiveDebuggerPanel } from './InteractiveDebuggerPanel';
@@ -80,6 +81,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const { studio, locale, isZh: zh } = getInteractiveStudioCopy(useAppStore(state => state.locale));
   const shareCopy = getInteractiveShareCopy(locale);
   const activeCanvasId = useAppStore(state => state.activeCanvasId);
+  const paneEmbed = isStudioPaneEmbed();
   const standalone = useAppStore(state => state.standalone) && !isCloud();
   const { cloud } = useI18n();
   const [release, setRelease] = useState('');
@@ -94,7 +96,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   const portalContainer = use(PortalContainer);
   const canvas = canvasId || activeCanvasId || undefined;
   const [stories, setStories] = useState<InteractiveStorySummary[]>([]);
-  const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(INTERACTIVE_TEMPLATES);
+  const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(() => getLocalizedInteractiveTemplates(locale));
   const [story, setStory] = useState<Story | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -180,6 +182,22 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
     const targetMode: Mode = queryMode === 'play' ? 'play' : queryMode === 'split' ? 'split' : 'edit';
     setMode(current => (current === targetMode ? current : targetMode));
   }, [queryMode]);
+
+  useEffect(() => {
+    if (!paneEmbed || typeof window === 'undefined' || window.self === window.top) return;
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== window.parent) return;
+      const data = event.data as { type?: unknown; projectId?: unknown; storyId?: unknown } | null;
+      if (!data || data.type !== 'opentv:refresh-interactive') return;
+      if (typeof data.projectId === 'string' && data.projectId.trim() && data.projectId.trim() !== projectId) return;
+      const targetStoryId = typeof data.storyId === 'string' && data.storyId.trim() ? data.storyId.trim() : undefined;
+      const currentStoryId = latest.current?.id ?? initialStoryId;
+      if (targetStoryId && currentStoryId && targetStoryId !== currentStoryId) return;
+      setReload(current => current + 1);
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [paneEmbed, projectId, initialStoryId]);
 
   useEffect(() => {
     void refreshProjectAssets(projectId);
@@ -359,6 +377,10 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
       const result = await interactiveApi.linkNodeToCanvas(projectId, story.id, { nodeId, canvasId: canvas, nodeType });
       if (!mounted.current) return;
       apply(result.story);
+      if (paneEmbed) {
+        pushToast(studio.saved, 'success');
+        return;
+      }
       // Switching views alone keeps the old canvas in memory.
       const opened = await openCanvas(projectId, result.canvasId, { preserveViewMode: true });
       if (!opened.ok) return;
@@ -528,10 +550,14 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
       }} />
       <header className="otv-ig-topbar">
         <div className="otv-ig-topbar-left">
-          <Button size="sm" variant="ghost" icon={<RiArrowLeftSLine size={16} />} disabled={busy} onClick={() => back('canvas')}>
-            {studio.canvas}
-          </Button>
-          <Divider orientation="vertical" />
+          {!paneEmbed && (
+            <>
+              <Button size="sm" variant="ghost" icon={<RiArrowLeftSLine size={16} />} disabled={busy} onClick={() => back('canvas')}>
+                {studio.canvas}
+              </Button>
+              <Divider orientation="vertical" />
+            </>
+          )}
           {renaming && story ? (
             <input autoFocus className="otv-ig-input otv-ig-rename-input" aria-label={studio.filmTitle}
               data-testid="studio-title" value={story.title} disabled={busy}
@@ -688,13 +714,17 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
                   onClick={() => void run(() => pushToast(studio.saved, 'success'))}>
                   {studio.saveNow}
                 </DropdownItem>
-                <DropdownSeparator />
-                <DropdownItem icon={<RiClapperboardLine size={14} />} onClick={() => back('storyboard')}>
-                  {studio.storyboard}
-                </DropdownItem>
-                <DropdownItem icon={<RiHomeLine size={14} />} onClick={() => void run(() => void navigate('/interactive'))}>
-                  {studio.hub}
-                </DropdownItem>
+                {!paneEmbed && (
+                  <>
+                    <DropdownSeparator />
+                    <DropdownItem icon={<RiClapperboardLine size={14} />} onClick={() => back('storyboard')}>
+                      {studio.storyboard}
+                    </DropdownItem>
+                    <DropdownItem icon={<RiHomeLine size={14} />} onClick={() => void run(() => void navigate('/interactive'))}>
+                      {studio.hub}
+                    </DropdownItem>
+                  </>
+                )}
               </DropdownContent>
             </Dropdown>
           </>}

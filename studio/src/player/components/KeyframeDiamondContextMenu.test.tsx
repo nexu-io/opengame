@@ -42,10 +42,10 @@ function clickMenuItem(label: string, props: Partial<Record<string, unknown>>) {
       />,
     ),
   );
-  const button = Array.from(document.body.querySelectorAll("button")).find(
+  const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
     (candidate) => candidate.textContent === label,
   );
-  act(() => button?.click());
+  act(() => item?.click());
   act(() => root.unmount());
   host.remove();
 }
@@ -83,8 +83,8 @@ describe("KeyframeDiamondContextMenu", () => {
       ),
     );
 
-    const labels = Array.from(document.body.querySelectorAll("button")).map(
-      (button) => button.textContent,
+    const labels = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).map(
+      (item) => item.textContent,
     );
     expect(labels).toEqual(["Delete All Keyframes"]);
 

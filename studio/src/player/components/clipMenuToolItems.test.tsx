@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { ContextMenu, ContextMenuContent } from "open-design-ui/context-menu";
 import { I18nProvider } from "../../i18n/I18n";
 import type { Locale } from "../../i18n/messages";
 import { act } from "react";
@@ -55,38 +56,44 @@ function renderItems(
   root = createRoot(host);
   act(() => {
     root?.render(
-      <I18nProvider initialLocale={locale}><TimelineEditProvider
-        value={{
-          onSetElementAttributeQuiet: setQuiet,
-          onFreezeFrame: freeze,
-          ...(withLive
-            ? { onSetElementAttributeLive: setLive, onRevertElementAttributeLive: revertLive }
-            : {}),
-        }}
-      >
-        <ClipMenuToolItems
-          group={group}
-          element={element}
-          currentTime={currentTime}
-          onClose={onClose}
-        />
-      </TimelineEditProvider></I18nProvider>,
+      <I18nProvider initialLocale={locale}>
+        <TimelineEditProvider
+          value={{
+            onSetElementAttributeQuiet: setQuiet,
+            onFreezeFrame: freeze,
+            ...(withLive
+              ? { onSetElementAttributeLive: setLive, onRevertElementAttributeLive: revertLive }
+              : {}),
+          }}
+        >
+          <ContextMenu open>
+            <ContextMenuContent portal={false} density="compact">
+              <ClipMenuToolItems
+                group={group}
+                element={element}
+                currentTime={currentTime}
+                onClose={onClose}
+              />
+            </ContextMenuContent>
+          </ContextMenu>
+        </TimelineEditProvider>
+      </I18nProvider>,
     );
   });
   return { setQuiet, onClose, freeze, setLive, revertLive };
 }
 
 function openSubmenu(label: string) {
-  const row = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
-    (button) => button.textContent?.startsWith(label),
+  const row = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (item) => item.textContent?.startsWith(label),
   );
   act(() => row?.click());
 }
 
 function pick(text: string) {
   const item = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
-  ).find((button) => button.textContent?.endsWith(text));
+    document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+  ).find((candidate) => candidate.textContent?.endsWith(text));
   act(() => item?.click());
 }
 
@@ -102,27 +109,15 @@ describe("ClipMenuToolItems", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("opens its submenu at the row's edge in window pixels, and flips left near the window's right edge", () => {
-    const rowAt = (rect: { top: number; left: number; right: number }) =>
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect as DOMRect);
-    const spy = rowAt({ top: 50, left: 100, right: 300 });
+  it("opens its submenu via open-design-ui ContextMenuSub with fixed viewport collision positioning", () => {
     renderItems("sound", video);
     openSubmenu("Voice");
-    let menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-    expect(menu.className).toContain("fixed");
-    expect([menu.style.top, menu.style.left]).toEqual(["50px", "300px"]);
-    act(() => root?.unmount());
-    document.body.innerHTML = "";
-    spy.mockReturnValue({
-      top: 50,
-      left: window.innerWidth - 200,
-      right: window.innerWidth - 10,
-    } as DOMRect);
-    renderItems("sound", video);
-    openSubmenu("Voice");
-    menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-    expect([menu.style.top, menu.style.right, menu.style.left]).toEqual(["50px", "200px", ""]);
-    spy.mockRestore();
+    const submenu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Voice"]');
+    expect(submenu).not.toBeNull();
+    expect(submenu?.getAttribute("data-odui-component")).toBe("context-menu");
+    expect(submenu?.getAttribute("data-density")).toBe("compact");
+    const positioner = submenu?.closest<HTMLElement>('[data-slot="context-menu-positioner"]');
+    expect(positioner?.style.position).toBe("fixed");
   });
 
   it("Voice None drops the attribute", () => {
@@ -151,8 +146,8 @@ describe("ClipMenuToolItems", () => {
 
   it("Crop opens the preset bar for this clip", () => {
     renderItems("picture", video);
-    const crop = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent === "Crop",
+    const crop = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      (item) => item.textContent === "Crop",
     );
     act(() => crop?.click());
     expect(useCropPresetBarStore.getState().openFor).toEqual({ hfId: undefined, id: "talk" });
@@ -165,7 +160,7 @@ describe("ClipMenuToolItems", () => {
 
   it("Freeze frame calls the freeze mutation at the playhead on a video", () => {
     const { freeze } = renderItems("time", video, 3.2);
-    const item = document.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    const item = document.querySelector<HTMLElement>('[role="menuitem"]');
     expect(item?.textContent).toBe("Freeze frame");
     act(() => item?.click());
     expect(freeze).toHaveBeenCalledWith(video, 3.2);
@@ -173,7 +168,9 @@ describe("ClipMenuToolItems", () => {
 
   it("Freeze frame is disabled outside the clip and absent on images", () => {
     renderItems("time", video, 9);
-    expect(document.querySelector<HTMLButtonElement>('[role="menuitem"]')?.disabled).toBe(true);
+    const item = document.querySelector<HTMLElement>('[role="menuitem"]');
+    expect(item?.getAttribute("aria-disabled")).toBe("true");
+    expect(item?.hasAttribute("data-disabled")).toBe(true);
     act(() => root?.unmount());
     root = null;
     document.body.innerHTML = "";
@@ -184,8 +181,8 @@ describe("ClipMenuToolItems", () => {
   describe("Look hover preview", () => {
     function option(text: string) {
       const found = Array.from(
-        document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
-      ).find((button) => button.textContent?.endsWith(text));
+        document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+      ).find((item) => item.textContent?.endsWith(text));
       if (!found) throw new Error(`no option ${text}`);
       return found;
     }
@@ -198,9 +195,9 @@ describe("ClipMenuToolItems", () => {
       });
     };
     const leave = () => {
-      const wrapper = document.querySelector('[role="menu"]')?.parentElement;
+      const submenu = document.querySelector('[role="menu"][aria-label="Look"]');
       act(() => {
-        wrapper?.dispatchEvent(
+        submenu?.dispatchEvent(
           new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }),
         );
       });

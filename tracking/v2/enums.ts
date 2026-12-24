@@ -199,8 +199,7 @@ export const V2_PAGE_SCENES = [
   'coding',
   'research',
   'visualization',
-  'workflows',
-  'model_hub',
+  'workflows', 'model_hub', 'plugins',
 ] as const;
 export type V2PageScene = (typeof V2_PAGE_SCENES)[number];
 
@@ -287,8 +286,7 @@ export const V2_AREAS = [
   'assets_library',
   'render_queue',
   'media_generator',
-  'feedback_card',
-  'offer_card',
+  'feedback_card', 'offer_card', 'plugins_library',
 ] as const;
 export type V2Area = string;
 
@@ -447,8 +445,7 @@ export const V2_ELEMENTS = [
   'toggle_setting',
   'manage_api_tokens',
   'cursor_deeplink',
-  'card',
-  'open_external',
+  'card', 'open_external', 'install_plugin',
 ] as const;
 export type V2Element = string;
 
@@ -521,8 +518,7 @@ export const V2_OPTION_VALUES = [
   'product_promos',
   'explainers',
   'product_ads',
-  'brand_covers',
-  'motion_techniques',
+  'brand_covers', 'motion_techniques', 'mcp', 'prev', 'next', 'preview_new_tab', 'use_with_agent',
 ] as const;
 export type V2OptionValue = string;
 

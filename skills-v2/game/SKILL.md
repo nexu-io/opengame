@@ -1,9 +1,10 @@
 ---
 name: game
 description: >-
-  Build, remix, tune, verify, and deliver playable 2D, 3D, portrait, or playable-ad browser games, clean-room
-  original remakes, or named game/template consultations and free game asset catalog lookups. For game-themed promo films,
-  standalone posters, or individual images, use video, poster, or media respectively.
+  Build, remix, tune, verify, and deliver playable 2D, 3D, portrait, visual-novel, or playable-ad HTML5 browser games,
+  clean-room original remakes, or named game/template consultations and free game asset catalog lookups. For
+  video-driven interactive branching dramas, use tv; for game-themed promo films, standalone posters, or individual
+  images, use video, poster, or media respectively.
 ---
 
 # Playable Browser Game Production

@@ -24,7 +24,7 @@ import {
   type SuperAgentMessage,
   type SuperAgentResourceAttachment,
 } from '../../../shared/super-agent.ts';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host.ts';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host.ts';
 import { attachedTvProjectIds } from './attachments.ts';
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
 import { normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project.ts';
@@ -235,7 +235,7 @@ export function conversationEntryMode(chat: EntryModeChat): EntryMode {
   }
   if (intentMode) return intentMode;
 
-  if ((chat.artifacts ?? []).some(artifact => isTvCanvasArtifact(artifact))) return 'tv';
+  if ((chat.artifacts ?? []).some(artifact => isTvStudioArtifact(artifact))) return 'tv';
   if (chat.remote?.hasTvProject === true) return 'tv';
 
   if (latestTurnMode) return latestTurnMode;
@@ -270,7 +270,7 @@ export function hasTvCanvasProject(
 ): boolean {
   if (chat.remote?.hasTvProject === true) return true;
   if (extraAttachments && attachedTvProjectIds(extraAttachments).length > 0) return true;
-  if ((chat.artifacts ?? []).some(artifact => isTvCanvasArtifact(artifact))) return true;
+  if ((chat.artifacts ?? []).some(artifact => isTvStudioArtifact(artifact))) return true;
   if ((chat.messages ?? []).some(msg =>
     msg.role === 'user' && attachedTvProjectIds(msg.attachments as readonly SuperAgentResourceAttachment[] | undefined).length > 0)) {
     return true;

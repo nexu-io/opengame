@@ -48,7 +48,7 @@ it.each(["mp3", "wav", "m4a", "aac", "ogg", "flac"])("uses a compact live visual
   Object.defineProperty(audio, "duration", { value: 10 });
   act(() => audio.dispatchEvent(new Event("loadedmetadata")));
   act(() => { audio.currentTime = 5; audio.dispatchEvent(new Event("timeupdate")); });
-  expect(dialog.querySelector<HTMLInputElement>('input[type="range"][data-studio-control="seek-preview"]')!.value).toBe("5");
+  expect(dialog.querySelector<HTMLInputElement>('[data-studio-control="seek-preview"] input[type="range"]')!.value).toBe("5");
   expect(usePlayerStore.getState().currentTime).toBe(4);
 });
 

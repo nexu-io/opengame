@@ -69,10 +69,10 @@ export function supportsStudioCommunity(studio: StudioDestination | null | undef
   );
 }
 
-export type WorkspacePage = ExploreFilters & { notFound: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; studioTab?: StudioRouteTab | null; communityHub?: MediaShowcaseHubId | null; specialty: TechniqueStudio | null; tvPath?: string | null; gameId?: string | null; gamePublicationId?: string; gameTemplates?: boolean; gameNews?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; workspaceRail?: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; plugins: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
+export type WorkspacePage = ExploreFilters & { notFound: boolean; templateIndustry?: string; motion: boolean; superAgent: boolean; superAgentChat: string | null; superAgentMode?: SuperAgentRouteMode | null; superAgentDesignModule?: SuperAgentDesignModuleId | null; shortDrama?: true; cinemaLanding?: true; cinemaTemplate?: string | null; designScene?: DesignSceneTarget | null; designProject?: string | null; soundTab?: SoundTabId | null; studioTab?: StudioRouteTab | null; communityHub?: MediaShowcaseHubId | null; specialty: TechniqueStudio | null; tvPath?: string | null; gameId?: string | null; gamePublicationId?: string; gameTemplates?: boolean; gameNews?: boolean; assetId: string | null; assetVersion: string | null; explore: boolean; workspaceRail?: boolean; scenarioHub: boolean; scenarioCategory: ScenarioCategory | null; scenario: ScenarioId | null; scenarioEntry?: 'design'; scenarioRun: string | null; scenarioStep: string | null; scenarioMode: ScenarioWorkspaceMode | null; studio: StudioDestination | null; settings: SettingsSection | null; assets: boolean; skills: boolean; plugins: boolean; skillCategory: SkillCategory | null; skill: string | null; templates: boolean; templateCollection: TemplateCollection | null; modelOverview: string | null; modelHub: string | null; creators: boolean; creator: string | null; mcpInSettings: boolean; mcpExample?: string | null; client: McpClient; setup: 'agent' | 'manual'; provider: string | null; template: string | null; brandKit: string | null };
 
 export function changesWorkspaceDestination(patch: Partial<WorkspacePage>): boolean {
-  return ['notFound', 'superAgent', 'explore', 'motion', 'cinemaLanding', 'designScene', 'scenario', 'scenarioHub', 'studio', 'modelOverview', 'modelHub', 'specialty', 'assets', 'skills', 'plugins', 'settings'].some(key => key in patch);
+  return ['notFound', 'superAgent', 'explore', 'motion', 'shortDrama', 'cinemaLanding', 'designScene', 'scenario', 'scenarioHub', 'studio', 'modelOverview', 'modelHub', 'specialty', 'assets', 'skills', 'plugins', 'settings'].some(key => key in patch);
 }
 
 export function unresolvedCreateSceneId(search: string, hash = '', pathname = ''): string | null {
@@ -216,7 +216,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const communityHub: MediaShowcaseHubId | null = rawCommunityHub && studio && rawCommunityHub.modality === studio.scene.modality
     ? rawCommunityHub.id
     : null;
-  return { notFound: false, motion: page === 'motion', superAgent: page === 'agent', superAgentChat: page === 'agent' ? query.get('chat') || null : null, ...(superAgentMode ? { superAgentMode } : {}), ...(superAgentDesignModule ? { superAgentDesignModule } : {}), ...(cinemaLanding && { cinemaLanding: true }), ...(cinemaTemplate && { cinemaTemplate }),
+  return { notFound: false, motion: page === 'motion', superAgent: page === 'agent', superAgentChat: page === 'agent' ? query.get('chat') || null : null, ...(superAgentMode ? { superAgentMode } : {}), ...(superAgentDesignModule ? { superAgentDesignModule } : {}), ...(page === 'short-drama' && { shortDrama: true }), ...(cinemaLanding && { cinemaLanding: true }), ...(cinemaTemplate && { cinemaTemplate }),
     ...(designScene ? { designScene } : {}), ...(designProject ? { designProject } : {}), ...(extendedSoundTab ? { soundTab: extendedSoundTab.id } : {}),
     ...(studioTab ? { studioTab } : {}), ...(communityHub ? { communityHub } : {}),
     ...(workspaceRail ? { workspaceRail: true } : {}),
@@ -263,7 +263,7 @@ export function workspacePageHref(
   // `community=real` is not an Explore community: it switches the game Community tab to recorded counts only, for
   // checking, and has to survive navigation (for example the root page redirecting to the game page).
   const realCommunityCounts = url.searchParams.get('community') === 'real';
-  for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'category', 'entry']) url.searchParams.delete(key);
+  for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'story', 'category', 'entry']) url.searchParams.delete(key);
   if (realCommunityCounts) url.searchParams.set('community', 'real');
   if (current.settings === 'mcp' || page.settings === 'mcp') url.searchParams.delete('example');
   if (currentSearchPage === 'api') url.searchParams.delete('tool');
@@ -287,6 +287,7 @@ export function workspacePageHref(
     page.superAgentDesignModule = page.superAgent && page.superAgentMode === 'design'
       ? (patch.superAgentDesignModule ?? null)
       : null;
+    page.shortDrama = patch.shortDrama;
     page.cinemaLanding = patch.cinemaLanding;
     page.cinemaTemplate = patch.cinemaTemplate ?? null;
     page.designScene = patch.designScene ?? null;
@@ -417,6 +418,8 @@ export function workspacePageHref(
       else if (page.gameNews) url.searchParams.set('view', 'news');
       else if (page.gameTemplates) url.searchParams.set('view', 'templates');
     }
+  } else if (page.shortDrama) {
+    url.pathname = '/short-drama';
   } else if (page.cinemaLanding) {
     url.pathname = '/cinema';
   } else if (page.designScene) {
@@ -436,9 +439,17 @@ export function workspacePageHref(
       : `/model-hub/${encodeURIComponent(page.modelHub)}`;
   } else if (page.specialty) {
     if (page.specialty.id === 'tv') {
-      const sub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
-      url.pathname = `/studios/tv${sub}`;
+      const rawSub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
+      const [subPathOnly, subSearch = ''] = rawSub.split('?');
+      url.pathname = `/studios/tv${subPathOnly}`;
       url.searchParams.delete('tvPath');
+      if (subSearch) {
+        const subParams = new URLSearchParams(subSearch);
+        const story = subParams.get('story')?.trim();
+        const mode = subParams.get('mode')?.trim().toLowerCase();
+        if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) url.searchParams.set('story', story);
+        if (mode === 'edit' || mode === 'split' || mode === 'play') url.searchParams.set('mode', mode);
+      }
     } else {
       url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;
     }

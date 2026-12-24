@@ -30,7 +30,8 @@ import { hasStudioHome, mediaEditorDestination, scenesForStudio, studioDestinati
 import { findMediaShowcaseHubTarget } from './mediaHubTargets';
 import type { AssetDraft } from './AssetComposer';
 import type { SkillParameters } from './skillCatalog';
-import { Component, Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
+import { OptionalModalErrorBoundary } from './OptionalModalErrorBoundary';
+import { Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
@@ -106,19 +107,6 @@ const LazyHomeTopNav = lazyWithChunkReload(() => import('./HomeTopNav').then(m =
 const LazyMagi2LaunchModal = lazyWithChunkReload(() =>
   import('./Magi2LaunchModal').then(m => ({ default: m.Magi2LaunchModal })),
 );
-
-class OptionalModalErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    return this.state.hasError ? null : this.props.children;
-  }
-}
 
 export { preloadWorkspaceSurface, preloadAllWorkspaceSurfaces } from './workspacePreload';
 export { useWorkspaceChrome, useOptionalWorkspaceChrome, type EditorGuard } from './WorkspaceChromeContext';
@@ -399,7 +387,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
                     ? 'model_hub'
                     : page.designScene
                       ? 'design_scene'
-                      : page.studio
+                      : page.studio || page.shortDrama
                         ? 'creative_studio'
                         : 'editor';
     setObservabilityContext({
@@ -407,7 +395,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       sessionId: sessionId ?? null,
       page: activePage,
     });
-  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio]);
+  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio, page.shortDrama]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
@@ -1219,6 +1207,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     if (navPage.specialty) return t(navPage.specialty.title);
     if (navPage.motion || navEditorActive) return t('Motion Studio');
     if (navPage.designScene) return t('Design Studio');
+    if (navPage.shortDrama) return t('Short Drama Studio');
     if (navPage.cinemaLanding) return t('Cinema Studio');
     if (navPage.studio) {
       const modality = navPage.studio.scene.modality;
@@ -1341,6 +1330,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     specialty: navPage.specialty,
     motionActive: !navTemplatesPage && (navPage.motion || navEditorActive || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'motion')),
     designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
+    shortDramaActive: !navTemplatesPage && navPage.shortDrama,
+    onOpenShortDrama: () => navigatePage({ shortDrama: true, templates: false }),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))
@@ -1383,7 +1374,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
-      stayOnPage={() => Boolean(editorActive || page.motion || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.shortDrama || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}

@@ -6,7 +6,7 @@ import { CloudCommentStream } from '../comments/CloudCommentStream';
 import type { CloudCommentController } from '../comments/useCloudComments';
 import { useI18n } from '../i18n';
 import { designAttachments } from '../platform/design-companion';
-import { isCompanion, workbenchHost } from '../platform/hosted-runtime';
+import { designApiPrefix, isCompanion, workbenchHost } from '../platform/hosted-runtime';
 import {
   DesignCloudApiError,
   type DesignCloudClient,
@@ -72,8 +72,7 @@ async function triggerCloudDownload(
   format: 'html' | 'zip',
   opts: { versionId?: string; filePath?: string; fallbackTitle: string },
 ) {
-  const host = workbenchHost();
-  const baseUrl = host?.apiPrefix ? `${host.apiPrefix}/api/design` : '/api/design';
+  const baseUrl = designApiPrefix() + '/api/design';
   const params = new URLSearchParams({ format, workspaceId: client.workspaceId });
   if (client.workspaceMemberId) params.set('workspaceMemberId', client.workspaceMemberId);
   if (opts.versionId) params.set('versionId', opts.versionId);

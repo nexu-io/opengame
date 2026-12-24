@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile, utimes } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -437,13 +437,13 @@ describe('worker-render Security Boundary: buildRenderSubprocessEnv & Isolated S
       await mkdir(staleFilmstripDir, { recursive: true });
       // So are the game copies and browser profiles of trailer recordings (OPEND-6533).
       // Those names are shared with the api and the desktop, so only ones an hour old go.
-      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale'].map(name => path.join(tmpBase, name));
+      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale', 'openmotion-trailer-frames-Abc123', 'trailer-cover-Abc123', 'om-worker-render-stale'].map(name => path.join(tmpBase, name));
       const activeTrailerDir = path.join(tmpBase, 'opengame-revision-active');
       const hourAgo = new Date(Date.now() - 61 * 60_000);
       for (const dir of staleTrailerDirs) { await mkdir(dir, { recursive: true }); await utimes(dir, hourAgo, hourAgo); }
       await mkdir(activeTrailerDir, { recursive: true });
       const sweptCount = await sweepStaleRenderTempDirs(tmpBase, SILENT_LOGGER);
-      assert.equal(sweptCount, 3);
+      assert.equal(sweptCount, staleTrailerDirs.length + 1);
       await assert.rejects(() => access(staleFilmstripDir));
       for (const dir of staleTrailerDirs) await assert.rejects(() => access(dir));
       await access(activeTrailerDir);
@@ -900,8 +900,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         0,
         'back-to-back @hf-progress line in same phase should be throttled after bar line',
       );
-      // /tmp/om-render-<jobId> MUST be completely removed!
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_OK}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 2. Failure path (render throws): marks failed, uploads NO MP4, and STILL wipes /tmp!
       const failUpdates: Array<Record<string, unknown>> = [];
@@ -934,7 +933,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
       assert.equal(storage.objects.has(exportKey(WID_A, JID_FAIL, 'broken.mp4')), false);
       assert.ok(failUpdates.some((u) => u.state === 'failed' && u.errorCode === 'EXPORT_RENDER_FAILED'));
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_FAIL}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 3. Cancellation path (om:cancel:{jobId} aborts active render & wipes /tmp).
       const cancelUpdates: Array<Record<string, unknown>> = [];
@@ -977,7 +976,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         ),
       );
       assert.ok(cancelUpdates.some((u) => u.state === 'cancelled'));
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_CANCEL}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 4. render_thumbnail uploads PNG to compThumbnailKey and wipes /tmp.
       const fakePng = Buffer.from('89504e470d0a1a0a0000000d', 'hex');
@@ -1010,6 +1009,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
       assert.equal(thumbRes.key, compThumbnailKey(WID_A, PID_A, 'main-0s'));
       assert.ok(storage.objects.has(thumbRes.key));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 5. Render worker Redis health heartbeat publishes RenderWorkerHealth cleanly.
       const hb = startRenderHealthHeartbeat({
@@ -1493,7 +1493,7 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
         hydratedDayHtml.indexOf('studioManualEditsRenderRuntime') > 0 &&
           hydratedDayHtml.indexOf('studioManualEditsRenderRuntime') < hydratedDayHtml.lastIndexOf('</template>'),
       );
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_OK}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
     } finally {
       await rm(tmpBase, { recursive: true, force: true });
     }

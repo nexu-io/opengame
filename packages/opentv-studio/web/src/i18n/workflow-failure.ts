@@ -1,11 +1,11 @@
-import type { Locale } from './locale.ts';
+import { withLocaleFallback, type Locale } from './locale.ts';
 
-const summary: Record<Locale, (failed: string, skipped: string) => string> = {
+const summary: Record<Locale, (failed: string, skipped: string) => string> = withLocaleFallback({
   'zh-CN': (failed, skipped) => `${failed} 个节点失败，跳过 ${skipped} 个依赖节点。请重试 `,
   'en-US': (failed, skipped) => `${failed} node(s) failed, skipped ${skipped} dependent node(s). Retry `,
   'ja-JP': (failed, skipped) => `${failed} 件のノードが失敗し、${skipped} 件の依存ノードをスキップしました。再試行: `,
   'ko-KR': (failed, skipped) => `${failed}개 노드가 실패하고 ${skipped}개 종속 노드를 건너뛰었습니다. 다시 시도: `,
-};
+});
 
 // Persisted workflow failures have a server-generated prefix followed by a user-defined node label.
 export function localizeWorkflowSummary(message: string, locale: Locale) {
@@ -14,7 +14,7 @@ export function localizeWorkflowSummary(message: string, locale: Locale) {
     (_, failed, skipped) => summary[locale](failed, skipped));
 }
 
-export const failureGuide = {
+export const failureGuide = withLocaleFallback({
   'zh-CN': {
     network: '网络异常或超时 · 检查网络连接', policy: '内容审核未通过 · 换图或修改提示词',
     balance: '余额不足 · 请充值', input: '缺少输入 · 补全素材或提示词',
@@ -47,7 +47,7 @@ export const failureGuide = {
     timeout: '생성 시간 초과', upstream: '상위 노드가 완료되지 않아 건너뛰었습니다. 실패한 상위 노드를 먼저 다시 시도하세요.',
     batch: (n: number) => n === 1 ? '다시 실행하면 1개가 생성되고 비용이 다시 청구됩니다.' : `다시 실행하면 ${n}개 모두 다시 생성되고 전체 비용이 다시 청구됩니다. 이미 성공한 항목도 차감되지 않습니다.`,
   },
-};
+});
 
 export function warningCount(batchCount?: number) {
   return Math.max(1, Math.min(4, Math.round(batchCount ?? 1)));

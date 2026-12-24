@@ -1,12 +1,21 @@
+import { ComposerSources } from './ComposerSources';
+import { adaptationInput, detectReference, isScript } from './homeAdapt';
+import { validateVideo } from '../remake/adapt-input';
+import { useRemakeCapabilities } from '../remake/useRemakeCapabilities';
+import { useLinkPreview } from '../remake/useLinkPreview';
+import { isApiMounted } from '../../api/transport';
+import { remakeApi, remakeErrorMessage } from '../../api/remake';
 import { cloudEnabled, isCloud } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
 import { launchCloudPrompt } from './cloudLaunch';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
+import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiAttachment2 from 'open-design-ui/icons/attachment-2';
 import RiBrainLine from 'open-design-ui/icons/brain-line';
+import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiCompass3Line from 'open-design-ui/icons/compass-3-line';
 import RiEqualizerLine from 'open-design-ui/icons/equalizer-line';
@@ -75,6 +84,7 @@ import {
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
 import { HomeExamples } from './HomeExamples';
 import { HomeSeedanceBanner } from './HomeSeedanceBanner';
+import { isStudioEmbed } from '../../utils/studioEmbed';
 import { RecentProjects } from './RecentProjects';
 
 type StagedLocalFile = ComposerAttachmentItem & { file: File };
@@ -95,6 +105,8 @@ export function HomeView() {
   const readOnlyTitle = isZh ? '当前工作区为只读状态，暂不支持新建或编辑' : 'This workspace is read-only';
   const allLocalAgents = useAppStore((s) => s.allLocalAgents);
   const localAgents = useAppStore((s) => s.localAgents);
+  const cloudAgentModels = useAppStore((s) => s.cloudAgentModels);
+  const cloudDefaultAgentModelId = useAppStore((s) => s.cloudDefaultAgentModelId);
   const accountStatus = useAppStore((s) => s.accountStatus);
   const providers = useAppStore((s) => s.providers);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
@@ -118,6 +130,30 @@ export function HomeView() {
   const trackSkillMarketplaceAction = useSkillsStore((s) => s.trackSkillMarketplaceAction);
 
   const drafts = useAppStore((s) => s.preferences);
+  const [cloudSelectedModelId, setCloudSelectedModelId] = useState<string>(() => {
+    try {
+      return drafts.get('opentv.cloud.agentModelId') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const effectiveCloudModel = useMemo(() => {
+    if (!cloudAgentModels.length) return null;
+    return (
+      cloudAgentModels.find((m) => m.id === cloudSelectedModelId)
+      ?? cloudAgentModels.find((m) => m.id === cloudDefaultAgentModelId)
+      ?? cloudAgentModels[0]
+    );
+  }, [cloudAgentModels, cloudSelectedModelId, cloudDefaultAgentModelId]);
+  const handleSelectCloudModel = useCallback((modelId: string) => {
+    setCloudSelectedModelId(modelId);
+    try {
+      drafts.set('opentv.cloud.agentModelId', modelId);
+    } catch {
+      // ignore storage quota errors
+    }
+    trackUiClick('home_composer', 'open_agent_picker', { model_id: modelId });
+  }, [drafts]);
   const scope = agentDraftScope(accountStatus);
   const storageKey = homeDraftKey(accountStatus);
   const [texts, updateTexts] = useState<Record<string, string>>({});
@@ -146,12 +182,75 @@ export function HomeView() {
   };
   const [files, updateFiles] = useState<Record<string, StagedLocalFile[]>>({});
   const stagedFiles = files[scope] ?? [];
+  const script = stagedFiles.find(item => isScript(item.file));
+  const otherFiles = stagedFiles.filter(item => item !== script && !item.previewUrl);
   useEffect(() => {
     draftTracking.filesChanged(scope, prompt, stagedFiles.length);
   }, [draftTracking, scope, prompt, stagedFiles.length]);
   const setStagedFiles = useCallback((next: React.SetStateAction<StagedLocalFile[]>) => {
     updateFiles(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
   }, [scope]);
+  const canAdapt = !isCloud() || cloudEnabled('AdaptStudio');
+  const [adaptChoice, setAdaptChoice] = useState<{ scope: string; enabled: boolean }>();
+  const [analyzing, setAnalyzing] = useState(false);
+  const scrape = cloudEnabled('YtDlpScrape');
+  const capabilities = useRemakeCapabilities(scrape, canAdapt && /https?:\/\//i.test(prompt));
+  const reference = detectReference(prompt, stagedFiles.map(item => item.file), capabilities.validationMode);
+  const adaptActive = useRef(false);
+  useEffect(() => {
+    adaptActive.current = true;
+    return () => { adaptActive.current = false; };
+  }, []);
+  const adapting = canAdapt && (adaptChoice?.scope === scope ? adaptChoice.enabled : reference.auto);
+  const previewLink = adapting && !stagedFiles.length && !isApiMounted() && scrape ? reference.link : null;
+  const preview = useLinkPreview(previewLink);
+  const adaptCopy = t.remake.studio;
+  const changeAdapt = () => {
+    setAdaptChoice({ scope, enabled: !adapting });
+    composerInputRef.current?.focus();
+  };
+  const launchAdapt = async (files: File[]) => {
+    setCreating(true);
+    setAnalyzing(true);
+    try {
+      if (reference.url && capabilities.loading) return;
+      if (reference.url && !reference.link) {
+        const issue = reference.issue;
+        pushToast(issue === 'unsupported' ? t.cloud.unsupportedPage : issue === 'bilibili' ? t.cloud.bilibiliPage
+          : issue === 'directOnly' ? t.cloud.directOnly : t.home.sourceError, 'warning');
+        return;
+      }
+      const source = await adaptationInput(prompt, files, aspectRatio, capabilities.validationMode);
+      if (!source) {
+        pushToast(t.home.sourceError, 'warning');
+        return;
+      }
+      if (previewLink && !preview.preview) {
+        await preview.prepare();
+        return;
+      }
+      trackUiClick('remake', 'analyze_reference', {
+        option_value: source.input.videoUrl ? 'link' : source.input.videoFile ? 'upload' : 'story',
+      });
+      const { analysis } = await remakeApi.analyzeReference({
+        ...source.input, previewId: preview.consume(),
+      }, { locale });
+      if (!adaptActive.current || scope !== agentDraftScope(useAppStore.getState().accountStatus)) return;
+      setPrompt('');
+      clearStagedFiles();
+      void navigate('/remake?' + new URLSearchParams({ session: analysis.id }), {
+        state: { adaptationDirection: source.direction },
+      });
+    } catch (error) {
+      pushToast(remakeErrorMessage(error, adaptCopy.failed, adaptCopy.linkErrors), 'error');
+    } finally {
+      setAnalyzing(false);
+      setCreating(false);
+    }
+  };
+  const launchLabel = adapting
+    ? previewLink && !preview.preview ? adaptCopy.previewLink : adaptCopy.submit
+    : t.home.composerLaunch;
   const [composerDragging, setComposerDragging] = useState(false);
   const [isImportDragOver, setIsImportDragOver] = useState(false);
   const [executionMode, setExecutionMode] = useState<AgentExecutionMode>('auto');
@@ -475,7 +574,7 @@ export function HomeView() {
 
   const stageComposerFiles = (fileList: FileList | File[] | null) => {
     const incoming = fileList ? Array.from(fileList) : [];
-    if (!incoming.length) return;
+    if (analyzing || !incoming.length) return;
     const isZh = locale === 'zh-CN';
     const next = [...stagedFilesRef.current];
     let skippedUnsupported = 0;
@@ -490,7 +589,8 @@ export function HomeView() {
         if (unsupportedNames.length < 2) unsupportedNames.push(file.name);
         continue;
       }
-      if (next.length >= MAX_COMPOSER_FILES) {
+      const previousScript = isScript(file) ? next.findIndex(item => isScript(item.file)) : -1;
+      if (previousScript < 0 && next.length >= MAX_COMPOSER_FILES) {
         skippedCap += 1;
         continue;
       }
@@ -498,24 +598,43 @@ export function HomeView() {
         skippedEmpty += 1;
         continue;
       }
-      if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      if (file.size > MAX_UPLOAD_FILE_BYTES && (!canAdapt || validateVideo(file))) {
         skippedTooLarge += 1;
         continue;
       }
       const dupKey = `${file.name}:${file.size}:${file.lastModified}`;
-      if (next.some((item) => item.id === dupKey)) continue;
-      const isImage = getFileVisualKind(file.name, file.type) === 'image';
+      if (previousScript >= 0) next.splice(previousScript, 1);
+      else if (next.some((item) => item.id === dupKey)) continue;
+      const kind = getFileVisualKind(file.name, file.type);
       next.push({
         id: dupKey,
         file,
         name: file.name,
         mimeType: file.type || undefined,
         sizeBytes: file.size,
-        previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        previewUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined,
       });
     }
 
     setStagedFiles(next);
+    for (const item of next) {
+      if (stagedFilesRef.current.includes(item)) continue;
+      const updateDetail = (detail: string) => setStagedFiles(prev => prev.map(entry =>
+        entry.file === item.file ? { ...entry, detail } : entry));
+      if (isScript(item.file) && item.file.size <= 1024 * 1024) {
+        void item.file.text().then(text => updateDetail(text.trim().length + t.home.charUnit)).catch(() => {});
+      } else if (item.previewUrl && getFileVisualKind(item.name, item.mimeType) === 'video') {
+        const video = document.createElement('video');
+        video.preload = 'metadata';
+        video.onloadedmetadata = () => {
+          const seconds = Math.round(video.duration);
+          if (Number.isFinite(seconds)) updateDetail(Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+          video.removeAttribute('src');
+          video.load();
+        };
+        video.src = item.previewUrl;
+      }
+    }
     if (skippedUnsupported > 0) {
       const sample = unsupportedNames.join('、');
       const suffix = skippedUnsupported > unsupportedNames.length ? (isZh ? ' 等' : ', etc.') : '';
@@ -558,7 +677,16 @@ export function HomeView() {
   const handleComposerLaunch = async () => {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
-    if (writeDisabled || (!trimmedPrompt && filesToUpload.length === 0)) return;
+    if (writeDisabled || (reference.url && capabilities.loading) || (!trimmedPrompt && filesToUpload.length === 0)) return;
+    if (adapting) {
+      closePopovers();
+      await launchAdapt(filesToUpload);
+      return;
+    }
+    if (filesToUpload.some(file => file.size > MAX_UPLOAD_FILE_BYTES)) {
+      pushToast(t.home.largeVideo, 'warning');
+      return;
+    }
     const safeModel = normalizeTrackingModelId(selectedModelId);
     const draftId = draftTracking.id(scope);
     trackUiClick('home_composer', 'launch_prompt', {
@@ -581,6 +709,7 @@ export function HomeView() {
         aspectRatio,
         executionMode,
         permissionMode,
+        ...(effectiveCloudModel ? { modelId: effectiveCloudModel.id } : {}),
         createProject,
         navigate,
         setCreating,
@@ -789,100 +918,6 @@ export function HomeView() {
   return (
     <div className="otv-home-view" data-testid="home-view">
       {isCloud() && <LazyStyle id="otv-agent-panel" css={agentPanelCss} />}
-      <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
-        <Button
-          type="button"
-          variant="plain"
-          className="otv-hero-card otv-hero-card--canvas"
-          disabled={writeDisabled}
-          title={readOnly ? readOnlyTitle : undefined}
-          onClick={() => {
-            trackUiClick('project_create', 'create_blank', { trigger: 'home_quick_new' });
-            void handleQuickNew();
-          }}
-          data-testid="new-canvas-card"
-        >
-          <span className="otv-hero-plus-tile" aria-hidden="true">
-            <RiAddLine size={22} />
-          </span>
-          <span className="otv-hero-title">{t.home.newCanvasTitle}</span>
-        </Button>
-
-        <div
-          className="otv-hero-drop-wrap"
-          data-drag-over={isImportDragOver || undefined}
-          onDragEnter={(e) => {
-            if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
-            e.preventDefault();
-            importDragDepthRef.current += 1;
-            setIsImportDragOver(true);
-          }}
-          onDragOver={(e) => {
-            if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
-            if (!isImportDragOver) setIsImportDragOver(true);
-          }}
-          onDragLeave={() => {
-            importDragDepthRef.current = Math.max(0, importDragDepthRef.current - 1);
-            if (importDragDepthRef.current === 0) setIsImportDragOver(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            importDragDepthRef.current = 0;
-            setIsImportDragOver(false);
-            void handleImportFiles(e.dataTransfer?.files ?? null);
-          }}
-        >
-          <Button
-            type="button"
-            variant="plain"
-            className="otv-hero-card otv-hero-card--import"
-            disabled={writeDisabled}
-            onClick={() => {
-              trackUiClick('home_composer', 'import_files_to_canvas', { trigger: 'hero_card' });
-              filesInputRef.current?.click();
-            }}
-            title={readOnly ? readOnlyTitle : (cloudEnabled('Sculta3D') ? t.home.importFilesHint : t.home.uploadFilesHint)}
-            data-testid="import-files-card"
-          >
-            <span className="otv-hero-folder-icon" aria-hidden="true">
-              <RiFolderFill size={32} />
-              <span className="otv-hero-folder-sheets" />
-            </span>
-            <span className="otv-hero-title">
-              {isImportDragOver
-                ? (cloudEnabled('LocalFileSystem') ? t.home.importFilesDropHint : t.home.uploadFilesDropHint)
-                : (
-                <>
-                  <span className="otv-hero-long-title">
-                    {cloudEnabled('LocalFileSystem') ? t.home.importFilesTitle : t.home.uploadFilesTitle}
-                  </span>
-                  <span className="otv-hero-short-title">
-                    {cloudEnabled('LocalFileSystem')
-                      ? (isZh ? '导入文件' : 'Import')
-                      : (isZh ? '上传素材' : 'Upload')}
-                  </span>
-                </>
-              )}
-            </span>
-          </Button>
-          <input
-            ref={filesInputRef}
-            type="file"
-            multiple
-            accept={HOME_IMPORT_ACCEPT}
-            hidden
-            data-testid="home-import-files-input"
-            onChange={(e) => {
-              void handleImportFiles(e.currentTarget.files);
-              e.currentTarget.value = '';
-            }}
-          />
-        </div>
-        {projects.length > 0 && <RecentProjects projects={projects} />}
-      </section>
-
       <section className="otv-home-agent-band" aria-label={t.home.composerAgentBadge}>
         <div className="otv-home-agent-inner">
           <div
@@ -918,124 +953,134 @@ export function HomeView() {
                 <span>{t.home.composerDropHint}</span>
               </div>
             )}
-            <ComposerAttachmentTray
-              items={stagedFiles}
-              isZh={isZh}
-              onRemove={removeStagedFile}
-              onClear={clearStagedFiles}
-            />
-              <div className="otv-agent-chips-row otv-home-chips-row">
-                <Button
-                  variant="plain"
-                  type="button"
-                  data-permission-mode={permissionMode}
-                  className={`otv-mode-status-chip${permissionMode === 'on-request' ? ' is-confirm' : ''}`}
-                  onClick={() => {
-                    setActivePopover((cur) => toggleComposerPopover(cur, 'settings-chip'));
-                  }}
-                  title={t.agentStatus.change}
-                >
-                  <RiShieldCheckLine size={11} />
-                  <span>{permissionMode === 'on-request' ? t.agentStatus.step : t.agentStatus.auto}</span>
-                </Button>
-                {executionMode !== 'auto' && (
-                  <Button
-                    variant="plain"
-                    type="button"
-                    className="otv-mode-status-chip"
-                    onClick={() => {
-                      setActivePopover((cur) => toggleComposerPopover(cur, 'settings-chip'));
-                    }}
-                    title={isZh ? '点击切换工作模式' : 'Click to change mode'}
-                  >
-                    <span>
-                      {executionMode === 'plan'
-                        ? isZh
-                          ? '规划模式'
-                          : 'Plan mode'
-                        : isZh
-                          ? '仅搭画布'
-                          : 'Canvas only'}
-                    </span>
-                  </Button>
-                )}
-                {mentions.map((m) => (
-                  <span
-                    key={`${m.kind}:${m.id}`}
-                    className="otv-user-mention-tag"
-                    data-testid={m.kind === 'skill' ? `home-mounted-skill-${m.id}` : undefined}
-                  >
-                    {m.kind === 'skill' ? (
-                      <RiMagicLine size={10} aria-hidden="true" />
-                    ) : (
-                      <RiBrainLine size={10} aria-hidden="true" />
+            <div className="otv-source-row">
+              <ComposerSources key={scope} busy={writeDisabled} add={stageComposerFiles} script={script}
+                items={stagedFiles.filter(item => item.previewUrl)} remove={removeStagedFile} />
+              <div className="otv-source-text">
+                <ComposerAttachmentTray
+                  readOnly={analyzing || readOnly}
+                  items={otherFiles}
+                  isZh={isZh}
+                  onRemove={removeStagedFile}
+                  onClear={() => setStagedFiles(prev => prev.filter(item => !otherFiles.includes(item)))}
+                />
+                {(adapting || executionMode !== 'auto' || mentions.length > 0) && (
+                  <div className="otv-agent-chips-row otv-home-chips-row">
+                    {adapting && (
+                      <Button type="button" variant="plain" className="otv-source-intent" disabled={busy}
+                        aria-label={t.home.cancelAdapt} onClick={changeAdapt}>
+                        <RiFilmLine size={13} />{t.app.adaptDrama}<RiCloseLine size={12} />
+                      </Button>
                     )}
-                    <span>{m.label}</span>
-                    <Button
-                      variant="plain"
-                      type="button"
-                      className="otv-chip-remove-btn"
-                      aria-label={isZh ? '移除引用' : 'Remove mention'}
-                      onClick={() =>
-                        setMentions((prev) =>
-                          prev.filter((x) => !(x.kind === m.kind && x.id === m.id)),
-                        )
+                    {executionMode !== 'auto' && (
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="otv-mode-status-chip"
+                        onClick={() => {
+                          setActivePopover((cur) => toggleComposerPopover(cur, 'settings-chip'));
+                        }}
+                        title={isZh ? '点击切换工作模式' : 'Click to change mode'}
+                      >
+                        <span>
+                          {executionMode === 'plan'
+                            ? isZh
+                              ? '规划模式'
+                              : 'Plan mode'
+                            : isZh
+                              ? '仅搭画布'
+                              : 'Canvas only'}
+                        </span>
+                      </Button>
+                    )}
+                    {mentions.map((m) => (
+                      <span
+                        key={`${m.kind}:${m.id}`}
+                        className="otv-user-mention-tag"
+                        data-testid={m.kind === 'skill' ? `home-mounted-skill-${m.id}` : undefined}
+                      >
+                        {m.kind === 'skill' ? (
+                          <RiMagicLine size={10} aria-hidden="true" />
+                        ) : (
+                          <RiBrainLine size={10} aria-hidden="true" />
+                        )}
+                        <span>{m.label}</span>
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="otv-chip-remove-btn"
+                          aria-label={isZh ? '移除引用' : 'Remove mention'}
+                          onClick={() =>
+                            setMentions((prev) =>
+                              prev.filter((x) => !(x.kind === m.kind && x.id === m.id)),
+                            )
+                          }
+                        >
+                          <RiCloseLine size={10} />
+                        </Button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {reference.link && <span className="otv-source-link">
+                  {preview.preview?.cover ? <img src={preview.preview.cover} alt="" /> : <RiFilmLine size={13} />}
+                  {preview.preview?.title || new URL(reference.link).hostname}
+                </span>}
+                <textarea
+                  readOnly={analyzing || readOnly}
+                  ref={composerInputRef}
+                  rows={1}
+                  aria-label={t.home.composerPlaceholder}
+                  placeholder={adapting
+                    ? stagedFiles.length ? t.home.adaptDirection : t.home.adaptPlaceholder
+                    : t.home.composerPlaceholder}
+                  value={setupPrompt ?? prompt}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={(e) => {
+                    composingRef.current = false;
+                    markDraftEditedIfNeeded(e.currentTarget.value);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    example.recordEdit({ title: '', text: val });
+                    setPrompt(val);
+                    markDraftEditedIfNeeded(val);
+                    if (val.endsWith('@')) {
+                      setActivePopover('mention');
+                      setSlashQuery('');
+                    } else {
+                      const slashMatch = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(val);
+                      if (slashMatch) {
+                        setSlashQuery(slashMatch[1] ?? '');
+                        setActivePopover('slash');
+                      } else if (slashOpen) {
+                        setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
+                        setSlashQuery('');
                       }
-                    >
-                      <RiCloseLine size={10} />
-                    </Button>
-                  </span>
-                ))}
+                    }
+                  }}
+                  onPaste={(e) => {
+                    const pasted = extractClipboardFiles(e.clipboardData);
+                    if (pasted.length > 0) {
+                      e.preventDefault();
+                      stageComposerFiles(pasted);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    example.onKeyDown(e);
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleComposerLaunch();
+                    }
+                  }}
+                  data-testid="home-composer-input"
+                />
+                {analyzing && <span role="status">{t.home.adapting}</span>}
+                {preview.error && <span role="alert">{adaptCopy.linkErrors[preview.error as keyof typeof adaptCopy.linkErrors] ?? adaptCopy.failed}</span>}
               </div>
-            <textarea
-              ref={composerInputRef}
-              rows={1}
-              disabled={readOnly}
-              aria-label={t.home.composerPlaceholder}
-              placeholder={readOnly ? readOnlyTitle : t.home.composerPlaceholder}
-              value={setupPrompt ?? prompt}
-              onCompositionStart={() => {
-                composingRef.current = true;
-              }}
-              onCompositionEnd={(e) => {
-                composingRef.current = false;
-                markDraftEditedIfNeeded(e.currentTarget.value);
-              }}
-              onChange={(e) => {
-                const val = e.target.value;
-                example.recordEdit({ title: '', text: val });
-                setPrompt(val);
-                markDraftEditedIfNeeded(val);
-                if (val.endsWith('@')) {
-                  setActivePopover('mention');
-                  setSlashQuery('');
-                } else {
-                  const slashMatch = /(?:^|\s)\/([a-z0-9-]*)$/i.exec(val);
-                  if (slashMatch) {
-                    setSlashQuery(slashMatch[1] ?? '');
-                    setActivePopover('slash');
-                  } else if (slashOpen) {
-                    setActivePopover((cur) => setComposerPopoverOpen(cur, 'slash', false));
-                    setSlashQuery('');
-                  }
-                }
-              }}
-              onPaste={(e) => {
-                const pasted = extractClipboardFiles(e.clipboardData);
-                if (pasted.length > 0) {
-                  e.preventDefault();
-                  stageComposerFiles(pasted);
-                }
-              }}
-              onKeyDown={(e) => {
-                example.onKeyDown(e);
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleComposerLaunch();
-                }
-              }}
-              data-testid="home-composer-input"
-            />
+            </div>
             <div className="otv-composer-controls">
               <div
                 className="otv-composer-settings"
@@ -1208,6 +1253,49 @@ export function HomeView() {
                     void useAppStore.getState().refreshAgents();
                   }} onSelect={handlePickerSelect}
                 />}
+                {isCloud() && effectiveCloudModel && (
+                  <Dropdown>
+                    <DropdownTrigger
+                      render={
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="otv-mode-status-chip"
+                          disabled={busy}
+                          data-testid="home-cloud-model-picker"
+                          title={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
+                          aria-label={isZh ? `选择 Agent 模型（当前：${effectiveCloudModel.label}）` : `Select Agent model (${effectiveCloudModel.label})`}
+                          style={{ maxWidth: 180 }}
+                        >
+                          <RiBrainLine size={12} aria-hidden="true" />
+                          <span className="otv-truncate">{effectiveCloudModel.label}</span>
+                          <RiArrowDownSLine size={12} aria-hidden="true" />
+                        </Button>
+                      }
+                    />
+                    <DropdownContent
+                      container={portalContainer}
+                      placement="bottom-start"
+                      positionerClassName="otv-od-positioner"
+                      style={{ maxHeight: 280, overflowY: 'auto', minWidth: 200 }}
+                    >
+                      {cloudAgentModels.map((model) => {
+                        const isSelected = model.id === effectiveCloudModel.id;
+                        return (
+                          <DropdownItem
+                            key={model.id}
+                            onClick={() => handleSelectCloudModel(model.id)}
+                            data-selected={isSelected || undefined}
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+                          >
+                            <span className="otv-truncate">{model.label}</span>
+                            {isSelected && <RiCheckLine size={13} aria-hidden="true" />}
+                          </DropdownItem>
+                        );
+                      })}
+                    </DropdownContent>
+                  </Dropdown>
+                )}
               </div>
 
               <div className="otv-composer-right">
@@ -1228,16 +1316,29 @@ export function HomeView() {
                 >
                   <RiEqualizerLine size={14} />
                 </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  data-permission-mode={permissionMode}
+                  className={`otv-mode-status-chip${permissionMode === 'on-request' ? ' is-confirm' : ''}`}
+                  onClick={() => {
+                    setActivePopover((cur) => toggleComposerPopover(cur, 'settings-button'));
+                  }}
+                  title={t.agentStatus.change}
+                >
+                  <RiShieldCheckLine size={11} />
+                  <span>{permissionMode === 'on-request' ? t.agentStatus.step : t.agentStatus.auto}</span>
+                </Button>
                 <IconButton
                   type="button"
                   variant="primary"
                   size="sm"
                   className="rounded-full"
-                  disabled={writeDisabled || (!prompt.trim() && stagedFiles.length === 0)}
+                  disabled={writeDisabled || (!!reference.url && capabilities.loading) || (!prompt.trim() && stagedFiles.length === 0)}
                   aria-busy={busy || undefined}
                   onClick={() => void handleComposerLaunch()}
-                  title={readOnly ? readOnlyTitle : t.home.composerLaunch}
-                  aria-label={t.home.composerLaunch}
+                  title={readOnly ? readOnlyTitle : launchLabel}
+                  aria-label={launchLabel}
                   icon={<RiArrowUpLine size={17} aria-hidden="true" />}
                   data-testid="home-composer-launch"
                 />
@@ -1465,8 +1566,108 @@ export function HomeView() {
             )}
           </div>
 
-          <HomeExamples prompt={prompt} inputRef={composerInputRef} example={example} busy={busy} />
+          <HomeExamples adapting={adapting} onAdapt={canAdapt ? changeAdapt : undefined} prompt={prompt} inputRef={composerInputRef} example={example} busy={busy} />
         </div>
+      </section>
+
+      <section className="otv-home-hero-grid" data-projects={projects.length} aria-label={t.app.home}>
+        {isStudioEmbed() && (
+          <div className="otv-projects-heading">
+            <strong>{t.home.recentProjects}</strong>
+            <a href="/assets?tab=tv&view=projects" target="_parent">{t.home.viewAllProjects} ›</a>
+          </div>
+        )}
+        <Button
+          type="button"
+          variant="plain"
+          className="otv-hero-card otv-hero-card--canvas"
+          disabled={writeDisabled}
+          title={readOnly ? readOnlyTitle : undefined}
+          onClick={() => {
+            trackUiClick('project_create', 'create_blank', { trigger: 'home_quick_new' });
+            void handleQuickNew();
+          }}
+          data-testid="new-canvas-card"
+        >
+          <span className="otv-hero-plus-tile" aria-hidden="true">
+            <RiAddLine size={22} />
+          </span>
+          <span className="otv-hero-title">{t.home.newCanvasTitle}</span>
+        </Button>
+
+        <div
+          className="otv-hero-drop-wrap"
+          data-drag-over={isImportDragOver || undefined}
+          onDragEnter={(e) => {
+            if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+            e.preventDefault();
+            importDragDepthRef.current += 1;
+            setIsImportDragOver(true);
+          }}
+          onDragOver={(e) => {
+            if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!isImportDragOver) setIsImportDragOver(true);
+          }}
+          onDragLeave={() => {
+            importDragDepthRef.current = Math.max(0, importDragDepthRef.current - 1);
+            if (importDragDepthRef.current === 0) setIsImportDragOver(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            importDragDepthRef.current = 0;
+            setIsImportDragOver(false);
+            void handleImportFiles(e.dataTransfer?.files ?? null);
+          }}
+        >
+          <Button
+            type="button"
+            variant="plain"
+            className="otv-hero-card otv-hero-card--import"
+            disabled={writeDisabled}
+            onClick={() => {
+              trackUiClick('home_composer', 'import_files_to_canvas', { trigger: 'hero_card' });
+              filesInputRef.current?.click();
+            }}
+            title={readOnly ? readOnlyTitle : (cloudEnabled('Sculta3D') ? t.home.importFilesHint : t.home.uploadFilesHint)}
+            data-testid="import-files-card"
+          >
+            <span className="otv-hero-folder-icon" aria-hidden="true">
+              <RiFolderFill size={32} />
+              <span className="otv-hero-folder-sheets" />
+            </span>
+            <span className="otv-hero-title">
+              {isImportDragOver
+                ? (cloudEnabled('LocalFileSystem') ? t.home.importFilesDropHint : t.home.uploadFilesDropHint)
+                : (
+                <>
+                  <span className="otv-hero-long-title">
+                    {cloudEnabled('LocalFileSystem') ? t.home.importFilesTitle : t.home.uploadFilesTitle}
+                  </span>
+                  <span className="otv-hero-short-title">
+                    {cloudEnabled('LocalFileSystem')
+                      ? (isZh ? '导入文件' : 'Import')
+                      : (isZh ? '上传素材' : 'Upload')}
+                  </span>
+                </>
+              )}
+            </span>
+          </Button>
+          <input
+            ref={filesInputRef}
+            type="file"
+            multiple
+            accept={HOME_IMPORT_ACCEPT}
+            hidden
+            data-testid="home-import-files-input"
+            onChange={(e) => {
+              void handleImportFiles(e.currentTarget.files);
+              e.currentTarget.value = '';
+            }}
+          />
+        </div>
+        {projects.length > 0 && <RecentProjects projects={projects} />}
       </section>
 
       <HomeSeedanceBanner busy={busy} openingCaseId={openingCaseId} onOpeningChange={setOpeningCaseId} />

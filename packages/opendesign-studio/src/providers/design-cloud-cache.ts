@@ -1,4 +1,4 @@
-import { workbenchHost } from '../platform/hosted-runtime';
+import { designApiPrefix } from '../platform/hosted-runtime';
 import type {
   DesignProjectDetail,
   DesignProjectSummary,
@@ -89,7 +89,7 @@ function ensureCacheEpoch(): void {
 }
 
 export function currentDesignApiPrefix(): string {
-  return workbenchHost()?.apiPrefix ?? '';
+  return designApiPrefix();
 }
 
 export function clearDesignCloudCaches(): void {

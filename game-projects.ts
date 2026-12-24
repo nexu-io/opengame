@@ -49,7 +49,7 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
 import { GameError, markSafeClientHttpError } from './shared/game-error.ts';
-import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';import { encodeTrailerClip, screencastVideoFilter, startJpegFrameCapture, type TrailerClipCapture } from './gateway/trailer-clip-recorder.ts';
+import { gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, launchTrailerCover, type GameViewport } from './gateway/game-browser.ts';import { reportTrailerPhase, trailerClipTiming, trailerPhaseClock, type TrailerRecordingPhaseListener } from './gateway/trailer-recording-timing.ts';import { encodeTrailerClip, screencastVideoFilter, startJpegFrameCapture, type TrailerClipCapture } from './gateway/trailer-clip-recorder.ts';
 export { GameError, markSafeClientHttpError, gameViewportFor, LANDSCAPE_GAME_VIEWPORT, launchGameBrowser, type GameViewport };
 export { GAME_BROWSER_BASE_ARGS, PORTRAIT_GAME_VIEWPORT } from './gateway/game-browser.ts';
 import { browserExecutable, browserAutomation } from './browser.ts';
@@ -1303,19 +1303,19 @@ export function assertGameCoverSize(
 }
 
 /** Render the cover as an image only, in a fresh offline browser, like the isolated brand logo capture. */
-export async function rasterizeTrailerSvg(bytes: Buffer, orientation: 'portrait' | 'landscape', runtimeRoot = pluginRoot) {
+export async function rasterizeTrailerSvg(bytes: Buffer, orientation: 'portrait' | 'landscape', runtimeRoot = pluginRoot, tmpDir?: string, launch = launchTrailerCover) {
   if (!bytes.length || bytes.length > 500_000) throw new GameError('Invalid trailer SVG size');
   const { width, height } = gameCoverDimensions(bytes, '.svg');
   assertGameCoverSize({ width, height }, orientation);
   if (!Number.isInteger(width) || !Number.isInteger(height) || width * height > 4096 * 4096) {
     throw new GameError('Invalid trailer SVG dimensions');
   }
-  const profile = await mkdtemp(path.join(tmpdir(), 'trailer-cover-'));
+  const profile = await mkdtemp(path.join(tmpDir ?? tmpdir(), 'trailer-cover-'));
   let browser: Browser | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    browser = await launchGameBrowser(await browserAutomation(runtimeRoot), {
-      executablePath: await browserExecutable(), userDataDir: profile, timeout: 5000,
+    browser = await launch(runtimeRoot, {
+      userDataDir: profile, tmpDir: tmpDir ? profile : undefined, timeout: 5000,
       defaultViewport: { width, height, deviceScaleFactor: 1 },
     });
     // Bound decode and screenshot as well as loading. This process serves only this cover.
@@ -6144,11 +6144,11 @@ server.listen(port, '127.0.0.1', () => {
     return publicTrailer(job);
     }finally{if(!started)await copy?.dispose();}
   }));}
-  protected async recordTrailer(id:string,root:string,runId:string,onClip:(clips:string[])=>Promise<void>,options:{mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;onCaptured?:(clips:string[])=>Promise<void>}={}):Promise<{clips:string[];hasAudio:boolean}> {
+  protected async recordTrailer(id:string,root:string,runId:string,onClip:(clips:string[])=>Promise<void>,options:{tmpDir?:string;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;onCaptured?:(clips:string[])=>Promise<void>}={}):Promise<{clips:string[];hasAudio:boolean}> {
     const {ffmpeg}=verificationBinaries();const phaseDone=trailerPhaseClock(options.onPhase);
     const available=await execute(ffmpeg,['-version'],pluginRoot,10000);if(available.code)throw new GameError('Local ffmpeg is unavailable; configure FFMPEG_PATH. No download was attempted.');phaseDone('ffmpeg_check');
     const mode = options.mode === 'playable_fail_close' ? 'playable_fail_close' : 'default';
-    const captures:TrailerClipCapture[]=[],clips:string[]=[];let hasAudio=false;try{await this.runBrowser(id,1,[[]],0,undefined,true,mode==='playable_fail_close'?{viewport:{width:720,height:1280}}:{}, {root,runId,ffmpeg,onClip,mode,onPhase:options.onPhase,captures,onCaptured:options.onCaptured});phaseDone('browser_session',{clips:captures.length});
+    const captures:TrailerClipCapture[]=[],clips:string[]=[];let hasAudio=false;try{await this.runBrowser(id,1,[[]],0,undefined,true,mode==='playable_fail_close'?{viewport:{width:720,height:1280}}:{}, {root,runId,ffmpeg,onClip,mode,tmpDir:options.tmpDir,onPhase:options.onPhase,captures,onCaptured:options.onCaptured});phaseDone('browser_session',{clips:captures.length});
     // Clips are encoded once the browser closed, so the game no longer renders while FFmpeg encodes.
     for(const capture of captures){if(await encodeTrailerClip(capture,ffmpeg,root,execute))hasAudio=true;if(!(await lstat(capture.target)).size)throw new GameError('Gameplay encoder produced an empty clip');clips.push(capture.relative);phaseDone('encode',{clip:clips.length});await onClip([...clips]);}}finally{await Promise.all(captures.map(capture=>rm(capture.dir,{recursive:true,force:true})));}
     return {clips,hasAudio};
@@ -6187,9 +6187,9 @@ server.listen(port, '127.0.0.1', () => {
    * records on worker-render and leaves the rest to the api. Clips are relative to `root`; the cover file is absolute.
    * `hooks.onClip` hears each clip as soon as it is captured (clips are encoded after the browser closed) and may
    * throw to stop; `hooks.onPhase` hears how long each step took. */
-  async recordTrailerClips(id:string,runId:string,mode:'default'|'playable_fail_close'='default',hooks:{onClip?:(clips:string[])=>Promise<void>;onPhase?:TrailerRecordingPhaseListener}={}):Promise<{root:string;clips:string[];hasAudio:boolean;cover:{file:string;path:string}}> {
+  async recordTrailerClips(id:string,runId:string,mode:'default'|'playable_fail_close'='default',hooks:{tmpDir?:string;onClip?:(clips:string[])=>Promise<void>;onPhase?:TrailerRecordingPhaseListener}={}):Promise<{root:string;clips:string[];hasAudio:boolean;cover:{file:string;path:string}}> {
     const {root}=await this.trailerLocation(id,true);
-    const recorded=await this.recordTrailer(id,root,runId,async()=>{},{mode,onPhase:hooks.onPhase,onCaptured:hooks.onClip});const coverStarted=performance.now();
+    const recorded=await this.recordTrailer(id,root,runId,async()=>{},{mode,tmpDir:hooks.tmpDir,onPhase:hooks.onPhase,onCaptured:hooks.onClip});const coverStarted=performance.now();
     const located=await this.locate(id);const cover=await this.trailerCover(root,located.dir,await this.gameMetadata(located),recorded.clips[0]);reportTrailerPhase(hooks.onPhase,'cover',coverStarted);
     return {root,...recorded,cover};
   }
@@ -6442,7 +6442,7 @@ server.listen(port, '127.0.0.1', () => {
     }
     return result;
   }
-  private async recordGameClips(page:Page,recording:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;captures?:TrailerClipCapture[];onCaptured?:(clips:string[])=>Promise<void>},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
+  private async recordGameClips(page:Page,recording:{tmpDir?:string;root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;captures?:TrailerClipCapture[];onCaptured?:(clips:string[])=>Promise<void>},drive:(page:Page,actions:GameBrowserAction[])=>Promise<void>,clips:string[],report:{consoleErrors:string[];failedRequests:{url:string;error:string}[]},viewport:GameViewport = LANDSCAPE_GAME_VIEWPORT, selectorTimeoutMs = GAME_RECORDING_READY_TIMEOUT_MS):Promise<boolean> {
     const readyStarted=performance.now();if(report.consoleErrors.length||report.failedRequests.length)throw new GameError('Game failed to load for recording: '+[...report.consoleErrors,...report.failedRequests.map(r=>r.error+' '+r.url)].join('; ').slice(0,1200));
     // Wait for the surfaces the trailer cover can capture (canvas, #game, or a visible #app, #root, main or svg root),
     // not only canvas/#game: DOM games pass the page check and must record too (OPEND-6533).
@@ -6499,7 +6499,7 @@ server.listen(port, '127.0.0.1', () => {
       if(recording.mode !== 'playable_fail_close' && !isKit){actions.unshift({type:'mouse',event:'down',x:cx,y:cy});actions.push({type:'mouse',event:'up',x:cx,y:cy});}
       const relative=`trailer/clips/${recording.runId}-${index+1}.mp4`,target=await safeFile(recording.root,relative,true);
       await mkdir(path.dirname(target),{recursive:true});
-      const temp=await mkdtemp(path.join(tmpdir(),'openmotion-trailer-frames-'));let kept=false;
+      const temp=await mkdtemp(path.join(recording.tmpDir??tmpdir(),'openmotion-trailer-frames-'));let kept=false;
       try{
         const clipTiming=trailerClipTiming(index+1,clipStarted),{timing,lap}=clipTiming;
         const captureInPageAudio = recording.mode === 'playable_fail_close';
@@ -6535,7 +6535,7 @@ server.listen(port, '127.0.0.1', () => {
     return false;
   }
 
-  private async runBrowser(id: string, clients: number, scripts: GameBrowserAction[][], durationMs: number, requestedRoom: string | undefined, cover: boolean, expectations: {movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;explicitScriptInputs?:boolean[];queryParams?:URLSearchParams;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}, recording?:{root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;captures?:TrailerClipCapture[];onCaptured?:(clips:string[])=>Promise<void>}) {
+  private async runBrowser(id: string, clients: number, scripts: GameBrowserAction[][], durationMs: number, requestedRoom: string | undefined, cover: boolean, expectations: {movementThreshold?:number;expectedPhase?:string;requireSelfTests?:boolean;waitForReadyMs?:number;viewport?:Partial<GameViewport>;explicitScriptInputs?:boolean[];queryParams?:URLSearchParams;containerAudit?:boolean;audioAudit?:boolean;personaAudit?:boolean} = {}, recording?:{tmpDir?:string;root:string;runId:string;ffmpeg:string;onClip:(clips:string[])=>Promise<void>;mode?:'default'|'playable_fail_close';onPhase?:TrailerRecordingPhaseListener;captures?:TrailerClipCapture[];onCaptured?:(clips:string[])=>Promise<void>}) {
     const located=await this.locate(id,!recording),dir=recording?.root??located.dir,game=await this.get(id);
     if(clients>game.maxPlayers)throw new GameError('Requested clients exceed game capacity', 400, 'GAME_SCRIPT_INVALID', false);
     const viewport = gameViewportFor(game, expectations.viewport);
@@ -6575,11 +6575,11 @@ server.listen(port, '127.0.0.1', () => {
     try {
       const puppeteer=await browserAutomation(this.runtimeRoot);
       const executablePath=await browserExecutable();
-      profile=await mkdtemp(path.join(tmpdir(),'openmotion-game-chrome-'));
+      profile=await mkdtemp(path.join(recording?.tmpDir??tmpdir(),'openmotion-game-chrome-'));
       await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
       const address=server.address();if(!address||typeof address==='string')throw new GameError('Local game server failed to listen');
       const origin=`http://127.0.0.1:${address.port}`;
-      browser = await launchGameBrowser(puppeteer, { executablePath, userDataDir: profile, timeout: 20000, defaultViewport: viewport });phaseDone('browser_launch');
+      browser = await launchGameBrowser(puppeteer, { executablePath, userDataDir: profile, tmpDir: recording?.tmpDir, timeout: 20000, defaultViewport: viewport });phaseDone('browser_launch');
       const timeouts = gameReadinessTimeouts(game, expectations.waitForReadyMs);
       const waitForReadyMs = timeouts.waitForReadyMs;
       const rootTimeoutMs = timeouts.rootTimeoutMs;

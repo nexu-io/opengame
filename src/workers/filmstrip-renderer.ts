@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import http from 'node:http';
@@ -9,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { getHyperframeRuntimeScript } from '@hyperframes/core/runtime-script';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import sharp from 'sharp';
+import { createRenderRoot } from './render-scratch.ts';
 import {
   COMPOSITION_FILMSTRIP_VERSION,
   embedFilmstripComment,
@@ -515,7 +515,7 @@ export async function launchFilmstripBrowser(
 ): Promise<FilmstripBrowserSession> {
   const sourceEnv = options?.sourceEnv ?? process.env;
   const executablePath = options?.executablePath ?? detectFilmstripBrowserExecutable(sourceEnv);
-  const rootDir = path.join(options?.tmpBaseDir ?? os.tmpdir(), `om-filmstrip-${randomUUID()}`);
+  const rootDir = await createRenderRoot(options?.tmpBaseDir ?? os.tmpdir(), 'filmstrip');
   const ephemeralHomeDir = path.join(rootDir, 'home');
   const ephemeralCacheDir = path.join(ephemeralHomeDir, '.cache');
   const ephemeralConfigDir = path.join(ephemeralHomeDir, '.config');
@@ -534,6 +534,7 @@ export async function launchFilmstripBrowser(
     const renderEnv = buildRenderSubprocessEnv({
       ephemeralHomeDir,
       ephemeralTmpDir,
+      fontCacheDir: path.join(ephemeralHomeDir, 'fonts'),
       sourceEnv,
     });
     assertRenderSubprocessEnvClean(renderEnv);

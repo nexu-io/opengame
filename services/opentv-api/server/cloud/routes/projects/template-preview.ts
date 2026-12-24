@@ -242,6 +242,7 @@ export function createTemplatePreviewService(
       actor: WorkspaceActor,
       templateId: string,
       locale?: string,
+      prefix = '',
     ): Promise<TemplatePreviewResponse | null> {
       const template = await resolveTemplate(actor, templateId, locale);
       if (!template) return null;
@@ -268,7 +269,7 @@ export function createTemplatePreviewService(
             const rel = ref.relativePath?.trim();
             if (!rel) return undefined;
             if (remoteByRel.has(rel)) return remoteByRel.get(rel);
-            if (bundledPaths.has(rel)) return previewAssetEndpointUrl(template.id, rel, actor.workspaceId);
+            if (bundledPaths.has(rel)) return prefix + previewAssetEndpointUrl(template.id, rel, actor.workspaceId);
             return undefined;
           };
 

@@ -1,9 +1,31 @@
 import type { ModelDescriptor } from './types.ts';
 import { canUseBuiltInVoice, speechSelection, type SpeechData } from './speech-selection.ts';
 
+type ModelWithTopLevelVoices = ModelDescriptor & {
+  voices?: string[];
+  defaultVoice?: string;
+};
+
+function readModelVoices(model?: ModelDescriptor): string[] {
+  const m = model as ModelWithTopLevelVoices | undefined;
+  if (m?.capabilities?.voices?.length) return m.capabilities.voices;
+  if (Array.isArray(m?.voices) && m.voices.length) return m.voices;
+  return [];
+}
+
+function readModelDefaultVoice(model?: ModelDescriptor): string | undefined {
+  const m = model as ModelWithTopLevelVoices | undefined;
+  const fromCaps = m?.capabilities?.defaultVoice?.trim();
+  if (fromCaps) return fromCaps;
+  const fromTop = typeof m?.defaultVoice === 'string' ? m.defaultVoice.trim() : '';
+  return fromTop || undefined;
+}
+
 export function getSpeechVoices(model?: ModelDescriptor): string[] {
-  if (model?.capabilities?.voices?.length) return model.capabilities.voices;
-  if (model?.capabilities?.defaultVoice) return [model.capabilities.defaultVoice];
+  const direct = readModelVoices(model);
+  if (direct.length) return direct;
+  const def = readModelDefaultVoice(model);
+  if (def) return [def];
   if (model?.providerKind === 'atlascloud' && model.id.startsWith('google/gemini-') && model.id.endsWith('-tts')) {
     return ['Zephyr', 'Puck', 'Kore', 'Fenrir', 'Aoede'];
   }
@@ -12,7 +34,7 @@ export function getSpeechVoices(model?: ModelDescriptor): string[] {
 
 export function resolveSpeechVoice(model?: ModelDescriptor, ...candidates: unknown[]): string | undefined {
   const requested = candidates.find((value): value is string => typeof value === 'string' && !!value.trim());
-  const voice = requested?.trim() || model?.capabilities?.defaultVoice?.trim();
+  const voice = requested?.trim() || readModelDefaultVoice(model);
   return voice && getSpeechVoices(model).includes(voice) ? voice : undefined;
 }
 
@@ -33,7 +55,7 @@ export function speechVoiceState(model: ModelDescriptor | undefined, data: Speec
   const prior = data.previousVoice;
   const inherited = prior && prior.voiceId === requested && (prior.model !== model?.id || prior.providerId !== model?.providerId);
   const unlisted = !verified && !needsConfirmation && !inherited && requested &&
-    !model?.capabilities?.voices?.length && (account || acceptsVoiceId || (!required && model?.providerKind === 'openai-compatible'));
+    !readModelVoices(model).length && (account || acceptsVoiceId || (!required && model?.providerKind === 'openai-compatible'));
   const voice = verified || (unlisted ? requested : undefined);
   // A new account shot may have only a model ID while its individual schema is unavailable.
   // Defer to dispatch without choosing a voice, never bypass an existing shot's confirmation.

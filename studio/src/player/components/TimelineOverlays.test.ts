@@ -189,11 +189,11 @@ describe("TimelineOverlays context lifecycle", () => {
       currentElement: current,
       onDeleteAllKeyframes,
     });
-    const button = Array.from(document.body.querySelectorAll("button")).find(
+    const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
       (candidate) => candidate.textContent === "Delete All Keyframes",
     );
 
-    act(() => button?.click());
+    act(() => item?.click());
 
     expect(onDeleteAllKeyframes).toHaveBeenCalledExactlyOnceWith(current, "child-position");
   });

@@ -16,7 +16,7 @@ export function assets(db: Pool, storage: Storage) {
     scheduleCleanup(db, storage);
   }
   app.route('/uploads', uploads(db, storage));
-  app.get('/', async c => c.json({ assets: await listAssets(db, c.get('actor')) }));
+  app.get('/', async c => c.json({ assets: await listAssets(db, c.get('actor'), undefined, c.get('publicPagePrefix')) }));
 
   app.post('/sign', async c => {
     const actor = c.get('actor');

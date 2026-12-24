@@ -3,7 +3,7 @@ import type { HostMapping } from "../../../build/resolve-host.ts";
 export default [
   { from: "studio/src/motion/campaignAttribution.ts", to: "./campaignAttribution.ts",
     exports: ["YEAR_END_CAMPAIGN", "campaignPlansAttribution", "campaignPricingHref", "campaignPricingUrl",
-      "newCampaignEntryId", "pricingLinkTargetProps", "productCampaignSource", "useBlackFridayActive"] },
+      "campaignRechargeUrl", "newCampaignEntryId", "pricingLinkTargetProps", "productCampaignSource", "useBlackFridayActive"] },
   { from: "studio/src/motion/entitlementModalBus.ts", to: "./upgrade.ts",
     exports: ["hasEntitlementModalListeners", "openEntitlementModal", "markExternalCheckoutPending", "isCloudWebMode", "useCloudWebMode"] },
   { from: "studio/src/motion/entitlementAttribution.ts", to: "./attribution.ts",

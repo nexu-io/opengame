@@ -8,7 +8,7 @@ import { workflowTemplateToInteractiveMeta } from '../../../../packages/opentv-s
 import {
   applyMediaSwap, autoLayoutStoryNodes, fixOutOfBoundsEvents, parseScriptToStory, revertMediaSwap,
 } from '../../../../packages/opentv-shared/interactive-engine.ts';
-import { createBlankStory, createStoryFromTemplate, INTERACTIVE_TEMPLATES } from '../../../../packages/opentv-shared/interactive-templates.ts';
+import { createBlankStory, createStoryFromTemplate, getLocalizedInteractiveTemplates, INTERACTIVE_TEMPLATES } from '../../../../packages/opentv-shared/interactive-templates.ts';
 import {
   INTERACTIVE_SCHEMA_VERSION, type InteractiveStoryDocument, type InteractiveStorySummary,
   type InteractiveTemplateMeta, type SimulationRequest, type StoryBatchGenerateResult,
@@ -362,7 +362,7 @@ export class InteractiveStoryService {
     syncError: string | null;
   }> {
     if (!this.templateStore) {
-      return { templates: [...INTERACTIVE_TEMPLATES], syncError: null };
+      return { templates: getLocalizedInteractiveTemplates(opts.locale), syncError: null };
     }
     const { templates: cmsCards, syncError } = await this.templateStore
       .listInteractiveTemplatesWithStatus({ locale: opts.locale, refresh: opts.refresh })
@@ -381,7 +381,7 @@ export class InteractiveStoryService {
       seen.add(meta.id);
       merged.push(meta);
     }
-    for (const builtin of INTERACTIVE_TEMPLATES) {
+    for (const builtin of getLocalizedInteractiveTemplates(opts.locale)) {
       if (seen.has(builtin.id)) continue;
       seen.add(builtin.id);
       merged.push(builtin);

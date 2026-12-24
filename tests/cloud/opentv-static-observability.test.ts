@@ -452,3 +452,29 @@ test('cloudSentry marks unhandled_rejection events as unhandled in the Sentry me
     );
   }
 });
+
+test('OpenTV iframe HTML projects entry scripts, preloads and the public base only behind the merged gateway', async t => {
+  const runtimeRoot = createTempDist(t);
+  const index = path.join(runtimeRoot, 'packages/opentv-studio/web/dist/index.html');
+  writeFileSync(index, '<html><head><link rel="modulepreload" href="/opentv-app/chunk.js"></head>' +
+    '<body><script src="/opentv-app/app.js"></script></body></html>');
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
+  const mergedSite = {
+    APP_PUBLIC_ORIGIN: 'https://apps.example.org', APP_MERGED_SITE_ORIGIN: 'https://example.org',
+    TRUST_PROXY_HOPS: 1, APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.org', APP_MERGED_SITE_PASSTHROUGH: true,
+    APP_MERGED_SITE_PAGE_PREFIX: '/studio', APP_MERGED_SITE_API_PREFIX: '/studio',
+    APP_MERGED_SITE_AUTH_PREFIX: '/studio', APP_MERGED_SITE_ASSET_PREFIX: '/studio', APP_MERGED_SITE_SESSION_PATH: '/studio',
+  };
+  mountOpentvStaticApp(app, { runtimeRoot, documentHeaders: {}, mergedSite });
+  for (const merged of [false, true]) {
+    const headers = new Headers({ host: 'gateway.example.org' });
+    if (merged) headers.set('X-OD-Public-Origin', 'https://example.org');
+    const response = await app.request('/opentv-app/projects/p/canvas/c', { headers });
+    const html = await response.text();
+    const prefix = merged ? '/studio' : '';
+    assert.equal(response.headers.get('vary'), 'X-OD-Public-Origin');
+    assert.equal(html.includes('name="od-public-base"'), merged);
+    assert.ok(html.includes(`href="${prefix}/opentv-app/chunk.js"`));
+    assert.ok(html.includes(`src="${prefix}/opentv-app/app.js"`));
+  }
+});

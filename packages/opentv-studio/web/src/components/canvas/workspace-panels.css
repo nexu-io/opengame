@@ -1682,6 +1682,25 @@
   }
 }
 
+@container canvas-stage (max-width: 760px) {
+  .otv-param-dock-wrap {
+    bottom: var(--od-space-56);
+    width: min(640px, calc(100% - var(--od-space-20)));
+  }
+  .otv-param-dock {
+    padding: var(--od-space-8);
+    border-radius: var(--od-radius-lg);
+  }
+  .otv-dock-composer-box {
+    min-height: 84px;
+    gap: var(--od-space-4);
+  }
+  .otv-dock-prompt-input {
+    min-height: 44px;
+    max-height: 100px;
+  }
+}
+
 @container canvas-stage (max-width: 620px) {
   .otv-dock-inline-btn {
     padding: 0 var(--od-space-6);

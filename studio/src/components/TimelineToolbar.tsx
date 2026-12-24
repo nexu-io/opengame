@@ -1,4 +1,5 @@
 import { IconButton } from "open-design-ui/icon-button";
+import { Slider } from "open-design-ui/slider";
 import { TimelineBehaviorToggles } from "./TimelineBehaviorToggles";
 import { TimelineTrimButtons } from "./TimelineTrimButtons";
 import type { TimelineEditCallbacks } from "../player/components/timelineCallbacks";
@@ -535,23 +536,29 @@ export const TimelineToolbar = memo(function TimelineToolbar({
               icon={<RiZoomOutLine size={16} aria-hidden="true" />}
             />
           </Tooltip>
-          <Tooltip label={timelineZoomLabel} wrap><input
-            type="range"
-            disabled={zoomDisabled}
-            min="0"
-            max="100"
-            value={timelineZoomPercentToSlider(displayedTimelineZoomPercent, timelineFitPps)}
-            data-studio-control="timeline-zoom"
-        aria-label={t("Timeline zoom")}
-            onChange={(e) =>
-              !zoomDisabled && setManualZoomPercent(
-                timelineSliderToZoomPercent(Number(e.target.value), timelineFitPps),
-              )
-            }
-            // h-6 on the input is the 24x24 WCAG 2.2 (2.5.8) target: the visible
-            // track stays 2px and the thumb 10px, only the pointer box grows.
-            className="mx-1 h-6 w-[96px] cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-[2px] [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-neutral-700 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-[10px] [&::-webkit-slider-thumb]:h-[10px] [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-text-0 [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:shadow-[0_0_0_2px_#0a0a0a,0_1px_3px_rgba(0,0,0,0.5)] [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb:active]:cursor-grabbing"
-          /></Tooltip>
+          <Tooltip label={timelineZoomLabel} wrap>
+            <span data-studio-control="timeline-zoom" className="mx-1 inline-flex w-24 items-center">
+              <Slider
+                label={t("Timeline zoom")}
+                disabled={zoomDisabled}
+                min={0}
+                max={100}
+                step={1}
+                value={timelineZoomPercentToSlider(displayedTimelineZoomPercent, timelineFitPps)}
+                onPreview={(next) => {
+                  if (!zoomDisabled) {
+                    setManualZoomPercent(timelineSliderToZoomPercent(next, timelineFitPps));
+                  }
+                }}
+                onCommit={(next) => {
+                  if (!zoomDisabled) {
+                    setManualZoomPercent(timelineSliderToZoomPercent(next, timelineFitPps));
+                  }
+                }}
+                className="w-full data-disabled:cursor-not-allowed data-disabled:opacity-50"
+              />
+            </span>
+          </Tooltip>
           <Tooltip label={t("Zoom in")}>
             <IconButton variant="plain"
               type="button"

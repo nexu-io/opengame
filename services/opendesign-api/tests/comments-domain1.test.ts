@@ -41,7 +41,7 @@ function createCommentsSqliteDb(t: TestContext): TransactionalDb {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  const schema = readFileSync(new URL('../migrations/0003_design_core.sql', import.meta.url), 'utf8')
+  const schema = readFileSync(new URL('../migrations/20261201000003_design_core.sql', import.meta.url), 'utf8')
     .replace(
       "status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved'))",
       "status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'pending_review', 'resolved'))",

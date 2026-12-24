@@ -14,7 +14,7 @@ import { PricingEntry } from './PricingEntry';
 import { trackV2ElementClicked } from './trackingV2';
 import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
-import { RiBookOpenLine, RiChat1Line, RiDownload2Line, RiExternalLinkLine, RiQuestionLine, RiRouteLine } from 'open-design-ui/icons';
+import { RiBookOpenLine, RiChat1Line, RiDownload2Line, RiExternalLinkLine, RiQuestionLine, RiBuildingLine } from 'open-design-ui/icons';
 
 function detectDesktopOs(): 'mac' | 'windows' | 'other' {
   if (typeof navigator === 'undefined') return 'other';
@@ -37,7 +37,7 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
       target="_blank"
       rel="noopener noreferrer"
       data-testid="topbar-router-link"
-      aria-label={t('Router')}
+      aria-label={t('Enterprise API')}
       onClick={event => {
         trackV2ElementClicked({
           page: routeCtx.page,
@@ -52,8 +52,8 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
         }
       }}
     >
-      <RiRouteLine size={14} />
-      <span>{t('Router')}</span>
+      <RiBuildingLine size={14} aria-hidden="true" />
+      <span>{t('Enterprise API')}</span>
     </a>
   );
 }

@@ -39,7 +39,11 @@ export interface MonetizationGateRequest {
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
   resolutionLabel?: string;
   /** Minimum plan tier required when `kind === 'plan'` or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
-  requiredPlan?: 'go' | 'plus' | 'pro';
+  requiredPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
+  /** Optional explicit plan tier recommendation carried to Pricing/checkout links (e.g. `'plus'`, `'pro'`, `'max'`, `'ultra'`). */
+  recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+  /** Optional billing cadence recommendation carried to Pricing/checkout links (e.g. `'monthly'`). */
+  billingCycle?: 'monthly' | 'yearly';
   /** Optional callback invoked once after polling detects an upgraded plan or increased balance. */
   onRecovered?: () => void | Promise<unknown>;
 }

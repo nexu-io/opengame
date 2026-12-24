@@ -14,6 +14,7 @@ export interface SuperAgentHandoffPayload {
   aspectRatio?: string;
   executionMode?: SuperAgentExecutionMode;
   permissionMode?: SuperAgentPermissionMode;
+  modelId?: string;
 }
 
 export type SuperAgentMessage = {
@@ -65,7 +66,50 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
   if (payload.aspectRatio) msg.aspectRatio = payload.aspectRatio;
   if (payload.executionMode) msg.executionMode = payload.executionMode;
   if (payload.permissionMode) msg.permissionMode = payload.permissionMode;
+  if (payload.modelId) msg.modelId = payload.modelId;
   return msg;
+}
+
+export interface TvCanvasNodeAttachRef {
+  id: string;
+  type: string;
+  label: string;
+  prompt?: string;
+  model?: string;
+  status?: string;
+}
+
+export interface TvCanvasAttachNodesPayload {
+  handoffId?: string;
+  projectId?: string;
+  canvasId?: string;
+  nodes: TvCanvasNodeAttachRef[];
+}
+
+export type TvCanvasAttachNodesMessage = {
+  type: 'opentv:attach-nodes';
+} & TvCanvasAttachNodesPayload;
+
+export function buildTvCanvasAttachNodesMessage(
+  payload: TvCanvasAttachNodesPayload,
+): TvCanvasAttachNodesMessage {
+  const msg: TvCanvasAttachNodesMessage = {
+    type: 'opentv:attach-nodes',
+    nodes: payload.nodes,
+  };
+  if (payload.handoffId) msg.handoffId = payload.handoffId;
+  if (payload.projectId) msg.projectId = payload.projectId;
+  if (payload.canvasId) msg.canvasId = payload.canvasId;
+  return msg;
+}
+
+export function postTvCanvasAttachNodes(payload: TvCanvasAttachNodesPayload): boolean {
+  if (!isStudioEmbed() || typeof window === 'undefined' || window.self === window.top) {
+    return false;
+  }
+  if (!payload.nodes.length) return false;
+  window.parent.postMessage(buildTvCanvasAttachNodesMessage(payload), window.location.origin);
+  return true;
 }
 
 export function postSuperAgentHandoff(payload: SuperAgentHandoffPayload): boolean {

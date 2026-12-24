@@ -1,5 +1,6 @@
 import type { WorkflowJob } from '@shared/types';
 import type { Locale } from './index';
+import { withLocaleFallback } from './locale.ts';
 
 export function formatQueuedReason(
   job: Pick<WorkflowJob, 'queueReason' | 'queueAhead'> | undefined,
@@ -99,11 +100,11 @@ const queueTranslations = {
   },
 };
 
-export const queueCopy: Record<Locale, typeof queueTranslations['zh-CN']> = {
+export const queueCopy: Record<Locale, typeof queueTranslations['zh-CN']> = withLocaleFallback({
   ...queueTranslations,
   'ja-JP': queueTranslations['en-US'],
   'ko-KR': queueTranslations['en-US'],
-};
+});
 
 export function getQueueCopy(isZh: boolean) {
   return queueCopy[isZh ? 'zh-CN' : 'en-US'];
@@ -196,11 +197,11 @@ const switchCopy = {
   },
 };
 
-export const videoOrders = {
+export const videoOrders = withLocaleFallback({
   ...translations,
   'ja-JP': { ...translations['en-US'], ...switchCopy['ja-JP'] },
   'ko-KR': { ...translations['en-US'], ...switchCopy['ko-KR'] },
-};
+});
 
 // `needs_reconciliation`: the platform has not confirmed the submission result yet.
 export function pendingOrderNotice(copy: typeof translations['en-US'], waitTimedOut?: boolean | 'needs_reconciliation') {

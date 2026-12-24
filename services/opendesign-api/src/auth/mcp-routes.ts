@@ -89,9 +89,10 @@ export async function dispatchMcpManagement(req: IncomingMessage, url: URL,
     const workspaceId = selectedWorkspace(req.headers, url.searchParams);
     if (!workspaceId || workspaceId !== hint) invalid();
     // The OpenGame resolver only checks mutations. Preserve the standalone Referer check on GET too.
-    const origin = new URL(appPublicOrigin).origin;
-    if (((req.method !== 'GET' || req.headers.origin !== undefined) && req.headers.origin !== origin) ||
-        (req.headers.referer !== undefined && URL.parse(req.headers.referer)?.origin !== origin)) {
+    const origins = [new URL(appPublicOrigin).origin, ...(design.mergedOrigins ?? [])];
+    const origin = req.headers.origin ?? (req.headers.referer && URL.parse(req.headers.referer)?.origin);
+    if ((req.method !== 'GET' && !req.headers.origin) || (origin !== undefined && !origins.includes(origin)) ||
+        (req.headers.referer !== undefined && (!origin || URL.parse(req.headers.referer)?.origin !== origin))) {
       throw new CloudError('FORBIDDEN', 'Same origin required');
     }
     const member = req.headers['x-od-workspace-member-id'];

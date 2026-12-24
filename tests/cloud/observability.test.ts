@@ -551,6 +551,15 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     assert.ok(overridden.includes('"release":"opengame@123456789abc"'));
   });
 
+  it('pins the unified open-design-web managed Sentry DSN in deploy/Dockerfile.services (OPEND-8348)', async () => {
+    const dockerfile = await readFile('deploy/Dockerfile.services', 'utf8');
+    assert.match(
+      dockerfile,
+      /^ARG MANAGED_WEB_DSN=https:\/\/fbf1a6b5b39198cdf97edb229e50d43e@o4507205453414400\.ingest\.us\.sentry\.io\/4512643265396736$/m,
+    );
+    assert.doesNotMatch(dockerfile, /4512621233307648/);
+  });
+
   it('injects runtime Sentry config into SPA HTML only when configured and blocks .map in production', async (t) => {
     const runtimeRoot = await mkdtemp(path.join(tmpdir(), 'om-obs-api-'));
     t.after(() => rm(runtimeRoot, { recursive: true, force: true }));

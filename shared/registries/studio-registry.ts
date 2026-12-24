@@ -579,7 +579,7 @@ const tvRevision = { type: 'string', pattern: '^[0-9]{1,19}$' };
 
 const tvStudioSpec: StudioSpec = {
   id: 'tv',
-  title: 'TV Studio',
+  title: 'Short Drama Studio',
   summary: 'Author multi-shot narrative AI video canvases: short dramas, motion comics, commercial films, music videos, 3D white-box blocking, and interactive stories.',
   scenarios: [
     { id: 'short-drama', title: 'Short Drama', summary: '9:16 vertical episodic AI short drama canvas' },

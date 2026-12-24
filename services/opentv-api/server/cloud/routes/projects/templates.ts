@@ -723,7 +723,7 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
       return c.json({ error: 'invalid_request' }, 400);
     }
     try {
-      const preview = await previewService.getPreview(actor, templateId, c.req.query('locale'));
+      const preview = await previewService.getPreview(actor, templateId, c.req.query('locale'), c.get('publicPagePrefix'));
       if (!preview) return c.json({ error: 'template_not_found' }, 404);
       c.header('Cache-Control', 'private, max-age=300');
       return c.json(preview);

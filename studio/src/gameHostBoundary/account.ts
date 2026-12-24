@@ -1,4 +1,5 @@
 import { buildLoginUrl, navigateToHostedLogin } from '../motion/accountLogin';
+import { currentReturnToPath, type AuthReturnEntryType } from '../motion/authRecoveryStore';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from '../motion/swrCache';
 import { publicUrl } from '../utils/publicBase';
 
@@ -52,4 +53,19 @@ export function usePublishSession(_enabled: boolean): AbortSignal | undefined {
 
 export function startPublishSignIn(attribution: { hookId: string; entryId: string; studio: string; workType: string }) {
   void navigateToHostedLogin(buildLoginUrl(undefined, attribution), { hookId: attribution.hookId });
+}
+
+export function startHostedAuthRenewal({
+  returnTo = currentReturnToPath(),
+  hookId = 'session_expired_401',
+  entryType,
+}: {
+  returnTo?: string;
+  hookId?: string;
+  entryType?: AuthReturnEntryType;
+} = {}) {
+  void navigateToHostedLogin(
+    buildLoginUrl(returnTo, { hookId }),
+    { returnTo, hookId, entryType },
+  );
 }

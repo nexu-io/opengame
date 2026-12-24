@@ -2,8 +2,6 @@ import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { isAbsolute } from 'node:path';
 import { Redis } from 'ioredis';
-import { Pool } from 'pg';
-import { createPgDatabase } from '../db/types.js';
 import type { DesignRuntime } from '../app.js';
 import { createBilling } from './billing.js';
 import { AuthError, required } from './common.js';
@@ -113,12 +111,6 @@ export function configuredPlatform(env: NodeJS.ProcessEnv, design?: DesignRuntim
   redis.on('error', () => console.error('Design replay store unavailable'));
   const verifier = platformVerifier(config, async (key, ttl) =>
     (await redis.set(key, '1', 'EX', ttl, 'NX')) === 'OK');
-  // Project transactions recheck session liveness while holding a connection.
-  // Never queue that check behind transactions waiting on the same pool.
-  const pool = new Pool({ connectionString: required(env.DATABASE_URL, 'DATABASE_URL'),
-    connectionTimeoutMillis: 3000, query_timeout: 5000 });
-  pool.on('error', () => console.error('Design platform session database unavailable'));
-  const boundary = platformBoundary(env, { ...design, db: createPgDatabase(pool) }, verifier, fetcher);
-  return { port, host, boundary,
-    async close() { redis.disconnect(); await pool.end(); } };
+  const boundary = platformBoundary(env, { ...design, db: design.sessionDb ?? design.db }, verifier, fetcher);
+  return { port, host, boundary, async close() { redis.disconnect(); } };
 }

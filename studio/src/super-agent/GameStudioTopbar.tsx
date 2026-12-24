@@ -523,24 +523,26 @@ export function GameStudioTopbar({
         )}
 
         <div className="om-sa-viewer-win-actions">
-          <Tooltip label={t(expanded ? 'Restore viewer' : 'Expand viewer')}>
+          <Tooltip label={t(expanded ? 'Exit fullscreen' : 'Expand viewer')}>
             <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
-              aria-label={t(expanded ? 'Restore viewer' : 'Expand viewer')}
+              aria-label={t(expanded ? 'Exit fullscreen' : 'Expand viewer')}
               onClick={onToggleExpand}
               icon={(expanded ? <RiFullscreenExitLine size={15} /> : <RiFullscreenLine size={15} />)}
             />
           </Tooltip>
-          <Tooltip label={t('Close viewer')}>
-            <IconButton size="xs"
-              variant="ghost"
-              className="motion-icon-button om-sa-close-viewer"
-              aria-label={t('Close viewer')}
-              onClick={onClosePane}
-              icon={<RiCloseLine size={16} />}
-            />
-          </Tooltip>
+          {!expanded && (
+            <Tooltip label={t('Close viewer')}>
+              <IconButton size="xs"
+                variant="ghost"
+                className="motion-icon-button om-sa-close-viewer"
+                aria-label={t('Close viewer')}
+                onClick={onClosePane}
+                icon={<RiCloseLine size={16} />}
+              />
+            </Tooltip>
+          )}
         </div>
       </div>
 

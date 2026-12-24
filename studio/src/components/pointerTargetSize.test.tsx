@@ -44,13 +44,17 @@ function mount(element: React.ReactNode) {
 describe("pointer target sizing classes (proxy for WCAG 2.5.8, not a geometry check)", () => {
   it("gives the timeline zoom slider a 24px box without changing its 2px track or 10px thumb", () => {
     const host = mount(<TimelineToolbar />);
-    const slider = host.querySelector<HTMLInputElement>('input[aria-label="Timeline zoom"]');
-    if (!slider) throw new Error("zoom slider did not render");
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Timeline zoom"]');
+    const control = host.querySelector<HTMLElement>(
+      '[data-studio-control="timeline-zoom"] [data-slider-control]',
+    );
+    if (!input || !control) throw new Error("zoom slider did not render");
+    const track = control.firstElementChild as HTMLElement | null;
+    const thumb = input.parentElement;
 
-    expect(slider.className).toContain("h-6");
-    expect(slider.className).toContain("[&::-webkit-slider-runnable-track]:h-[2px]");
-    expect(slider.className).toContain("[&::-webkit-slider-thumb]:h-[10px]");
-    expect(slider.className).toContain("[&::-webkit-slider-thumb]:w-[10px]");
+    expect(control.className).toContain("h-6");
+    expect(track?.className).toContain("h-0.5");
+    expect(thumb?.className).toContain("size-2.5");
   });
 
   it("gives the composition card's render button a 24x24 box around its 14px glyph", () => {

@@ -1,3 +1,4 @@
+import { apiPath, toPublic } from '../../../../../shared/public-base.ts';
 import { readHomePlacements } from './homePlacements.ts';
 import type { Locale } from '../i18n/locale.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
@@ -80,13 +81,14 @@ export function mountApi({ manifest, sdk, account }: ApiMount): () => void {
 
 export function apiUrl(path = ''): string {
   const prefix = mounted === undefined && !isCloud() ? standaloneApiPrefix : hostedApiPrefix;
-  for (const base of [hostedApiPrefix, standaloneApiPrefix]) {
+  for (const base of [apiPath(hostedApiPrefix), hostedApiPrefix, standaloneApiPrefix]) {
     if (path.startsWith(base) && /^[/?#]?$/.test(path.charAt(base.length))) {
       path = path.slice(base.length);
       break;
     }
   }
-  return path && !/^[/?#]/.test(path) ? prefix + '/' + path : prefix + path;
+  const url = path && !/^[/?#]/.test(path) ? prefix + '/' + path : prefix + path;
+  return prefix === hostedApiPrefix ? apiPath(url) : url;
 }
 
 // A rejected operation does not necessarily mean the session expired. The
@@ -205,10 +207,11 @@ function normalizeStaticBase(raw?: string): string {
 export function productMediaUrl(path: string, baseUrl?: string): string {
   if (!path) return path;
   if (isApiMounted() && /^\/(covers|stills)\//.test(path)) return apiUrl(path);
+  if (path.startsWith('/opentv-app/')) return toPublic(path);
   if (!STATIC_MEDIA_PATH_RE.test(path)) return path;
   const resolvedBase = normalizeStaticBase(
     baseUrl ?? (typeof import.meta !== 'undefined' ? (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL : undefined),
   );
   if (!resolvedBase || path.startsWith(`${resolvedBase}/`)) return path;
-  return `${resolvedBase}${path}`;
+  return toPublic(`${resolvedBase}${path}`);
 }

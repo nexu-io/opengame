@@ -18,7 +18,7 @@
   --studio-inset: var(--bg-panel);
   --studio-strong: #fafafa;
 }
-.landing button:where(:not([data-odui-component])) {
+.landing button:where(:not([data-odui-component]), [data-variant="plain"]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;

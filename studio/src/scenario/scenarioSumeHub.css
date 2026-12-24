@@ -92,12 +92,7 @@
   flex-direction: column;
   justify-content: center;
   padding: clamp(36px, 4.5vh, 56px) 0;
-  background:
-    radial-gradient(
-      ellipse 56% 42% at 50% 35%,
-      color-mix(in srgb, var(--motion-strong) 3.4%, transparent),
-      transparent 72%
-    );
+  background: var(--motion-bg);
   border-bottom: 0;
   overflow: clip;
 }
@@ -140,7 +135,7 @@
   position: absolute;
   inset: 0;
   z-index: 2;
-  opacity: 0.10;
+  opacity: 0;
   mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.25' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
   background-size: 140px 140px;
@@ -158,6 +153,10 @@
   );
 }
 
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-ambient-stage::after {
+  opacity: 0.10;
+}
+
 .om-sume-ambient-wash {
   position: absolute;
   inset: 0;
@@ -168,10 +167,14 @@
 }
 
 .om-sume-ambient-wash[data-active="true"] {
+  opacity: 0;
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-ambient-wash[data-active="true"] {
   opacity: 1;
 }
 
-/* Case 1 · White Musk: Glacial Aqua Mist (12-stop Gaussian ease-out, zero Mach-band edge) */
+/* Case 1 · White Musk: Glacial Aqua Mist (Dark mode obsidian glow) */
 .om-sume-ambient-wash--aqua {
   background:
     radial-gradient(
@@ -199,7 +202,7 @@
     );
 }
 
-/* Case 2 · B&O Beoplay H100: Cool Silver-Indigo Acoustic Glow */
+/* Case 2 · B&O Beoplay H100: Cool Silver-Indigo Acoustic Glow (Dark mode) */
 .om-sume-ambient-wash--gold {
   background:
     radial-gradient(
@@ -227,7 +230,7 @@
     );
 }
 
-/* Case 3 · Atelier NŌM Jacket: Terracotta Burgundy Editorial Glow */
+/* Case 3 · Atelier NŌM Jacket: Terracotta Burgundy Editorial Glow (Dark mode) */
 .om-sume-ambient-wash--linen {
   background:
     radial-gradient(
@@ -313,7 +316,7 @@
 .om-sume-topbar-float .om-sume-history-trigger:hover,
 .om-sume-topbar-float .om-sume-history-trigger[aria-expanded="true"] {
   color: var(--motion-strong) !important;
-  background: var(--motion-panel, var(--motion-entitlement-surface-card)) !important;
+  background: var(--motion-panel) !important;
   border: 0 !important;
 }
 
@@ -354,7 +357,7 @@
   opacity: 0.85;
 }
 
-/* Lightweight Borderless Frosted-Glass Campaign Switcher Popover */
+/* Lightweight Borderless Campaign Switcher Popover */
 @keyframes om-sume-campaign-row-in {
   from {
     opacity: 0;
@@ -372,8 +375,8 @@
   max-width: calc(100vw - 32px) !important;
   padding: 6px !important;
   border-radius: 16px !important;
-  background: var(--motion-panel, var(--motion-mcp-gallery-panel)) !important;
-  border: 1px solid var(--motion-border) !important;
+  background: var(--motion-panel) !important;
+  border: 0 !important;
   outline: none !important;
   box-shadow: 0 14px 36px -10px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 42%, transparent) !important;
   overflow: hidden !important;
@@ -448,7 +451,7 @@
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-ads-campaign-menu--sume,
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) [data-menu-panel].om-ads-campaign-menu--sume {
   background: var(--motion-entitlement-surface-card) !important;
-  border: 1px solid var(--motion-border) !important;
+  border: 0 !important;
   box-shadow: 0 16px 40px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 56%, transparent) !important;
 }
 
@@ -660,13 +663,9 @@
   width: 404px;
   padding: 18px 0 24px;
   border-radius: 26px;
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 5.5%, transparent);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--motion-strong) 2.4%, transparent) 0%,
-    color-mix(in srgb, var(--motion-strong) 0.9%, transparent) 100%
-  );
-  box-shadow: 0 24px 64px -32px color-mix(in srgb, var(--motion-bg) 62%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 6.5%, transparent);
+  background: var(--motion-neutral-n2);
+  box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -680,8 +679,25 @@
   will-change: width;
 }
 
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-stage {
+  border-color: color-mix(in srgb, var(--motion-strong) 5.5%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--motion-strong) 2.4%, transparent) 0%,
+    color-mix(in srgb, var(--motion-strong) 0.9%, transparent) 100%
+  );
+  box-shadow: 0 24px 64px -32px color-mix(in srgb, var(--motion-bg) 62%, transparent);
+}
+
 .om-kit-stage[data-phase="expanded"] {
   width: 912px;
+  border-color: color-mix(in srgb, var(--motion-strong) 8%, transparent);
+  background: var(--motion-neutral-n2);
+  box-shadow: 0 20px 48px -28px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 12%, transparent);
+  cursor: default;
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-stage[data-phase="expanded"] {
   border-color: color-mix(in srgb, var(--motion-strong) 10%, transparent);
   background: linear-gradient(
     180deg,
@@ -689,7 +705,6 @@
     color-mix(in srgb, var(--motion-strong) 1.4%, transparent) 100%
   );
   box-shadow: 0 28px 68px -30px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 56%, transparent);
-  cursor: default;
 }
 
 /* Fixed 856px centered inner coordinate track so stacked & expanded share exact center */
@@ -735,6 +750,10 @@
   border-radius: 12px;
   overflow: hidden;
   background: transparent;
+  box-shadow: 0 14px 32px -14px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 24%, transparent);
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-source-thumb {
   box-shadow: 0 22px 48px -18px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 92%, transparent);
 }
 
@@ -749,7 +768,7 @@
 
 .om-kit-source-lbl {
   font-size: 11px;
-  color: color-mix(in srgb, var(--motion-strong) 34%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 48%, transparent);
 }
 
 .om-kit-mini-arrow {
@@ -757,7 +776,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: color-mix(in srgb, var(--motion-strong) 32%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 38%, transparent);
   font-size: 13px;
   padding-bottom: 18px;
   transition: color 360ms ease;
@@ -773,7 +792,7 @@
   bottom: 9px;
   transform: translateX(-50%);
   font-size: 11px;
-  color: color-mix(in srgb, var(--motion-strong) 34%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 46%, transparent);
   letter-spacing: 0.02em;
   pointer-events: none;
   white-space: nowrap;
@@ -842,8 +861,12 @@
   border-radius: 14px;
   overflow: hidden;
   background: color-mix(in srgb, var(--motion-strong) 6%, var(--motion-bg));
-  box-shadow: 0 28px 60px -22px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 95%, transparent);
+  box-shadow: 0 18px 40px -18px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 26%, transparent);
   transition: transform 280ms var(--om-kit-spring), box-shadow 280ms var(--om-kit-spring);
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-media-box {
+  box-shadow: 0 28px 60px -22px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 95%, transparent);
 }
 
 .om-kit-media-box img,
@@ -926,6 +949,10 @@
 .om-kit-stage[data-phase="expanded"] .om-kit-piece-meta { opacity: 1; transition-delay: 210ms; }
 .om-kit-stage[data-phase="expanded"] .om-kit-piece:hover .om-kit-media-box {
   transform: translateY(-5px);
+  box-shadow: 0 24px 48px -16px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 32%, transparent);
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-stage[data-phase="expanded"] .om-kit-piece:hover .om-kit-media-box {
   box-shadow: 0 36px 76px -18px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 98%, transparent);
 }
 
@@ -944,8 +971,8 @@
   height: 34px;
   padding: 0;
   border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 7%, transparent);
-  background: color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg));
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  background: var(--motion-raised);
   cursor: pointer;
   overflow: visible;
   transition:
@@ -960,9 +987,20 @@
   height: 100%;
   border-radius: 8px;
   overflow: hidden;
+  opacity: 0.65;
+  filter: saturate(0.85);
+  transition: opacity 220ms ease, filter 220ms ease;
+}
+
+:root[data-motion-ui][data-theme="dark"] .om-kit-thumb-btn,
+:root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) .om-kit-thumb-btn {
+  border-color: color-mix(in srgb, var(--motion-strong) 7%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg));
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-thumb-img {
   opacity: 0.46;
   filter: saturate(0.75);
-  transition: opacity 220ms ease, filter 220ms ease;
 }
 
 .om-kit-thumb-img img {
@@ -985,6 +1023,10 @@
 .om-kit-thumb-btn[data-active="true"] {
   border-color: color-mix(in srgb, var(--motion-strong) 46%, transparent);
   transform: translateY(-2px) scale(1.06);
+  box-shadow: 0 8px 18px -6px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 24%, transparent);
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-thumb-btn[data-active="true"] {
   box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 90%, transparent);
 }
 
@@ -1000,15 +1042,21 @@
   transform: translateX(-50%) translateY(3px);
   padding: 3px 8px;
   border-radius: 999px;
-  background: var(--motion-entitlement-surface-card);
-  border: 1px solid var(--motion-border);
-  color: color-mix(in srgb, var(--motion-neutral-n0) 88%, transparent);
+  background: var(--motion-tooltip-bg);
+  border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 12%, transparent);
+  color: var(--motion-tooltip-fg);
   font-size: 10.5px;
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
   z-index: 20;
   transition: opacity 160ms ease, transform 180ms var(--om-kit-spring);
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-thumb-tip {
+  background: var(--motion-entitlement-surface-card);
+  border-color: var(--motion-border);
+  color: color-mix(in srgb, var(--motion-neutral-n0) 88%, transparent);
 }
 
 .om-kit-thumb-btn:hover .om-kit-thumb-tip {

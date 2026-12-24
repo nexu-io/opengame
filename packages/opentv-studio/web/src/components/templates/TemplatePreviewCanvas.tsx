@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../../../shared/public-base.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
@@ -59,7 +60,7 @@ interface PreviewNodePayload extends Record<string, unknown> {
 
 function isRenderableAssetUrl(url?: string): url is string {
   if (!url) return false;
-  return url.startsWith('https://') || url.startsWith('/api/opentv/') || url.startsWith('data:');
+  return url.startsWith('https://') || url.startsWith(apiPath('/api/opentv/')) || url.startsWith('data:');
 }
 
 function isVideoAsset(asset: AssetRef): boolean {

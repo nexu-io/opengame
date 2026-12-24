@@ -1,4 +1,5 @@
 import { Brush, Check, ChevronDown, Search, X } from '../../shims/lucide-icons';
+import { Button } from 'open-design-ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
@@ -98,33 +99,46 @@ export function CloudDesignSystemPopover({
               onChange={event => setQuery(event.currentTarget.value)}
             />
             {query && (
-              <button type="button" className={styles.clearInput} aria-label={isZh ? '清除搜索' : 'Clear search'} onClick={() => setQuery('')}>
+              <Button
+                type="button"
+                variant="plain"
+                data-variant="plain"
+                className={styles.clearInput}
+                aria-label={isZh ? '清除搜索' : 'Clear search'}
+                onClick={() => setQuery('')}
+              >
                 <X size={12} />
-              </button>
+              </Button>
             )}
           </label>
           {selected && (
-            <button
+            <Button
               type="button"
+              variant="plain"
+              data-variant="plain"
               className={styles.headerAction}
               onClick={() => { onSelect(undefined); setOpen(false); }}
             >
               {isZh ? '清除' : 'Clear'}
-            </button>
+            </Button>
           )}
-          <button
+          <Button
             type="button"
+            variant="plain"
+            data-variant="plain"
             className={styles.headerActionPrimary}
             onClick={() => { setOpen(false); onPreviewAll(previewSystem?.id); }}
           >
             {isZh ? '预览全部' : 'Preview all'}
-          </button>
+          </Button>
         </div>
 
         <div className={styles.body}>
           <div className={styles.listCol} role="listbox" aria-label={isZh ? '官方设计体系预设' : 'Official design system presets'}>
-            <button
+            <Button
               type="button"
+              variant="plain"
+              data-variant="plain"
               role="option"
               aria-selected={!selected}
               className={styles.listItem}
@@ -135,7 +149,7 @@ export function CloudDesignSystemPopover({
               <span className={styles.noneIcon} aria-hidden="true">∅</span>
               <span className={styles.listName}>{isZh ? '不指定设计体系' : 'No design system'}</span>
               {!selected && <Check size={14} className={styles.check} />}
-            </button>
+            </Button>
 
             <div className={styles.sectionLabel}>
               {isZh ? `官方预设 (${filtered.length})` : `Official presets (${filtered.length})`}
@@ -147,9 +161,11 @@ export function CloudDesignSystemPopover({
               filtered.map(item => {
                 const isSelected = selected?.id === item.id;
                 return (
-                  <button
+                  <Button
                     key={item.id}
                     type="button"
+                    variant="plain"
+                    data-variant="plain"
                     role="option"
                     aria-selected={isSelected}
                     className={styles.listItem}
@@ -165,7 +181,7 @@ export function CloudDesignSystemPopover({
                     </span>
                     <span className={styles.listName}>{item.name}</span>
                     {isSelected && <Check size={14} className={styles.check} />}
-                  </button>
+                  </Button>
                 );
               })
             )}
@@ -176,15 +192,17 @@ export function CloudDesignSystemPopover({
             classes={styles}
             emptyLabel={isZh ? '选择左侧预设查看配色与风格' : 'Hover or pick a preset to preview'}
             action={previewSystem ? (
-              <button
+              <Button
                 type="button"
+                variant="plain"
+                data-variant="plain"
                 className={styles.useBtn}
                 onClick={() => { onSelect(previewSystem); setOpen(false); }}
               >
                 {selected?.id === previewSystem.id
                   ? (isZh ? '已选中当前体系' : 'Selected')
                   : (isZh ? '使用此设计体系' : 'Use this system')}
-              </button>
+              </Button>
             ) : null}
           />
         </div>

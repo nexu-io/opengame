@@ -123,7 +123,7 @@ const ENGLISH_MULTIWORD_PROSE_RE = /\b(?:[a-z]{2,}|[A-Z][a-z]+|[A-Z]{4,})(?:['�
 const ZH_BRACKETED_STAGE_CUE_RE =
   /[（([【]\s*[^）)\]】\n]{0,40}(?:男声|女声|童声|老者声?|少女声?|青年声?|播音腔|说书腔?|说书|旁白|画外音|内心独白|独白|气声|轻声|低声|颤声|哭腔|嘶哑|沙哑|低沉|苍老|语速|慢速|停顿|气口|留白|混响|压低声音|耳语)[^）)\]】\n]{0,40}[）)\]】]/;
 const ZH_COLON_STAGE_HEADER_RE =
-  /(?:^|\n)\s*[^。！？\n]{0,28}(?:男声|女声|童声|老者声?|少女声?|青年声?|播音腔|说书腔?|语速(?:缓慢|放慢|偏慢|加快|极慢)?|气口留白|慢速朗读|配音风格|音色要求|声线|情绪指导|舞台指导|旁白|画外音|内心独白)[^。！？\n]{0,36}[：:]\s*\S/;
+  /(?:^|\n)\s*(?:[-*•]\s*|\d+[.、)）]\s*)?(?![^。！？：:\n]{0,45}(?:我|你|他|她|它|这(?:个|道|阵)|那(?:个|道|阵)|一(?:个|道|阵|声)|有(?:个|一道|一阵)|某(?:个|道)|传来|传出|响起|飘来|冒出|发出|听见|听到|看见|看到|模仿|门外|窗外|屋外|电话里|耳机里|听筒里|对讲机里|身后|背后|楼上|楼下|说道|说着|说了|问道|问着|喊道|喊着|叫道|叫着|笑道|答道|回答|回应|开口|催促|提醒|警告))[^。！？：:\n]{0,10}(?:男声|女声|童声|老者声?|少女声?|青年声?|播音腔|说书腔?|语速(?:缓慢|放慢|偏慢|加快|极慢)?|气口留白|慢速朗读|配音风格|音色要求|声线|情绪指导|舞台指导|旁白|画外音|内心独白)(?![^。！？：:\n]{0,32}(?:说道|说着|说了|问道|问着|喊道|喊着|叫道|叫着|笑道|答道|回答|回应|开口|[说问喊叫笑叹答道](?=[：:])))[^。！？：:\n]{0,28}[：:]\s*\S/;
 const ZH_SENTENCE_STAGE_HEADER_RE =
   /(?:^|\n)\s*(?![^。！？\n]{0,8}(?:我|你|他|她|它|我们|你们|他们|听见|听到|看见|觉得|记得))[^。！？\n]{0,36}(?:(?:语速(?:缓慢|放慢|偏慢|加快|极慢)|气口留白|不播音腔|播音腔|配音风格|音色要求|舞台指导|慢速朗读)|(?:男声|女声|童声|老者声?|少女声?|青年声?)[^。！？\n]{0,18}(?:说书|旁白|语速|慢速|缓慢|气口|留白|混响|低沉|苍老|沙哑|气声|播音腔)|(?:说书|旁白|低沉|苍老|沙哑|气声)[^。！？\n]{0,18}(?:男声|女声|童声|老者声?|少女声?|青年声?))[^。！？\n]{0,24}(?:[。]|\n)\s*\S/;
 const UNIVERSAL_EN_STAGE_CUE_RE =
@@ -1473,6 +1473,149 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
         message: `Reachable scene "${scene.id}" cannot reach any ending scene (trapped in a loop or dead branch).`,
         fixHint: `Add a choice or path from "${scene.id}" (or its branch) that leads to an ending scene.`,
       });
+    }
+
+    // 7. Timing bounds within scene media duration (when durationMs is specified).
+    const durationMs = typeof scene.media?.durationMs === 'number' && Number.isFinite(scene.media.durationMs) && scene.media.durationMs > 0
+      ? scene.media.durationMs
+      : undefined;
+    if (durationMs !== undefined) {
+      const triggerAtMs = scene.choiceTrigger?.triggerAtMs;
+      if (typeof triggerAtMs === 'number' && Number.isFinite(triggerAtMs) && (triggerAtMs < 0 || triggerAtMs > durationMs)) {
+        issues.push({
+          code: 'timing_out_of_bounds',
+          severity: 'error',
+          nodeId: scene.id,
+          message: `Scene "${scene.id}" choiceTrigger.triggerAtMs (${triggerAtMs}) is outside [0, ${durationMs}].`,
+          fixHint: `Clamp choiceTrigger.triggerAtMs on scene "${scene.id}" within [0, ${durationMs}].`,
+        });
+      }
+    }
+
+    // 8. Stage interaction coordinates & choice references.
+    const choiceIds = new Set((scene.choices ?? []).map(c => c.id).filter(Boolean));
+    const interaction = scene.branchInteraction;
+    if (interaction) {
+      const checkPct = (val: unknown, label: string) => {
+        if (typeof val === 'number' && (!Number.isFinite(val) || val < 0 || val > 100)) {
+          issues.push({
+            code: 'invalid_interaction',
+            severity: 'error',
+            nodeId: scene.id,
+            message: `Scene "${scene.id}" has out-of-range ${label} (${val}); expected 0..100.`,
+            fixHint: `Adjust ${label} on scene "${scene.id}" to stay within 0..100.`,
+          });
+        }
+      };
+      const checkRadius = (val: unknown, label: string) => {
+        if (typeof val === 'number' && (!Number.isFinite(val) || val <= 0 || val > 45)) {
+          issues.push({
+            code: 'invalid_interaction',
+            severity: 'error',
+            nodeId: scene.id,
+            message: `Scene "${scene.id}" has invalid ${label} (${val}); expected (0, 45].`,
+            fixHint: `Set ${label} on scene "${scene.id}" strictly inside (0, 45].`,
+          });
+        }
+      };
+      if (interaction.actor) {
+        checkPct(interaction.actor.startX, 'branchInteraction.actor.startX');
+        checkPct(interaction.actor.startY, 'branchInteraction.actor.startY');
+      }
+      if (interaction.dropTarget) {
+        checkPct(interaction.dropTarget.xPct, 'branchInteraction.dropTarget.xPct');
+        checkPct(interaction.dropTarget.yPct, 'branchInteraction.dropTarget.yPct');
+        checkRadius(interaction.dropTarget.radiusPct, 'branchInteraction.dropTarget.radiusPct');
+      }
+      if (Array.isArray(interaction.zones)) {
+        for (const zone of interaction.zones) {
+          if (!zone) continue;
+          checkPct(zone.xPct, 'branchInteraction.zone.xPct');
+          checkPct(zone.yPct, 'branchInteraction.zone.yPct');
+          checkRadius(zone.radiusPct, 'branchInteraction.zone.radiusPct');
+          if (zone.choiceId && !choiceIds.has(zone.choiceId)) {
+            issues.push({
+              code: 'invalid_interaction',
+              severity: 'error',
+              nodeId: scene.id,
+              choiceId: zone.choiceId,
+              message: `Scene "${scene.id}" interaction zone references missing choiceId "${zone.choiceId}".`,
+              fixHint: `Bind each interaction zone on scene "${scene.id}" to an existing choiceId.`,
+            });
+          }
+        }
+      }
+    }
+
+    // 9. Timed events: timing bounds, hotspot geometry, and condition_route fallback guard.
+    if (Array.isArray(scene.events)) {
+      for (const ev of scene.events) {
+        if (!ev) continue;
+        if (durationMs !== undefined) {
+          if (typeof ev.triggerAtMs === 'number' && Number.isFinite(ev.triggerAtMs) && (ev.triggerAtMs < 0 || ev.triggerAtMs > durationMs)) {
+            issues.push({
+              code: 'timing_out_of_bounds',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" event "${ev.id ?? ev.kind ?? 'event'}" triggerAtMs (${ev.triggerAtMs}) is outside [0, ${durationMs}].`,
+              fixHint: `Clamp event triggerAtMs on scene "${scene.id}" within [0, ${durationMs}].`,
+            });
+          }
+          if (
+            typeof ev.endAtMs === 'number'
+            && Number.isFinite(ev.endAtMs)
+            && (ev.endAtMs < 0 || ev.endAtMs > durationMs || (typeof ev.triggerAtMs === 'number' && ev.endAtMs < ev.triggerAtMs))
+          ) {
+            issues.push({
+              code: 'timing_out_of_bounds',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" event "${ev.id ?? ev.kind ?? 'event'}" endAtMs (${ev.endAtMs}) is invalid for duration ${durationMs}ms.`,
+              fixHint: `Ensure endAtMs on scene "${scene.id}" satisfies triggerAtMs <= endAtMs <= ${durationMs}.`,
+            });
+          }
+        }
+        if (ev.hotspot) {
+          const { xPct, yPct, widthPct, heightPct } = ev.hotspot;
+          const invalidRect =
+            (typeof xPct === 'number' && (!Number.isFinite(xPct) || xPct < 0 || xPct > 100))
+            || (typeof yPct === 'number' && (!Number.isFinite(yPct) || yPct < 0 || yPct > 100))
+            || (typeof widthPct === 'number' && (!Number.isFinite(widthPct) || widthPct <= 0 || widthPct > 100))
+            || (typeof heightPct === 'number' && (!Number.isFinite(heightPct) || heightPct <= 0 || heightPct > 100));
+          if (invalidRect) {
+            issues.push({
+              code: 'invalid_interaction',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" hotspot event "${ev.id ?? 'hotspot'}" has out-of-range coordinates or dimensions.`,
+              fixHint: `Keep hotspot xPct/yPct within 0..100 and widthPct/heightPct within (0, 100].`,
+            });
+          }
+        }
+        if (ev.kind === 'condition_route' && Array.isArray(ev.branches) && ev.branches.length > 0) {
+          // Match interactive-engine.ts: isFallback wins unconditionally, and evaluateCondition
+          // returns true for missing conditions or empty 'all' clauses, but false for empty 'any' clauses.
+          const hasFallback = ev.branches.some((branch) => {
+            if (!branch) return false;
+            if (branch.isFallback) return true;
+            if (!branch.condition) return true;
+            return (
+              branch.condition.mode !== 'any'
+              && Array.isArray(branch.condition.clauses)
+              && branch.condition.clauses.length === 0
+            );
+          });
+          if (!hasFallback) {
+            issues.push({
+              code: 'missing_condition_fallback',
+              severity: 'warning',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" condition_route event "${ev.id ?? 'condition_route'}" has no unguarded fallback branch.`,
+              fixHint: `Add a fallback branch (isFallback: true or unguarded) on scene "${scene.id}" so playback never stalls.`,
+            });
+          }
+        }
+      }
     }
   }
 

@@ -1,12 +1,12 @@
-import { Button } from 'open-design-ui/button';
-import { ASSET_NAME_ERROR } from '../../../../shared/asset-names';
+import { Button } from "open-design-ui/button";
+import { ContextMenuItem } from "open-design-ui/context-menu";
+import { ASSET_NAME_ERROR } from "../../../../shared/asset-names";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { filename } from "./assetHelpers";
-import { menuClasses } from "../ui/menuStyle";
-import { popupSurface } from "../ui/Menu";
+import { PositionedContextMenu } from "../ui/PositionedContextMenu";
+import { cn } from "../ui/cn";
 
 /** Reject names that would escape the asset directory or break paths. */
 function isValidAssetName(name: string): boolean {
@@ -43,7 +43,7 @@ export function ContextMenu({
 }) {
   const { t } = useI18n();
   const mvp = useMvpEditor();
-  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuEl, setMenuEl] = useState<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x, y });
   const name = displayName ?? filename(asset);
   const [mode, setMode] = useState<"menu" | "confirm-delete" | "rename">("menu");
@@ -59,50 +59,21 @@ export function ContextMenu({
 
   // Clamp the menu inside the viewport once it has a size.
   useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
+    if (!menuEl) return;
+    const rect = menuEl.getBoundingClientRect();
     const margin = 8;
     setPos({
       x: Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin)),
       y: Math.max(margin, Math.min(y, window.innerHeight - rect.height - margin)),
     });
-  }, [x, y, mode]);
+  }, [menuEl, x, y, mode]);
 
-  // Keyboard contract: Escape backs out one level (rename/delete-confirm →
-  // menu → closed), arrows move between menu items.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        if (mode !== "menu") {
-          setMode("menu");
-        } else {
-          onClose();
-        }
-        return;
-      }
-      if (mode !== "menu" || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
-      const items = Array.from(
-        menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
-      );
-      if (items.length === 0) return;
-      e.preventDefault();
-      const idx = items.findIndex((el) => el === document.activeElement);
-      const delta = e.key === "ArrowDown" ? 1 : -1;
-      const next = items[(idx + delta + items.length) % items.length];
-      next.focus();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [mode, onClose]);
-
-  // Move focus into the menu on open so arrow keys work immediately.
+  // Re-focus the first menu item when backing out from rename/confirm-delete into the menu.
   useEffect(() => {
     if (mode === "menu") {
-      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+      menuEl?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     }
-  }, [mode]);
+  }, [menuEl, mode]);
 
   const commitRename = useCallback(() => {
     const trimmed = renameDraft.trim();
@@ -110,8 +81,14 @@ export function ContextMenu({
       onClose();
       return;
     }
-    if (displayName === undefined ? !isValidAssetName(trimmed) : !trimmed || trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed)) {
-      setRenameError(t(displayName === undefined ? "Name can't contain / or .." : ASSET_NAME_ERROR));
+    if (
+      displayName === undefined
+        ? !isValidAssetName(trimmed)
+        : !trimmed || trimmed.length > 200 || /[\x00-\x1f\x7f]/.test(trimmed)
+    ) {
+      setRenameError(
+        t(displayName === undefined ? "Name can't contain / or .." : ASSET_NAME_ERROR),
+      );
       return;
     }
     const dir = asset.includes("/") ? asset.slice(0, asset.lastIndexOf("/") + 1) : "";
@@ -119,108 +96,157 @@ export function ContextMenu({
     onClose();
   }, [renameDraft, asset, displayName, name, onRename, onClose, t]);
 
-  const itemCls = `${menuClasses.row} ${menuClasses.rowEnabled} active:bg-neutral-700/70 transition-colors`;
-
   // Dock containers clip overflow and establish containing blocks for fixed elements.
-  return createPortal(
-    <div
-      className="fixed inset-0 z-200"
-      onClick={onClose}
+  return (
+    <PositionedContextMenu
+      popupRef={setMenuEl}
+      left={pos.x}
+      top={pos.y}
+      onClose={onClose}
+      interceptEscape={mode !== "menu"}
+      onEscape={() => setMode("menu")}
+      aria-label={t("Actions for {value0}", { value0: name })}
+      className={cn(
+        mvp ? "hf-od-floating-surface motion-context-menu min-w-45 shadow-menu" : "min-w-40",
+        "overflow-auto",
+      )}
+      style={{ maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)" }}
+      onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => {
         e.preventDefault();
-        onClose();
+        e.stopPropagation();
       }}
     >
-      <div
-        ref={menuRef}
-        role="menu"
-        aria-label={t("Actions for {value0}", { value0: name })}
-        className={`${mvp ? `${popupSurface} motion-context-menu p-1 shadow-menu min-w-[180px]` : `${menuClasses.panel} min-w-[160px]`} absolute text-xs`}
-        style={{ left: pos.x, top: pos.y, maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflow: "auto" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {mode === "menu" && (
-          <>
-            {!mvp && onPreview && <button role="menuitem" className={itemCls} onClick={() => { onPreview(asset); onClose(); }}>{t("Show in preview")}</button>}
-            {!mvp && onAddAtPlayhead && (
-              <button
-                role="menuitem"
-                onClick={() => {
-                  onAddAtPlayhead(asset);
-                  onClose();
-                }}
-                className={itemCls}
-              >
-                {t("Add at playhead")}</button>
-            )}
-{!mvp && <>             <button
-              role="menuitem"
+      {mode === "menu" && (
+        <>
+          {!mvp && onPreview && (
+            <ContextMenuItem
+              closeOnClick={false}
+              onClick={() => {
+                onPreview(asset);
+                onClose();
+              }}
+            >
+              {t("Show in preview")}
+            </ContextMenuItem>
+          )}
+          {!mvp && onAddAtPlayhead && (
+            <ContextMenuItem
+              closeOnClick={false}
+              onClick={() => {
+                onAddAtPlayhead(asset);
+                onClose();
+              }}
+            >
+              {t("Add at playhead")}
+            </ContextMenuItem>
+          )}
+          {!mvp && (
+            <ContextMenuItem
+              closeOnClick={false}
               onClick={() => {
                 onCopy(asset);
                 onClose();
               }}
-              className={itemCls}
             >
-              {t("Copy path")}</button> </>}
-            {!mvp && downloadUrl && <a role="menuitem" className={itemCls} href={downloadUrl} download={filename(asset)} onClick={onClose}>{t("Download file")}</a>}
-            {onRename && (
-              <button role="menuitem" onClick={() => { if (onStartRename) { onClose(); onStartRename(); } else setMode("rename"); }} className={itemCls}>
-                {t("Rename")}</button>
-            )}
-            {onDelete && (
-              <button
-                role="menuitem"
-                onClick={() => mvp ? deleteAsset() : setMode("confirm-delete")}
-                className={`${menuClasses.row} ${menuClasses.rowDanger} active:bg-neutral-700/70 transition-colors`}
-              >
-                {t("Delete")}</button>
-            )}
-          </>
-        )}
-        {mode === "confirm-delete" && (
+              {t("Copy path")}
+            </ContextMenuItem>
+          )}
+          {!mvp && downloadUrl && (
+            <ContextMenuItem
+              closeOnClick={false}
+              render={<a href={downloadUrl} download={filename(asset)} />}
+              onClick={onClose}
+            >
+              {t("Download file")}
+            </ContextMenuItem>
+          )}
+          {onRename && (
+            <ContextMenuItem
+              closeOnClick={false}
+              onClick={() => {
+                if (onStartRename) {
+                  onClose();
+                  onStartRename();
+                } else {
+                  setMode("rename");
+                }
+              }}
+            >
+              {t("Rename")}
+            </ContextMenuItem>
+          )}
+          {onDelete && (
+            <ContextMenuItem
+              tone="danger"
+              closeOnClick={false}
+              onClick={() => (mvp ? deleteAsset() : setMode("confirm-delete"))}
+            >
+              {t("Delete")}
+            </ContextMenuItem>
+          )}
+        </>
+      )}
+      {mode === "confirm-delete" && (
+        <div
+          onKeyDown={(e) => {
+            // Isolate Tab/Shift+Tab and arrow keys from Base UI's menu list navigation
+            // so keyboard controls inside the inline confirmation never dismiss the menu.
+            if (e.key !== "Escape") e.stopPropagation();
+          }}
+        >
           <DeleteConfirm
             name={name}
             onConfirm={deleteAsset}
             onCancel={() => setMode("menu")}
           />
-        )}
-        {mode === "rename" && (
-          <div className="px-2 py-1.5 flex flex-col gap-1">
-            <input
-              autoFocus
-              value={renameDraft}
-              onChange={(e) => {
-                setRenameDraft(e.target.value);
-                setRenameError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename();
-                if (e.key === "Escape") {
-                  e.stopPropagation();
-                  setMode("menu");
-                }
-              }}
-              aria-label={t("Rename {value0}", { value0: name })}
-              className="w-full bg-neutral-800 border border-neutral-600 rounded-sm px-1.5 py-1 text-[11px] text-text-0 focus:border-studio-accent/60 focus:outline-hidden"
-            />
-            {renameError && <span className="text-[10px] text-danger-ink">{renameError}</span>}
-            <div className="flex items-center justify-end gap-1">
-              <Button variant="plain"
-                onClick={() => setMode("menu")}
-                className="px-2 py-0.5 text-[10px] rounded-sm text-neutral-400 hover:text-neutral-200 transition-colors"
-              >
-                {t("Cancel")}</Button>
-              <Button variant="plain"
-                onClick={commitRename}
-                className="px-2 py-0.5 text-[10px] rounded-sm bg-accent hover:bg-accent-hover text-on-accent transition-colors"
-              >
-                {t("Rename")}</Button>
-            </div>
+        </div>
+      )}
+      {mode === "rename" && (
+        <div
+          className="flex flex-col gap-1 px-2 py-1.5"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") e.stopPropagation();
+          }}
+        >
+          <input
+            autoFocus
+            value={renameDraft}
+            onChange={(e) => {
+              setRenameDraft(e.target.value);
+              setRenameError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.stopPropagation();
+              if (e.key === "Enter") commitRename();
+              if (e.key === "Escape") {
+                setMode("menu");
+              }
+            }}
+            aria-label={t("Rename {value0}", { value0: name })}
+            className="w-full rounded-sm border border-outline-border bg-surface px-1.5 py-1 text-step-11 text-text-0 focus:border-studio-accent/60 focus:outline-hidden"
+          />
+          {renameError && <span className="text-step-10 text-danger-ink">{renameError}</span>}
+          <div className="flex items-center justify-end gap-1">
+            <Button
+              variant="plain"
+              onClick={() => setMode("menu")}
+              className="rounded-sm px-2 py-0.5 text-step-10 text-text-muted hover:text-text-0 transition-colors"
+            >
+              {t("Cancel")}
+            </Button>
+            <Button
+              variant="plain"
+              onClick={commitRename}
+              className="rounded-sm bg-accent px-2 py-0.5 text-step-10 text-on-accent hover:bg-accent-hover transition-colors"
+            >
+              {t("Rename")}
+            </Button>
           </div>
-        )}
-      </div>
-    </div>,
-    document.body,
+        </div>
+      )}
+    </PositionedContextMenu>
   );
 }
 

@@ -185,3 +185,51 @@ it('reveals a clipped action label only on overflow and rechecks resized or tran
   await act(async () => action.click());
   expect(edit).toHaveBeenCalledOnce();
 });
+
+it('confirms version deletion in open-design-ui/modal and locks dismissal while deleting', async () => {
+  let resolveDelete!: () => void;
+  const onDeleteVersion = vi.fn(() => new Promise<void>(resolve => { resolveDelete = resolve; }));
+  await act(async () =>
+    root.render(
+      <AssetDetailWorkspace
+        asset={asset}
+        versionId="v2"
+        navigation={<div>Asset navigation</div>}
+        active
+        uploading={false}
+        onBack={back}
+        onVersion={version}
+        onUpdate={update}
+        onDeleteVersion={onDeleteVersion}
+        onEdit={edit}
+        onReference={vi.fn()}
+        onOpenReference={reference}
+        onUpload={vi.fn()}
+        onDownload={vi.fn()}
+      />,
+    ),
+  );
+
+  const deleteTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Delete version"]')!;
+  await act(async () => deleteTrigger.click());
+  const modalPanel = () => document.body.querySelector<HTMLElement>('[data-slot="modal-panel"]');
+  expect(modalPanel()?.getAttribute('data-odui-component')).toBe('modal');
+  expect(modalPanel()?.textContent).toContain('Delete this version? This cannot be undone.');
+
+  const cancelBtn = [...modalPanel()!.querySelectorAll<HTMLButtonElement>('button')].find(
+    b => b.textContent?.trim() === 'Cancel',
+  )!;
+  await act(async () => cancelBtn.click());
+  expect(modalPanel()).toBeNull();
+  expect(onDeleteVersion).not.toHaveBeenCalled();
+
+  await act(async () => deleteTrigger.click());
+  const confirmBtn = [...modalPanel()!.querySelectorAll<HTMLButtonElement>('button')].find(
+    b => b.textContent?.trim() === 'Delete',
+  )!;
+  await act(async () => confirmBtn.click());
+  expect(onDeleteVersion).toHaveBeenCalledExactlyOnceWith('v2');
+  expect(modalPanel()).not.toBeNull();
+  await act(async () => resolveDelete());
+  expect(modalPanel()).toBeNull();
+});

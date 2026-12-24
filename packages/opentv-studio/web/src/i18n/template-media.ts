@@ -1,5 +1,5 @@
 import { templateMediaErrors } from '../../../../../packages/opentv-shared/template-media-errors.ts';
-import type { Locale } from './locale.ts';
+import { toCoreLocale, type Locale } from './locale.ts';
 
 const messages = {
   'en-US': {
@@ -48,18 +48,19 @@ const zhFallbacks: Array<[RegExp, string]> = [
 ];
 
 export function templateMediaMessage(raw: string, locale: Locale) {
-  if (/source\s+asset\s+not\s+found/i.test(raw)) return messages[locale].source;
+  const copy = messages[toCoreLocale(locale)];
+  if (/source\s+asset\s+not\s+found/i.test(raw)) return copy.source;
   if (/uploaded\s+file\s+(exceeds|cannot\s+be\s+empty)|missing\s+file\s+in\s+multipart|missing\s+dataBase64/i.test(raw)) {
-    return messages[locale].upload;
+    return copy.upload;
   }
-  if (/cannot\s+delete\s+built-in\s+workflow\s+template/i.test(raw)) return messages[locale].builtIn;
-  if (/template\s+name\s+is\s+required/i.test(raw)) return messages[locale].name;
-  if (/^Invalid archive: contains \d+ project folders/.test(raw)) return messages[locale].archive;
+  if (/cannot\s+delete\s+built-in\s+workflow\s+template/i.test(raw)) return copy.builtIn;
+  if (/template\s+name\s+is\s+required/i.test(raw)) return copy.name;
+  if (/^Invalid archive: contains \d+ project folders/.test(raw)) return copy.archive;
   if (locale === 'zh-CN') {
     for (const [pattern, text] of zhFallbacks) if (pattern.test(raw)) return text;
   }
-  if (/template\s+not\s+found/i.test(raw)) return messages[locale].missing;
+  if (/template\s+not\s+found/i.test(raw)) return copy.missing;
   const key = (Object.keys(templateMediaErrors) as Array<keyof typeof templateMediaErrors>)
     .find(key => templateMediaErrors[key] === raw);
-  return key && messages[locale][key];
+  return key && copy[key];
 }

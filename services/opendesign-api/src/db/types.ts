@@ -10,27 +10,59 @@ export interface TransactionalDb extends Queryable {
   withTransaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
 }
 
-function queryable(client: Pool | PoolClient): Queryable {
-  return {
-    query: <R extends QueryResultRow>(text: string, values?: readonly unknown[]) =>
-      client.query<R>(text, values && [...values]),
-  };
+// pg-pool has one global checkout deadline. Shorter callers must release a
+// connection that arrives after their deadline, without running a late query.
+function acquire(pool: Pool, ms?: number) {
+  if (!ms) return pool.connect();
+  return new Promise<PoolClient>((resolve, reject) => {
+    let expired = false;
+    const timer = setTimeout(() => {
+      expired = true;
+      reject(new Error('Database checkout timed out'));
+    }, ms);
+    pool.connect().then(client => {
+      clearTimeout(timer);
+      if (expired) client.release();
+      else resolve(client);
+    }, error => { clearTimeout(timer); reject(error); });
+  });
 }
 
-export function createPgDatabase(pool: Pool): TransactionalDb {
+export function createPgDatabase(pool: Pool, { acquireMs, queryMs }: { acquireMs?: number; queryMs?: number } = {}): TransactionalDb {
+  function queryable(client: Pool | PoolClient): Queryable {
+    return {
+      query<R extends QueryResultRow>(text: string, params?: readonly unknown[]) {
+        const values = params && [...params];
+        const config = { text, query_timeout: queryMs };
+        return client.query<R>(queryMs ? config : text, values);
+      },
+    };
+  }
   return {
-    ...queryable(pool),
+    async query<R extends QueryResultRow>(text: string, values?: readonly unknown[]) {
+      if (!acquireMs) return queryable(pool).query<R>(text, values);
+      const client = await acquire(pool, acquireMs);
+      let discard = true;
+      try {
+        const result = await queryable(client).query<R>(text, values);
+        discard = false;
+        return result;
+      } finally {
+        client.release(discard);
+      }
+    },
     async withTransaction(fn) {
-      const client = await pool.connect();
+      const client = await acquire(pool, acquireMs);
+      const tx = queryable(client);
       let discard = false;
       try {
-        await client.query('BEGIN');
-        const result = await fn(queryable(client));
-        await client.query('COMMIT');
+        await tx.query('BEGIN');
+        const result = await fn(tx);
+        await tx.query('COMMIT');
         return result;
       } catch (error) {
         try {
-          await client.query('ROLLBACK');
+          await tx.query('ROLLBACK');
         } catch {
           discard = true;
         }

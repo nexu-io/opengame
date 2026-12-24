@@ -13,7 +13,6 @@ import type { GameMediaStore, GameTrailerStore, StoredGameTrailer } from '../src
 import type { StoragePort } from '../src/contracts/storage.ts';
 import { gameTrailerRecordChannel, jobChannel } from '../src/infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../src/infra/storage.ts';
-
 import { createTrailerBroker } from '../src/services/trailer-broker.ts';
 import { createTrailerDispatch } from '../src/services/trailer-dispatch.ts';
 import type { TrailerJournal, TrailerRow } from '../src/services/trailer-journal.ts';
@@ -23,6 +22,7 @@ import { gameTrailerRecordJobId, QueueService, validateRenderExportPayload } fro
 import { consumeScopedTrailer } from '../src/workers/scoped-trailer.ts';
 import type { RecordGameTrailerFn } from '../src/workers/game-trailer-record.ts';
 import { GameProjects } from '../game-projects.ts';
+import './trailer-cover-scratch.cases.ts';
 import { browserAutomation, browserExecutable } from '../browser.ts';
 import { launchGameBrowser } from '../gateway/game-browser.ts';
 import { encodeTrailerClip, frameConcatList, frameDurations, screencastVideoFilter, startJpegFrameCapture } from '../gateway/trailer-clip-recorder.ts';

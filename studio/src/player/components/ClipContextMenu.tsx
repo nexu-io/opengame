@@ -1,35 +1,31 @@
 import { useMvpEditor } from "../../motion/StudioHost";
-import { Button } from "open-design-ui/button";
+import { ContextMenuGroup, ContextMenuItem } from "open-design-ui/context-menu";
 import { useI18n } from "../../i18n/I18n";
-import { memo, useLayoutEffect, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { memo, useLayoutEffect, useState } from "react";
 import { usePlayerStore, type TimelineElement } from "../store/playerStore";
 import { thumbnailScheduler } from "../lib/thumbnailScheduler";
 import { canSplitElement } from "../../utils/timelineElementSplit";
-import { useContextMenuDismiss } from "../../hooks/useContextMenuDismiss";
-import { useMenuKeyboardNav } from "./menuKeyboardNav";
 import type { TimelineClipMenuItem } from "./TimelineTypes";
 import { ClipMenuToolItems } from "./clipMenuToolItems";
 import { ClipMenuAudioItems } from "./clipMenuAudioItems";
 import { ClipMenuLinkItems } from "./clipMenuLinkItems";
-import { menuClasses } from "../../components/ui/menuStyle";
-import { popupSurface } from "../../components/ui/Menu";
+import { PositionedContextMenu } from "../../components/ui/PositionedContextMenu";
+import { cn } from "../../components/ui/cn";
 import { useTimelineEditContextOptional } from "../../contexts/TimelineEditContext";
 import { keyHint, useStudioKeys } from "./studioShortcuts";
 
 const MENU_MARGIN = 8;
 
-function useMeasuredHeight(ref: RefObject<HTMLDivElement | null>, anchorKey: string): number {
+function useMeasuredHeight(node: HTMLDivElement | null, anchorKey: string): number {
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
-    const node = ref.current;
     if (!node) return;
     setHeight(node.offsetHeight);
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setHeight(node.offsetHeight));
     observer.observe(node);
     return () => observer.disconnect();
-  }, [ref, anchorKey]);
+  }, [node, anchorKey]);
   return height;
 }
 
@@ -49,8 +45,7 @@ interface ClipContextMenuProps {
   splitShortcut?: string | undefined;
 }
 
-const itemClass = (enabled: boolean) =>
-  `${menuClasses.row} flex items-center justify-between ${enabled ? menuClasses.rowEnabled : menuClasses.rowDisabled}`;
+const GROUP_CLASS = "empty:hidden border-b border-outline-border";
 
 /** The host's items, above Studio's. A pick closes the menu; focus the item moves stays where it went. */
 function HostItems({
@@ -63,25 +58,23 @@ function HostItems({
   return (
     <>
       {items.map((item) => (
-        <button
+        <ContextMenuItem
           key={item.id}
-          type="button"
-          role="menuitem"
-          className={itemClass(!item.disabled)}
           disabled={item.disabled}
-          onClick={() => {
+          closeOnClick={false}
+          icon={item.icon}
+          shortcut={item.shortcut}
+          className="gap-2"
+          onClick={(event) => {
+            // Stop Base UI's useListNavigation item click handler from pulling focus back onto
+            // this menu item after `item.onSelect()` deliberately moves focus elsewhere.
+            event.preventBaseUIHandler();
             onClose();
             item.onSelect();
           }}
         >
-          <span className="flex items-center gap-2">
-            {item.icon}
-            {item.label}
-          </span>
-          {item.shortcut && (
-            <span className="text-neutral-500 text-[10px] ml-3">{item.shortcut}</span>
-          )}
-        </button>
+          <span>{item.label}</span>
+        </ContextMenuItem>
       ))}
     </>
   );
@@ -107,8 +100,7 @@ export const ClipContextMenu = memo(function ClipContextMenu({
   const { t } = useI18n();
   const mvp = useMvpEditor();
   const keys = useStudioKeys();
-  const menuRef = useContextMenuDismiss(onClose);
-  useMenuKeyboardNav(menuRef);
+  const [menuEl, setMenuEl] = useState<HTMLDivElement | null>(null);
   const toolsEnabled = useTimelineEditContextOptional().clipMenuTools !== false;
   const tools = toolsEnabled && !mvp;
   // The right-clicked clip's own id: a member of the live multi-selection
@@ -133,34 +125,33 @@ export const ClipContextMenu = memo(function ClipContextMenu({
 
   const menuWidth = 200;
   const adjustedX = x + menuWidth > window.innerWidth ? x - menuWidth : x;
-  const menuHeight = useMeasuredHeight(menuRef, `${x},${y},${element.key ?? element.id}`);
+  const menuHeight = useMeasuredHeight(menuEl, `${x},${y},${element.key ?? element.id}`);
   const overflowY = y + menuHeight - window.innerHeight;
   const adjustedY = overflowY > 0 ? Math.max(MENU_MARGIN, y - overflowY - MENU_MARGIN) : y;
 
-  return createPortal(
-    <div
-      ref={menuRef}
-      role="menu"
+  return (
+    <PositionedContextMenu
+      popupRef={setMenuEl}
+      left={adjustedX}
+      top={adjustedY}
+      onClose={onClose}
       aria-label={t("Clip actions")}
-      className={`${mvp ? `${popupSurface} motion-context-menu p-1 shadow-menu` : menuClasses.panel} fixed z-200 min-w-[180px]`}
-      style={{ left: adjustedX, top: adjustedY }}
+      className={cn(
+        "min-w-45",
+        mvp && "hf-od-floating-surface motion-context-menu shadow-menu",
+      )}
     >
       {hostItems.length > 0 && (
-        <div role="group" aria-label={t("Host")} className={menuClasses.group}>
+        <ContextMenuGroup aria-label={t("Host")} className={GROUP_CLASS}>
           <HostItems items={hostItems} onClose={onClose} />
-        </div>
+        </ContextMenuGroup>
       )}
-      <div role="group" aria-label={t("Time")} className={menuClasses.group}>
+      <ContextMenuGroup aria-label={t("Time")} className={GROUP_CLASS}>
         {splitLabel && (
-          <button
-            type="button"
-            role="menuitem"
-            className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left outline-hidden focus-visible:bg-neutral-800 ${
-              canSplit
-                ? "text-neutral-300 hover:bg-neutral-800 cursor-pointer"
-                : "text-neutral-600 cursor-not-allowed"
-            }`}
+          <ContextMenuItem
             disabled={!canSplit}
+            closeOnClick={false}
+            shortcut={splitShortcut ?? keyHint("split", keys)}
             onClick={() => {
               if (canSplit) {
                 onSplit(element, currentTime);
@@ -169,10 +160,7 @@ export const ClipContextMenu = memo(function ClipContextMenu({
             }}
           >
             <span>{splitLabel}</span>
-            <span className="text-neutral-500 text-[10px] ml-3">
-              {splitShortcut ?? keyHint("split", keys)}
-            </span>
-          </button>
+          </ContextMenuItem>
         )}
         {tools && splitLabel && (
           <ClipMenuToolItems
@@ -182,9 +170,9 @@ export const ClipContextMenu = memo(function ClipContextMenu({
             onClose={onClose}
           />
         )}
-      </div>
+      </ContextMenuGroup>
 
-      <div role="group" aria-label={t("Sound")} className={menuClasses.group}>
+      <ContextMenuGroup aria-label={t("Sound")} className={GROUP_CLASS}>
         {tools && (
           <>
             <ClipMenuAudioItems part="gain" element={element} onClose={onClose} />
@@ -198,9 +186,9 @@ export const ClipContextMenu = memo(function ClipContextMenu({
             <ClipMenuAudioItems part="duck" element={element} onClose={onClose} />
           </>
         )}
-      </div>
+      </ContextMenuGroup>
 
-      <div role="group" aria-label={t("Picture")} className={menuClasses.group}>
+      <ContextMenuGroup aria-label={t("Picture")} className={GROUP_CLASS}>
         {tools && (
           <ClipMenuToolItems
             group="picture"
@@ -210,13 +198,12 @@ export const ClipContextMenu = memo(function ClipContextMenu({
           />
         )}
         {element.compositionSrc && (
-          <Button
-            variant="plain"
-            type="button"
-            role="menuitem"
-            className={itemClass(true)}
+          <ContextMenuItem
+            closeOnClick={false}
             onClick={() => {
-              const compPath = element.compositionSrc!.replace(/\\/g, "/").replace(/^(\.\/|\/)+/, "");
+              const compPath = element.compositionSrc!
+                .replace(/\\/g, "/")
+                .replace(/^(\.\/|\/)+/, "");
               const store = usePlayerStore.getState();
               if (store.timelineProjectId) {
                 thumbnailScheduler.retryFailed(store.timelineProjectId, compPath);
@@ -226,31 +213,32 @@ export const ClipContextMenu = memo(function ClipContextMenu({
             }}
           >
             <span>{t("Refresh thumbnail")}</span>
-          </Button>
+          </ContextMenuItem>
         )}
-      </div>
+      </ContextMenuGroup>
 
-      <div role="group" aria-label={t("Clipboard")} className={menuClasses.group}>
+      <ContextMenuGroup aria-label={t("Clipboard")} className={GROUP_CLASS}>
         {onCopy && (
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass(true)}
+          <ContextMenuItem
+            closeOnClick={false}
+            shortcut={keyHint("copy", keys)}
             onClick={() => {
               onCopy();
               onClose();
             }}
           >
-            <span>{selectionSize > 1 ? t("Copy {selectionSize} clips", { selectionSize: selectionSize }) : t("Copy")}</span>
-            <span className="text-neutral-500 text-[10px] ml-3">{keyHint("copy", keys)}</span>
-          </button>
+            <span>
+              {selectionSize > 1
+                ? t("Copy {selectionSize} clips", { selectionSize: selectionSize })
+                : t("Copy")}
+            </span>
+          </ContextMenuItem>
         )}
         {onPaste && (
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass(!!canPaste)}
+          <ContextMenuItem
             disabled={!canPaste}
+            closeOnClick={false}
+            shortcut={keyHint("paste", keys)}
             onClick={() => {
               if (!canPaste) return;
               void onPaste();
@@ -258,41 +246,40 @@ export const ClipContextMenu = memo(function ClipContextMenu({
             }}
           >
             <span>{t("Paste")}</span>
-            <span className="text-neutral-500 text-[10px] ml-3">{keyHint("paste", keys)}</span>
-          </button>
+          </ContextMenuItem>
         )}
         {onDuplicate && (
-          <button
-            type="button"
-            role="menuitem"
-            className={itemClass(true)}
+          <ContextMenuItem
+            closeOnClick={false}
+            shortcut={keyHint("duplicate", keys)}
             onClick={() => {
               void onDuplicate();
               onClose();
             }}
           >
-            <span>{selectionSize > 1 ? t("Duplicate {selectionSize} clips", { selectionSize: selectionSize }) : t("Duplicate")}</span>
-            <span className="text-neutral-500 text-[10px] ml-3">{keyHint("duplicate", keys)}</span>
-          </button>
+            <span>
+              {selectionSize > 1
+                ? t("Duplicate {selectionSize} clips", { selectionSize: selectionSize })
+                : t("Duplicate")}
+            </span>
+          </ContextMenuItem>
         )}
-      </div>
+      </ContextMenuGroup>
 
-      <div role="group" aria-label={t("Delete")}>
-        <button
-          type="button"
-          role="menuitem"
-          className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-danger-ink hover:bg-neutral-800 focus-visible:bg-neutral-800 outline-hidden cursor-pointer text-left"
+      <ContextMenuGroup aria-label={t("Delete")}>
+        <ContextMenuItem
+          tone="danger"
+          closeOnClick={false}
+          shortcut={keyHint("deleteSelectedAlt", keys)}
           onClick={() => {
             onDelete(element);
             onClose();
           }}
         >
           <span>{t("Delete")}</span>
-          <span className="text-neutral-500 text-[10px] ml-3">{keyHint("deleteSelectedAlt", keys)}</span>
-        </button>
+        </ContextMenuItem>
         {tools && <ClipMenuLinkItems part="delete" element={element} onClose={onClose} />}
-      </div>
-    </div>,
-    document.body,
+      </ContextMenuGroup>
+    </PositionedContextMenu>
   );
 });

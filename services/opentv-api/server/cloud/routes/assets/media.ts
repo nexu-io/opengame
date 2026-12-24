@@ -337,6 +337,7 @@ export async function listAssets(
   db: Pool,
   actorOrWorkspace: Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'workspaceType'> | string,
   project?: string,
+  prefix = '',
 ) {
   if (project === internalProjectId) return [];
   const workspace = typeof actorOrWorkspace === 'string' ? actorOrWorkspace : actorOrWorkspace.workspaceId;
@@ -387,7 +388,7 @@ export async function listAssets(
         fromCanvas?.name
         ?? (ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId);
       const relativePath = fromCanvas?.relativePath ?? displayName;
-      let previewUrl = row.remoteCdnUrl ?? `/api/opentv/assets/${encodeURIComponent(row.projectId)}/${encodeURIComponent(row.assetId)}/file`;
+      let previewUrl = row.remoteCdnUrl ?? `${prefix}/api/opentv/assets/${encodeURIComponent(row.projectId)}/${encodeURIComponent(row.assetId)}/file`;
       if (store && (row.blobSha256 || row.remoteCdnUrl)) {
         const signedEntry = await signed(store, workspace, {
           blob_sha256: row.blobSha256,

@@ -21,7 +21,7 @@ import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runt
 import { consumeBillingReturn } from './billingReturn';
 import { armGuestStudioAutoSubmit, clearAuthPendingDraft, hasPendingGuestStudioAutoSubmit, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { clearUpgradeIntent, peekUpgradeIntent, resetUpgradeIntent, saveUpgradeIntent } from './upgradeIntent';
-import { setPrivateSwrIdentity } from './swrCache';
+import { getPrivateSwrIdentity, readSwrCache, setPrivateSwrIdentity, setSwrCacheEnabledForTests, writeSwrCache } from './swrCache';
 
 const hooks = vi.hoisted(() => ({ account: undefined as unknown, request: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: hooks.request }));
@@ -542,6 +542,47 @@ it('publishes one verified cold account read to all consumers without refetching
     root = undefined;
     resetAccountSummaryCacheForTest();
     setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('ODSM-057 keeps the verified account and project through one 503 and recovers on the next menu refresh', async () => {
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
+  setSwrCacheEnabledForTests(true);
+  const summary = { authenticated: true, user: { id: 'a', displayName: 'A' }, activeWorkspace: { id: 'w1' } };
+  const project = { activeId: 'p1', projects: [{ id: 'p1', title: 'Demo' }] };
+  hooks.request.mockResolvedValueOnce(summary)
+    .mockRejectedValueOnce(Object.assign(new Error('Service unavailable'), { status: 503 }))
+    .mockResolvedValueOnce({ ...summary, user: { ...summary.user, displayName: 'A updated' } });
+  let model!: ReturnType<typeof useAccountSummary>;
+  const Subscriber = () => { model = useAccountSummary(); return null; };
+  root = createRoot(document.createElement('div'));
+  try {
+    await act(async () => root!.render(<Subscriber />));
+    expect(model.account).toMatchObject({ state: 'signed-in', userId: 'a', user: { name: 'A' } });
+    writeSwrCache('private', 'workspace-catalog', project);
+
+    await act(async () => { await model.refresh(true, true); });
+    expect(model.error).toBe(true);
+    expect(model.account).toMatchObject({ state: 'signed-in', userId: 'a', user: { name: 'A' } });
+    expect(getPrivateSwrIdentity()).toBe('a:w1');
+    expect(readSwrCache('private', 'workspace-catalog')).toEqual(project);
+
+    await act(async () => { await model.refresh(true, true); });
+    expect(model.error).toBe(false);
+    expect(model.account).toMatchObject({ state: 'signed-in', userId: 'a', user: { name: 'A updated' } });
+    expect(readSwrCache('private', 'workspace-catalog')).toEqual(project);
+    expect(hooks.request.mock.calls.map(([route]) => route)).toEqual([
+      'account/summary', 'account/summary?refresh=true', 'account/summary?refresh=true',
+    ]);
+  } finally {
+    act(() => root!.unmount());
+    root = undefined;
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    setSwrCacheEnabledForTests(null);
     setCachedCloudDisklessMode(null);
   }
 });

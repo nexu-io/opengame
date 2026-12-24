@@ -1,5 +1,15 @@
-import type { AspectRatio, CanvasEdge, CanvasNode, ProjectMetadata, TemplateBeat } from '@shared/types';
+import type {
+  AspectRatio,
+  CanvasEdge,
+  CanvasNode,
+  ProjectMetadata,
+  TemplateBeat,
+  WorkflowTemplateLocalization,
+} from '@shared/types';
+import { resolveTemplateLocalization } from '@shared/prism-templates';
 import { cyberChangan, neonRain } from '@/data/examplePreviews';
+import { featuredWallCopy } from '@/i18n/home-locales';
+import type { Locale } from '@/i18n/locale';
 
 export type FeaturedCategory =
   | 'recommended'
@@ -22,9 +32,38 @@ export const FEATURED_CATEGORIES = [
   { id: 'workflow', zh: '工作流', en: 'Workflows' },
 ] as const;
 
-export function remixMetaLine(zh: boolean, category: FeaturedCategory, ratio: string, duration?: string) {
-  const label = FEATURED_CATEGORIES.find(item => item.id === category);
-  return [zh ? 'AI 复刻' : 'AI Remix', zh ? label?.zh : label?.en, ratio, duration].filter(Boolean).join(' · ');
+export function localizedFeaturedCategory(category: FeaturedCategory, locale: Locale): string {
+  return featuredWallCopy[locale]?.categories[category]
+    ?? FEATURED_CATEGORIES.find(item => item.id === category)?.[locale === 'zh-CN' ? 'zh' : 'en']
+    ?? category;
+}
+
+export function remixMetaLine(
+  localeOrZh: Locale | boolean,
+  category: FeaturedCategory,
+  ratio: string,
+  duration?: string,
+) {
+  const locale: Locale = typeof localeOrZh === 'boolean' ? (localeOrZh ? 'zh-CN' : 'en-US') : localeOrZh;
+  const copy = featuredWallCopy[locale] ?? featuredWallCopy['en-US'];
+  const catLabel = localizedFeaturedCategory(category, locale);
+  return [copy.aiRemix, catLabel, ratio, duration].filter(Boolean).join(' · ');
+}
+
+export function resolveFeaturedCaseCopy(item: FeaturedCanvasCase, locale: Locale) {
+  const zh = locale === 'zh-CN';
+  const loc = resolveTemplateLocalization(item.i18n, locale);
+  return {
+    title: loc?.name?.trim() || (zh ? item.titleZh : item.titleEn),
+    subtitle: loc?.description?.trim() || (zh ? item.subtitleZh : item.subtitleEn),
+    badge: loc?.badge?.trim() || (zh ? item.badgeZh : item.badgeEn),
+    posterTag: loc?.posterTag?.trim() || (zh ? item.posterTagZh : item.posterTagEn),
+    tags: loc?.tags?.length ? loc.tags : item.tags,
+    durationLabel: loc?.durationLabel?.trim() || item.durationLabel,
+    episodesLabel: loc?.episodesLabel?.trim() || item.episodesLabel,
+    creationPrompt: loc?.creationPrompt?.trim() || item.creationPrompt,
+    beats: loc?.beats?.length ? loc.beats : item.beats,
+  };
 }
 
 export interface FeaturedCanvasCase {
@@ -66,6 +105,7 @@ export interface FeaturedCanvasCase {
   author?: string;
   featured?: boolean;
   isOfficial?: boolean;
+  i18n?: Record<string, WorkflowTemplateLocalization>;
   buildGraph?: () => { nodes: CanvasNode[]; edges: CanvasEdge[] };
 }
 

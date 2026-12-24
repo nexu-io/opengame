@@ -48,7 +48,7 @@ import {
   classifySuperAgentTool, describeSuperAgentApproval, formatSuperAgentToolLabel,
   summarizeSuperAgentChat, superAgentIntentMeta, type SuperAgentChat, type SuperAgentResourceCatalog,
 } from '../shared/super-agent.ts';
-import { designScenarios } from '../shared/design-project.ts';
+import { designRoutes, designScenarios } from '../shared/design-project.ts';
 import { execute } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
 import { AgentConnectionClosedError, AssetAgentRpc } from '../gateway/asset-chat.ts';
@@ -8844,5 +8844,186 @@ test('SuperAgentConversations tracks Shelf revision returned by game-kit acquire
     }
   } finally {
     games.setShelfClient(null);
+  }
+}));
+
+test('TV interactive story artifacts re-present on revision advance and match SuperAgentConversations.list(projectId)', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  try {
+    const chat = await service.create({ title: 'Midnight Elevator', intent: 'tv' });
+    const loaded = (await service.get(chat.id))!;
+    const active: any = {
+      chat: loaded,
+      runtimeId: 'pilot',
+      stopped: false,
+      deleted: false,
+      timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(),
+      approvals: new Map(),
+      presentedArtifactIds: new Set<string>(),
+      stage: 'running',
+      turnIndex: 1,
+      isResume: false,
+      timing: new TurnTiming(),
+      turnStartedAt: Date.now(),
+      holdToken: '',
+      writes: Promise.resolve(),
+      done: Promise.resolve(),
+      finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (a: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+
+    try {
+      const v1 = {
+        id: 'tv-interactive:tv-proj-ig:story-1',
+        kind: 'web',
+        title: 'Midnight Elevator',
+        subtitle: 'TV Interactive Story',
+        projectId: 'tv-proj-ig',
+        revision: 'rev-1',
+        url: 'https://example.test/opentv-app/projects/tv-proj-ig/interactive?cloud=1&embed=studio&story=story-1&rev=rev-1',
+        createdAt: 100,
+        updatedAt: 100,
+      };
+      await extractTool(
+        active,
+        'opendesign_present',
+        { target: 'artifact', studio: 'tv', projectId: 'tv-proj-ig', storyId: 'story-1' },
+        { artifact: v1 },
+        'https://example.test',
+      );
+      await active.writes;
+      assert.equal(loaded.artifacts.length, 1);
+      assert.equal(loaded.artifacts[0]?.revision, 'rev-1');
+
+      // Re-presenting with advanced revision must update the stored artifact so Studio triggers in-place refresh
+      const v2 = {
+        ...v1,
+        revision: 'rev-2',
+        url: 'https://example.test/opentv-app/projects/tv-proj-ig/interactive?cloud=1&embed=studio&story=story-1&rev=rev-2',
+        updatedAt: 200,
+      };
+      await extractTool(
+        active,
+        'opendesign_present',
+        { target: 'artifact', studio: 'tv', projectId: 'tv-proj-ig', storyId: 'story-1' },
+        { artifact: v2 },
+        'https://example.test',
+      );
+      await active.writes;
+      assert.equal(loaded.artifacts.length, 1);
+      assert.equal(loaded.artifacts[0]?.revision, 'rev-2');
+      assert.match(loaded.artifacts[0]?.url ?? '', /rev=rev-2/);
+
+      // Persist & verify service.list('tv-proj-ig') finds the conversation linked by the interactive artifact
+      const stored = await service.list('tv-proj-ig');
+      assert.equal(stored.length, 1);
+      assert.equal(stored[0]?.id, chat.id);
+    } finally {
+      clearTimeout(active.timer);
+    }
+  } finally {
+    await service.close();
+  }
+}));
+
+test('SuperAgentConversations strips om_dpt_ tokens on persist and re-signs cloud design artifact URLs on read (OPEND-8724)', () => fixture(async store => {
+  const projectId = 'cb02aaf6-648a-5198-819c-a149f809bc04';
+  const expiredToken = 'om_dpt_eyJpYXQiOjE3OTgwMDAzOTksImV4cCI6MTc5ODAwMzk5OX0.expiredsig';
+  let signSeq = 0;
+  const designs = designProjectsFor(store.directory);
+  designs.setStores({
+    records: {
+      list: async () => [],
+      read: async () => null,
+      save: async () => {},
+      remove: async () => {},
+      versions: async () => ({ currentVersionId: null, versions: [] }),
+      addVersion: async () => undefined,
+      setCurrentVersion: async () => {},
+      comments: async () => [],
+      saveComments: async () => {},
+      readReceipt: async () => null,
+      writeReceipt: async () => {},
+      withLock: fn => fn(),
+    },
+    files: {
+      snapshot: async () => ({ revision: '1', files: [] }),
+      revision: async () => '1',
+      read: async () => null,
+      create: async () => ({}),
+      commit: async () => ({ revision: '1', files: [] }),
+      retain: async () => ({}),
+      remove: async () => {},
+      directory: () => undefined,
+    },
+    exports: {
+      save: async () => ({}),
+      read: async () => null,
+      latest: async () => null,
+      removeProject: async () => {},
+    },
+    previewBase: id => {
+      signSeq += 1;
+      return `https://preview.example.test/motion-api/design/raw/${id}/~t/om_dpt_fresh_${signSeq}.sig/`;
+    },
+    local: false,
+  });
+
+  const service = new SuperAgentConversations(store);
+  try {
+    const created = await service.create({
+      engine: 'codex',
+      model: 'default',
+      intent: 'design',
+      initialArtifact: {
+        id: `design:${projectId}`,
+        kind: 'design-project',
+        title: 'Kai Wen Portfolio',
+        projectId,
+        scenario: 'prototype',
+        entry: 'index.html',
+        revision: '1',
+        url: `${designRoutes.raw(projectId, 'index.html')}?rev=1#hero`,
+      },
+    });
+    const chatFile = path.join(store.directory, 'super-agent', 'chats', `${created.id}.json`);
+
+    // 0. create() immediately returns a freshly signed URL while disk storage strips om_dpt_.
+    assert.equal(
+      created.artifacts[0]?.url,
+      `https://preview.example.test/motion-api/design/raw/${projectId}/~t/om_dpt_fresh_1.sig/index.html?rev=1#hero`,
+    );
+    const createdRaw = await readFile(chatFile, 'utf8');
+    assert.doesNotMatch(createdRaw, /om_dpt_/);
+
+    // 1. Reading the chat mints a fresh signed om_dpt_ token for the artifact (preserving query + hash).
+    const firstRead = await service.get(created.id);
+    assert.equal(
+      firstRead.artifacts[0]?.url,
+      `https://preview.example.test/motion-api/design/raw/${projectId}/~t/om_dpt_fresh_2.sig/index.html?rev=1#hero`,
+    );
+
+    // 2. Updating the chat (which loads via get() with a signed URL and saves via saveChat()) strips
+    //    short-lived om_dpt_ tokens back to canonical raw path while preserving ?rev=1#hero.
+    await service.update(created.id, { pinned: true });
+    const persistedRaw = await readFile(chatFile, 'utf8');
+    const persisted = JSON.parse(persistedRaw) as { artifacts: Array<{ url?: string; title?: string }> };
+    assert.equal(persisted.artifacts[0]?.url, `${designRoutes.raw(projectId, 'index.html')}?rev=1#hero`);
+    assert.doesNotMatch(persistedRaw, /om_dpt_/);
+
+    // 3. Legacy stored rows that still contain an expired om_dpt_ token are also re-signed on read.
+    persisted.artifacts[0]!.url =
+      `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${expiredToken}/slides/deck.html?rev=7#slide-2`;
+    await writeFile(chatFile, JSON.stringify(persisted));
+    const legacyRead = await service.get(created.id);
+    assert.equal(
+      legacyRead.artifacts[0]?.url,
+      `https://preview.example.test/motion-api/design/raw/${projectId}/~t/om_dpt_fresh_4.sig/slides/deck.html?rev=7#slide-2`,
+    );
+  } finally {
+    await service.close();
   }
 }));

@@ -13,9 +13,11 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import * as motionLane from '../utils/motionLane';
+import { resetOdSessionChannelForTest } from './odSessionChannel';
 import { getCloudAuthHint, setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { markHostedAccountSignedOut, readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
-import { isOdSilentSignInPending, odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
+import { markHostedAccountSignedOut, readHostedAccountSummary, resetAccountSummaryCacheForTest, signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { isOdSilentSignInOptedOut, isOdSilentSignInPending, odSilentSignInFrame, odSilentSignInPage, optOutOfOdSilentSignIn, resetOdSilentSignInForTest } from './odSilentSignIn';
 import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 
@@ -65,6 +67,60 @@ it('does not sync after a manual sign-out', async () => {
 
   expect((await readHostedAccountSummary(false, true))?.state).toBe('signed-out');
   expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
+});
+
+function simulateBrowserFocus(target: EventTarget) {
+  target.dispatchEvent(new FocusEvent('focus'));
+}
+
+it('ODSM-157 ignores a late silent frame failure after explicit logout and stays signed out on reload', async () => {
+  const base = document.createElement('meta');
+  base.name = 'od-public-base';
+  base.content = '/studio';
+  base.dataset.origin = location.origin;
+  base.dataset.api = base.dataset.auth = base.dataset.assets = '/studio';
+  document.head.append(base);
+  resetPublicBaseCache();
+  const navigate = vi.spyOn(odSilentSignInPage, 'navigate').mockImplementation(() => {});
+  const redirect = vi.spyOn(motionLane, 'redirectAfterLogout').mockImplementation(() => {});
+  const logout = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+  vi.stubGlobal('fetch', logout);
+  let failFrame!: (authenticated: boolean) => void;
+  odSilentSignInFrame.run = vi.fn(() => new Promise<boolean>(resolve => { failFrame = resolve; }));
+  try {
+    const pending = readHostedAccountSummary(false, true, true);
+    expect(isOdSilentSignInPending()).toBe(true);
+    expect(odSilentSignInFrame.run).toHaveBeenCalledWith(expect.stringContaining('/studio/auth/login?'), expect.any(Number));
+    expect(isOdSilentSignInOptedOut()).toBe(false);
+
+    expect((await signOutHostedAccount()).state).toBe('signed-out');
+    expect(logout).toHaveBeenCalledWith('/auth/logout', expect.objectContaining({ method: 'POST' }));
+    expect(redirect).toHaveBeenCalledOnce();
+    expect(isOdSilentSignInOptedOut()).toBe(true);
+    failFrame(false);
+    expect((await pending).state).toBe('signed-out');
+    expect(isOdSilentSignInPending()).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+
+    simulateBrowserFocus(window);
+    hooks.request.mockRejectedValueOnce(unauthorized());
+    expect((await readHostedAccountSummary(false, true)).state).toBe('signed-out');
+
+    // A reload resets page-local guards, but keeps the browser's logout preference.
+    resetOdSilentSignInForTest();
+    resetAccountSummaryCacheForTest();
+    hooks.request.mockRejectedValueOnce(unauthorized());
+    expect((await readHostedAccountSummary(false, true)).state).toBe('signed-out');
+    expect(hooks.request).toHaveBeenCalledTimes(2);
+    expect(odSilentSignInFrame.run).toHaveBeenCalledOnce();
+    expect(navigate).not.toHaveBeenCalled();
+  } finally {
+    resetOdSessionChannelForTest();
+    base.remove();
+    resetPublicBaseCache();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
 });
 
 it('keeps the hosted guest shell free of private account reads when silent sign-in misses', async () => {

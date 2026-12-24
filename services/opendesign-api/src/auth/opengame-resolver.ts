@@ -22,6 +22,7 @@ export interface OpenGameResolverOptions {
   baseUrl: string;
   serviceToken: string;
   appPublicOrigin: string;
+  mergedOrigins?: readonly string[];
   fetcher?: typeof fetch;
   timeoutMs?: number;
 }
@@ -171,8 +172,8 @@ export function createOpenGameIdentityResolver(options: OpenGameResolverOptions)
 
   function assertMutationOriginIfCookieBacked(req: IncomingMessage, creds: { cookie?: string; authorization?: string }) {
     // Enforce same-origin CSRF check on mutating browser requests before resolving the session.
-    if (isMutatingHttpMethod(req.method) && !creds.authorization) {
-      verifyBrowserSameOrigin(req, expectedOrigin);
+    if (isMutatingHttpMethod(req.method) && (creds.cookie || !creds.authorization)) {
+      verifyBrowserSameOrigin(req, expectedOrigin, options.mergedOrigins);
     }
   }
 

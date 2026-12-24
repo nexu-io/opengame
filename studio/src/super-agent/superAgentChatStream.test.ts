@@ -2,8 +2,8 @@
 // missed an event (OPEND-6160).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
-import { chatStreamUpdate } from '../../../shared/super-agent-stream';
-import { clearSuperAgentCache, peekCachedSuperAgentChat, subscribeSuperAgentChat } from './superAgentClient';
+import { chatStreamSnapshot, chatStreamUpdate } from '../../../shared/super-agent-stream';
+import { clearSuperAgentCache, getSuperAgentChat, peekCachedSuperAgentChat, subscribeSuperAgentChat } from './superAgentClient';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
@@ -66,6 +66,59 @@ describe('conversation stream', () => {
 
     unsubscribe();
     expect(FakeEventSource.instances[1].closed).toBe(true);
+  });
+
+  it.each(['snapshot', 'gap'])('ODSM-114 resumes one running task at event 3 after a disconnect (%s)', async mode => {
+    const first = chat('Building', 1);
+    const second = chat('Building the game', 2);
+    const final = chat('Built the game', 3);
+    final.state = 'idle';
+    final.messages[1].status = 'completed';
+    const shown: SuperAgentChat[] = [];
+    const onError = vi.fn();
+    const read = vi.fn(async () => Response.json({ conversation: final }));
+    vi.stubGlobal('fetch', read);
+    const unsubscribe = subscribeSuperAgentChat(first.id, next => shown.push(next), onError);
+    try {
+      const stream = FakeEventSource.instances[0];
+      const one = chatStreamUpdate(undefined, first, '1');
+      stream.emit(one.update.event, one.update.data, '1');
+      // The browser is reconnecting. Event 2 remains on the server.
+      stream.onerror?.();
+      const two = chatStreamUpdate(one.state, second, '2');
+      expect(onError).toHaveBeenCalledOnce();
+      expect(shown).toEqual([first]);
+      expect(shown[0].state).toBe('running');
+      expect(stream.closed).toBe(false);
+      expect(FakeEventSource.instances).toHaveLength(1);
+
+      const three = chatStreamUpdate(two.state, final, '3');
+      expect(three.update.event).toBe('chat-patch');
+      if (mode === 'snapshot') {
+        // A normal reconnect starts with the running task as of the last server event.
+        stream.emit('chat', chatStreamSnapshot(two.state), '2');
+        expect(shown).toEqual([first, second]);
+        stream.emit(three.update.event, three.update.data, '3');
+        expect(FakeEventSource.instances).toHaveLength(1);
+      } else {
+        // A delta based on the missing event must trigger a full subscription.
+        stream.emit(three.update.event, three.update.data, '3');
+        expect(shown).toEqual([first]);
+        expect(stream.closed).toBe(true);
+        expect(FakeEventSource.instances).toHaveLength(2);
+        const resumed = FakeEventSource.instances[1];
+        expect(resumed.url).toBe(stream.url);
+        resumed.emit('chat', chatStreamSnapshot(three.state), '3');
+      }
+      const { conversation } = await getSuperAgentChat(first.id, { fresh: true });
+      expect(read).toHaveBeenCalledOnce();
+      expect(shown.at(-1)).toEqual(conversation);
+      expect(conversation).toEqual(final);
+      expect(shown.map(value => value.updatedAt)).toEqual(mode === 'snapshot' ? [1, 2, 3] : [1, 3]);
+    } finally {
+      unsubscribe();
+    }
+    expect(FakeEventSource.instances.every(stream => stream.closed)).toBe(true);
   });
 
   it('retires the unscoped startup stream when the cache identity is established', () => {

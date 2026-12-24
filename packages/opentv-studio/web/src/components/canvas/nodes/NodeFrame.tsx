@@ -10,6 +10,7 @@ import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
 import RiKey2Line from 'open-design-ui/icons/key-2-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
+import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiTimeLine from 'open-design-ui/icons/time-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
@@ -100,6 +101,13 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const isMultiSelect = useAppStore((s) => s.selectedNodeIds.length > 1);
   const active = useAppStore((s) => s.selectedNodeIds.length === 1 && s.selectedNodeId === id);
   const runNode = useAppStore((s) => s.runNode);
+  const selectNodeTake = useAppStore((s) => s.selectNodeTake);
+  const takes = data.takeHistory ?? [];
+  const takeCount = takes.length;
+  const activeTakeIdx =
+    takeCount > 0
+      ? Math.max(0, Math.min(data.activeTakeIndex ?? takeCount - 1, takeCount - 1))
+      : 0;
   const { activeConnect, pendingConnect, directorBranches, onPortQuickAdd } = useCanvasInteraction();
   const updateNodeInternals = useUpdateNodeInternals();
   const nodeRootRef = useRef<HTMLDivElement | null>(null);
@@ -362,6 +370,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         isQueued && 'queued',
         isError && 'error',
         isStale && 'stale',
+        takeCount > 1 && 'otv-node-has-takes',
         errorNumber && 'preflight-error',
       )}
       data-connect-target={isConnectTargetHovered ? 'true' : undefined}
@@ -388,6 +397,34 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         </div>
 
         <div className="otv-node-eyebrow-right">
+          {takeCount > 1 && (
+            <Button
+              type="button"
+              variant="plain"
+              className="otv-badge otv-node-take-pill nodrag"
+              data-testid="node-take-stack-btn"
+              disabled={isBusy}
+              title={
+                isZh
+                  ? `切换生成版本（第 ${activeTakeIdx + 1} / ${takeCount} 版）`
+                  : `Cycle version (${activeTakeIdx + 1} of ${takeCount})`
+              }
+              aria-label={
+                isZh
+                  ? `切换生成版本，当前第 ${activeTakeIdx + 1} 共 ${takeCount} 版`
+                  : `Cycle generated version, currently ${activeTakeIdx + 1} of ${takeCount}`
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isBusy) return;
+                const nextIdx = (activeTakeIdx + 1) % takeCount;
+                void selectNodeTake(id, nextIdx);
+              }}
+            >
+              <RiStackLine size={11} aria-hidden="true" />
+              <span>{activeTakeIdx + 1}/{takeCount}</span>
+            </Button>
+          )}
           {isStale && (
             <Button
               type="button"

@@ -577,7 +577,8 @@ export type SuperAgentTurnActivity = {
 /** A Pilot turn blocked until the user addresses a billing or model access issue. */
 export type SuperAgentPilotFailure =
   | { code: 'quota_exceeded'; canContinue: false; guidance: 'top_up' }
-  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' };
+  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' }
+  | { code: 'model_unavailable'; canContinue: false; guidance: 'choose_model' };
 
 export type SuperAgentActionCardKind =
   | 'sign_in'
@@ -603,8 +604,8 @@ export type SuperAgentActionCard = {
 };
 
 /** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
-export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
-export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
+export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied|signup_grant_required|signup_grant_restricted|signup_grant_unsupported_operation/i;
+export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|signup_grant_(?:exhausted|expired|insufficient|unavailable)|\b402\b/i;
 export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
@@ -2469,10 +2470,10 @@ export function modeToSuperAgentIntent(mode?: SuperAgentModeId | SuperAgentInten
   }
 }
 
-const TV_CANVAS_ARTIFACT_URL_RE = /^(?:https?:\/\/[^/?#]+)?\/opentv-app\/projects\/[^/?#]+\/canvas\/[^/?#]+/;
+const TV_STUDIO_ARTIFACT_URL_RE = /^(?:https?:\/\/[^/?#]+)?\/opentv-app\/projects\/[^/?#]+\/(?:canvas\/[^/?#]+|interactive(?:\/[^/?#]+)?(?:[?#].*)?$)/;
 
-function isTvCanvasWebArtifact(artifact: Pick<SuperAgentArtifact, 'kind' | 'url'>): boolean {
-  return artifact.kind === 'web' && typeof artifact.url === 'string' && TV_CANVAS_ARTIFACT_URL_RE.test(artifact.url);
+function isTvStudioWebArtifact(artifact: Pick<SuperAgentArtifact, 'kind' | 'url'>): boolean {
+  return artifact.kind === 'web' && typeof artifact.url === 'string' && TV_STUDIO_ARTIFACT_URL_RE.test(artifact.url);
 }
 
 export function artifactToSuperAgentIntent(
@@ -2486,7 +2487,7 @@ export function artifactToSuperAgentIntent(
     case 'asset-video':
       return 'video';
     case 'web':
-      return isTvCanvasWebArtifact(artifact) ? 'tv' : undefined;
+      return isTvStudioWebArtifact(artifact) ? 'tv' : undefined;
     case 'asset-image':
       return 'image';
     case 'asset-audio':
@@ -2667,7 +2668,7 @@ export function hasSuperAgentPrimaryProject(
   if (chat.projectKind === 'game' || chat.projectKind === 'motion' || chat.projectKind === 'design') {
     return true;
   }
-  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind) || isTvCanvasWebArtifact(a));
+  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind) || isTvStudioWebArtifact(a));
 }
 
 const DOWNGRADABLE_STUDIO_PROJECT_INTENTS = new Set<SuperAgentIntent>([

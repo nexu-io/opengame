@@ -1,8 +1,9 @@
 import { IconButton } from "open-design-ui/icon-button";
+import { Slider } from "open-design-ui/slider";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
-import { memo, useState, type CSSProperties } from "react";
+import { memo, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
 
@@ -12,6 +13,15 @@ interface VolumeControlProps {
   disabled: boolean;
   setAudioMuted: (muted: boolean) => void;
   setAudioVolume: (volume: number) => void;
+}
+
+interface SliderGestureSnapshot {
+  audioMuted: boolean;
+  audioVolume: number;
+  previewed: boolean;
+  mutedChanged: boolean;
+  aborting: boolean;
+  restored: boolean;
 }
 
 function VolumeIcon({ muted, volume }: { muted: boolean; volume: number }) {
@@ -31,14 +41,47 @@ export const VolumeControl = memo(function VolumeControl({
 }: VolumeControlProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const lastPreviewRef = useRef<number | null>(null);
+  const gestureRef = useRef<SliderGestureSnapshot | null>(null);
   // Show effective output while retaining the saved level for unmute.
   const percentage = audioMuted ? 0 : Math.round(audioVolume * 100);
   const silent = audioMuted || audioVolume === 0;
   const muteLabel = t(silent ? "Unmute audio" : "Mute audio");
+  const applyVolume = (next: number) => {
+    const volume = next / 100;
+    setAudioVolume(volume);
+    if (audioMuted && volume > 0) {
+      if (gestureRef.current) gestureRef.current.mutedChanged = true;
+      setAudioMuted(false);
+    }
+  };
+  const restoreAbortedGesture = (gesture: SliderGestureSnapshot) => {
+    lastPreviewRef.current = null;
+    if (gesture.restored) return;
+    gesture.restored = true;
+    if (!gesture.previewed) return;
+    if (gesture.mutedChanged || audioMuted !== gesture.audioMuted) {
+      setAudioMuted(gesture.audioMuted);
+    }
+    setAudioVolume(gesture.audioVolume);
+  };
+  const finishAbortEvent = () => {
+    const gesture = gestureRef.current;
+    if (!gesture?.aborting) return;
+    if (gesture.restored) {
+      gestureRef.current = null;
+    } else {
+      gesture.aborting = false;
+    }
+  };
 
   return <Popover.Root open={open} onOpenChange={(next, details) => {
     // Clicking toggles mute; hover and keyboard focus expose the volume slider.
     if (details.reason === "trigger-press") { details.cancel(); return; }
+    if (!next) {
+      lastPreviewRef.current = null;
+      gestureRef.current = null;
+    }
     setOpen(next);
   }}>
     <Popover.Trigger openOnHover delay={150} closeDelay={250}
@@ -57,16 +100,78 @@ export const VolumeControl = memo(function VolumeControl({
     <Popover.Portal container={typeof document !== "undefined" ? document.fullscreenElement as HTMLElement ?? undefined : undefined}>
       <Popover.Positioner side="top" align="center" sideOffset={6} collisionPadding={8} className="z-150">
         <Popover.Popup initialFocus={false} finalFocus={false} aria-label={t("Preview volume")}
-          className="hf-floating-motion flex flex-col items-center gap-2 rounded-lg bg-surface p-3 text-text-1 shadow-menu outline-none">
-          <span className="font-mono text-[11px] tabular-nums">{percentage}%</span>
-          <input type="range" min="0" max="100" step="1" value={percentage} disabled={disabled}
-            aria-label={t("Preview volume")} aria-orientation="vertical" aria-valuetext={`${percentage}%`}
-            className="hf-volume-vertical-range" style={{ "--volume-progress": `${percentage}%` } as CSSProperties}
-            onChange={event => {
-              const volume = Number(event.currentTarget.value) / 100;
-              setAudioVolume(volume);
-              if (audioMuted && volume > 0) setAudioMuted(false);
-            }} />
+          className="hf-floating-motion flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-text-1 shadow-menu outline-none">
+          <div
+            className="contents"
+            onPointerDownCapture={(event) => {
+              if (disabled) return;
+              if (!(event.target instanceof Element) || !event.target.closest("[data-slider-control]")) return;
+              // Secondary-button presses (e.g. right-click abort) must not overwrite
+              // the slider's drag-start snapshot before contextmenu runs.
+              if (event.button !== 0) {
+                event.stopPropagation();
+                return;
+              }
+              if (!gestureRef.current || !gestureRef.current.previewed) {
+                gestureRef.current = {
+                  audioMuted,
+                  audioVolume,
+                  previewed: false,
+                  mutedChanged: false,
+                  aborting: false,
+                  restored: false,
+                };
+              }
+            }}
+            onKeyDownCapture={(event) => {
+              if (event.key === "Escape" && gestureRef.current) {
+                gestureRef.current.aborting = true;
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") finishAbortEvent();
+            }}
+            onContextMenuCapture={() => {
+              if (gestureRef.current) gestureRef.current.aborting = true;
+            }}
+            onContextMenu={finishAbortEvent}
+          >
+            <Slider
+              label={t("Preview volume")}
+              min={0}
+              max={100}
+              step={1}
+              value={percentage}
+              disabled={disabled}
+              onPreview={(next) => {
+                const gesture = gestureRef.current;
+                if (gesture?.aborting) {
+                  restoreAbortedGesture(gesture);
+                  return;
+                }
+                if (gesture) gesture.previewed = true;
+                lastPreviewRef.current = next;
+                applyVolume(next);
+              }}
+              onCommit={(next) => {
+                const gesture = gestureRef.current;
+                if (gesture?.aborting) {
+                  restoreAbortedGesture(gesture);
+                  return;
+                }
+                const duplicate = lastPreviewRef.current === next;
+                lastPreviewRef.current = null;
+                gestureRef.current = null;
+                if (!duplicate) applyVolume(next);
+              }}
+              onTrack={() => {
+                lastPreviewRef.current = null;
+                gestureRef.current = null;
+              }}
+              className="w-24 data-disabled:cursor-not-allowed data-disabled:opacity-30"
+            />
+          </div>
+          <span className="min-w-8 text-right font-mono text-step-11 tabular-nums">{percentage}%</span>
         </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>

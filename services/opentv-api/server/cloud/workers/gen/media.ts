@@ -253,7 +253,7 @@ export async function writeTake(
     WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
   )
   UPDATE tv_canvases c SET graph=jsonb_set(c.graph, ARRAY['nodes',t.idx,'data'],
-    t.data || jsonb_build_object('takes', t.history || $5::jsonb, 'takeHistory', t.history || $5::jsonb)
+    (t.data - 'errorCode' - 'errorMessage') || jsonb_build_object('takes', t.history || $5::jsonb, 'takeHistory', t.history || $5::jsonb)
     || CASE WHEN $6::bigint >= COALESCE((t.data->>'activeOrderSeq')::bigint,0) THEN
        jsonb_build_object('activeOrderSeq',$6::bigint,'activeTakeIndex',jsonb_array_length(t.history),
          'outputAssets',$5::jsonb->'outputAssets','lastJobId',$7::text,'status','completed')
@@ -280,9 +280,50 @@ export async function writeTextTake(
     WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
   )
   UPDATE tv_canvases c SET graph=jsonb_set(c.graph, ARRAY['nodes',t.idx,'data'],
-    t.data || jsonb_build_object('outputText', $5::text, 'activeOrderSeq', $6::bigint, 'lastJobId', $7::text, 'status', 'completed'))
+    (t.data - 'errorCode' - 'errorMessage') || jsonb_build_object('outputText', $5::text, 'activeOrderSeq', $6::bigint, 'lastJobId', $7::text, 'status', 'completed'))
     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3`,
     [ws, project, canvas, node, outputText, seq, job]);
   if (updated.rowCount !== 1) throw new Error('Text completion target no longer exists');
   return { projectId: project, canvasId: canvas };
+}
+
+/**
+ * Persists a terminal job failure (`status='error'`, `errorCode`, `errorMessage`, `lastJobId`)
+ * back onto the node in `tv_canvases.graph` so failed or timed-out jobs NEVER silently revert
+ * to blank `idle` nodes without an error reason (OPEND-8748).
+ */
+export async function writeNodeFailure(
+  cx: PoolClient,
+  ws: string,
+  job: string,
+  errorCode: string | null,
+  errorMessage: string | null,
+): Promise<{ projectId: string; canvasId: string } | undefined> {
+  const { rows: [row] } = await cx.query<{ project_id: string; canvas_id: string; node_id: string }>(
+    `SELECT r.project_id, r.canvas_id, j.node_id
+     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+     WHERE j.workspace_id=$1 AND j.job_id=$2`,
+    [ws, job],
+  );
+  if (!row) return undefined;
+  const { project_id: project, canvas_id: canvas, node_id: node } = row;
+  const code = (errorCode || 'GENERATION_FAILED').slice(0, 80);
+  const message = (errorMessage || 'Generation failed.').slice(0, 500);
+  const updated = await cx.query(
+    `WITH target AS (
+       SELECT (n.idx-1)::text AS idx, n.item->'data' AS data
+       FROM tv_canvases c, jsonb_array_elements(c.graph->'nodes') WITH ORDINALITY n(item,idx)
+       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 AND n.item->>'id'=$4 FOR UPDATE OF c
+     )
+     UPDATE tv_canvases c SET graph=jsonb_set(c.graph, ARRAY['nodes',t.idx,'data'],
+       t.data || jsonb_build_object(
+         'status', 'error',
+         'errorCode', $5::text,
+         'errorMessage', $6::text,
+         'lastJobId', $7::text
+       ))
+     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3`,
+    [ws, project, canvas, node, code, message, job],
+  );
+  return updated.rowCount ? { projectId: project, canvasId: canvas } : undefined;
 }

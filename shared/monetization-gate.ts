@@ -51,6 +51,8 @@ export const PLAN_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'account_not_entitled',
   'plan_not_entitled',
   'tier_model_not_entitled', 'signup_grant_restricted',
+  'signup_grant_required',
+  'signup_grant_unsupported_operation',
   'tier_request_kind_not_entitled',
   'model_access_denied',
   'plan_required',
@@ -74,6 +76,7 @@ export const BALANCE_GATE_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   'signup_grant_exhausted',
   'signup_grant_expired',
   'signup_grant_insufficient',
+  'signup_grant_unavailable',
   'quota_exceeded',
   ...BILLING_ATTENTION_ERROR_CODES,
 ]);
@@ -135,7 +138,12 @@ export const BILLING_ATTENTION_ERROR_RE = new RegExp(
 );
 
 export const LOW_BALANCE_ERROR_RE = new RegExp(
-  `${codeWordPattern(BALANCE_GATE_ERROR_CODES)}|balance is too low|insufficient balance|insufficient credits|credits exhausted|out of credits|quota depleted|quota exceeded|billing past due|billing needs attention|\\b402\\b`,
+  `${codeWordPattern(BALANCE_GATE_ERROR_CODES)}|balance is too low|low[_ ]balance|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|insufficient[_ ]funds|not enough credits|not enough balance|credits exhausted|out of credits|quota depleted|quota exhausted|quota exceeded|weekly quota|free quota|free credits|payment required|billing past due|billing needs attention|\\b402\\b`,
+  'i',
+);
+
+const BALANCE_EXHAUSTED_TEXT_RE = new RegExp(
+  `${codeWordPattern(BALANCE_GATE_ERROR_CODES)}|balance is too low|low[_ ]balance|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|insufficient[_ ]funds|not enough credits|not enough balance|credits exhausted|out of credits|quota depleted|quota exhausted|quota exceeded|weekly quota|free quota|free credits|payment required|\\bhttp\\s*402\\b|\\bstatus\\s*402\\b|\\b402\\s+payment\\b`,
   'i',
 );
 
@@ -209,6 +217,7 @@ function resolveBalanceReason(
 function isBalanceExhaustedMessage(message: string): boolean {
   return (
     BILLING_ATTENTION_ERROR_RE.test(message)
+    || BALANCE_EXHAUSTED_TEXT_RE.test(message)
     || message.includes('balance is too low')
     || message.includes('insufficient balance')
     || message.includes('insufficient credits')

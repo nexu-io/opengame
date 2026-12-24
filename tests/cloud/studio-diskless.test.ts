@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerStudioSaveCases } from './studio-save-cases.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { parseHTMLContent } from '@hyperframes/core/compiler';
@@ -564,7 +565,7 @@ class MockStorage implements StoragePort {
   async ensureBucketAndCors(): Promise<void> {}
 }
 
-function createStudioTestEnv(options?: {
+export function createStudioTestEnv(options?: {
   renderProgressKeepaliveMs?: number;
   programmatic?: boolean;
   fontCatalog?: Parameters<typeof createDisklessStudioApp>[0]['fontCatalog'];
@@ -692,9 +693,7 @@ function createStudioTestEnv(options?: {
   };
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 describe('Zero Local ProjectDir Disk Writes Guard', () => {
   it('verifies no service or studio file writes to local filesystem or references HYPERFRAMES_HISTORY_ROOT', async () => {
@@ -1276,6 +1275,7 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.equal(loads.mock.callCount(), 2);
   });
 
+  registerStudioSaveCases(createStudioTestEnv);
   it('accepts ordered web edits even without patch storage and keeps semantic execution behind programmatic entry points', async t => {
     const env = createStudioTestEnv();
     const {projectId} = await env.workspace.createProject(env.auth);

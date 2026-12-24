@@ -26,6 +26,7 @@ export interface ComposerAttachmentItem {
   mimeType?: string;
   sizeBytes?: number;
   previewUrl?: string;
+  detail?: string;
 }
 
 export function FileKindIcon({
@@ -63,6 +64,10 @@ export function FileKindIcon({
 function AttachmentThumb({ item }: { item: ComposerAttachmentItem }) {
   const [failed, setFailed] = useState(false);
   const visual = getFileVisualKind(item.name, item.mimeType, item.kind);
+  if (visual === 'video' && item.previewUrl?.startsWith('blob:') && !failed) {
+    return <video className="otv-att-chip-thumb" muted playsInline preload="metadata"
+      src={item.previewUrl} aria-hidden="true" onError={() => setFailed(true)} />;
+  }
   if (visual === 'image' && item.previewUrl && !failed) {
     return (
       <img
@@ -131,12 +136,14 @@ export function ComposerAttachmentTray({
               >
                 <AttachmentThumb item={item} />
                 <span className="otv-att-chip-name">{label}</span>
+                {item.detail && <span>{item.detail}</span>}
                 {selected && <RiCheckLine size={13} aria-hidden="true" />}
               </Button>
             ) : (
               <span className="otv-att-chip-main">
                 <AttachmentThumb item={item} />
                 <span className="otv-att-chip-name">{label}</span>
+                {item.detail && <span>{item.detail}</span>}
               </span>
             )}
             {!readOnly && onRemove && (

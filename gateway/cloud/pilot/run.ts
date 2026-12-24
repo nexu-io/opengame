@@ -50,10 +50,10 @@ import {
   type PilotContextProject, type PilotGame,
 } from './input.ts';
 import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
-import { parseTvCanvasArtifactUrl } from '../../../shared/tv-studio-host.ts';
+import { parseTvStudioArtifactUrl } from '../../../shared/tv-studio-host.ts';
 import type { TvCanvasSummaryInput } from './tv-canvas-summary.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
-import { ATTACHMENTS_MOUNT, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
+import { ATTACHMENTS_MOUNT, isPilotModelUnavailableCode, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
 import {
   PILOT_PROCESSING_IDLE_TIMEOUT_MS,
@@ -271,6 +271,16 @@ function isUncertain(error: unknown): boolean {
 }
 
 function failedTurn(error: string, code?: string | null): PilotTurnFailure {
+  if (isPilotModelUnavailableCode(code)) {
+    return withPilotFailureReason(
+      {
+        state: 'failed',
+        error,
+        pilotFailure: { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' },
+      },
+      code,
+    );
+  }
   switch (code) {
     case 'timeout':
       return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
@@ -306,7 +316,9 @@ function sessionErrorMessage(error: unknown): string {
 }
 
 function rejectionMessage(error: unknown): string {
-  switch (errorCode(error)) {
+  const code = errorCode(error);
+  if (isPilotModelUnavailableCode(code)) return PILOT_MESSAGES.modelUnavailable;
+  switch (code) {
     case 'input_too_large':
     case 'body_too_large':
       return PILOT_MESSAGES.inputTooLarge;
@@ -315,8 +327,6 @@ function rejectionMessage(error: unknown): string {
     case 'rate_limited':
     case 'authorization_unavailable':
       return PILOT_MESSAGES.unavailable;
-    case 'unknown_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'quota_exceeded':
@@ -337,6 +347,7 @@ function rejectionMessage(error: unknown): string {
  * without it the reason counts as retryable, as the protocol says.
  */
 export function pilotFailureMessage(reason: string | null | undefined, retryable?: boolean): string {
+  if (isPilotModelUnavailableCode(reason)) return PILOT_MESSAGES.modelUnavailable;
   switch (reason) {
     case 'rate_limited':
       return PILOT_MESSAGES.rateLimited;
@@ -346,9 +357,6 @@ export function pilotFailureMessage(reason: string | null | undefined, retryable
     case 'stream_error':
     case 'worker_retry':
       return PILOT_MESSAGES.temporarilyUnavailable;
-    case 'model_not_found':
-    case 'no_model':
-      return PILOT_MESSAGES.modelUnavailable;
     case 'model_not_entitled':
       return PILOT_MESSAGES.modelNotEntitled;
     case 'auth_failed':
@@ -1259,7 +1267,7 @@ export async function runPilotTurn(
     const chatProjectHint = (record: ChatProjectRecord): Omit<PilotContextProject, 'record'> => {
       if (record.studio === 'tv') {
         const artifact = chat.artifacts.findLast(item =>
-          item.kind === 'web' && parseTvCanvasArtifactUrl(item.url)?.projectId === record.projectId);
+          item.kind === 'web' && parseTvStudioArtifactUrl(item.url)?.projectId === record.projectId);
         const attachment = chat.messages.flatMap(message => message.attachments ?? [])
           .findLast(item => item.kind === 'tv-project' && item.id === record.projectId);
         const title = artifact?.title || attachment?.title;
@@ -1331,12 +1339,12 @@ export async function runPilotTurn(
           const activeArtifact = chat.activeArtifactId
             ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
             : undefined;
-          const activeTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+          const activeTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
           const matchedCanvasId =
             (activeTarget?.projectId === tvProjectId ? activeTarget.canvasId : undefined)
             ?? chat.artifacts
-              .map(item => (item.kind === 'web' ? parseTvCanvasArtifactUrl(item.url) : null))
-              .findLast(target => target?.projectId === tvProjectId)?.canvasId;
+              .map(item => (item.kind === 'web' ? parseTvStudioArtifactUrl(item.url) : null))
+              .findLast(target => target?.projectId === tvProjectId && target.canvasId)?.canvasId;
           activeTvCanvas = {
             projectId: tvProjectId,
             ...(matchedCanvasId ? { canvasId: matchedCanvasId } : {}),
@@ -1351,7 +1359,7 @@ export async function runPilotTurn(
       }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const tvTarget = activeArtifact?.kind === 'web' ? parseTvCanvasArtifactUrl(activeArtifact.url) : null;
+        const tvTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
         if (tvTarget && /^[\w-]{1,128}$/.test(tvTarget.projectId)) {
           activeRecord = {
             studio: 'tv',
@@ -1361,7 +1369,7 @@ export async function runPilotTurn(
           };
           activeTvCanvas = {
             projectId: tvTarget.projectId,
-            canvasId: tvTarget.canvasId,
+            ...(tvTarget.canvasId ? { canvasId: tvTarget.canvasId } : {}),
           };
         } else {
           const activeStudio = activeArtifact?.kind === 'game-project'

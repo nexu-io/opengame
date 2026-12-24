@@ -18,6 +18,10 @@
   font-weight: 650;
   line-height: 1.14;
   letter-spacing: -0.034em;
+  color: var(--motion-strong);
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-headline .om-fr-hero-title {
   background: linear-gradient(
     180deg,
     var(--motion-strong) 24%,
@@ -54,24 +58,35 @@
   height: auto;
   padding: 14px 16px 14px 18px;
   border-radius: 20px;
-  background: color-mix(in srgb, var(--motion-strong) 6.5%, var(--motion-bg));
-  border: 0;
-  box-shadow: none;
-  transition: background-color 160ms var(--motion-ease-out), border-color 160ms var(--motion-ease-out);
+  background: var(--motion-raised);
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  box-shadow:
+    0 2px 6px -1px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 4%, transparent),
+    0 12px 32px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 9%, transparent);
+  transition:
+    background-color 160ms var(--motion-ease-out),
+    border-color 160ms var(--motion-ease-out),
+    box-shadow 180ms var(--motion-ease-out);
 }
 
 .om-sume-composer-panel:hover {
-  background: color-mix(in srgb, var(--motion-strong) 7.5%, var(--motion-bg));
-  box-shadow: none;
+  background: var(--motion-raised);
+  border-color: color-mix(in srgb, var(--motion-strong) 16%, transparent);
+  box-shadow:
+    0 3px 10px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 5%, transparent),
+    0 16px 36px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 11%, transparent);
 }
 
 .om-sume-composer-panel:focus-within {
-  background: color-mix(in srgb, var(--motion-strong) 8.5%, var(--motion-bg));
-  box-shadow: none;
+  background: var(--motion-raised);
+  border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--motion-strong) 5%, transparent),
+    0 16px 38px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 12%, transparent);
 }
 
 .om-sume-composer-panel[data-drag-over="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 11%, var(--motion-bg));
+  background: var(--motion-panel);
   outline: 1.5px dashed color-mix(in srgb, var(--motion-strong) 34%, transparent);
   outline-offset: -1.5px;
 }
@@ -268,7 +283,7 @@
 }
 
 .om-sume-composer-input::placeholder {
-  color: color-mix(in srgb, var(--motion-strong) 34%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 40%, transparent);
 }
 
 /* Bottom Borderless Toolbar inside Composer */
@@ -302,7 +317,7 @@
   border-radius: 7px;
   font-size: 12px;
   font-weight: 500;
-  color: color-mix(in srgb, var(--motion-strong) 56%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 68%, transparent);
   background: transparent;
   border: 0;
   white-space: nowrap;
@@ -313,7 +328,7 @@
 
 .om-sume-ghost-select:hover {
   color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 5.5%, transparent);
 }
 
 .om-sume-select-caret {
@@ -327,12 +342,20 @@
   min-width: 148px;
   padding: 6px !important;
   border-radius: 16px !important;
-  border: 1px solid color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
+  background: var(--motion-raised) !important;
+  box-shadow:
+    0 4px 12px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 6%, transparent),
+    0 20px 44px -14px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 14%, transparent) !important;
+  outline: none !important;
+}
+
+:where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-select-menu {
   background: var(--motion-panel, var(--motion-mcp-page-bg)) !important;
+  border-color: color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent) !important;
   box-shadow:
     0 28px 64px -16px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 88%, transparent),
     0 1px 0 color-mix(in srgb, var(--motion-neutral-n0) 5%, transparent) inset !important;
-  outline: none !important;
 }
 
 .om-sume-select-menu--rich {
@@ -344,7 +367,7 @@
   border-radius: 10px !important;
   font-size: 12.5px;
   background: transparent !important;
-  color: color-mix(in srgb, var(--motion-neutral-n0) 72%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 80%, transparent);
   transition: background-color 140ms ease, color 140ms ease !important;
 }
 
@@ -368,7 +391,7 @@
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1.3;
-  color: color-mix(in srgb, var(--motion-neutral-n0) 78%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 88%, transparent);
   transition: color 140ms ease;
 }
 
@@ -376,38 +399,38 @@
   font-size: 11px;
   font-weight: 400;
   line-height: 1.25;
-  color: color-mix(in srgb, var(--motion-neutral-n0) 36%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 48%, transparent);
   transition: color 140ms ease;
 }
 
 .om-sume-select-item[data-selected="true"] {
-  background: color-mix(in srgb, var(--motion-neutral-n0) 3.8%, transparent) !important;
-  color: var(--motion-neutral-n0);
+  background: color-mix(in srgb, var(--motion-strong) 4.5%, transparent) !important;
+  color: var(--motion-strong);
 }
 
 .om-sume-select-item[data-selected="true"] .om-sume-select-item-copy strong {
-  color: var(--motion-neutral-n0);
-  font-weight: 550;
+  color: var(--motion-strong);
+  font-weight: 600;
 }
 
 .om-sume-select-item[data-selected="true"] .om-sume-select-item-copy small {
-  color: color-mix(in srgb, var(--motion-neutral-n0) 48%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 56%, transparent);
 }
 
 .om-sume-select-item:hover,
 .om-sume-select-item[data-highlighted] {
-  background: color-mix(in srgb, var(--motion-neutral-n0) 6.2%, transparent) !important;
-  color: var(--motion-neutral-n0) !important;
+  background: color-mix(in srgb, var(--motion-strong) 6%, transparent) !important;
+  color: var(--motion-strong) !important;
 }
 
 .om-sume-select-item:hover .om-sume-select-item-copy strong,
 .om-sume-select-item[data-highlighted] .om-sume-select-item-copy strong {
-  color: var(--motion-neutral-n0);
+  color: var(--motion-strong);
 }
 
 .om-sume-select-item:hover .om-sume-select-item-copy small,
 .om-sume-select-item[data-highlighted] .om-sume-select-item-copy small {
-  color: color-mix(in srgb, var(--motion-neutral-n0) 50%, transparent);
+  color: color-mix(in srgb, var(--motion-strong) 58%, transparent);
 }
 
 .om-sume-composer-actions {
@@ -530,9 +553,10 @@
   height: 32px;
   padding: 0 11px;
   border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent);
-  background: color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg));
-  color: color-mix(in srgb, var(--motion-strong) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent);
+  background: var(--motion-raised);
+  box-shadow: var(--motion-shadow-xs);
+  color: color-mix(in srgb, var(--motion-strong) 76%, transparent);
   font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -543,13 +567,15 @@
 :root[data-motion-ui][data-motion-studio]:not([data-theme="paper"]) .om-ads-industry-select {
   background: var(--motion-entitlement-surface-card);
   border-color: color-mix(in srgb, var(--motion-neutral-n0) 7%, transparent);
+  box-shadow: none;
   color: color-mix(in srgb, var(--motion-neutral-n0) 72%, transparent);
 }
 
 .om-ads-industry-select:hover,
 .om-ads-industry-select[data-filtered="true"] {
   color: var(--motion-strong);
-  background: color-mix(in srgb, var(--motion-strong) 9%, var(--motion-bg));
+  background: var(--motion-panel);
+  border-color: color-mix(in srgb, var(--motion-strong) 16%, transparent);
 }
 
 :root[data-motion-ui][data-theme="dark"] .om-ads-industry-select:hover,
@@ -760,7 +786,7 @@
   top: 0;
   left: 0;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--motion-strong) 11%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
   pointer-events: none;
   z-index: 0;
   will-change: transform, width;
@@ -799,7 +825,7 @@
 
 .om-sume-templates-section .om-ads-collection-tabs .om-nav-item[aria-current="page"],
 .om-sume-templates-section .om-ads-collection-tabs .om-nav-item[data-active="true"] {
-  background: color-mix(in srgb, var(--motion-strong) 11%, transparent);
+  background: color-mix(in srgb, var(--motion-strong) 7%, transparent);
   border: 0;
   color: var(--motion-strong);
   font-weight: 600;
@@ -866,14 +892,15 @@
 .om-sume-templates-section .om-ads-template-search {
   height: 32px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--motion-strong) 5%, var(--motion-bg)) !important;
-  border: 1px solid color-mix(in srgb, var(--motion-strong) 8%, transparent) !important;
-  box-shadow: none !important;
+  background: var(--motion-raised) !important;
+  border: 1px solid color-mix(in srgb, var(--motion-strong) 10%, transparent) !important;
+  box-shadow: var(--motion-shadow-xs) !important;
 }
 
 .om-sume-templates-section .om-ads-template-search:focus-within {
-  background: color-mix(in srgb, var(--motion-strong) 8.5%, var(--motion-bg)) !important;
-  border-color: color-mix(in srgb, var(--motion-strong) 16%, transparent) !important;
+  background: var(--motion-raised) !important;
+  border-color: color-mix(in srgb, var(--motion-strong) 22%, transparent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--motion-strong) 5%, transparent) !important;
 }
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-sume-templates-section .om-ads-template-search {
@@ -960,9 +987,9 @@
   padding: 12px 13px;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--motion-scrim-solid) 14%, transparent) 0%,
-    color-mix(in srgb, var(--motion-scrim-solid) 28%, transparent) 54%,
-    color-mix(in srgb, var(--motion-scrim-solid) 78%, transparent) 100%
+    color-mix(in srgb, var(--motion-yearend-arcade-shadow) 14%, transparent) 0%,
+    color-mix(in srgb, var(--motion-yearend-arcade-shadow) 28%, transparent) 54%,
+    color-mix(in srgb, var(--motion-yearend-arcade-shadow) 78%, transparent) 100%
   );
   text-align: left;
   opacity: 0;
@@ -1006,7 +1033,7 @@
     background: linear-gradient(
       180deg,
       transparent 56%,
-      color-mix(in srgb, var(--motion-scrim-solid) 72%, transparent) 100%
+      color-mix(in srgb, var(--motion-yearend-arcade-shadow) 72%, transparent) 100%
     );
   }
 }

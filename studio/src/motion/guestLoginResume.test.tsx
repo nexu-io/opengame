@@ -11,6 +11,11 @@ import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { AUTH_PENDING_DRAFT_KEY, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { apiUrl } from '../../../shared/api-paths';
+import { collectDraftCarry, decodeDraftCarry, draftCarryFragment } from '../../../shared/draft-carry';
+import { safeSessionStorage } from '../utils/safeStorage';
+import { applyDraftCarry } from '../utils/draftCarry';
+import { legacyDraftHandoff } from '../../tests/legacyDraftTestHarness';
 import { MotionApp } from './MotionApp';
 import { setPrivateSwrIdentity } from './swrCache';
 
@@ -333,6 +338,77 @@ async function returnFromLogin(returnTo: string) {
   await mountApp();
   return api;
 }
+
+it('ODSM-064 never runs an executable legacy draft on interruption, re-entry or late completion', async () => {
+  const entry = '/explore?template=custom-agents';
+  const draft = saveAuthPendingDraft({
+    action: 'use_template', templateId: TEMPLATE.id, returnTo: entry, autoResume: true,
+  });
+  const carry = collectDraftCarry(window);
+  const encodedDraft = decodeDraftCarry(carry.value)?.drafts[AUTH_PENDING_DRAFT_KEY];
+  expect(JSON.parse(encodedDraft!)).toMatchObject({ ...draft, autoResume: true });
+  const fragment = draftCarryFragment(carry);
+  // The old host and Studio do not share session storage.
+  safeSessionStorage()!.removeItem(AUTH_PENDING_DRAFT_KEY);
+  const handoff = await legacyDraftHandoff('/studio' + entry);
+  const api = stubSignedInApi({ failures: 0 });
+  const signedInFetch = globalThis.fetch;
+  const writes: string[] = [];
+  const visit = async (target: string) => {
+    const signedIn = handoff.signedIn();
+    const reads = new Set<string>();
+    resetAccountSummaryCacheForTest();
+    setCloudAuthHint(signedIn ? 'authenticated' : 'guest');
+    if (!signedIn) stubGuestApi();
+    const respond = signedIn ? signedInFetch : globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.origin);
+      const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+      const path = url.pathname.replace(/^\/studio\//, '/');
+      if (method === 'GET') reads.add(path);
+      if (method === 'POST' && /\/(sessions|projects|artifacts|chats|turn|games)\/?$/.test(path)) writes.push(path);
+      return respond(path + url.search, init);
+    });
+    history.replaceState(null, '', target);
+    expect(applyDraftCarry().status).toBe(target.includes('#og_carry=') ? 'disabled' : 'absent');
+    await mountApp();
+    if (signedIn) {
+      await settle(() => reads.has(apiUrl('project/status')), 2_000);
+      expect(reads.has(apiUrl('project/status'))).toBe(true);
+    }
+    act(() => root.unmount());
+    host.remove();
+  };
+  const expectNoCreation = () => {
+    expect(writes).toEqual([]);
+    expect(api.createdProjects()).toEqual([]);
+    expect(readAuthPendingDraft()).toBeNull();
+    expect(location.hash).toBe('');
+  };
+  try {
+    const abandoned = await handoff.issue();
+    expect(handoff.signedIn()).toBe(false);
+    await visit('/studio' + entry);
+    expectNoCreation();
+
+    const retry = await handoff.issue();
+    await visit(await handoff.complete(retry));
+    expectNoCreation();
+
+    // A stale browser fragment must not restore the old host's pending action.
+    await visit(await handoff.complete(abandoned) + fragment);
+    expectNoCreation();
+
+    // Positive control: this same intent, armed locally, must start one task and one project.
+    saveAuthPendingDraft(draft);
+    await visit('/studio' + entry);
+    expect(writes).toEqual([apiUrl('sessions'), apiUrl(`sessions/${draft.idempotencyKey}/artifacts`)]);
+    expect(api.createdProjects()).toEqual([CREATED]);
+  } finally {
+    handoff.cleanup();
+    resetAccountSummaryCacheForTest();
+  }
+}, 15_000);
 
 it('creates exactly one template project after a guest signs in from Open and edit, retrying a transient 503', async () => {
   history.replaceState(null, '', '/explore?template=custom-agents');

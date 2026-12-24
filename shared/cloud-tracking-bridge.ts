@@ -5,6 +5,9 @@ import type {
   V2CanonicalToolName,
   V2ClientApp,
   V2CreateMode,
+  V2ExportFailureCode,
+  V2ExportFailureStage,
+  V2ExportFormat,
   V2FailureCategory,
   V2FeedbackAction,
   V2FeedbackRating,
@@ -170,6 +173,25 @@ export interface CloudBridgeGenerationFinishedEvent {
   readonly occurredAt?: Date;
 }
 
+export interface CloudBridgeExportFinishedEvent {
+  readonly exportId: string;
+  readonly attemptNo: number;
+  readonly workId: string;
+  readonly workType: V2WorkType;
+  readonly studio: V2Studio;
+  readonly format: V2ExportFormat;
+  readonly hasManualEdit?: boolean;
+  readonly chatId?: string;
+  readonly caller: V2Caller;
+  readonly clientApp?: V2ClientApp;
+  readonly outcome: V2Outcome;
+  readonly failureStage?: V2ExportFailureStage;
+  readonly failureCode?: V2ExportFailureCode;
+  readonly failureCategory?: V2FailureCategory;
+  readonly durationMs: number;
+  readonly occurredAt?: Date;
+}
+
 export interface CloudTrackingBridgeHooks {
   onWorkCreated(actor: CloudTrackingBridgeActor, event: CloudBridgeWorkCreatedEvent): Promise<void> | void;
   onWorkUsableReached(actor: CloudTrackingBridgeActor, event: CloudBridgeWorkUsableEvent): Promise<void> | void;
@@ -183,6 +205,20 @@ export interface CloudTrackingBridgeHooks {
     actor: CloudTrackingBridgeActor,
     event: CloudBridgeGenerationFinishedEvent,
   ): Promise<void> | void;
+  onExportFinished?(
+    actor: CloudTrackingBridgeActor,
+    event: CloudBridgeExportFinishedEvent,
+  ): Promise<void> | void;
+}
+
+/** Maps a Design Studio export format to its canonical OpenDesign Tracking v2 `format`. */
+export function designExportFormatToV2ExportFormat(format: string | null | undefined): V2ExportFormat {
+  const normalized = (format ?? '').trim().toLowerCase();
+  if (normalized === 'html') return 'html_bundle';
+  if (normalized === 'pdf') return 'pdf';
+  if (normalized === 'png') return 'png';
+  if (normalized === 'pptx') return 'pptx';
+  return 'source_zip';
 }
 
 /** Maps a Design Studio scenario identifier to its canonical OpenDesign Tracking v2 `work_type`. */

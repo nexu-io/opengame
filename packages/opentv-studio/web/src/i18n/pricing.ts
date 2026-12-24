@@ -1,6 +1,6 @@
-import type { Locale } from './locale';
+import { toCoreLocale, withLocaleFallback, type Locale } from './locale';
 
-export const pricingLabels = { 'zh-CN': '定价', 'en-US': 'Pricing', 'ja-JP': '料金', 'ko-KR': '요금' };
+export const pricingLabels = withLocaleFallback({ 'zh-CN': '定价', 'en-US': 'Pricing', 'ja-JP': '料金', 'ko-KR': '요금' });
 
 const copy = {
   'zh-CN': {
@@ -181,15 +181,15 @@ const copy = {
   },
 };
 export function pricingText(locale: Locale): typeof copy['en-US'] {
-  return copy[locale];
+  return copy[toCoreLocale(locale)];
 }
 
-export const pricingUnavailable = {
+export const pricingUnavailable = withLocaleFallback({
   'zh-CN': '无法打开套餐页面',
   'en-US': 'Cannot open pricing',
   'ja-JP': '料金ページを開けません',
   'ko-KR': '요금 페이지를 열 수 없습니다.',
-};
+});
 
 const specs: Record<string, string[]> = {
   'text reasoning': ['文本推理','テキスト推論','텍스트 추론'],
@@ -203,19 +203,21 @@ const specs: Record<string, string[]> = {
 };
 
 export function localizedSpec(label: string, locale: Locale) {
-  if (locale === 'en-US') return label;
-  const index = { 'zh-CN': 0, 'ja-JP': 1, 'ko-KR': 2 }[locale];
+  const core = toCoreLocale(locale);
+  if (core === 'en-US') return label;
+  const index = { 'zh-CN': 0, 'ja-JP': 1, 'ko-KR': 2 }[core];
   return label.split(' · ').map(part => specs[part.toLowerCase()]?.[index] ??
-    part.replace(/^(\d+)s$/, locale === 'ko-KR' ? '$1초' : '$1秒')).join(' · ');
+    part.replace(/^(\d+)s$/, core === 'ko-KR' ? '$1초' : '$1秒')).join(' · ');
 }
 
 export function estimateUnit(locale: Locale, unit: string, clips: string, images: string) {
-  return locale === 'en-US' || unit === 'request' ? '' : ' ' + (unit === 'clip' ? clips : images);
+  const core = toCoreLocale(locale);
+  return core === 'en-US' || unit === 'request' ? '' : ' ' + (unit === 'clip' ? clips : images);
 }
 
-export const workspaceUnavailable = {
+export const workspaceUnavailable = withLocaleFallback({
   'zh-CN': '原工作区不可用，本次请求未发送。已提交的步骤可能计费。请在「设置 → 账号」确认工作区。',
   'en-US': 'The original workspace is unavailable. This request was not sent. Earlier steps may incur charges. Confirm the workspace in Settings → Account.',
   'ja-JP': '元のワークスペースが利用できないため、このリクエストは送信されませんでした。送信済みの処理には料金が発生する場合があります。「設定 → アカウント」でワークスペースを確認してください。',
   'ko-KR': '기존 워크스페이스를 사용할 수 없어 이번 요청은 전송되지 않았습니다. 이미 전송된 단계에는 요금이 부과될 수 있습니다. 설정 → 계정에서 워크스페이스를 확인하세요.',
-};
+});

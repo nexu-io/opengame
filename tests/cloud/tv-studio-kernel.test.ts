@@ -2767,4 +2767,162 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(quoteResult.queuedJobs, 0);
     assert.equal(quoteResult.confirmationRequired, true);
   });
+
+  it('presents interactive branching dramas via explicit storyId, auto-falls back on seed-only canvases, and guards invalid/missing storyIds', async () => {
+    const seedOnlyGraph: TvCanvasGraphDocument = {
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'node-initial-prompt', type: 'text', data: { label: 'Initial Brief', prompt: 'Suspense interactive drama' } },
+      ],
+      edges: [],
+    };
+    const mock = createMockTvPort(seedOnlyGraph);
+    mock.port.getInteractiveStory = async (_actor, input) => {
+      if (input.storyId && input.storyId !== 'story-midnight-1') return null;
+      return {
+        id: 'story-midnight-1',
+        projectId: input.projectId,
+        title: 'Midnight Elevator',
+        revision: 'rev-ig-2',
+        sourceCanvasId: 'canvas-1',
+        updatedAt: '2026-12-23T13:00:00.000Z',
+        startNodeId: 's1',
+        nodes: [
+          { id: 's1', title: 'Lobby', role: 'branch', choices: [{ id: 'c1', label: 'Enter', targetNodeId: 'e1' }] },
+          { id: 'e1', title: 'Dawn', role: 'ending', ending: { id: 'end-1', title: 'Dawn', kind: 'good' } },
+        ],
+      };
+    };
+    mock.port.listInteractiveStories = async (_actor, input) => ({
+      stories: [
+        {
+          id: 'story-midnight-1',
+          projectId: input.projectId,
+          title: 'Midnight Elevator',
+          revision: 'rev-ig-2',
+          sourceCanvasId: 'canvas-1',
+          updatedAt: '2026-12-23T13:00:00.000Z',
+          startNodeId: 's1',
+          nodes: [
+            { id: 's1', title: 'Lobby', role: 'branch', choices: [{ id: 'c1', label: 'Enter', targetNodeId: 'e1' }] },
+            { id: 'e1', title: 'Dawn', role: 'ending', ending: { id: 'end-1', title: 'Dawn', kind: 'good' } },
+          ],
+        },
+      ],
+    });
+    mock.port.interactiveStory = async (_actor, input) => ({
+      projectId: input.projectId,
+      storyId: 'story-midnight-1',
+      saved: true,
+      story: {
+        id: 'story-midnight-1',
+        projectId: input.projectId,
+        title: 'Midnight Elevator',
+        revision: 'rev-ig-2',
+        sourceCanvasId: 'canvas-1',
+        startNodeId: 's1',
+        nodes: [],
+      },
+    });
+
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: mock.port });
+    const auth = makePilotAuth();
+
+    // 1. interactive_story write returns embedPath pointing to the interactive workbench
+    const createdStory = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        action: 'interactive_story',
+        params: {
+          subAction: 'create',
+          title: 'Midnight Elevator',
+          aspectRatio: '9:16',
+          story: {
+            startNodeId: 's1',
+            nodes: [
+              { id: 's1', title: 'Lobby', role: 'branch', choices: [{ id: 'c1', label: 'Enter', targetNodeId: 'e1' }] },
+              { id: 'e1', title: 'Dawn', role: 'ending', ending: { id: 'end-1', title: 'Dawn', kind: 'good' } },
+            ],
+          },
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(createdStory.isError, true, JSON.stringify(createdStory.structuredContent));
+    assert.equal(
+      (createdStory.structuredContent as { embedPath?: string }).embedPath,
+      '/opentv-app/projects/tv-proj-1/interactive/canvas-1?cloud=1&embed=studio&story=story-midnight-1&rev=rev-ig-2',
+    );
+
+    // 2. Explicit storyId presents interactive artifact with revision & interactive embedPath
+    const explicitPresent = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'artifact', studio: 'tv', projectId: 'tv-proj-1', storyId: 'story-midnight-1' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(explicitPresent.isError, true, JSON.stringify(explicitPresent.structuredContent));
+    const explicitBody = explicitPresent.structuredContent as {
+      storyId?: string;
+      revision?: string;
+      embedPath?: string;
+      artifact?: { id?: string; kind?: string; subtitle?: string; revision?: string; url?: string };
+    };
+    assert.equal(explicitBody.storyId, 'story-midnight-1');
+    assert.equal(explicitBody.revision, 'rev-ig-2');
+    assert.equal(explicitBody.artifact?.id, 'tv-interactive:tv-proj-1:story-midnight-1');
+    assert.equal(explicitBody.artifact?.kind, 'web');
+    assert.equal(explicitBody.artifact?.subtitle, 'TV Interactive Story');
+    assert.equal(explicitBody.artifact?.revision, 'rev-ig-2');
+    assert.match(explicitBody.embedPath ?? '', /^\/opentv-app\/projects\/tv-proj-1\/interactive\/canvas-1\?.*story=story-midnight-1/);
+
+    // 3. Omitting storyId & canvasId on a seed-only canvas (`node-initial-prompt`) auto-presents the interactive story
+    const fallbackPresent = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'artifact', studio: 'tv', projectId: 'tv-proj-1' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(fallbackPresent.isError, true, JSON.stringify(fallbackPresent.structuredContent));
+    assert.equal(
+      (fallbackPresent.structuredContent as { artifact?: { id?: string } }).artifact?.id,
+      'tv-interactive:tv-proj-1:story-midnight-1',
+    );
+
+    // 4. Non-regression: when canvas has authored nodes, omitting storyId still presents the canvas
+    mock.setCanvas({ ...mock.getCanvas(), graph: sampleCanvasGraph() });
+    const authoredCanvasPresent = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'artifact', studio: 'tv', projectId: 'tv-proj-1' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(authoredCanvasPresent.isError, true, JSON.stringify(authoredCanvasPresent.structuredContent));
+    assert.equal(
+      (authoredCanvasPresent.structuredContent as { artifact?: { id?: string } }).artifact?.id,
+      'tv:tv-proj-1:canvas-1',
+    );
+
+    // 5. Missing storyId -> 404 NOT_FOUND; invalid storyId format -> rejected; workspace_surface + storyId -> rejected
+    const missingStory = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'artifact', studio: 'tv', projectId: 'tv-proj-1', storyId: 'story-missing' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(missingStory.isError, true);
+    assert.equal((missingStory.structuredContent?.error as { code?: string })?.code, 'NOT_FOUND');
+
+    const badStory = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'artifact', studio: 'tv', projectId: 'tv-proj-1', storyId: '../escape' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badStory.isError, true);
+
+    const surfaceWithStory = await dispatcher.dispatch(
+      'opendesign_present',
+      { target: 'workspace_surface', surface: 'templates', storyId: 'story-midnight-1' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(surfaceWithStory.isError, true);
+  });
 });

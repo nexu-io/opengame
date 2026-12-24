@@ -8,7 +8,7 @@ import {
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
-import { SettingsDialog } from '../motion/settingsPrimitives';
+import { Modal } from 'open-design-ui/modal';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -22,11 +22,18 @@ import {
 } from '../hooks/useVirtualGridRows';
 import { designClient } from './designClient';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import './design.css';
 import { RiAddLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileCopyLine, RiMoreLine, RiTimeLine, RiUpload2Line } from 'open-design-ui/icons';
 
 const DESIGN_GRID_MIN_COL = 276;
 const DESIGN_GRID_GAP = 16;
+const MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES = 2;
+const DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS = 10_000;
+/** A new expiry at least this long after the last attempt starts a fresh retry-burst budget. */
+const DESIGN_THUMB_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
 
 type RenamingState = { id: string; draft: string; original: string } | null;
 
@@ -48,6 +55,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename,
   onRestore,
   onDelete,
+  onThumbAuthExpired,
 }: {
   filtered: DesignProject[];
   compact: boolean;
@@ -62,6 +70,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename: () => void;
   onRestore: (project: DesignProject) => void;
   onDelete: (project: DesignProject) => void;
+  onThumbAuthExpired?: () => void;
 }) {
   const { t } = useI18n();
   const shouldVirtualize = !compact && !loading && filtered.length > DEFAULT_VIRTUALIZE_THRESHOLD;
@@ -113,6 +122,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
           src={designPreviewHref(project, project.entry)}
           title={project.title}
           badge={scen ? t(scen.label) : project.scenario}
+          onAuthExpired={onThumbAuthExpired}
         />
         <div className="om-design-card-body">
           {isEditingTitle ? (
@@ -282,6 +292,11 @@ export function DesignProjectList({
     }
   }, [scenario, trashed, showToast, t]);
 
+  const thumbAuthRefreshRef = useRef({ count: 0, lastAt: 0 });
+  useEffect(() => {
+    thumbAuthRefreshRef.current = { count: 0, lastAt: 0 };
+  }, [scenario, trashed]);
+
   useEffect(() => { void load(); }, [load]);
   // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
   // before they end, so a thumbnail that mounts later (scrolling a virtualized grid, returning to the tab) still loads.
@@ -290,10 +305,28 @@ export function DesignProjectList({
   useVisibilityPolling(
     async () => {
       const renewAfter = Math.min(...projectsRef.current.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
-      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) await load(true);
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) {
+        // A scheduled proactive renewal starts a new cycle, clearing any earlier auth-refresh burst count.
+        thumbAuthRefreshRef.current = { count: 0, lastAt: Date.now() };
+        await load(true);
+      }
     },
     { enabled: !deferred && projects.some(project => project.previewBase), intervalMs: 60_000, immediate: true },
   );
+  const handleThumbAuthExpired = useCallback(() => {
+    const now = Date.now();
+    const current = thumbAuthRefreshRef.current;
+    if (current.count > 0 && now - current.lastAt >= DESIGN_THUMB_AUTH_RETRY_WINDOW_MS) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      thumbAuthRefreshRef.current = { count: 0, lastAt: 0 };
+    }
+    const state = thumbAuthRefreshRef.current;
+    if (state.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
+    if (now - state.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
+    thumbAuthRefreshRef.current = { count: state.count + 1, lastAt: now };
+    void load(true);
+  }, [load]);
+
   useEffect(() => {
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);
@@ -419,6 +452,18 @@ export function DesignProjectList({
   };
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
+    const workId = sanitizeV2EntityId(project.id);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'export',
+        option_value: sanitizeSnakeEnum(format),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'design', workType: designScenarioToV2WorkType(project.scenario) },
+    );
     try {
       const filename = await designClient.downloadExport(project.id, { format });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
@@ -546,6 +591,7 @@ export function DesignProjectList({
         onCancelRename={handleCancelRename}
         onRestore={handleRestore}
         onDelete={handleDelete}
+        onThumbAuthExpired={handleThumbAuthExpired}
       />}
       <Popover.Root
         handle={actionsHandle}
@@ -653,31 +699,29 @@ export function DesignProjectList({
         )}
       </Popover.Root>
       {confirmProjectAction && (
-        <SettingsDialog
-          onClose={() => { if (!confirmingProjectAction) setConfirmProjectAction(null); }}
+        <Modal
+          open
+          size="sm"
           title={confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete project')}
+          confirmVariant="danger"
+          confirmLoading={confirmingProjectAction}
+          labels={{
+            cancel: t('Cancel'),
+            confirm: confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete'),
+            close: t('Close'),
+          }}
+          onOpenChange={open => { if (!open && !confirmingProjectAction) setConfirmProjectAction(null); }}
+          onConfirm={async () => {
+            await executeConfirmedProjectAction();
+            return false;
+          }}
         >
-          <div className="om-asset-action-dialog">
-            <p className="om-muted">
-              {confirmProjectAction.kind === 'trash'
-                ? t('Move "{title}" to trash?', { title: confirmProjectAction.project.title })
-                : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
-            </p>
-            <div className="om-asset-action-dialog-foot">
-              <Button size="sm" type="button" variant="ghost" disabled={confirmingProjectAction} onClick={() => setConfirmProjectAction(null)}>
-                {t('Cancel')}
-              </Button>
-              <Button size="sm"
-                type="button"
-                variant="danger"
-                loading={confirmingProjectAction}
-                onClick={() => void executeConfirmedProjectAction()}
-              >
-                {confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete')}
-              </Button>
-            </div>
-          </div>
-        </SettingsDialog>
+          <p className="m-0 text-text-muted">
+            {confirmProjectAction.kind === 'trash'
+              ? t('Move "{title}" to trash?', { title: confirmProjectAction.project.title })
+              : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
+          </p>
+        </Modal>
       )}
       <StudioToastViewport {...toast} />
     </div>

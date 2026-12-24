@@ -1,9 +1,9 @@
-import { isCloud, cloudSignal } from './cloud';
-import { workflowJob, type JobRow } from './cloudJobs';
-import { getHost } from '../host';
-import { connectJobEvents, notifyJobProgress } from './job-poll';
+import { isCloud, cloudSignal } from './cloud.ts';
+import { workflowJob, type JobRow } from './cloudJobs.ts';
+import { getHost } from '../host.ts';
+import { connectJobEvents, notifyJobProgress } from './job-poll.ts';
 import { EventSourceParserStream } from 'eventsource-parser/stream';
-import { apiFetch, apiUrl, canOpenEvents, isApiMounted, watchApiSession } from './transport';
+import { apiFetch, apiUrl, canOpenEvents, isApiMounted, watchApiSession } from './transport.ts';
 import type { AppEvent, WorkflowJob } from '@shared/types';
 
 type ApiEvents = EventTarget & Pick<EventSource, 'readyState' | 'close'>;
@@ -69,6 +69,7 @@ export function subscribeEvents(
   let closed = false;
   let reconnectTimer: number | null = null;
   let failures = 0;
+  let gracefulReconnectPending = false;
   let releaseJobs: (() => void) | undefined;
 
   const connect = () => {
@@ -82,7 +83,13 @@ export function subscribeEvents(
         const parsed = JSON.parse(raw) as AppEvent;
         if (parsed && parsed.type) {
           failures = 0;
-          if (parsed.type === 'connected' && projectId) releaseJobs ??= connectJobEvents(projectId);
+          if (parsed.type === 'connected') {
+            if (projectId) releaseJobs ??= connectJobEvents(projectId);
+            if (gracefulReconnectPending) {
+              gracefulReconnectPending = false;
+              parsed.payload = { ...(parsed.payload ?? {}), graceful: true };
+            }
+          }
           if (parsed.type === 'job:progress' && parsed.payload?.job) {
             if (isCloud()) parsed.payload.job = workflowJob(parsed.payload.job as JobRow);
             notifyJobProgress(parsed.payload.job as WorkflowJob);
@@ -121,8 +128,35 @@ export function subscribeEvents(
       });
     }
 
+    // Handle server-initiated session refresh (`event: reconnect`) cleanly without
+    // error backoff or redundant full-canvas re-hydration every 60 seconds.
+    source.addEventListener('reconnect', (evt) => {
+      if (closed || current !== source) return;
+      let retryMs = 1000;
+      if (evt instanceof MessageEvent && typeof evt.data === 'string') {
+        try {
+          const parsed = JSON.parse(evt.data) as { retryMs?: unknown };
+          if (typeof parsed.retryMs === 'number' && Number.isFinite(parsed.retryMs)) {
+            retryMs = Math.max(250, Math.min(10_000, Math.round(parsed.retryMs)));
+          }
+        } catch {
+          // keep default retryMs
+        }
+      }
+      gracefulReconnectPending = true;
+      failures = 0;
+      disconnect();
+      if (!closed && reconnectTimer === null) {
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, retryMs);
+      }
+    });
+
     source.addEventListener('error', () => {
       if (closed || current !== source) return;
+      gracefulReconnectPending = false;
       disconnect();
       if (!closed && reconnectTimer === null) {
         let delay = 2500;
@@ -154,10 +188,15 @@ export function subscribeEvents(
   // An HTTP/1 event stream per background tab can exhaust the browser's
   // connections, queueing the very requests that launch an adaptation.
   const onVisibility = () => {
-    if (document.hidden) disconnect();
-    else if (reconnectTimer === null) connect();
+    if (document.hidden) {
+      gracefulReconnectPending = false;
+      disconnect();
+    } else if (reconnectTimer === null) {
+      connect();
+    }
   };
   const reconnect = () => {
+    gracefulReconnectPending = false;
     disconnect();
     failures = 0;
     connect();
@@ -171,12 +210,14 @@ export function subscribeEvents(
   function cleanup() {
     if (closed) return;
     closed = true;
+    workspace?.removeEventListener('abort', cleanup);
     unwatch?.();
     disconnect();
     if (options?.pauseWhenHidden) document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('opentv:service-recovered', reconnect);
     window.removeEventListener('pagehide', cleanup);
   }
+  workspace?.addEventListener('abort', cleanup, { once: true });
   // A cancelled beforeunload must keep the current editor subscribed.
   if (options?.pauseWhenHidden) document.addEventListener('visibilitychange', onVisibility);
   if (!isApiMounted()) window.addEventListener('opentv:service-recovered', reconnect);

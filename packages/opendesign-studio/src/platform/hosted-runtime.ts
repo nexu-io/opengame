@@ -1,3 +1,4 @@
+import { readPublicBase } from '../../../../shared/public-base';
 /**
  * The legacy workbench runs in its own document in shell mode. Standalone
  * never installs this runtime. Keep this boundary independent of Next and
@@ -89,4 +90,9 @@ export function hostedAssetUrl(path: string): string {
 export function hostedPreviewUrl(url: string): string {
   const preview = runtime?.resolvePreviewUrl?.(url);
   return preview && /^(?:blob:|data:image\/png;base64,)/i.test(preview) ? preview : url;
+}
+
+// Catalog and session requests can run before the workbench is mounted.
+export function designApiPrefix(): string {
+  return workbenchHost()?.apiPrefix ?? readPublicBase()?.apiPrefix ?? '';
 }

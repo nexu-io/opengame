@@ -476,7 +476,8 @@ export function AdsTemplateCollection({
               if (row.trailingSpacer > 0.05) {
                 trackList.push(`${row.trailingSpacer.toFixed(4)}fr`);
               }
-              const eagerRow = rowIndex < 2;
+              // Keep below-the-fold template rows lazy so they never compete with the hero showcase on cold start.
+              const eagerRow = false;
               return (
                 <div
                   key={`row-${rowIndex}-${row.entries[0]?.item.key ?? 'empty'}`}

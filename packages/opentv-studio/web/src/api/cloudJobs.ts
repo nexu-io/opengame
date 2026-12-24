@@ -1,6 +1,6 @@
 import type { AdaptSessionDetail, RemakeLibraryItem } from '../../../../../packages/opentv-shared/remake-types.ts';
 import type { JobStatus } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import type { WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
+import type { AssetItem, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
@@ -24,6 +24,155 @@ export function workflowJob(row: JobRow): WorkflowJob {
     status: status === 'succeeded' ? 'completed' : status === 'cancelled' ? status :
       finished ? 'error' : status === 'queued' ? status : 'running',
   };
+}
+
+export function isTerminalWorkflowJobStatus(status: WorkflowJob['status']): boolean {
+  return status === 'completed' || status === 'error' || status === 'cancelled' || status === 'waiting';
+}
+
+export function normalizeCloudStitchJob(
+  raw: Partial<WorkflowJob> & Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId' | 'status'>,
+  fallback: { startedAt: string; nodeId?: string },
+  nowIso = new Date().toISOString(),
+): WorkflowJob {
+  const startedAt = typeof raw.startedAt === 'string' && raw.startedAt.trim()
+    ? raw.startedAt
+    : fallback.startedAt || nowIso;
+  const terminal = isTerminalWorkflowJobStatus(raw.status);
+  const finishedAt = typeof raw.finishedAt === 'string' && raw.finishedAt.trim()
+    ? raw.finishedAt
+    : terminal
+      ? nowIso
+      : undefined;
+  return {
+    ...raw,
+    nodeId: raw.nodeId ?? fallback.nodeId,
+    kind: raw.kind ?? 'stitch',
+    progress: typeof raw.progress === 'number' ? raw.progress : raw.status === 'completed' ? 100 : 0,
+    startedAt,
+    ...(finishedAt ? { finishedAt } : {}),
+    cancellable: terminal ? false : (raw.cancellable ?? true),
+  };
+}
+
+// Exceeds worker-media's default OPENTV_FFMPEG_TIMEOUT_MS (15 min) with headroom for queue/I/O.
+export const DEFAULT_CLOUD_STITCH_TIMEOUT_MS = 20 * 60_000;
+
+function pause(signal: AbortSignal, delay: number) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(done, delay);
+    function done() {
+      signal.removeEventListener('abort', done);
+      clearTimeout(timer);
+      if (signal.aborted) reject(signal.reason);
+      else resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+function isRetryablePollError(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof ApiError && error.status >= 500);
+}
+
+export async function pollCloudStitch(
+  read: CloudRequest,
+  statusPath: string,
+  initialJob: WorkflowJob,
+  opts: {
+    signal?: AbortSignal;
+    reportJob?: (job: WorkflowJob, expired?: boolean) => void;
+    intervalMs?: number;
+    timeoutMs?: number;
+    maxTransientFailures?: number;
+  } = {},
+): Promise<{ job: WorkflowJob; asset?: AssetItem }> {
+  const {
+    signal,
+    reportJob,
+    intervalMs = 1200,
+    timeoutMs = DEFAULT_CLOUD_STITCH_TIMEOUT_MS,
+    maxTransientFailures = 5,
+  } = opts;
+  const fallback = { startedAt: initialJob.startedAt, nodeId: initialJob.nodeId };
+  const deadline = new AbortController();
+  const timeoutError = new ApiError('Cloud stitch timed out', 504);
+  const timer = timeoutMs > 0
+    ? setTimeout(() => deadline.abort(timeoutError), timeoutMs)
+    : (deadline.abort(timeoutError), undefined);
+  const pollSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  let lastJob = initialJob;
+  let consecutiveFailures = 0;
+
+  try {
+    for (;;) {
+      if (signal?.aborted) throw signal.reason;
+      if (deadline.signal.aborted) {
+        reportJob?.(lastJob, true);
+        throw timeoutError;
+      }
+      try {
+        await pause(pollSignal, Math.min(intervalMs * (1 + consecutiveFailures), 10_000));
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (deadline.signal.aborted) {
+          reportJob?.(lastJob, true);
+          throw timeoutError;
+        }
+        throw error;
+      }
+      if (signal?.aborted) throw signal.reason;
+      if (deadline.signal.aborted) {
+        reportJob?.(lastJob, true);
+        throw timeoutError;
+      }
+
+      let snap: { job: WorkflowJob; asset?: AssetItem };
+      try {
+        snap = await read<{ job: WorkflowJob; asset?: AssetItem }>(statusPath, {
+          cache: 'no-store',
+          signal: pollSignal,
+        });
+        if (signal?.aborted) throw signal.reason;
+        consecutiveFailures = 0;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (deadline.signal.aborted) {
+          reportJob?.(lastJob, true);
+          throw timeoutError;
+        }
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        if (error instanceof ApiError && error.status === 404) {
+          reportJob?.(lastJob, true);
+          throw error;
+        }
+        if (isRetryablePollError(error) && ++consecutiveFailures <= maxTransientFailures) {
+          continue;
+        }
+        // Evict the unconfirmed local entry instead of synthesizing a sticky terminal error
+        // with finishedAt, so a still-running server stitch is not permanently masked by
+        // updateJob's previous.finishedAt guard when later SSE/listJobs snapshots arrive.
+        reportJob?.(lastJob, true);
+        throw error;
+      }
+
+      const normalizedJob = normalizeCloudStitchJob(snap.job, fallback);
+      lastJob = normalizedJob;
+      reportJob?.(normalizedJob);
+      if (normalizedJob.status === 'completed') {
+        return { job: normalizedJob, asset: snap.asset };
+      }
+      if (normalizedJob.status === 'error') {
+        throw new ApiError(normalizedJob.error || 'Cloud stitch job failed', 500, snap);
+      }
+      if (normalizedJob.status === 'cancelled') {
+        throw new JobCancelledError(normalizedJob.error || 'Export cancelled');
+      }
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export type Submission = {
@@ -83,9 +232,23 @@ export async function pollCloudResult<T>(
   if (!submission?.jobId) throw new Error('Missing job ID');
   const path = '/generation/jobs/' + encodeURIComponent(submission.jobId);
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(60 * 60 * 1000)]);
+  // Project SSE is advisory. Recover the accepted job and its exact result via GET
+  // even when a gateway restart drops the stream and an in-flight read together.
+  const retryRead: CloudRequest = async <T>(path: string, init?: RequestInit) => {
+    for (let attempt = 0; ; attempt++) {
+      init?.signal?.throwIfAborted();
+      try {
+        return await read<T>(path, init);
+      } catch (error) {
+        const transient = error instanceof TypeError || (error instanceof ApiError && error.status >= 500);
+        if (!transient || attempt >= 3 || init?.signal?.aborted) throw error;
+        await pause(lifetime, interval * (attempt + 1));
+      }
+    }
+  };
   for (;;) {
     lifetime.throwIfAborted();
-    const snapshot = await read<Snapshot<T>>(path, { signal: lifetime, cache: 'no-store' });
+    const snapshot = await retryRead<Snapshot<T>>(path, { signal: lifetime, cache: 'no-store' });
     lifetime.throwIfAborted();
     const status = snapshot.job?.status ?? snapshot.status;
     if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
@@ -96,7 +259,7 @@ export async function pollCloudResult<T>(
       throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
     }
     if (status === 'succeeded') {
-      const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(read, submission, lifetime);
+      const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(retryRead, submission, lifetime);
       if (result === undefined) throw new Error('Missing job result');
       if (submission.kind === 'adapt_draft_script') {
         const draft = (result as Pick<AdaptSessionDetail, 'draft'>)?.draft;
@@ -110,7 +273,7 @@ export async function pollCloudResult<T>(
     if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) {
       throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
     }
-    await new Promise<void>(resolve => setTimeout(resolve, interval));
+    await pause(lifetime, interval);
   }
 }
 
@@ -120,18 +283,6 @@ export function draftTracker(
   read: CloudRequest, workspace: string, analysisId: string, from: string | null, signal: AbortSignal, interval = 1000,
 ) {
   const key = (run: string | null) => JSON.stringify(['opentv-draft', workspace, analysisId, run]);
-  const retryRead: CloudRequest = async <T>(path: string, init?: RequestInit) => {
-    for (let attempt = 0; ; attempt++) {
-      init?.signal?.throwIfAborted();
-      try {
-        return await read<T>(path, init);
-      } catch (error) {
-        const transient = error instanceof TypeError || (error instanceof ApiError && error.status >= 500);
-        if (!transient || attempt >= 3 || init?.signal?.aborted) throw error;
-        await new Promise(resolve => setTimeout(resolve, interval * (attempt + 1)));
-      }
-    }
-  };
   type Ticket = Submission & { from: string | null; expires: number };
   function watch<T>(ticket: Ticket, save: boolean) {
     const { kind, jobId, runId } = ticket;
@@ -143,7 +294,7 @@ export function draftTracker(
         for (const k of keys) sessionStorage.setItem(k, JSON.stringify(ticket));
       } catch { /* Polling still works without storage. */ }
     }
-    return pollCloudResult<T>(retryRead, ticket, signal, interval, () => {
+    return pollCloudResult<T>(read, ticket, signal, interval, () => {
       try {
         for (const k of keys) {
           if (JSON.parse(sessionStorage.getItem(k) ?? 'null')?.jobId === jobId) sessionStorage.removeItem(k);
@@ -168,15 +319,28 @@ export function draftTracker(
   };
 }
 
-type Batch = { canvasId: string; expectedRevision: string; batchId: string; nodeId?: string; nodeIds?: string[] };
-type Card = { quoteId: string; baselineCost: string; retakeCap: string };
+export type CloudQuoteBatch = {
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  nodeId?: string;
+  nodeIds?: string[];
+};
+export type CloudQuoteCard = {
+  quoteId: string;
+  baselineCost: string;
+  retakeCap: string;
+  nodeId?: string;
+  nodeIds?: string[];
+  pricedNodeIds?: string[];
+};
 export async function quoteBatch(
-  request: CloudRequest, project: string, batch: Batch, signal: AbortSignal,
-  approve: (card: Card) => Promise<boolean>,
+  request: CloudRequest, project: string, batch: CloudQuoteBatch, signal: AbortSignal,
+  approve: (card: CloudQuoteCard) => Promise<boolean>,
 ) {
   const path = '/projects/' + encodeURIComponent(project) + '/quote-confirmations';
   const init = { method: 'POST', body: JSON.stringify(batch), signal };
-  const card = await request<Card>(path, init);
+  const card = await request<CloudQuoteCard>(path, init);
   signal.throwIfAborted();
   if (!card.quoteId || !/^\d+$/.test(card.baselineCost) || !/^\d+$/.test(card.retakeCap)) throw new Error('Invalid quote');
   if (!await approve(card)) return;

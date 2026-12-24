@@ -10,6 +10,13 @@
 
 ARG NODE_VERSION=26.11.1
 
+# BuildKit checks the official release digest before copying the target binary.
+FROM scratch AS atlas-amd64
+ADD --checksum=sha256:c12b889e3349f0e5610aec32fe327e5a6911a0e472754a0c381c30c7c0630e88 https://release.ariga.io/atlas/atlas-linux-amd64-v1.2.0 /atlas
+FROM scratch AS atlas-arm64
+ADD --checksum=sha256:b76308f558d50d006add507f3ab86afc1147644519dd327f7f5fac6d02d4f595 https://release.ariga.io/atlas/atlas-linux-arm64-v1.2.0 /atlas
+FROM atlas-${TARGETARCH} AS atlas
+
 # -----------------------------------------------------------------------------
 # Stage 1: build — compile services/opendesign-api TypeScript with contracts
 # -----------------------------------------------------------------------------
@@ -55,6 +62,8 @@ RUN npm run typecheck && npm run build
 # Stage 3: api — lean production runtime (HTTP :4173 + Prometheus metrics :9090)
 # -----------------------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS api
+COPY --from=atlas --chmod=0555 /atlas /usr/local/bin/atlas
+ENV ATLAS_NO_UPDATE_NOTIFIER=true
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -93,6 +102,7 @@ ENV NODE_ENV=production \
     TMPDIR=/tmp
 
 USER 1000:1000
+RUN atlas version && test -s services/opendesign-api/migrations/atlas.sum
 
 # Smoke-verify compiled modules, SQL migration files, and Share Web bundle before publishing image.
 RUN node -e " \
@@ -103,7 +113,7 @@ RUN node -e " \
   import('./services/opendesign-api/dist/app.js'); \
   import('./services/opendesign-api/dist/db/migrate.js').then(async ({ listMigrationFiles }) => { \
     const files = await listMigrationFiles(); \
-    if (!files.length) throw new Error('opendesign-api SQL migrations missing'); \
+    if (!files.includes('20261201000001_init.sql')) throw new Error('opendesign-api SQL migrations missing'); \
   });"
 
 EXPOSE 4173 9090

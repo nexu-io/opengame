@@ -1,5 +1,4 @@
 import { use, type RefObject } from 'react';
-import { useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import RiFilmLine from 'open-design-ui/icons/film-line';
@@ -15,11 +14,12 @@ interface HomeExamplesProps {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   example: ReturnType<typeof useExampleReplacement>;
   busy: boolean;
+  adapting: boolean;
+  onAdapt?: () => void;
 }
 
-export function HomeExamples({ prompt, inputRef, example, busy }: HomeExamplesProps) {
+export function HomeExamples({ prompt, inputRef, example, busy, adapting, onAdapt }: HomeExamplesProps) {
   const { home: t } = useI18n();
-  const navigate = useNavigate();
   const portal = use(PortalContainer);
   const quickStarters = [
     { id: 'short-drama', ...t.quickPills.shortDrama },
@@ -37,17 +37,18 @@ export function HomeExamples({ prompt, inputRef, example, busy }: HomeExamplesPr
         </Button>
       )}
       <PillRail>
-        <Button
+        {onAdapt && <Button
           type="button"
           variant="plain"
-          className="otv-composer-query-pill"
+          className={`otv-composer-query-pill${adapting ? " active" : ""}`}
+          aria-pressed={adapting}
           data-testid="home-adapt-drama-btn"
           disabled={busy}
-          onClick={() => void navigate('/remake')}
+          onClick={onAdapt}
         >
           <RiFilmLine size={13} aria-hidden="true" className="otv-composer-query-pill-icon" />
           <span>{t.quickPills.remake}</span>
-        </Button>
+        </Button>}
         {quickStarters.map((item, idx) => {
           const isSelected = prompt.trim() === item.prompt.trim();
           const apply = (append = false) => {

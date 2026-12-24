@@ -3,6 +3,13 @@
 # `src/`, `gateway/`, `studio/`, and Game/Motion assets.
 # Aligned with `infra-handshake-contract.md` (linux/amd64, non-root 1000:1000, read-only rootfs).
 
+# BuildKit checks the official release digest before copying the target binary.
+FROM scratch AS atlas-amd64
+ADD --checksum=sha256:c12b889e3349f0e5610aec32fe327e5a6911a0e472754a0c381c30c7c0630e88 https://release.ariga.io/atlas/atlas-linux-amd64-v1.2.0 /atlas
+FROM scratch AS atlas-arm64
+ADD --checksum=sha256:b76308f558d50d006add507f3ab86afc1147644519dd327f7f5fac6d02d4f595 https://release.ariga.io/atlas/atlas-linux-arm64-v1.2.0 /atlas
+FROM atlas-${TARGETARCH} AS atlas
+
 FROM node:24-bookworm-slim AS build
 WORKDIR /workspace
 
@@ -67,15 +74,18 @@ COPY --from=build --chown=node:node /workspace/services/opentv-api/package.json 
 COPY --from=build --chown=node:node /workspace/services/opentv-api/node_modules services/opentv-api/node_modules
 
 FROM prod-base AS api
+COPY --from=atlas --chmod=0555 /atlas /usr/local/bin/atlas
+ENV ATLAS_NO_UPDATE_NOTIFIER=true
 ENV OPENTV_ADAPT_PLATFORM_IMPORT=1
 COPY --from=build --chown=node:node /workspace/services/opentv-api/dist services/opentv-api/dist
 USER 1000:1000
+RUN atlas version && test -s services/opentv-api/dist/services/opentv-api/server/db/migrations/atlas.sum
 RUN node -e "import('node:fs').then(({ existsSync }) => { \
   for (const p of [ \
     'services/opentv-api/dist/db/migrate.js', \
     'services/opentv-api/dist/services/opentv-api/server/cloud/index.js', \
     'services/opentv-api/dist/services/opentv-api/server/cloud/workers/gen/index.js', \
-    'services/opentv-api/dist/services/opentv-api/server/db/migrations/0001_core.sql', \
+    'services/opentv-api/dist/services/opentv-api/server/db/migrations/20261201000001_core.sql', \
   ]) if (!existsSync(p)) throw new Error('Missing artifact: ' + p); \
 });"
 EXPOSE 4173 9090

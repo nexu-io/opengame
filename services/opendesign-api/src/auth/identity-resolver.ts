@@ -18,10 +18,10 @@ export function isMutatingHttpMethod(method: string | undefined): boolean {
 /**
  * Enforces strict same-origin CSRF protection for cookie-authenticated browser mutations.
  * Mirrors the host application's CSRF origin rule:
- * - If `Origin` is present, it must match `expectedOrigin` exactly (never `"null"` or foreign).
+ * - If `Origin` is present, it must exactly match an allowed browser origin (never `"null"` or foreign).
  * - If `Origin` is absent, falls back to `Sec-Fetch-Site: same-origin` or matching `Referer`.
  */
-export function verifyBrowserSameOrigin(req: IncomingMessage, expectedOrigin: string): void {
+export function verifyBrowserSameOrigin(req: IncomingMessage, expectedOrigin: string, mergedOrigins: readonly string[] = []): void {
   let targetOrigin: string;
   try {
     targetOrigin = new URL(expectedOrigin).origin;
@@ -29,21 +29,11 @@ export function verifyBrowserSameOrigin(req: IncomingMessage, expectedOrigin: st
     throw new AuthError(403, 'INVALID_ORIGIN');
   }
 
+  const allowed = [targetOrigin, ...mergedOrigins];
   const rawOrigin = req.headers.origin;
   if (rawOrigin !== undefined) {
-    const trimmed = String(rawOrigin).trim();
-    if (!trimmed || trimmed.toLowerCase() === 'null') {
-      throw new AuthError(403, 'INVALID_ORIGIN');
-    }
-    try {
-      if (new URL(trimmed).origin !== targetOrigin) {
-        throw new AuthError(403, 'INVALID_ORIGIN');
-      }
-      return;
-    } catch (error) {
-      if (error instanceof AuthError) throw error;
-      throw new AuthError(403, 'INVALID_ORIGIN');
-    }
+    if (!allowed.includes(rawOrigin)) throw new AuthError(403, 'INVALID_ORIGIN');
+    return;
   }
 
   const secFetchSite = typeof req.headers['sec-fetch-site'] === 'string'
@@ -56,7 +46,7 @@ export function verifyBrowserSameOrigin(req: IncomingMessage, expectedOrigin: st
   const referer = req.headers.referer;
   if (typeof referer === 'string' && referer.trim()) {
     try {
-      if (new URL(referer.trim()).origin === targetOrigin) {
+      if (allowed.includes(new URL(referer.trim()).origin)) {
         return;
       }
     } catch {

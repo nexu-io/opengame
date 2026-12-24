@@ -2,6 +2,7 @@ import { use, useEffect, useState } from 'react';
 import RiCheckLine from 'open-design-ui/icons/check-line';
 import RiGroupLine from 'open-design-ui/icons/group-line';
 import RiLockLine from 'open-design-ui/icons/lock-line';
+import { Button } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import type { ProjectMetadata } from '@shared/types';
@@ -225,8 +226,9 @@ export function TvProjectCollabControls({
           <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
             <PopoverTrigger
               render={
-                <button
+                <Button
                   type="button"
+                  variant="plain"
                   className="otv-presence-trigger"
                   data-testid="tv-presence-trigger"
                 >
@@ -240,7 +242,7 @@ export function TvProjectCollabControls({
                   {overflow > 0 && (
                     <span className="otv-presence-overflow">+{overflow}</span>
                   )}
-                </button>
+                </Button>
               }
             />
             <PopoverContent
@@ -291,8 +293,9 @@ export function TvProjectCollabControls({
         <Dropdown>
           <DropdownTrigger
             render={
-              <button
+              <Button
                 type="button"
+                variant="plain"
                 className="otv-visibility-pill"
                 data-visibility={isTeamProject ? 'team' : 'private'}
                 disabled={busy}
@@ -300,7 +303,7 @@ export function TvProjectCollabControls({
               >
                 {isTeamProject ? <RiGroupLine size={13} aria-hidden="true" /> : <RiLockLine size={13} aria-hidden="true" />}
                 <span>{visibilityLabel}</span>
-              </button>
+              </Button>
             }
           />
           <DropdownContent

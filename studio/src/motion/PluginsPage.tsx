@@ -1,12 +1,15 @@
 import { Button } from 'open-design-ui/button';
 import { useMemo, useRef, useState } from 'react';
 import { isStreamableHttpTransport } from '../../../shared/integration';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { useI18n } from '../i18n/I18n';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { SkillCard, SkillsPage } from './SkillsPage';
 import { motionSkills, type MotionSkill } from './skillCatalog';
+import { trackV2ElementClicked } from './trackingV2';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import '../../../packages/design-system/studio/mcp.css';
 import './PluginsPage.css';
@@ -78,10 +81,25 @@ export function PluginsPage({
   hasProject?: boolean;
 }) {
   const { t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'explore', scene: 'plugins' });
   const { info } = useIntegrationInfo();
   const isHttpTransport = isStreamableHttpTransport(info?.transport);
   const [activeMcpClient, setActiveMcpClient] = useState<McpClient | null>(null);
   const mcpTriggerRef = useRef<HTMLElement | null>(null);
+
+  const trackPluginClick = (element: string, optionValue?: string, navTarget?: string) => {
+    trackV2ElementClicked(
+      {
+        page: routeCtx.page,
+        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'plugins_library',
+        element,
+        ...(optionValue ? { option_value: sanitizeSnakeEnum(optionValue) ?? 'other' } : {}),
+        ...(navTarget ? { nav_target: navTarget } : {}),
+      },
+      { studio: routeCtx.studio, workType: routeCtx.workType },
+    );
+  };
 
   const supportedClients = useMemo(
     () => (isHttpTransport
@@ -111,7 +129,14 @@ export function PluginsPage({
           <section className="om-plugins-section" aria-labelledby="plugins-mcp-heading">
             <header className="om-plugins-section-header">
               <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
-              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => onOpenMcp()}>
+              <Button size="sm"
+                variant="ghost"
+                className="om-button h-auto"
+                onClick={() => {
+                  trackPluginClick('nav_item', 'mcp', 'settings');
+                  onOpenMcp();
+                }}
+              >
                 <RiPlugLine size={16} />
                 {t('Full MCP guide')}
                 <RiArrowRightLine size={15} />
@@ -132,6 +157,7 @@ export function PluginsPage({
                     data-interactive
                     data-client-id={client.id}
                     onClick={event => {
+                      trackPluginClick('install_plugin', client.id);
                       mcpTriggerRef.current = event.currentTarget;
                       setActiveMcpClient(client.id);
                     }}
@@ -156,7 +182,14 @@ export function PluginsPage({
           <section className="om-plugins-section" aria-labelledby="plugins-skills-heading">
             <header className="om-plugins-section-header">
               <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
-              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onOpenAllSkills}>
+              <Button size="sm"
+                variant="ghost"
+                className="om-button h-auto"
+                onClick={() => {
+                  trackPluginClick('view_all', 'skill', 'explore');
+                  onOpenAllSkills();
+                }}
+              >
                 <RiApps2Line size={16} />
                 {t('View all skills')}
                 <RiArrowRightLine size={15} />
@@ -171,7 +204,10 @@ export function PluginsPage({
                   name={t(skill.title)}
                   useWhen={t(skill.useWhen)}
                   selected={skill.id === skillId}
-                  onSelect={() => onSkillChange(skill.id)}
+                  onSelect={() => {
+                    trackPluginClick('open_detail', skill.id);
+                    onSkillChange(skill.id);
+                  }}
                 />
               ))}
             </div>
@@ -181,7 +217,10 @@ export function PluginsPage({
                 variant="plain"
                 type="button"
                 className="om-plugins-all-skills-cta"
-                onClick={onOpenAllSkills}
+                onClick={() => {
+                  trackPluginClick('view_all', 'skill', 'explore');
+                  onOpenAllSkills();
+                }}
               >
                 <span>{t('View all skills')}</span>
                 <span className="om-plugins-all-skills-arrow" aria-hidden="true">

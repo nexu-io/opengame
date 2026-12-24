@@ -252,7 +252,7 @@ function mergeAgentSnapshot<Item extends AgentSession | AgentTaskSummary>(
   }
   for (const deleted of previous.keys()) merged.delete(deleted);
   return [...merged.values()].sort((first, second) => Number(!!second.pinned) - Number(!!first.pinned)
-    || second.updatedAt.localeCompare(first.updatedAt));
+    || (second.updatedAt ?? '').localeCompare(first.updatedAt ?? ''));
 }
 
 const STORAGE_THEME = 'theme';
@@ -783,6 +783,8 @@ export interface AppState extends ConfirmationState {
   canLogin: boolean;
   canLogout: boolean;
   modelDefaults: Record<string, string>;
+  cloudAgentModels: Array<{ id: string; label: string; provider?: string }>;
+  cloudDefaultAgentModelId: string | null;
   localAgents: LocalAgentInfo[];
   allLocalAgents: LocalAgentInfo[];
   customAgents: LocalAgentInfo[];
@@ -1671,16 +1673,31 @@ function createAppStore(
     store.setState(state => {
       if (expired) return { jobs: state.jobs.filter(j => j.id !== job.id) };
       const previous = state.jobs.find(j => j.id === job.id);
+      const terminal =
+        job.status === 'completed'
+        || job.status === 'error'
+        || job.status === 'cancelled'
+        || job.status === 'waiting';
+      const nowIso = new Date().toISOString();
+      const normalized: WorkflowJob = {
+        ...job,
+        startedAt: typeof job.startedAt === 'string' && job.startedAt
+          ? job.startedAt
+          : (previous?.startedAt || nowIso),
+        ...(job.finishedAt || terminal
+          ? { finishedAt: job.finishedAt || previous?.finishedAt || nowIso }
+          : {}),
+      };
       if (previous) {
-        const hasSeq = typeof job.seq === 'number' && typeof previous.seq === 'number';
+        const hasSeq = typeof normalized.seq === 'number' && typeof previous.seq === 'number';
         if (hasSeq) {
-          if (job.seq! < previous.seq!) return state;
-          if (previous.finishedAt && !job.finishedAt) return state;
+          if (normalized.seq! < previous.seq!) return state;
+          if (previous.finishedAt && !normalized.finishedAt) return state;
         } else {
-          if (previous.finishedAt || (previous.progress > job.progress && !job.finishedAt)) return state;
+          if (previous.finishedAt || (previous.progress > normalized.progress && !normalized.finishedAt)) return state;
         }
       }
-      const combined = [job, ...state.jobs.filter(j => j.id !== job.id)];
+      const combined = [normalized, ...state.jobs.filter(j => j.id !== normalized.id)];
       const active = combined.filter(j => !j.finishedAt);
       const finished = combined.filter(j => Boolean(j.finishedAt)).slice(0, 30);
       return { jobs: [...active, ...finished] };
@@ -1783,6 +1800,8 @@ function createAppStore(
   canLogout: true,
   billing: { available: false },
   modelDefaults: {},
+  cloudAgentModels: [],
+  cloudDefaultAgentModelId: null,
   localAgents: [],
   allLocalAgents: [],
   customAgents: [],
@@ -5164,6 +5183,23 @@ function createAppStore(
       return;
     }
     if (event.type === 'connected') {
+      const graceful = event.payload?.graceful === true;
+      if (graceful) {
+        if (!state.activeProjectId) return;
+        const projectId = state.activeProjectId;
+        const hasActiveJobs = state.jobs.some(job => job.projectId === projectId && !job.finishedAt);
+        if (!hasActiveJobs) return;
+        const previous = new Set(state.jobs.filter(job => job.projectId === projectId));
+        void api.listJobs(projectId).then(jobs => {
+          if (get().activeProjectId !== projectId) return;
+          const ids = new Set(jobs.map(job => job.id));
+          set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
+          for (const job of jobs.reverse()) updateJob(job);
+        }).catch(() => {
+          // fail-open: SSE continues streaming live job progress updates
+        });
+        return;
+      }
       void state.loadAgentTasks();
       if (!state.activeProjectId) return;
       void state.loadSessions(state.activeProjectId);

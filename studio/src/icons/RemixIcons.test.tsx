@@ -87,19 +87,49 @@ it("renders every Motion alias through open-design-ui/icons without external SVG
   } finally { act(() => root.unmount()); }
 });
 
-it("renders custom OpenDesign icons through open-design-ui createIcon contract", () => {
+it("renders multi-path stroked Remix symbols faithfully from precompiled glyphs", () => {
+  const sprite = new DOMParser().parseFromString(readFileSync(path.resolve(import.meta.dirname, "../../../packages/design-system/icons.svg"), "utf8"), "image/svg+xml");
+  const expectedSymbol = sprite.getElementById("ri-remove-background-line")!;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<icons.RemixIcon name="remove-background-line" size={18} />));
+    const svg = host.querySelector("svg")!;
+    const expectedPaths = Array.from(expectedSymbol.querySelectorAll("path"), (el) => ({
+      d: el.getAttribute("d"),
+      fill: el.getAttribute("fill"),
+      stroke: el.getAttribute("stroke"),
+      strokeWidth: el.getAttribute("stroke-width"),
+      strokeLinecap: el.getAttribute("stroke-linecap"),
+      strokeLinejoin: el.getAttribute("stroke-linejoin"),
+    }));
+    const actualPaths = Array.from(svg.querySelectorAll("path"), (el) => ({
+      d: el.getAttribute("d"),
+      fill: el.getAttribute("fill"),
+      stroke: el.getAttribute("stroke"),
+      strokeWidth: el.getAttribute("stroke-width"),
+      strokeLinecap: el.getAttribute("stroke-linecap"),
+      strokeLinejoin: el.getAttribute("stroke-linejoin"),
+    }));
+    expect(actualPaths.length).toBeGreaterThan(1);
+    expect(actualPaths.some((p) => p.stroke === "currentColor" && p.strokeWidth === "2")).toBe(true);
+    expect(actualPaths).toEqual(expectedPaths);
+  } finally { act(() => root.unmount()); }
+});
+
+it.each(["ads-studio-line", "ads-studio-fill", "drama-slate-line", "drama-slate-fill"])("renders %s through the open-design-ui createIcon contract", (name) => {
   const sprite = new DOMParser().parseFromString(
     readFileSync(path.resolve(import.meta.dirname, "../../../packages/design-system/icons.svg"), "utf8"),
     "image/svg+xml",
   );
-  const expectedSymbol = sprite.getElementById("ri-ads-studio-line")!;
+  const expectedSymbol = sprite.getElementById(`ri-${name}`)!;
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
-    act(() => root.render(<icons.RemixIcon name="ads-studio-line" size={18} />));
+    act(() => root.render(<icons.RemixIcon name={name} size={18} />));
     const svg = host.querySelector("svg")!;
     expect(svg.getAttribute("data-odui-component")).toBe("icon");
-    expect(svg.getAttribute("data-odui-icon")).toBe("ads-studio-line");
+    expect(svg.getAttribute("data-odui-icon")).toBe(name);
     const expectedPaths = Array.from(expectedSymbol.querySelectorAll("path"), (el) => el.getAttribute("d"));
     const actualPaths = Array.from(svg.querySelectorAll("path"), (el) => el.getAttribute("d"));
     expect(actualPaths).toEqual(expectedPaths);

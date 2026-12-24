@@ -429,7 +429,7 @@ test('Contract 2 atomic SuperAgent HTTP API & Two-Phase Offline Legacy Migration
   const superAgentToken = 'superagent_token_integration_0123456789abcdef';
 
   try {
-    await migrate(targetPool);
+    await migrate(process.env.TEST_OPENDESIGN_DATABASE_URL!);
     const db = createPgDatabase(targetPool);
     const shelf = new ShelfClient({ baseUrl: shelfMock.url });
     const app = createApp(

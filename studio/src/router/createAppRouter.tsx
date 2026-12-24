@@ -83,6 +83,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('agent/:chatId', 'agent'),
         leaf('create/:scene', 'studio'),
         ...(motionLaneEnabled() && !studioRouterBasename() ? [] : [leaf('motion', 'motion')]),
+        leaf('short-drama', 'short-drama'),
         leaf('cinema', 'cinema'),
         leaf('cinema/:scene', 'studio'),
         leaf('design', 'design'),
