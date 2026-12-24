@@ -3,8 +3,22 @@ import type { Pool } from 'pg';
 import type { CanvasNode } from '../../../../../../packages/opentv-shared/types.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
-import type { CloudCatalogModelEntry, Media } from '../../pilot/media.ts';
-import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps, runnableQuoteNodes } from '../../pilot/quotes.ts';
+import type { CloudCatalogModelEntry, Media, PreparedMediaEstimateSpec } from '../../pilot/media.ts';
+import {
+  confirmedQuoteGraph,
+  confirmedQuoteScope,
+  hasPricedModel,
+  planQuotedSteps,
+  priceSelectedCanvasNodes,
+  runnableQuoteNodes,
+  type QuoteMediaEstimator,
+} from '../../pilot/quotes.ts';
+import {
+  collectReferencedAssetIds,
+  loadProjectAssetDigests,
+  parseConfirmedQuoteSnapshot,
+  verifyConfirmedNodesParity,
+} from '../../pilot/quote-snapshot.ts';
 import { isSpeechNode, orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
 import { advance, jobView, type JobView, type Transport } from '../../workers/gen/queue.ts';
 
@@ -15,19 +29,31 @@ interface Start {
   quoteId: string;
   revision?: string;
   sessionHash: string;
-  media?: Pick<Media, 'catalog'>;
+  media?: Partial<Pick<Media, 'catalog' | 'estimate' | 'estimateUnit' | 'prepareEstimate'>>;
+}
+
+interface DeferredVerification {
+  catalog?: readonly CloudCatalogModelEntry[];
+  unitCosts?: ReadonlyMap<string, bigint>;
+  specs?: ReadonlyMap<string, PreparedMediaEstimateSpec>;
 }
 
 export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, input: Start) {
   const { workspaceId: ws, memberId, role } = actor;
   const { project, canvas, node, quoteId, sessionHash } = input;
   const run = digest(JSON.stringify([ws, quoteId]));
-  const stage = (catalog?: CloudCatalogModelEntry[]) => transaction(db, async cx => {
+  let deferredTarget: {
+    graph: { nodes: CanvasNode[]; edges?: import('../../../../../../packages/opentv-shared/types.ts').CanvasEdge[]; aspectRatio?: string };
+    pricedNodes: CanvasNode[];
+    needsCatalog: boolean;
+    needsPricing: boolean;
+  } | null = null;
+  const stage = (verified?: DeferredVerification) => transaction(db, async cx => {
     // Lock in the same order as internal production, serializing per-canvas order sequences.
     const { rows: [row] } = await cx.query(`SELECT graph::text, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
     if (!row) return { error: 'Canvas not found', code: 404 } as const;
-    const { rows: [quote] } = await cx.query(`SELECT node_id, input_fingerprint, batch_id, execution_id
+    const { rows: [quote] } = await cx.query(`SELECT node_id, input_fingerprint, batch_id, execution_id, confirmed_snapshot
       FROM tv_quote_confirmations WHERE workspace_id=$1
       AND project_id=$2 AND quote_id=$3 AND member_id=$4 AND revoked_at IS NULL
       AND confirmed_at<=now() AND expires_at>now()
@@ -72,15 +98,52 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
       return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
     }
     const { graph } = confirmed;
+    const confirmedSnapshot = parseConfirmedQuoteSnapshot(quote.confirmed_snapshot);
     // Like Pilot, stage an explicit subset once under the confirmation's single run ID.
     const subset = scope && confirmed.allowed.size > 1 ? confirmed.allowed : undefined;
-    if (!catalog && input.media && graph.nodes.some((n: CanvasNode) => {
-      if (subset ? !subset.has(n.id) : node && n?.id !== node) return false;
-      if (isSpeechNode(n)) return true;
-      const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
-      return kind === 'image' || kind === 'video' || kind === 'audio';
-    })) return null;
-    const steps = subset ? planQuotedSteps(graph, subset, catalog) : planSteps(graph, node, catalog);
+    const targetNodes = graph.nodes.filter((n: CanvasNode) => (subset ? subset.has(n.id) : !node || n?.id === node));
+    const pricedTargetNodes = targetNodes.filter(hasPricedModel);
+    const needsCatalog = Boolean(
+      typeof input.media?.catalog === 'function'
+      && targetNodes.some((n: CanvasNode) => {
+        if (isSpeechNode(n)) return true;
+        const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
+        return kind === 'image' || kind === 'video' || kind === 'audio';
+      }),
+    );
+    const canPrice = Boolean(
+      confirmedSnapshot
+      && pricedTargetNodes.length > 0
+      && (typeof input.media?.estimate === 'function' || typeof input.media?.estimateUnit === 'function'),
+    );
+    if (!verified && (needsCatalog || canPrice)) {
+      deferredTarget = { graph, pricedNodes: pricedTargetNodes, needsCatalog, needsPricing: canPrice };
+      return null;
+    }
+    const catalog = verified?.catalog ?? [];
+    const rawSteps = subset ? planQuotedSteps(graph, subset, catalog) : planSteps(graph, node, catalog);
+    let steps = rawSteps;
+    if (confirmedSnapshot) {
+      const assetDigests = await loadProjectAssetDigests(
+        cx,
+        ws,
+        project,
+        collectReferencedAssetIds(graph, rawSteps),
+      );
+      const parity = verifyConfirmedNodesParity({
+        snapshot: confirmedSnapshot,
+        graph,
+        steps: rawSteps,
+        assetDigests,
+        liveUnitCosts: verified?.unitCosts,
+        liveSpecs: verified?.specs,
+        allowEditorSkip: true,
+      });
+      if (!parity.ok) {
+        return { error: 'QUOTE_CHANGED', code: 409, detail: parity.detail } as const;
+      }
+      steps = parity.boundSteps;
+    }
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
       AND j.node_id=ANY($4) AND j.status IN ('queued','running','submitting','cancelling')`,
       [ws, project, canvas, steps.map(s => s.nodeId)]);
@@ -112,8 +175,43 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     const { rows } = await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run]);
     return { jobs: node ? rows.filter(j => j.nodeId === node) : rows, created: true };
   });
-  // Fetch live dynamic model capabilities/voices outside DB locks, then recheck the quote and canvas.
-  const result = await stage() ?? await stage(await input.media!.catalog(actor));
+  // Fetch live dynamic model capabilities/voices & verify unit prices outside DB locks, then recheck.
+  let result = await stage();
+  if (!result && deferredTarget) {
+    const target = deferredTarget as {
+      graph: { nodes: CanvasNode[]; edges?: import('../../../../../../packages/opentv-shared/types.ts').CanvasEdge[]; aspectRatio?: string };
+      pricedNodes: CanvasNode[];
+      needsCatalog: boolean;
+      needsPricing: boolean;
+    };
+    const catalog = target.needsCatalog && typeof input.media?.catalog === 'function'
+      ? await input.media.catalog(actor)
+      : [];
+    let unitCosts: ReadonlyMap<string, bigint> | undefined;
+    let specs: ReadonlyMap<string, PreparedMediaEstimateSpec> | undefined;
+    if (target.needsPricing && input.media) {
+      const estimator: QuoteMediaEstimator = {
+        estimate: input.media.estimate ?? input.media.estimateUnit!,
+        ...(input.media.estimateUnit ? { estimateUnit: input.media.estimateUnit } : {}),
+        ...(input.media.prepareEstimate ? { prepareEstimate: input.media.prepareEstimate } : {}),
+        ...(input.media.catalog ? { catalog: input.media.catalog } : {}),
+      };
+      const livePricing = await priceSelectedCanvasNodes(
+        target.graph,
+        target.pricedNodes.map((n) => ({
+          id: n.id,
+          type: n.type,
+          data: (n.data ?? {}) as Record<string, unknown>,
+        })),
+        estimator,
+        actor,
+        { catalog },
+      );
+      unitCosts = livePricing.unitCosts;
+      specs = livePricing.specs;
+    }
+    result = await stage({ catalog, unitCosts, specs });
+  }
   if (!result) throw new Error('Missing model catalog');
   if (result.created) await advance(db, bus, ws, run);
   return result;

@@ -7,6 +7,12 @@ import { batchGenerateSchema, generateNodeSchema, renderVideosSchema } from './s
 import { digest } from '../../auth/amr.ts';
 import { type CloudEnv } from '../../auth/session.ts';
 import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps, quoteBatchCounts, stageOrders } from '../../pilot/quotes.ts';
+import {
+  collectReferencedAssetIds,
+  loadProjectAssetDigests,
+  parseConfirmedQuoteSnapshot,
+  verifyConfirmedNodesParity,
+} from '../../pilot/quote-snapshot.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { advance, jobResponse, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
@@ -42,7 +48,7 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     const { rows: [snapshot] } = await tx.query(`SELECT graph::text, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvasId]);
     if (!snapshot) return;
-    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.node_id
+    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.node_id, q.confirmed_snapshot
       FROM tv_quote_confirmations q
       JOIN tv_auth_sessions s USING(workspace_id,auth_user_id)
       JOIN tv_dag_runs r ON r.workspace_id=q.workspace_id AND r.project_id=q.project_id AND r.run_id=q.execution_id
@@ -78,7 +84,25 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     }
     if ([...counts.values()].some(count => count !== 0)) fail(409, 'batch_mismatch');
     if (rows.some(job => job.status !== 'queued')) fail(409, 'job_not_queued');
-    const steps = planQuotedSteps(confirmed.graph, confirmed.allowed);
+    let steps = planQuotedSteps(confirmed.graph, confirmed.allowed);
+    const confirmedSnapshot = parseConfirmedQuoteSnapshot(quote.confirmed_snapshot);
+    if (confirmedSnapshot) {
+      const assetDigests = await loadProjectAssetDigests(
+        tx,
+        ws,
+        project,
+        collectReferencedAssetIds(confirmed.graph, steps),
+      );
+      const parity = verifyConfirmedNodesParity({
+        snapshot: confirmedSnapshot,
+        graph: confirmed.graph,
+        steps,
+        assetDigests,
+        allowEditorSkip: true,
+      });
+      if (!parity.ok) fail(409, 'quote_changed');
+      steps = parity.boundSteps;
+    }
     const inserted = await stageOrders(tx, c.get('actor'), project, { canvasId, batchId: quote.batch_id },
       quoteId, run, steps, rows.map(job => ({ job_id: job.id, node_id: job.nodeId })));
     if (inserted !== rows.length) fail(409, 'batch_mismatch');

@@ -40,7 +40,25 @@ import {
   collectTouchedModelNodeIds,
   validateAuthoredNodeModels,
 } from '../pilot/catalog-guard.ts';
-import { adaptCanvasNodesForCloud, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
+import {
+  adaptCanvasNodesForCloud,
+  normalizeCloudMediaModel,
+  prepareMediaEstimateSpec,
+  type CloudCatalogModelEntry,
+  type PreparedMediaEstimateSpec,
+} from '../pilot/media.ts';
+import { findCatalogModel } from '../pilot/model-capabilities.ts';
+import {
+  canonicalizeGraphInputs,
+  collectReferencedAssetIds,
+  loadProjectAssetDigests,
+  loadQuoteProducedAssetIds,
+  parseConfirmedQuoteSnapshot,
+  verifyCanonicalCanvasUnchanged,
+  verifyConfirmedNodesParity,
+  verifyRetakeNodesParity,
+  type ConfirmedQuoteSnapshot,
+} from '../pilot/quote-snapshot.ts';
 import { NodePricingDenied, normalizeBatchCount, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   buildQuoteDisplayMetadata,
@@ -2271,14 +2289,16 @@ export function internalSuperAgentRoutes(
       const normalizedQuoteId = /^[0-9a-f]{128}$/.test(input.quoteId) ? input.quoteId.slice(0, 64) : input.quoteId;
       const quoteRes = await client.query<{
         quote_id: string;
+        batch_id?: string | null;
         node_id?: string | null;
         input_fingerprint: string;
         execution_id: string;
         auth_user_id?: string | null;
         session_sha256?: string | null;
+        confirmed_snapshot?: unknown;
       }>(
-        `SELECT quote_id, node_id, input_fingerprint, execution_id,
-                auth_user_id, session_sha256
+        `SELECT quote_id, batch_id, node_id, input_fingerprint, execution_id,
+                auth_user_id, session_sha256, confirmed_snapshot
          FROM tv_quote_confirmations
          WHERE workspace_id = $1 AND project_id = $2 AND (quote_id = $3 OR quote_id = $5) AND member_id = $4
            AND revoked_at IS NULL AND expires_at > clock_timestamp()
@@ -2291,6 +2311,7 @@ export function internalSuperAgentRoutes(
       const quoteRow = quoteRes.rows[0];
       const dbQuoteId = quoteRow.quote_id ?? normalizedQuoteId;
       const nodeScope = quoteRow.node_id ?? undefined;
+      const confirmedSnapshot = parseConfirmedQuoteSnapshot(quoteRow.confirmed_snapshot);
       const graph = canvas.graph;
       if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
       const fullGraph = graph as unknown as { nodes: CanvasNode[]; edges: CanvasEdge[]; aspectRatio?: string };
@@ -2306,15 +2327,42 @@ export function internalSuperAgentRoutes(
         ? digest(JSON.stringify(['retake', dbQuoteId, input.requestId]))
         : quoteRow.execution_id;
       const changed = canvas.revision !== input.expectedRevision;
-      const candidates = changed
-        ? await graphBeforeWorkerUpdates(client, input, runId, !isRetake && !!nodeScope && editors.size > 0)
-        : [canvas.graph_text];
       const expectedFingerprint = quoteRow.input_fingerprint;
-      const matches = candidates.some(graphText =>
-        computeInternalFingerprint({ ...input, nodeId: nodeScope, graph, graphText }) === expectedFingerprint);
-      if (!quoteRow.execution_id || !matches) {
-        if (changed) return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
-        throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+      let retakeSnapshotAuthorized = false;
+      if (isRetake && confirmedSnapshot) {
+        if (
+          confirmedSnapshot.projectId !== input.projectId
+          || confirmedSnapshot.canvasId !== input.canvasId
+          || confirmedSnapshot.batchId !== input.batchId
+          || (quoteRow.batch_id && quoteRow.batch_id !== input.batchId)
+        ) {
+          throw new Denied(409, 'QUOTE_CHANGED', { detail: 'Retake request does not match confirmed quote scope.' });
+        }
+        if (
+          canvas.revision !== input.expectedRevision
+          && confirmedSnapshot.expectedRevision !== input.expectedRevision
+        ) {
+          return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+        }
+        if (!verifyCanonicalCanvasUnchanged(confirmedSnapshot, fullGraph)) {
+          throw new Denied(409, 'QUOTE_CHANGED', {
+            detail: 'Canvas inputs changed after quote confirmation. Request a new quote.',
+          });
+        }
+        if (!quoteRow.execution_id) {
+          throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+        }
+        retakeSnapshotAuthorized = true;
+      } else {
+        const candidates = changed
+          ? await graphBeforeWorkerUpdates(client, input, runId, !isRetake && !!nodeScope && editors.size > 0)
+          : [canvas.graph_text];
+        const matches = candidates.some(graphText =>
+          computeInternalFingerprint({ ...input, nodeId: nodeScope, graph, graphText }) === expectedFingerprint);
+        if (!quoteRow.execution_id || !matches) {
+          if (changed) return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
+          throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+        }
       }
       const { rows: jobs } = await client.query<{
         job_id: string;
@@ -2350,8 +2398,9 @@ export function internalSuperAgentRoutes(
          ORDER BY j.job_id FOR UPDATE OF j`,
         [input.workspaceId, runId, input.projectId, input.canvasId, input.memberId, dbQuoteId],
       );
-      // A worker-only revision can repair an existing order or add a free editor, never fund a new run.
-      if (changed && (!jobs.length || jobs.some(job => !job.has_order))) {
+      // A worker-only revision can repair an existing order or add a free editor, never fund a new run
+      // unless a persisted confirmed_snapshot verified canonical inputs unchanged for this retake.
+      if (changed && !retakeSnapshotAuthorized && (!jobs.length || jobs.some(job => !job.has_order))) {
         return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
       }
       if (jobs.some(job => job.binding_mismatch)) throw new Denied(409, 'BATCH_MISMATCH');
@@ -2360,7 +2409,7 @@ export function internalSuperAgentRoutes(
       }
       const response: TvInternalProduceResponse = {
         executedRunId: runId, quoteId: input.quoteId, projectId: input.projectId,
-        canvasId: input.canvasId, revision: input.expectedRevision,
+        canvasId: input.canvasId, revision: retakeSnapshotAuthorized ? canvas.revision : input.expectedRevision,
         ...(input.stage ? { stage: input.stage } : {}),
         ...(isRetake ? { retake: true } : {}),
         jobIds: jobs.map(job => job.job_id),
@@ -2436,6 +2485,7 @@ export function internalSuperAgentRoutes(
       const sessionHash = await resolveConfirmedSessionHash();
       return {
         graph, fullGraph, ids, target, byNode, ordered, runId, dbQuoteId,
+        quoteExecutionId: quoteRow.execution_id, confirmedSnapshot, retakeSnapshotAuthorized,
         expectedFingerprint, sessionHash, response, revision: canvas.revision,
       };
     };
@@ -2473,11 +2523,135 @@ export function internalSuperAgentRoutes(
       const executionGraph = unit
         ? { ...fullGraph, nodes: fullGraph.nodes.map(node => node.id === unit.id ? unit as unknown as CanvasNode : node) }
         : fullGraph;
-      const steps = planQuotedSteps(executionGraph, ids, catalog);
+      let steps = planQuotedSteps(executionGraph, ids, catalog);
       if (steps.length !== ids.size || steps.some(step => !step.modality)) throw new InvalidGraph();
 
       let retakeCost = 0n;
-      if (unit && !snapshot.byNode.size) {
+      const confirmedSnapshot: ConfirmedQuoteSnapshot | undefined = snapshot.confirmedSnapshot;
+      const stepsToVerify = confirmedSnapshot
+        ? steps.filter(step => !(snapshot.byNode.get(step.nodeId)?.some(job => job.has_order)))
+        : [];
+      if (confirmedSnapshot && stepsToVerify.length > 0) {
+        const pricedNodesToVerify = executionGraph.nodes.filter(
+          node => stepsToVerify.some(s => s.nodeId === node.id) && hasPricedModel(node),
+        );
+        let liveUnitCosts: Map<string, bigint> | undefined;
+        let liveSpecs: Map<string, PreparedMediaEstimateSpec> | undefined;
+        if (pricedNodesToVerify.length > 0) {
+          if (options.media) {
+            const estimator = { ...options.media, catalog: async () => [...catalog] };
+            const priced = await priceSelectedCanvasNodes(
+              executionGraph,
+              pricedNodesToVerify.map(node => ({
+                id: node.id,
+                type: node.type,
+                data: { ...(node.data as Record<string, unknown>), batchCount: 1 },
+              })),
+              estimator,
+              actor,
+              { catalog },
+            );
+            liveUnitCosts = priced.unitCosts;
+            liveSpecs = priced.specs;
+            if (unit && !snapshot.byNode.size) {
+              retakeCost = priced.unitCosts.get(unit.id) ?? priced.baseline;
+            }
+          } else {
+            liveUnitCosts = new Map<string, bigint>();
+            liveSpecs = new Map<string, PreparedMediaEstimateSpec>();
+            for (const node of pricedNodesToVerify) {
+              const unitData: Record<string, unknown> = { ...(node.data as Record<string, unknown>), batchCount: 1 };
+              const unitNode = { id: node.id, type: node.type, data: unitData };
+              const cost = await estimateCredits(unitNode, actor);
+              if (cost < 0n) throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+              liveUnitCosts.set(node.id, cost);
+              const upstreamText = resolveAudioEstimateTextForGraph(executionGraph, unitNode);
+              const rawModel = typeof unitData.model === 'string' ? unitData.model : '';
+              const mod = unitNode.type === 'image' || unitNode.type === 'video' || unitNode.type === 'audio'
+                ? unitNode.type
+                : undefined;
+              const catalogEntry = rawModel ? findCatalogModel(catalog, normalizeCloudMediaModel(rawModel), mod) : undefined;
+              liveSpecs.set(
+                node.id,
+                prepareMediaEstimateSpec(
+                  {
+                    ...unitData,
+                    ...(unitNode.type ? { nodeType: unitNode.type } : {}),
+                    ...(upstreamText ? { prompt: upstreamText } : {}),
+                  },
+                  process.env,
+                  catalogEntry,
+                ),
+              );
+            }
+            if (unit && !snapshot.byNode.size) {
+              retakeCost = liveUnitCosts.get(unit.id) ?? 0n;
+            }
+          }
+        }
+        const assetDigests = await loadProjectAssetDigests(
+          db,
+          input.workspaceId,
+          input.projectId,
+          collectReferencedAssetIds(executionGraph, stepsToVerify),
+        );
+        const executionNodeIdSet = new Set(confirmedSnapshot.executionNodeIds);
+        const needsProducedLookup =
+          isRetake
+          && stepsToVerify.some(s =>
+            confirmedSnapshot.nodes[s.nodeId]?.references.some(
+              r => r.kind === 'dynamic' && typeof r.sourceNodeId === 'string' && executionNodeIdSet.has(r.sourceNodeId),
+            ));
+        const quoteProducedAssetIds = needsProducedLookup
+          ? await loadQuoteProducedAssetIds(db, input.workspaceId, snapshot.dbQuoteId, snapshot.quoteExecutionId)
+          : undefined;
+
+        let verifiedBoundSteps: typeof stepsToVerify;
+        if (isRetake) {
+          const canonicalExecGraph = canonicalizeGraphInputs(
+            executionGraph,
+            executionNodeIdSet,
+          ) as { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+          const canonicalVerifyIds = new Set(stepsToVerify.map(s => s.nodeId));
+          const canonicalSteps = planQuotedSteps(canonicalExecGraph, canonicalVerifyIds, catalog);
+          const retakeParity = verifyRetakeNodesParity({
+            snapshot: confirmedSnapshot,
+            liveGraph: executionGraph,
+            liveSteps: stepsToVerify,
+            canonicalGraph: canonicalExecGraph,
+            canonicalSteps,
+            assetDigests,
+            liveUnitCosts,
+            liveSpecs,
+            quoteProducedAssetIds,
+            allowEditorSkip: true,
+          });
+          if (!retakeParity.ok) {
+            throw new Denied(409, 'QUOTE_CHANGED', { detail: retakeParity.detail });
+          }
+          verifiedBoundSteps = retakeParity.boundSteps;
+        } else {
+          const parity = verifyConfirmedNodesParity({
+            snapshot: confirmedSnapshot,
+            graph: executionGraph,
+            steps: stepsToVerify,
+            assetDigests,
+            liveUnitCosts,
+            liveSpecs,
+            allowEditorSkip: true,
+          });
+          if (!parity.ok) {
+            throw new Denied(409, 'QUOTE_CHANGED', { detail: parity.detail });
+          }
+          verifiedBoundSteps = parity.boundSteps;
+        }
+        const boundByNode = new Map(verifiedBoundSteps.map(s => [s.nodeId, s]));
+        steps = steps.map(s => boundByNode.get(s.nodeId) ?? s);
+        if (unit && !snapshot.byNode.size) {
+          const confNode = confirmedSnapshot.nodes[unit.id];
+          if (confNode) retakeCost = BigInt(confNode.unitCredits);
+        }
+      } else if (unit && !snapshot.byNode.size) {
         if (options.media) {
           const estimator = { ...options.media, catalog: async () => [...catalog] };
           retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor)).baseline;
@@ -2542,7 +2716,7 @@ export function internalSuperAgentRoutes(
           const created = await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-            [input.workspaceId, input.projectId, input.canvasId, runId, input.expectedRevision],
+            [input.workspaceId, input.projectId, input.canvasId, runId, current.retakeSnapshotAuthorized ? current.revision : input.expectedRevision],
           );
           if (target) {
             if (!created.rowCount) throw new Denied(409, 'REQUEST_ID_CONFLICT');

@@ -26,6 +26,10 @@ export interface StepMediaInput {
   sourceNodeId: string;
   role: StepMediaRole;
   targetHandle?: string;
+  /** When bound at quote confirmation time, the upstream node must still point to this exact asset ID. */
+  expectedAssetId?: string;
+  /** When bound at quote confirmation time, the upstream asset bytes must still match this SHA-256. */
+  expectedSha256?: string;
 }
 
 export interface StepStaticAsset {

@@ -15,10 +15,22 @@ import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, isSpee
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
-import { graphSchema, normalizeCloudMediaModel, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media } from './media.ts';
+import { graphSchema, normalizeCloudMediaModel, prepareMediaEstimateSpec, type CloudCatalogModelEntry, type Media, type PreparedMediaEstimateSpec } from './media.ts';
 import { findCatalogModel } from './model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { normalizeBatchCount, priceNodesWithDedup } from './quote-pricing.ts';
+import {
+  applyConfirmedReferencesToSteps,
+  buildConfirmedQuoteSnapshot,
+  canonicalizeGraphInputs,
+  collectReferencedAssetIds,
+  loadProjectAssetDigests,
+  loadQuoteProducedAssetIds,
+  parseConfirmedQuoteSnapshot,
+  verifyCanonicalCanvasUnchanged,
+  verifyRetakeNodesParity,
+  type ConfirmedQuoteSnapshot,
+} from './quote-snapshot.ts';
 
 export { SUBSET_SCOPE_PREFIX };
 
@@ -620,12 +632,20 @@ export async function priceSelectedCanvasNodes<
   rawSelected: readonly T[],
   media: QuoteMediaEstimator,
   actor: WorkspaceActor,
-): Promise<{ costs: Map<string, bigint>; baseline: bigint; pricedSelected: T[] }> {
+  options?: { catalog?: readonly CloudCatalogModelEntry[] },
+): Promise<{
+  costs: Map<string, bigint>;
+  unitCosts: Map<string, bigint>;
+  baseline: bigint;
+  pricedSelected: T[];
+  specs: Map<string, PreparedMediaEstimateSpec>;
+  catalog?: CloudCatalogModelEntry[];
+}> {
   const needsLegacyResolution = rawSelected.some(
     (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
   );
-  let liveCatalog: CloudCatalogModelEntry[] | undefined;
-  let catalogLoaded = false;
+  let liveCatalog: CloudCatalogModelEntry[] | undefined = options?.catalog ? [...options.catalog] : undefined;
+  let catalogLoaded = options?.catalog !== undefined;
   const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
     if (catalogLoaded) return liveCatalog;
     catalogLoaded = true;
@@ -634,7 +654,7 @@ export async function priceSelectedCanvasNodes<
     }
     return liveCatalog;
   };
-  if (needsLegacyResolution) {
+  if (needsLegacyResolution && !catalogLoaded) {
     await loadLiveCatalog();
   }
   const pricedSelected = needsLegacyResolution
@@ -651,6 +671,7 @@ export async function priceSelectedCanvasNodes<
     const mod = item.type === 'image' || item.type === 'video' || item.type === 'audio' ? item.type : undefined;
     return findCatalogModel(liveCatalog, bare, mod);
   };
+  const specs = new Map<string, PreparedMediaEstimateSpec>();
   const pricing = await priceNodesWithDedup(pricedSelected, {
     getCacheKey: (item) => {
       const upstreamText = resolveAudioEstimateTextForGraph(graph, item);
@@ -664,6 +685,7 @@ export async function priceSelectedCanvasNodes<
         typeof media.prepareEstimate === 'function'
           ? media.prepareEstimate(payload, catalogEntry)
           : prepareMediaEstimateSpec(payload, process.env, catalogEntry);
+      specs.set(item.id, prepared);
       return {
         key: prepared.cacheKey,
         batchCount: prepared.batchCount,
@@ -696,6 +718,18 @@ export async function priceSelectedCanvasNodes<
           await loadLiveCatalog();
           const resolvedEntry = catalogForNode(item);
           if (resolvedEntry?.capabilities) {
+            const refreshedSpec =
+              typeof media.prepareEstimate === 'function'
+                ? media.prepareEstimate(
+                    { ...item.data, ...(item.type ? { nodeType: item.type } : {}), ...(upstreamText ? { prompt: upstreamText } : {}) },
+                    resolvedEntry,
+                  )
+                : prepareMediaEstimateSpec(
+                    { ...item.data, ...(item.type ? { nodeType: item.type } : {}), ...(upstreamText ? { prompt: upstreamText } : {}) },
+                    process.env,
+                    resolvedEntry,
+                  );
+            specs.set(item.id, refreshedSpec);
             return await callEstimate(resolvedEntry);
           }
         }
@@ -703,7 +737,7 @@ export async function priceSelectedCanvasNodes<
       }
     },
   });
-  return { ...pricing, pricedSelected };
+  return { ...pricing, pricedSelected, specs, catalog: liveCatalog };
 }
 
 async function price(
@@ -782,11 +816,14 @@ async function price(
   const pricing = isEditorOnlyBatch
     ? {
         costs: new Map<string, bigint>(rawSelected.map((item) => [item.id, 0n])),
+        unitCosts: new Map<string, bigint>(rawSelected.map((item) => [item.id, 0n])),
         baseline: 0n,
         pricedSelected: [...rawSelected],
+        specs: new Map<string, PreparedMediaEstimateSpec>(),
+        catalog: undefined as CloudCatalogModelEntry[] | undefined,
       }
     : await priceSelectedCanvasNodes(fullGraph, rawSelected, media, actor);
-  const { costs, baseline, pricedSelected } = pricing;
+  const { costs, unitCosts, baseline, pricedSelected, specs, catalog: pricingCatalog } = pricing;
   const autoReadyEditors = nodeScope
     ? findAutoReadyEditorNodeIds(fullGraph, new Set(costs.keys()), renderableEditorIds)
     : [];
@@ -835,7 +872,7 @@ async function price(
     ...(overlap.activeNodeIds.length > 0 ? { activeNodeIds: overlap.activeNodeIds } : {}),
     ...(overlap.completedNodeIds.length > 0 ? { completedNodeIds: overlap.completedNodeIds } : {}),
   };
-  return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
+  return { card, costs, unitCosts, specs, pricingCatalog, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }
 
 async function queue(
@@ -972,9 +1009,182 @@ export function quotes(
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
-      if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
+
+      // OPEND-8891: Post-writeback retakes verify against the persisted confirmed_snapshot
+      // (canonical inputs + model + effective specs + unit price + bound references) so
+      // worker writebacks do not spuriously reject valid retakes while any drift stops with 409.
+      if (order) {
+        const access = await checkTvProjectAccess(db, actor, project);
+        if (access === 'hidden') throw new Denied(404, 'PROJECT_NOT_FOUND');
+        if (!actor.writable || access !== 'writable') throw new Denied(403, 'FORBIDDEN');
+        const { rows: [existingQuote] } = await db.query<{
+          batch_id: string | null;
+          node_id: string | null;
+          input_fingerprint: string | null;
+          execution_id: string | null;
+          confirmed_snapshot: unknown;
+        }>(
+          `SELECT batch_id, node_id, input_fingerprint, execution_id, confirmed_snapshot
+           FROM tv_quote_confirmations
+           WHERE workspace_id=$1 AND quote_id=$2 AND project_id=$3 AND member_id=$4
+             AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
+          [workspaceId, quote, project, memberId],
+        );
+        const confirmedSnapshot = parseConfirmedQuoteSnapshot(existingQuote?.confirmed_snapshot);
+        if (confirmedSnapshot) {
+          if (
+            existingQuote?.batch_id !== order.batchId
+            || confirmedSnapshot.canvasId !== order.canvasId
+            || confirmedSnapshot.projectId !== project
+          ) {
+            throw new Denied(409, 'QUOTE_CHANGED', { detail: 'Retake request does not match confirmed quote scope.' });
+          }
+          const confirmedNode = confirmedSnapshot.nodes[order.targetNodeId];
+          if (!confirmedNode || confirmedNode.modality === 'editor') {
+            throw new Denied(400, 'INVALID_RETAKE');
+          }
+          const { rows: [liveCanvas] } = await db.query<{ graph: string; revision: string }>(
+            `SELECT graph::text, revision::text FROM tv_canvases
+             WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`,
+            [workspaceId, project, order.canvasId],
+          );
+          if (!liveCanvas) throw new Denied(409, 'REVISION_CONFLICT');
+          if (
+            liveCanvas.revision !== order.expectedRevision
+            && confirmedSnapshot.expectedRevision !== order.expectedRevision
+          ) {
+            throw new Denied(409, 'REVISION_CONFLICT');
+          }
+          const liveGraph = JSON.parse(liveCanvas.graph) as { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+          if (!verifyCanonicalCanvasUnchanged(confirmedSnapshot, liveGraph)) {
+            throw new Denied(409, 'QUOTE_CHANGED', {
+              detail: 'Canvas inputs changed after quote confirmation. Request a new quote.',
+            });
+          }
+          const targetNode = liveGraph.nodes.find((n) => n.id === order.targetNodeId);
+          if (!targetNode) throw new Denied(400, 'INVALID_RETAKE');
+
+          const session = await db.query(
+            `SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1 AND app_user_id=$2 AND session_sha256=$3
+              AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
+            [workspaceId, actor.appUserId, sessionHash],
+          );
+          if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
+          await verifyWriter(amr, session.rows[0].auth_user_id, actor);
+
+          const needsSpeech = isSpeechNode(targetNode);
+          const rawKind = String(targetNode.type ?? (targetNode.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
+          const needsMediaCatalog = needsSpeech || rawKind === 'image' || rawKind === 'video' || rawKind === 'audio';
+          const catalog = needsMediaCatalog && media.catalog
+            ? (needsSpeech ? await media.catalog(actor) : await media.catalog(actor).catch(() => []))
+            : [];
+
+          const unitTargetNode = {
+            ...targetNode,
+            data: { ...(targetNode.data as Record<string, unknown>), batchCount: 1 },
+          };
+          const unitGraph = {
+            ...liveGraph,
+            nodes: liveGraph.nodes.map((n) => (n.id === targetNode.id ? (unitTargetNode as CanvasNode) : n)),
+          };
+          const livePricing = await priceSelectedCanvasNodes(
+            liveGraph,
+            [{ id: unitTargetNode.id, type: unitTargetNode.type, data: unitTargetNode.data }],
+            media,
+            actor,
+            { catalog },
+          );
+          const effectiveCatalog = livePricing.catalog ?? catalog;
+          const liveRetakeSteps = planSteps(unitGraph, order.targetNodeId, effectiveCatalog);
+          // Compare planned step body against canonical pre-writeback inputs so completed intra-batch
+          // upstream text outputs do not break stepBodySha256 while live specs/prices are checked strictly.
+          const canonicalUnitGraph = canonicalizeGraphInputs(
+            unitGraph,
+            new Set(confirmedSnapshot.executionNodeIds),
+          ) as { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+          const canonicalRetakeSteps = planSteps(canonicalUnitGraph, order.targetNodeId, effectiveCatalog);
+          const assetDigests = await loadProjectAssetDigests(
+            db,
+            workspaceId,
+            project,
+            collectReferencedAssetIds(liveGraph, liveRetakeSteps),
+          );
+          const executionNodeIdSet = new Set(confirmedSnapshot.executionNodeIds);
+          const needsProducedLookup = confirmedNode.references.some(
+            (r) => r.kind === 'dynamic' && typeof r.sourceNodeId === 'string' && executionNodeIdSet.has(r.sourceNodeId),
+          );
+          const quoteProducedAssetIds = needsProducedLookup
+            ? await loadQuoteProducedAssetIds(db, workspaceId, quote, existingQuote?.execution_id)
+            : undefined;
+
+          const liveCheck = verifyRetakeNodesParity({
+            snapshot: confirmedSnapshot,
+            liveGraph,
+            liveSteps: liveRetakeSteps,
+            canonicalGraph: canonicalUnitGraph,
+            canonicalSteps: canonicalRetakeSteps,
+            assetDigests,
+            liveUnitCosts: livePricing.unitCosts,
+            liveSpecs: livePricing.specs,
+            quoteProducedAssetIds,
+          });
+          if (!liveCheck.ok) {
+            throw new Denied(409, 'QUOTE_CHANGED', { detail: liveCheck.detail });
+          }
+
+          const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
+          const retakeCost = BigInt(confirmedNode.unitCredits);
+          const retakeResult = await transaction(db, async (client) => {
+            const wsType = actor.workspaceType ?? 'personal';
+            const current = await client.query(
+              `SELECT 1 FROM tv_canvases c
+              JOIN tv_projects p ON p.workspace_id = c.workspace_id AND p.project_id = c.project_id
+              JOIN tv_auth_sessions s ON s.workspace_id = c.workspace_id
+              WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3 AND c.revision=$4 AND c.graph::text=$5
+              AND ${tvProjectWritableSql('p.', '$8', '$9')}
+              AND s.session_sha256=$6 AND s.app_user_id=$7 AND s.revoked_at IS NULL
+              AND s.expires_at>clock_timestamp() FOR SHARE OF c`,
+              [workspaceId, project, order.canvasId, liveCanvas.revision, liveCanvas.graph, sessionHash, actor.appUserId, wsType, memberId],
+            );
+            if (!current.rowCount) throw new Denied(409, 'REVISION_CONFLICT');
+            const scope = [workspaceId, quote, project, memberId];
+            const runId = digest(JSON.stringify(['retake', quote, order.requestId]));
+            if (await queue(client, actor, project, { ...order, expectedRevision: liveCanvas.revision }, runId, [order.targetNodeId])) {
+              const reserved = await client.query(
+                `UPDATE tv_quote_confirmations SET reserved_cost=reserved_cost+$5
+                WHERE workspace_id=$1 AND quote_id=$2 AND project_id=$3 AND member_id=$4
+                  AND revoked_at IS NULL AND expires_at>clock_timestamp()
+                  AND $5::bigint>=0 AND ($5::bigint=0 OR $5<=baseline_cost/5-reserved_cost)`,
+                [...scope, retakeCost],
+              );
+              if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
+              if (await stageOrders(client, actor, project, order, quote, runId, liveCheck.boundSteps)) {
+                dispatchRef.current = { runId, steps: liveCheck.boundSteps };
+              }
+            } else {
+              const prior = await client.query(
+                'SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2 AND node_id=$3',
+                [workspaceId, runId, order.targetNodeId],
+              );
+              if (!prior.rowCount) throw new Denied(409, 'REQUEST_ID_CONFLICT');
+            }
+            return { executedRunId: runId };
+          });
+          const dispatchPlan = dispatchRef.current;
+          if (dispatchPlan && getBus) {
+            const bus = getBus();
+            if (bus) {
+              await bus.save(workspaceId, dispatchPlan.runId, { sessionHash, steps: dispatchPlan.steps });
+              await advance(db, bus, workspaceId, dispatchPlan.runId);
+            }
+          }
+          return c.json(retakeResult);
+        }
+      }
+
+      const { card, costs, unitCosts, specs, pricingCatalog, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
+      if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const session = await db.query(
         `SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1 AND app_user_id=$2 AND session_sha256=$3
           AND revoked_at IS NULL AND expires_at>clock_timestamp()`,
@@ -982,7 +1192,7 @@ export function quotes(
       );
       if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
       await verifyWriter(amr, session.rows[0].auth_user_id, actor);
-      const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
+      const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
       // Resolve dynamic catalog metadata (image output profiles, video capabilities, speech voices)
       // once per confirmation or retake, before taking any database locks.
       const needsSpeech = parsedGraph.nodes.some(node =>
@@ -992,9 +1202,63 @@ export function quotes(
         const kind = String(node.type ?? (node.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
         return kind === 'image' || kind === 'video' || kind === 'audio';
       });
-      const catalog = needsMediaCatalog && media.catalog
+      const catalog = pricingCatalog ?? (needsMediaCatalog && media.catalog
         ? (needsSpeech ? await media.catalog(actor) : await media.catalog(actor).catch(() => []))
-        : [];
+        : []);
+      const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
+      let confirmedSnapshot: ConfirmedQuoteSnapshot | undefined;
+      let boundConfirmSteps: Step[] | undefined;
+      if (!order) {
+        try {
+          const plannedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
+          const confirmedSpecs = new Map(specs);
+          if (pricingCatalog === undefined && catalog.length > 0) {
+            for (const node of parsedGraph.nodes) {
+              if (!costs.has(node.id)) continue;
+              const nodeData = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
+              const rawModel = typeof nodeData.model === 'string' ? nodeData.model : '';
+              if (!rawModel) continue;
+              const bare = normalizeCloudMediaModel(rawModel);
+              const mod = node.type === 'image' || node.type === 'video' || node.type === 'audio' ? node.type : undefined;
+              const catalogEntry = findCatalogModel(catalog, bare, mod);
+              if (!catalogEntry) continue;
+              const upstreamText = resolveAudioEstimateTextForGraph(parsedGraph, node);
+              const payload = {
+                ...nodeData,
+                ...(node.type ? { nodeType: node.type } : {}),
+                ...(upstreamText ? { prompt: upstreamText } : {}),
+              };
+              const prepared =
+                typeof media.prepareEstimate === 'function'
+                  ? media.prepareEstimate(payload, catalogEntry)
+                  : prepareMediaEstimateSpec(payload, process.env, catalogEntry);
+              confirmedSpecs.set(node.id, prepared);
+            }
+          }
+          const assetDigests = await loadProjectAssetDigests(
+            db,
+            workspaceId,
+            project,
+            collectReferencedAssetIds(parsedGraph, plannedSteps),
+          );
+          confirmedSnapshot = buildConfirmedQuoteSnapshot({
+            projectId: project,
+            canvasId: input.canvasId,
+            expectedRevision: input.expectedRevision,
+            batchId: input.batchId,
+            nodeScope,
+            graph: parsedGraph,
+            steps: plannedSteps,
+            unitCosts,
+            specs: confirmedSpecs,
+            assetDigests,
+          });
+          boundConfirmSteps = applyConfirmedReferencesToSteps(plannedSteps, confirmedSnapshot);
+        } catch (err) {
+          if (getBus) throw err;
+          // Legacy unit tests without getBus may confirm synthetic graphs with partial node metadata.
+        }
+      }
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot and project write access after pricing.
@@ -1040,9 +1304,9 @@ export function quotes(
         }
         const inserted = await client.query(
           `INSERT INTO tv_quote_confirmations
-          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256)
-          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash],
+          (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256,confirmed_snapshot)
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11,$12::jsonb) ON CONFLICT DO NOTHING`,
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash, confirmedSnapshot ? JSON.stringify(confirmedSnapshot) : null],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1
@@ -1050,7 +1314,6 @@ export function quotes(
           scope,
         );
         if (!confirmed.rowCount) throw new Denied(409, 'QUOTE_EXPIRED');
-        const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
         const nodeBatchCounts = quoteBatchCounts(parsedGraph, costs);
         if (
           inserted.rowCount &&
@@ -1059,7 +1322,7 @@ export function quotes(
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
+          const quotedSteps = boundConfirmSteps ?? planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }
