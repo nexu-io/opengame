@@ -604,7 +604,7 @@ export function createApp(
           if (path.includes('/mcp-tokens') &&
               await dispatchMcpManagement(req, url, { design, auth: resolver ?? auth, readJsonBody, send })) return;
           const run = await dispatchPilot(req, url, {
-            auth, service: design.pilotRuns, appPublicOrigin: mounted?.origin ?? design.appPublicOrigin, readJsonBody,
+            auth: resolver ?? auth, service: design.pilotRuns, appPublicOrigin: mounted?.origin ?? design.appPublicOrigin, readJsonBody,
             ...(!mounted && design.mergedOrigins && { mergedOrigins: design.mergedOrigins }),
           });
           if (run) return send(200, run);
