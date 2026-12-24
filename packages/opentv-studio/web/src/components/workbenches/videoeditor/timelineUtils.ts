@@ -596,23 +596,33 @@ export function syncTimelineFromCanvas(
   );
 
   if (upstreamIds.size > 0) {
-    const wiredReady = nodes.filter(
+    const wiredMediaNodes = nodes.filter(
       (n) =>
         n.id !== editorNodeId &&
         upstreamIds.has(n.id) &&
-        (getNodeVisualAssets(n).length > 0 || getNodeAudioAssets(n).length > 0),
+        (n.type === 'video' ||
+          n.type === 'image' ||
+          n.type === 'audio' ||
+          n.type === 'stage3d' ||
+          n.type === 'editor'),
     );
-    if (wiredReady.length === 0) {
-      const wiredMediaNodes = nodes.filter(
-        (n) =>
-          n.id !== editorNodeId &&
-          upstreamIds.has(n.id) &&
-          (n.type === 'video' || n.type === 'image' || n.type === 'audio' || n.type === 'stage3d' || n.type === 'editor'),
-      );
+    const pendingWiredMediaNodes = wiredMediaNodes.filter(
+      (n) => getNodeVisualAssets(n).length === 0 && getNodeAudioAssets(n).length === 0,
+    );
+    if (pendingWiredMediaNodes.length > 0) {
       return {
         status: 'upstream-unfinished',
-        missingCount: wiredMediaNodes.length > 0 ? wiredMediaNodes.length : upstreamIds.size,
+        missingCount: pendingWiredMediaNodes.length,
       };
+    }
+    if (wiredMediaNodes.length === 0) {
+      const otherUpstreamCount = [...upstreamIds].filter((id) => id !== editorNodeId).length;
+      if (otherUpstreamCount > 0) {
+        return {
+          status: 'upstream-unfinished',
+          missingCount: otherUpstreamCount,
+        };
+      }
     }
   }
 

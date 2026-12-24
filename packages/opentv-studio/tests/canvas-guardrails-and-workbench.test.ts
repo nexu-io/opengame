@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { CanvasDocument, CanvasNode, EditorTimelineState } from '../../opentv-shared/types.ts';
+import type { AspectRatio, CanvasDocument, CanvasNode, EditorTimelineState } from '../../opentv-shared/types.ts';
 import {
   auditCanvasGraph,
   classifyImageNodeRole,
@@ -31,8 +31,8 @@ function makeNode(partial: Partial<CanvasNode> & Pick<CanvasNode, 'id' | 'type'>
 function makeCanvas(
   nodes: CanvasNode[],
   edges: CanvasDocument['edges'] = [],
-  extra?: Partial<CanvasDocument> & { aspectRatio?: '16:9' | '9:16' | '1:1' },
-): CanvasDocument & { aspectRatio?: '16:9' | '9:16' | '1:1' } {
+  extra?: Partial<CanvasDocument> & { aspectRatio?: AspectRatio },
+): CanvasDocument & { aspectRatio?: AspectRatio } {
   return {
     id: 'canvas-1',
     projectId: 'proj-1',
@@ -70,11 +70,20 @@ test('OPEND-8751: aspect ratio inheritance prioritizes canvas > project > defaul
     targetRatio: '9:16',
     source: 'default',
   });
+  // Explicit '2.39:1' (e.g. Director 3D recording) stays node-owned and is recognized as concrete
+  assert.equal(resolveCanvasTargetAspectRatio(makeCanvas([], [], { aspectRatio: '2.39:1' }), '9:16'), '2.39:1');
+  assert.deepEqual(resolveEffectiveNodeAspectRatio({ aspectRatio: '2.39:1' }, '9:16', '9:16'), {
+    targetRatio: '2.39:1',
+    source: 'node',
+  });
 });
 
 test('OPEND-8751: detectAspectRatioMismatch flags real drift, tolerates benign rounding, and skips auto', () => {
   // Benign 9:16 rounding (800x1424) passes on 9:16 target
   assert.equal(detectAspectRatioMismatch({ targetRatio: '9:16', width: 800, height: 1424 }), null);
+
+  // Director 3D 2.39:1 output matches its explicit 2.39:1 target without spurious warning
+  assert.equal(detectAspectRatioMismatch({ targetRatio: '2.39:1', width: 2390, height: 1000 }), null);
 
   // Same portrait output mismatches a 16:9 canvas target
   const mismatch = detectAspectRatioMismatch({ targetRatio: '16:9', width: 800, height: 1424 });
@@ -83,6 +92,28 @@ test('OPEND-8751: detectAspectRatioMismatch flags real drift, tolerates benign r
   assert.equal(mismatch.actual, '9:16');
   assert.equal(mismatch.width, 800);
   assert.equal(mismatch.height, 1424);
+
+  // Ultrawide 21:9 (2520x1080) and anamorphic 2.39:1 (2390x1000) outputs on 16:9 target must emit mismatch warnings
+  const ultrawideMismatch = detectAspectRatioMismatch({ targetRatio: '16:9', width: 2520, height: 1080 });
+  assert.ok(ultrawideMismatch);
+  assert.equal(ultrawideMismatch.expected, '16:9');
+  assert.equal(ultrawideMismatch.actual, '21:9');
+
+  const scopeMismatch = detectAspectRatioMismatch({ targetRatio: '16:9', width: 2390, height: 1000 });
+  assert.ok(scopeMismatch);
+  assert.equal(scopeMismatch.expected, '16:9');
+  assert.equal(scopeMismatch.actual, '2.39:1');
+
+  // Drift exceeding 12% log tolerance must not be suppressed even when the closest named ratio snaps back to target
+  const borderWideMismatch = detectAspectRatioMismatch({ targetRatio: '16:9', width: 2020, height: 1000 });
+  assert.ok(borderWideMismatch);
+  assert.equal(borderWideMismatch.expected, '16:9');
+  assert.equal(borderWideMismatch.actual, '2.02:1');
+
+  const extremeWideMismatch = detectAspectRatioMismatch({ targetRatio: '2.39:1', width: 3000, height: 500 });
+  assert.ok(extremeWideMismatch);
+  assert.equal(extremeWideMismatch.expected, '2.39:1');
+  assert.equal(extremeWideMismatch.actual, '6:1');
 
   // Explicit 'auto' never flags a mismatch
   assert.equal(detectAspectRatioMismatch({ targetRatio: 'auto', width: 800, height: 1424 }), null);
@@ -177,6 +208,21 @@ test('OPEND-8751: auditCanvasGraph detects polluted edges, aspect drift, and unl
   assert.ok(summary.issues.some((i) => i.kind === 'keyframe_missing_anchor_ref' && i.nodeId === 'ep1_k1'));
   // ep1_k2 has explicit 'auto' and upstream stage3d -> 0 issues
   assert.equal(summary.issues.some((i) => i.nodeId === 'ep1_k2'), false);
+
+  // Director 3D video node with explicit 2.39:1 on a 9:16 canvas must NOT emit a spurious mismatch warning
+  const directorVideo = makeNode({
+    id: 'vid_director_scope',
+    type: 'video',
+    data: {
+      label: 'Director 3D Scope Take',
+      aspectRatio: '2.39:1',
+      outputAssets: [{ id: 'a-dir', kind: 'video', relativePath: 'dir.mp4', name: 'dir.mp4', width: 2390, height: 1000 }],
+    },
+  });
+  const scopeSummary = auditCanvasGraph(makeCanvas([directorVideo], [], { aspectRatio: '9:16' }), {
+    projectAspectRatio: '9:16',
+  });
+  assert.equal(scopeSummary.issues.length, 0);
 });
 
 test('OPEND-8751: multi-episode syncTimelineFromCanvas isolates wired editors and excludes anchors/other editors on standalone fallback', () => {
@@ -227,6 +273,50 @@ test('OPEND-8751: multi-episode syncTimelineFromCanvas isolates wired editors an
   if (syncPending.status === 'upstream-unfinished') {
     assert.equal(syncPending.missingCount, 1);
   }
+
+  // Partially ready wired upstream (1 ready shot + 1 still generating/empty) MUST return upstream-unfinished
+  // instead of syncing a partial timeline that would silently omit the pending shot on export
+  const ep2ShotReady = makeNode({
+    id: 'ep2_v0',
+    type: 'video',
+    position: { x: 40, y: 300 },
+    data: {
+      label: 'EP2 Shot 0',
+      outputAssets: [{ id: 'a-v0', kind: 'video', relativePath: 'ep2_v0.mp4', name: 'ep2_v0.mp4', durationSec: 4 }],
+    },
+  });
+  const ep2ShotGenerating = makeNode({
+    id: 'ep2_v1_gen',
+    type: 'video',
+    position: { x: 100, y: 300 },
+    data: { label: 'EP2 Shot 1', status: 'running', outputAssets: [] },
+  });
+  const partialWiredCanvas = makeCanvas(
+    [charAnchor, ep1Editor, ep2ShotReady, ep2ShotGenerating, ep2Editor],
+    [
+      { id: 'e-ep2-ready', source: 'ep2_v0', target: 'ed_ep2' },
+      { id: 'e-ep2-gen', source: 'ep2_v1_gen', target: 'ed_ep2' },
+    ],
+    { aspectRatio: '16:9' },
+  );
+  const syncPartial = syncTimelineFromCanvas(initialEp2, 'ed_ep2', partialWiredCanvas, 'proj-1', '16:9');
+  assert.equal(syncPartial.status, 'upstream-unfinished');
+  if (syncPartial.status === 'upstream-unfinished') {
+    assert.equal(syncPartial.missingCount, 1);
+  }
+
+  // Wired non-media script node alongside ready media node must not block sync
+  const ep2Script = makeNode({ id: 'script_ep2', type: 'script', data: { label: 'EP2 Script' } });
+  const readyWithScriptCanvas = makeCanvas(
+    [ep2Script, ep2ShotReady, ep2Editor],
+    [
+      { id: 'e-ep2-script', source: 'script_ep2', target: 'ed_ep2' },
+      { id: 'e-ep2-ready-2', source: 'ep2_v0', target: 'ed_ep2' },
+    ],
+    { aspectRatio: '16:9' },
+  );
+  const syncWithScript = syncTimelineFromCanvas(initialEp2, 'ed_ep2', readyWithScriptCanvas, 'proj-1', '16:9');
+  assert.equal(syncWithScript.status, 'synced');
 
   // Standalone unwired editor excludes other editors and character/scene anchors
   const shotReady = makeNode({

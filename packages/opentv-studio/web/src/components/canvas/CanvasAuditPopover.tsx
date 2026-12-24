@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiCrosshair2Line from 'open-design-ui/icons/crosshair-2-line';
 import RiLinkUnlink from 'open-design-ui/icons/link-unlink';
@@ -39,6 +39,11 @@ export const CanvasAuditPopover: React.FC<CanvasAuditPopoverProps> = ({
   );
 
   const totalCount = audit.issues.length;
+  useEffect(() => {
+    if (open && totalCount === 0) {
+      onOpenChange(false);
+    }
+  }, [open, totalCount, onOpenChange]);
   if (totalCount === 0) return null;
 
   const hasErrors = audit.errorCount > 0;

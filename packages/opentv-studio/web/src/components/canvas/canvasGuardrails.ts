@@ -1,4 +1,3 @@
-import { inferAspectRatioFromDimensions } from '../../../../../opentv-shared/asset-drop.ts';
 import type {
   AspectRatio,
   AssetRef,
@@ -19,7 +18,7 @@ export interface EffectiveAspectRatioResolution {
 
 export interface AspectRatioMismatch {
   expected: AspectRatio;
-  actual: AspectRatio;
+  actual: string;
   width: number;
   height: number;
 }
@@ -46,7 +45,7 @@ export interface CanvasAuditIssue {
   sourceNodeLabel?: string;
   targetRole?: 'character' | 'scene';
   expectedAspect?: AspectRatio;
-  actualAspect?: AspectRatio;
+  actualAspect?: string;
   width?: number;
   height?: number;
   missingKind?: 'anchor' | 'character' | 'scene';
@@ -58,16 +57,23 @@ export interface CanvasAuditSummary {
   warningCount: number;
 }
 
-const CONCRETE_ASPECT_RATIOS: Readonly<Record<string, number>> = {
+type ConcreteAspectRatio = Exclude<AspectRatio, 'auto'>;
+
+const CONCRETE_ASPECT_RATIOS: Readonly<Record<ConcreteAspectRatio, number>> = {
   '16:9': 16 / 9,
   '9:16': 9 / 16,
   '1:1': 1,
   '4:3': 4 / 3,
   '3:4': 3 / 4,
   '21:9': 21 / 9,
+  '2.39:1': 2.39,
   '3:2': 3 / 2,
   '2:3': 2 / 3,
 };
+
+const CONCRETE_ASPECT_RATIO_ENTRIES = Object.entries(CONCRETE_ASPECT_RATIOS) as ReadonlyArray<
+  [ConcreteAspectRatio, number]
+>;
 
 const MISMATCH_LOG_TOLERANCE = 0.12;
 
@@ -78,8 +84,40 @@ const CHARACTER_LABEL_RE = /(?:character|turnaround|cast|portrait\s*sheet|char\s
 const SCENE_ID_RE = /(?:^|[_-])(scene|env|environment|location|bg|backdrop|setting|world)(?:$|[_-\d])/i;
 const SCENE_LABEL_RE = /(?:scene\s*anchor|scene\s*sheet|environment|location\s*ref|场景设定|场景锚点|环境设定|背景设定|主场景)/i;
 
-function isConcreteAspectRatio(value: unknown): value is AspectRatio {
+function isConcreteAspectRatio(value: unknown): value is ConcreteAspectRatio {
   return typeof value === 'string' && value in CONCRETE_ASPECT_RATIOS;
+}
+
+function formatMeasuredAspectRatio(width: number, height: number): string {
+  const ratio = width / height;
+  if (ratio >= 1) {
+    const rounded = Math.round(ratio * 100) / 100;
+    return `${Number.isInteger(rounded) ? rounded : Number(rounded.toFixed(2))}:1`;
+  }
+  const inverse = Math.round((height / width) * 100) / 100;
+  return `1:${Number.isInteger(inverse) ? inverse : Number(inverse.toFixed(2))}`;
+}
+
+function inferActualAspectLabel(
+  width: number,
+  height: number,
+  targetRatio: ConcreteAspectRatio,
+): string {
+  const actualNumeric = width / height;
+  let bestLabel: ConcreteAspectRatio = CONCRETE_ASPECT_RATIO_ENTRIES[0][0];
+  let bestDiff = Math.abs(Math.log(actualNumeric / CONCRETE_ASPECT_RATIO_ENTRIES[0][1]));
+  for (let i = 1; i < CONCRETE_ASPECT_RATIO_ENTRIES.length; i++) {
+    const [label, ratio] = CONCRETE_ASPECT_RATIO_ENTRIES[i];
+    const diff = Math.abs(Math.log(actualNumeric / ratio));
+    if (diff < bestDiff) {
+      bestLabel = label;
+      bestDiff = diff;
+    }
+  }
+  if (bestLabel !== targetRatio && bestDiff <= MISMATCH_LOG_TOLERANCE) {
+    return bestLabel;
+  }
+  return formatMeasuredAspectRatio(width, height);
 }
 
 function asMetadataRecord(node: Pick<CanvasNode, 'data'>): Record<string, unknown> {
@@ -157,8 +195,7 @@ export function detectAspectRatioMismatch(params: {
   if (Math.abs(Math.log(actualNumeric / expectedNumeric)) <= MISMATCH_LOG_TOLERANCE) {
     return null;
   }
-  const actual = inferAspectRatioFromDimensions(width, height) ?? targetRatio;
-  if (actual === targetRatio) return null;
+  const actual = inferActualAspectLabel(width, height, targetRatio);
   return {
     expected: targetRatio,
     actual,
