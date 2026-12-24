@@ -62,6 +62,7 @@ WORKDIR /workspace
 COPY packages/observability packages/observability
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
+COPY tracking/package.json tracking/
 COPY tracking/v2/policy-rejection.ts tracking/v2/
 COPY shared/public-base.ts shared/public-base.ts
 COPY shared/tv-route.ts shared/tv-route.ts
