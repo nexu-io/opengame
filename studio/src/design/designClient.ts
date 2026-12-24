@@ -6,6 +6,7 @@ import {
 } from '../../../shared/design-project';
 import { diagnosticFetch } from '../motion/diagnosticRequests';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 
 export class DesignApiError extends Error {
   readonly code: string;
@@ -345,7 +346,10 @@ export const designClient = {
     form.append('file', file, file.name);
     return requestJson<{ projects: DesignProjectDetail[] }>(designRoutes.importProjects, { method: 'POST', body: form });
   },
-  detectEditors: () => requestJson<{ editors: DesignEditorApp[] }>(designRoutes.editors),
+  detectEditors: async (): Promise<{ editors: DesignEditorApp[] }> => {
+    if (await resolvePendingCloudDisklessMode()) return { editors: [] };
+    return requestJson(designRoutes.editors);
+  },
   openIn: (id: string, editorId: string) =>
     requestJson<{ ok: true }>(designRoutes.projectAction(id, 'open-in'), {
       method: 'POST',

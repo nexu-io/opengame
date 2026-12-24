@@ -946,7 +946,30 @@ describe('DesignProjectEditor', () => {
     expect(container.querySelector('.om-design-tok-number')?.textContent).toBe('42');
   });
 
-  it('lists design projects and opens a project from DesignProjectList', async () => {
+  it.each(['/studio', '/'])('skips local editor discovery in the cloud project list at %s', async path => {
+    const previousUrl = window.location.href;
+    const previousState = window.history.state;
+    const shell = document.createElement('meta');
+    shell.name = 'openmotion-runtime';
+    shell.content = 'cloud-diskless';
+    document.head.appendChild(shell);
+    try {
+      window.history.replaceState(null, '', path);
+      const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+        Response.json({ projects: [mockProject] }),
+      );
+      await act(async () => {
+        root.render(<I18nProvider><DesignProjectList onOpen={vi.fn()} /></I18nProvider>);
+      });
+      expect(container.textContent).toContain('Test Prototype');
+      expect(requests.mock.calls.map(([url]) => String(url))).not.toContain(designRoutes.editors);
+    } finally {
+      shell.remove();
+      window.history.replaceState(previousState, '', previousUrl);
+    }
+  });
+
+  it('lists design projects, opens a project and shows available local editors', async () => {
     const opened: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -967,6 +990,10 @@ describe('DesignProjectEditor', () => {
     expect(openBtn).toBeTruthy();
     await act(async () => { openBtn!.click(); });
     expect(opened).toEqual([projectId]);
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Project actions"]')!.click();
+    });
+    expect(document.querySelector('.om-design-popover')?.textContent).toContain('Open in VS Code');
   });
 
   it('starts a cloud presenter window from a newly signed preview address', async () => {
