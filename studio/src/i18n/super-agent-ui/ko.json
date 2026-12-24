@@ -1623,5 +1623,15 @@
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "파일 쓰기가 완료되기 전에 중단되어 프로젝트 파일이 불완전할 수 있습니다. [다시 시도]를 눌러 계속하세요.",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "마지막 파일 쓰기가 완료되기 전에 중단되어 일부 프로젝트 파일이 불완전할 수 있습니다. 남은 파일을 마저 작성하도록 요청해 주세요.",
   "TV canvas stage already covered": "TV 캔버스 단계가 이미 처리됨",
-  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "이 견적의 모든 노드가 캔버스에서 이미 실행 중이거나 완료되었습니다. 다시 확인할 필요가 없습니다."
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "이 견적의 모든 노드가 캔버스에서 이미 실행 중이거나 완료되었습니다. 다시 확인할 필요가 없습니다.",
+  "Base estimate {credits} credits (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.": "기본 예상 {credits} 크레딧(별도 재촬영 예비 한도 최대 {retakeCapPercent}% / {retakeCap} 크레딧). 확인하면 오른쪽 캔버스에서 바로 실행됩니다.",
+  "Base estimate {credits} credits (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.": "기본 예상 {credits} 크레딧(별도 재촬영 예비 한도 최대 {retakeCapPercent}%). 확인하면 오른쪽 캔버스에서 바로 실행됩니다.",
+  "Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Remaining nodes will wait until you continue.": "이번 단계 기본 예상 {credits} 크레딧({count}/{total}개 노드만 실행, 별도 재촬영 예비 한도 최대 {retakeCapPercent}% / {retakeCap} 크레딧). 나머지 노드는 계속 진행할 때까지 대기합니다.",
+  "Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% separate retake reserve). Remaining nodes will wait until you continue.": "이번 단계 기본 예상 {credits} 크레딧({count}/{total}개 노드만 실행, 별도 재촬영 예비 한도 최대 {retakeCapPercent}%). 나머지 노드는 계속 진행할 때까지 대기합니다.",
+  "Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.": "남은 {count}/{total}개 노드 기본 예상 {credits} 크레딧(별도 재촬영 예비 한도 최대 {retakeCapPercent}% / {retakeCap} 크레딧). 확인하면 오른쪽 캔버스에서 바로 실행됩니다.",
+  "Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.": "남은 {count}/{total}개 노드 기본 예상 {credits} 크레딧(별도 재촬영 예비 한도 최대 {retakeCapPercent}%). 확인하면 오른쪽 캔버스에서 바로 실행됩니다.",
+  "Refine character look, shot pacing, or camera movement…": "캐릭터 외형, 컷 호흡 또는 카메라 움직임 다듬기…",
+  "Swap voiceover tone, dialogue lines, or background music…": "내레이션 톤, 대사 또는 배경 음악 변경하기…",
+  "Adjust a single shot or quote the next production stage…": "특정 컷을 다시 조정하거나 다음 제작 단계 견적 요청…",
+  "Continue tuning \"{title}\" — adjust shots, character consistency, dialogue, or pacing…": "\"{title}\" 계속 다듬기 — 컷, 캐릭터 일관성, 대사 또는 템포 조정…"
 }

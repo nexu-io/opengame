@@ -239,7 +239,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   // an `<Activity mode="hidden">` freeze), so React remounts a live frame instead
   // of reusing the preserved element whose animation frames and GL contexts stopped.
   const [iframeEpoch, setIframeEpoch] = useState(0);
-  const disposedRef = useRef(false);
+  const disposedForSrcRef = useRef<string | null>(null);
   const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearReadyFallback = useCallback(() => {
     if (readyFallbackTimerRef.current !== null) {
@@ -365,20 +365,23 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
 
   useEffect(() => {
     if (!shouldMount) {
-      disposedRef.current = false;
+      disposedForSrcRef.current = null;
       return;
     }
-    if (disposedRef.current) {
-      // Effects re-attached while the preserved <iframe> is still disposed: remount
-      // a fresh frame so the thumbnail resumes instead of staying blank.
-      disposedRef.current = false;
+    if (disposedForSrcRef.current === thumbSrc) {
+      // Effects re-attached for the same src while the preserved <iframe> was disposed
+      // (e.g., returning from `<Activity mode="hidden">`): remount a fresh frame so the
+      // thumbnail resumes instead of staying blank.
+      disposedForSrcRef.current = null;
       setLoaded(false);
       setIframeEpoch(epoch => epoch + 1);
       return;
     }
+    disposedForSrcRef.current = null;
     const iframe = iframeRef.current;
+    const activeSrc = thumbSrc;
     return () => {
-      disposedRef.current = true;
+      disposedForSrcRef.current = activeSrc;
       disposeIframeResources(iframe);
     };
   }, [shouldMount, thumbSrc, iframeEpoch]);

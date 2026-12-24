@@ -18,6 +18,7 @@ import RiImageLine from 'open-design-ui/icons/image-line';
 import RiMultiImageLine from 'open-design-ui/icons/multi-image-line';
 import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
@@ -34,6 +35,7 @@ import { checkTimelineSources, missingClipMessage, timelineSourceKey, timelineSt
 import { EditorInspector } from './EditorInspector';
 import { EditorPreviewMonitor } from './EditorPreviewMonitor';
 import { EditorTimeline, type EditorSelection } from './EditorTimeline';
+import { resolveCanvasTargetAspectRatio } from '@/components/canvas/canvasGuardrails';
 import {
   buildInitialTimelineFromCanvas,
   clampNum,
@@ -54,6 +56,7 @@ import {
   roundSec,
   sortNodesLeftToRight,
   splitClipAtTime,
+  syncTimelineFromCanvas,
 } from './timelineUtils';
 import { LazyStyle } from '@/components/common/LazyStyle';
 import videoEditorCss from './video-editor.css?inline';
@@ -158,9 +161,10 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const locale = useAppStore((s) => s.locale);
   const modal = useAppStore((s) => s.modal);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const projectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const projectAssets = useAppStore((s) => s.projectAssets);
-  const { exportTask } = useI18n();
+  const { exportTask, editorGuardrails } = useI18n();
   const updateNode = useAppStore((s) => s.updateNode);
   const stitchCanvas = useAppStore((s) => s.stitchCanvas);
   const uploadAsset = useAppStore((s) => s.uploadAsset);
@@ -185,6 +189,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     [canvas?.nodes, effectiveNodeId],
   );
 
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(canvas, projectAspectRatio);
   const [timeline, setTimeline] = useState<EditorTimelineState>(() => {
     if (editorNode?.data.editorTimeline) {
       return reconcileSavedEditorTimeline(editorNode.data.editorTimeline, editorNode, canvas);
@@ -192,7 +197,12 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     if (modal?.kind === 'video-editor' && modal.nodeId === effectiveNodeId && modal.initialTimeline) {
       return reconcileSavedEditorTimeline(modal.initialTimeline, editorNode, canvas);
     }
-    return buildInitialTimelineFromCanvas(effectiveNodeId, canvas, activeProjectId);
+    return buildInitialTimelineFromCanvas(
+      effectiveNodeId,
+      canvas,
+      activeProjectId,
+      canvasTargetAspect,
+    );
   });
   const [durations] = useState(() => createDurationReconciler(timeline.clips));
   const timelineRef = useRef(timeline);
@@ -706,6 +716,40 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     setSelection({ kind: 'subtitle', id: created.id });
   };
 
+  const handleSyncUpstreamMedia = useCallback(() => {
+    const result = syncTimelineFromCanvas(
+      timelineRef.current,
+      effectiveNodeId,
+      canvas,
+      activeProjectId,
+      canvasTargetAspect,
+    );
+    if (result.status === 'upstream-unfinished') {
+      pushToast(editorGuardrails.syncUnfinishedToast(result.missingCount), 'warning');
+      return;
+    }
+    if (result.status === 'empty') {
+      pushToast(editorGuardrails.syncEmptyToast, 'info');
+      return;
+    }
+    setPlaying(false);
+    playhead.setState(0);
+    handleChangeTimeline(result.timeline, true);
+    const firstVisual =
+      result.timeline.clips.find((c) => c.track === 'video') ?? result.timeline.clips[0];
+    setSelection(firstVisual ? { kind: 'clip', id: firstVisual.id } : null);
+    pushToast(editorGuardrails.syncedToast(result.visualCount, result.audioCount), 'success');
+  }, [
+    activeProjectId,
+    canvas,
+    canvasTargetAspect,
+    editorGuardrails,
+    effectiveNodeId,
+    handleChangeTimeline,
+    playhead,
+    pushToast,
+  ]);
+
   const handleImportScriptSubtitles = () => {
     const imported = importSubtitlesFromCanvas(canvas);
     if (imported.length === 0) {
@@ -1003,6 +1047,19 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
             )}
 
             <TabsPanel value="canvas" className="otv-ve-bin-panel">
+              <div className="otv-ve-bin-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<RiRefreshLine size={13} aria-hidden="true" />}
+                  className="otv-ve-full-btn"
+                  data-testid="ve-bin-sync-upstream-btn"
+                  onClick={handleSyncUpstreamMedia}
+                >
+                  <span>{editorGuardrails.syncUpstreamBtn}</span>
+                </Button>
+              </div>
               <div className="otv-ve-bin-scroll">
                 {noVisuals && <TimelineStitchNotice editorId={effectiveNodeId} onClose={requestClose} />}
                 {canvasMediaEntries.length === 0 ? (
@@ -1327,6 +1384,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
             onPlayingChange={setPlaying}
             onToggleMute={() => setMuted((m) => !m)}
             onResolveClipSourceDuration={handleResolveClipSourceDuration}
+            onSyncUpstream={handleSyncUpstreamMedia}
           />
         </main>
 

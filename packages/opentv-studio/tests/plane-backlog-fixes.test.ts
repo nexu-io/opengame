@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { CanvasDocument, CanvasNode } from '../../opentv-shared/types.ts';
 import {
   buildInitialTimelineFromCanvas,
@@ -7,7 +10,16 @@ import {
   findUpstreamPosterAsset,
   resolveAudioTrackKind,
 } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
-import { canPreviewTemplateCanvas } from '../web/src/components/home/templateHelpers.ts';
+import {
+  canPreviewTemplateCanvas,
+  sanitizeTemplateBeats,
+  sanitizeTemplateDisplayText,
+  sanitizeTemplateTags,
+} from '../web/src/components/home/templateHelpers.ts';
+import { en } from '../web/src/i18n/en.ts';
+import { zh } from '../web/src/i18n/zh.ts';
+
+const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../web');
 
 function makeNode(partial: Partial<CanvasNode> & Pick<CanvasNode, 'id' | 'type'>): CanvasNode {
   return {
@@ -179,4 +191,48 @@ test('OPEND-8696: canPreviewTemplateCanvas hides Preview Canvas for agent-remix 
     }),
     false,
   );
+});
+
+test('OPEND-8868: sanitizeTemplateDisplayText strips stray U+FFFC and invisible control characters across all localized template fields', () => {
+  assert.equal(sanitizeTemplateDisplayText('宇宙之夜\uFFFC'), '宇宙之夜');
+  assert.equal(sanitizeTemplateDisplayText('\uFEFF赛博长安\u200B  \u0007 漫剧\uFFFC'), '赛博长安 漫剧');
+  assert.equal(sanitizeTemplateDisplayText('Neon Rain · 9:16'), 'Neon Rain · 9:16');
+  assert.equal(sanitizeTemplateDisplayText(undefined), '');
+  assert.equal(sanitizeTemplateDisplayText(null), '');
+  assert.deepEqual(sanitizeTemplateTags(['短剧\uFFFC', '\u200B', '悬疑\uFEFF']), ['短剧', '悬疑']);
+  assert.deepEqual(
+    sanitizeTemplateBeats([
+      { time: '0-3s\uFFFC', title: '开场\u200B钩子', description: '雨夜\uFFFC电梯停电' },
+    ]),
+    [{ time: '0-3s', title: '开场钩子', description: '雨夜电梯停电' }],
+  );
+  const featuredCasesSrc = readFileSync(resolve(WEB_ROOT, 'src/data/featuredCases.ts'), 'utf8');
+  assert.match(featuredCasesSrc, /sanitizeTemplateDisplayText\(loc\?\.name\)/);
+  assert.match(featuredCasesSrc, /sanitizeTemplateTags\(loc\?\.tags\)/);
+  assert.match(featuredCasesSrc, /sanitizeTemplateDisplayText\(loc\?\.durationLabel\)/);
+  assert.match(featuredCasesSrc, /sanitizeTemplateDisplayText\(loc\?\.episodesLabel\)/);
+  assert.match(featuredCasesSrc, /sanitizeTemplateDisplayText\(loc\?\.creationPrompt\)/);
+  assert.match(featuredCasesSrc, /sanitizeTemplateBeats\(loc\?\.beats\)/);
+});
+
+test('OPEND-8868: upload and import hints document .zip / .opentv.zip project archives in zh and en', () => {
+  assert.match(zh.home.uploadFilesHint, /\.zip/);
+  assert.match(zh.home.uploadFilesHint, /\.opentv\.zip/);
+  assert.match(en.home.uploadFilesHint, /\.zip/);
+  assert.match(en.home.uploadFilesHint, /\.opentv\.zip/);
+  assert.match(zh.home.importFilesHint, /\.zip/);
+  assert.match(en.home.importFilesHint, /\.zip/);
+});
+
+test('OPEND-8868: embedded OpenTV web shell metadata excludes competitor comparison copy', () => {
+  const shellFiles = [
+    'index.html',
+    'public/site.webmanifest',
+    'src/seo/useDocumentMeta.ts',
+    'src/components/settings/SettingsCenter.tsx',
+  ];
+  for (const rel of shellFiles) {
+    const text = readFileSync(resolve(WEB_ROOT, rel), 'utf8');
+    assert.doesNotMatch(text, /Higgsfield|LibTV/i, `${rel} must not contain competitor comparison copy`);
+  }
 });

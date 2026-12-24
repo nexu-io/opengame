@@ -800,7 +800,8 @@ export const api = {
   async listJobs(projectId: string): Promise<WorkflowJob[]> {
     if (isCloud()) {
       const rows = await request<JobRow[]>(`/generation/jobs?projectId=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
-      return rows.map(workflowJob);
+      const snapshotNow = new Date().toISOString();
+      return rows.map((row) => workflowJob(row, snapshotNow));
     }
     const data = await request<unknown>(`/jobs?projectId=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
     return unwrap<WorkflowJob[]>(data, 'jobs');

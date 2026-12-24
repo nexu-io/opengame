@@ -1623,5 +1623,15 @@
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "上次文件写入在完成前意外中断，部分项目文件可能不完整，请让我继续补全剩余文件。",
   "TV canvas stage already covered": "该阶段节点已全部覆盖",
-  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "本报价包含的所有节点在画布上均已运行或完成，无需再次确认。"
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "本报价包含的所有节点在画布上均已运行或完成，无需再次确认。",
+  "Base estimate {credits} credits (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.": "基础预计消耗 {credits} 积分（另预留最高 {retakeCapPercent}% / {retakeCap} 积分重拍额度），确认后将直接在右侧画布执行对应节点。",
+  "Base estimate {credits} credits (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.": "基础预计消耗 {credits} 积分（另预留最高 {retakeCapPercent}% 重拍额度），确认后将直接在右侧画布执行对应节点。",
+  "Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Remaining nodes will wait until you continue.": "本阶段基础预计 {credits} 积分（仅运行 {count}/{total} 个节点，另预留最高 {retakeCapPercent}% / {retakeCap} 积分重拍额度）；其余节点将在你继续后生成。",
+  "Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% separate retake reserve). Remaining nodes will wait until you continue.": "本阶段基础预计 {credits} 积分（仅运行 {count}/{total} 个节点，另预留最高 {retakeCapPercent}% 重拍额度）；其余节点将在你继续后生成。",
+  "Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.": "剩余全部 {count}/{total} 个节点基础预计消耗 {credits} 积分（另预留最高 {retakeCapPercent}% / {retakeCap} 积分重拍额度）；确认后将直接在右侧画布开始生成。",
+  "Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.": "剩余全部 {count}/{total} 个节点基础预计消耗 {credits} 积分（另预留最高 {retakeCapPercent}% 重拍额度）；确认后将直接在右侧画布开始生成。",
+  "Refine character look, shot pacing, or camera movement…": "调整角色造型、分镜节奏或运镜方式…",
+  "Swap voiceover tone, dialogue lines, or background music…": "修改配音语气、台词内容或背景配乐…",
+  "Adjust a single shot or quote the next production stage…": "重拍单个镜头，或为下一阶段节点发起报价…",
+  "Continue tuning \"{title}\" — adjust shots, character consistency, dialogue, or pacing…": "继续调整《{title}》的分镜、角色一致性、台词或节奏…"
 }

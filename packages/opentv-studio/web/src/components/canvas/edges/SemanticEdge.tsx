@@ -7,6 +7,7 @@ import {
   useInternalNode,
   type EdgeProps,
 } from '@xyflow/react';
+import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import { cn } from 'open-design-ui/cn';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -16,6 +17,10 @@ export interface SemanticEdgeData extends Record<string, unknown> {
   channel?: PortChannel;
   semanticLabel?: string;
   flowing?: boolean;
+  warningTone?: 'danger';
+  warningLabel?: string;
+  warningTooltip?: string;
+  disconnectLabel?: string;
   onDelete?: (edgeId: string) => void;
 }
 
@@ -223,8 +228,10 @@ export const SemanticEdge: React.FC<EdgeProps> = ({
 
   const edgeData = data as SemanticEdgeData | undefined;
   const channel: PortChannel = edgeData?.channel ?? 'text';
-  const showFlow = Boolean(edgeData?.flowing || selected || animated);
+  const isDanger = edgeData?.warningTone === 'danger';
+  const showFlow = !isDanger && Boolean(edgeData?.flowing || selected || animated);
   const semanticLabel =
+    edgeData?.warningLabel ??
     edgeData?.semanticLabel ??
     (typeof label === 'string' && label.trim().length > 0 ? label.trim() : undefined);
 
@@ -267,7 +274,11 @@ export const SemanticEdge: React.FC<EdgeProps> = ({
           markerEnd={markerEnd}
           style={style}
           interactionWidth={24}
-          className={cn('otv-semantic-edge-path', `otv-edge-ch-${channel}`)}
+          className={cn(
+            'otv-semantic-edge-path',
+            `otv-edge-ch-${channel}`,
+            isDanger && 'otv-edge-danger',
+          )}
         />
         {showFlow && (
           <path
@@ -284,19 +295,26 @@ export const SemanticEdge: React.FC<EdgeProps> = ({
           className={cn(
             'otv-edge-label-pill nodrag nopan',
             `otv-edge-pill-ch-${channel}`,
+            isDanger && 'otv-edge-pill-danger',
             selected && 'selected',
             hovered && 'hovered',
-            !semanticLabel && 'otv-edge-pill-empty',
+            !semanticLabel && !isDanger && 'otv-edge-pill-empty',
           )}
           style={{
             transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
           }}
+          title={edgeData?.warningTooltip}
+          data-testid={isDanger ? `edge-warning-${id}` : undefined}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
         >
           {semanticLabel && (
             <span className="otv-edge-label-text">
-              <span className={cn('otv-port-dot', `otv-port-ch-${channel}`)} aria-hidden="true" />
+              {isDanger ? (
+                <RiAlertLine size={11} aria-hidden="true" />
+              ) : (
+                <span className={cn('otv-port-dot', `otv-port-ch-${channel}`)} aria-hidden="true" />
+              )}
               <span>{semanticLabel}</span>
             </span>
           )}
@@ -305,8 +323,14 @@ export const SemanticEdge: React.FC<EdgeProps> = ({
             size="sm"
             variant="ghost"
             className="otv-edge-delete-btn"
-            aria-label={semanticLabel ? `断开「${semanticLabel}」连线` : '断开连线'}
-            title={semanticLabel ? `${semanticLabel} · 断开连线` : '断开连线'}
+            aria-label={
+              edgeData?.disconnectLabel ??
+              (semanticLabel ? `Disconnect "${semanticLabel}"` : 'Disconnect edge')
+            }
+            title={
+              edgeData?.disconnectLabel ??
+              (semanticLabel ? `${semanticLabel} · Disconnect` : 'Disconnect edge')
+            }
             icon={<RiCloseLine size={11} aria-hidden="true" />}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {

@@ -148,6 +148,10 @@ export function TvStageQuoteCard({
   }, [activeCard.nodeId, activeCard.nodeIds, activeCard.pricedNodeIds]);
 
   const creditsLabel = formatCreditCount(activeCard.baselineCost, formatNumber);
+  const retakeCapNum = Number(activeCard.retakeCap);
+  const hasRetakeCap = Number.isFinite(retakeCapNum) && retakeCapNum > 0;
+  const retakeCapLabel = formatCreditCount(activeCard.retakeCap, formatNumber);
+  const retakeCapPercent = activeCard.retakeCapPercent ?? 20;
   const stageKey = activeCard.stage ? STAGE_LABEL_KEYS[activeCard.stage.toLowerCase()] : undefined;
   const stageBadge = stageKey ? t(stageKey) : undefined;
   const nodeCount = focusNodeIds.length;
@@ -319,22 +323,44 @@ export function TvStageQuoteCard({
     : activeCard.canConfirmInChat
       ? (isPartial && totalCanvasNodes !== undefined
         ? (remainingNodes === 0
-          ? t('Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.', {
+          ? (hasRetakeCap
+            ? t('Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
+                credits: creditsLabel,
+                count: nodeCount,
+                total: totalCanvasNodes,
+                retakeCapPercent,
+                retakeCap: retakeCapLabel,
+              })
+            : t('Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
+                credits: creditsLabel,
+                count: nodeCount,
+                total: totalCanvasNodes,
+                retakeCapPercent,
+              }))
+          : (hasRetakeCap
+            ? t('Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Remaining nodes will wait until you continue.', {
+                credits: creditsLabel,
+                count: nodeCount,
+                total: totalCanvasNodes,
+                retakeCapPercent,
+                retakeCap: retakeCapLabel,
+              })
+            : t('Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% separate retake reserve). Remaining nodes will wait until you continue.', {
+                credits: creditsLabel,
+                count: nodeCount,
+                total: totalCanvasNodes,
+                retakeCapPercent,
+              })))
+        : (hasRetakeCap
+          ? t('Base estimate {credits} credits (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
               credits: creditsLabel,
-              count: nodeCount,
-              total: totalCanvasNodes,
-              retakeCapPercent: activeCard.retakeCapPercent ?? 20,
+              retakeCapPercent,
+              retakeCap: retakeCapLabel,
             })
-          : t('Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.', {
+          : t('Base estimate {credits} credits (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.', {
               credits: creditsLabel,
-              count: nodeCount,
-              total: totalCanvasNodes,
-              retakeCapPercent: activeCard.retakeCapPercent ?? 20,
-            }))
-        : t('Estimated {credits} credits (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.', {
-            credits: creditsLabel,
-            retakeCapPercent: activeCard.retakeCapPercent ?? 20,
-          }))
+              retakeCapPercent,
+            })))
       : t('Estimated {credits} credits. Open the TV canvas to review the full node list and confirm.', { credits: creditsLabel });
 
   const showContinueRemaining = isPartial && remainingNodes !== 0 && isLatest && Boolean(onContinueTvWorkflow);

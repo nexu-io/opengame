@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 import type { Translate } from '../i18n/I18n';
 
 const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
@@ -8,16 +9,41 @@ const PRIMARY_PROJECT_ARTIFACT_KINDS = new Set<SuperAgentArtifact['kind']>([
   'motion-project',
 ]);
 
+export function isTvDeliverableArtifact(
+  artifact?: Partial<Pick<SuperAgentArtifact, 'kind' | 'url'>> | null,
+): boolean {
+  return isTvStudioArtifact(artifact);
+}
+
+/**
+ * Normalizes a deliverable or chat title before interpolating into quoted or
+ * bracketed follow-up placeholders (e.g. `《{title}》` or `"{title}"`) so
+ * titles like `《剑冢雨》文字分镜与素材交付单` never render double brackets.
+ */
+export function formatPlaceholderTitle(raw: string | undefined, maxLength = 18): string {
+  let label = (raw || '').split('·')[0].trim();
+  if (!label) return '';
+  label = label
+    .replace(/^[《「『“"«](.*)[》」』”"»]$/, '$1')
+    .replace(/^《([^《》]+)》\s*(.+)$/, '$1 $2')
+    .replace(/[《》]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!label) return '';
+  return label.length > maxLength ? `${label.slice(0, maxLength)}…` : label;
+}
+
 /**
  * Selects the primary deliverable for follow-up composer copy.
- * Prioritizes primary project deliverables over supporting generated media,
- * falling back to media/other deliverables when no primary project exists.
+ * Prioritizes primary project deliverables (including TV Studio canvas/interactive
+ * artifacts) over supporting generated media, falling back to media/other
+ * deliverables when no primary project exists.
  */
 export function selectPrimaryDeliverableArtifact(
   artifacts: readonly SuperAgentArtifact[],
 ): SuperAgentArtifact | undefined {
   for (let i = artifacts.length - 1; i >= 0; i -= 1) {
-    if (PRIMARY_PROJECT_ARTIFACT_KINDS.has(artifacts[i].kind)) {
+    if (PRIMARY_PROJECT_ARTIFACT_KINDS.has(artifacts[i].kind) || isTvDeliverableArtifact(artifacts[i])) {
       return artifacts[i];
     }
   }
@@ -31,6 +57,13 @@ export function selectPrimaryDeliverableArtifact(
 }
 
 export function getFollowUpPlaceholders(modeId: string | null | undefined, t: Translate): string[] {
+  if (modeId === 'tv') {
+    return [
+      t('Refine character look, shot pacing, or camera movement…'),
+      t('Swap voiceover tone, dialogue lines, or background music…'),
+      t('Adjust a single shot or quote the next production stage…'),
+    ];
+  }
   if (modeId === 'design') {
     return [
       t('Find reference visuals or color palettes for this design…'),
@@ -96,12 +129,15 @@ export function resolveChatFollowUpPlaceholder(params: {
   if (!activeMode) {
     const primaryDeliverable = selectPrimaryDeliverableArtifact(artifacts);
     if (primaryDeliverable) {
-      const rawLabel = (primaryDeliverable.title || chatTitle || '').split('·')[0].trim();
-      const shortTitle = rawLabel.length > 18 ? `${rawLabel.slice(0, 18)}…` : rawLabel;
+      const shortTitle = formatPlaceholderTitle(primaryDeliverable.title || chatTitle);
       if (shortTitle) {
-        return primaryDeliverable.kind === 'game-project'
-          ? t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle })
-          : t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
+        if (primaryDeliverable.kind === 'game-project') {
+          return t('Continue tuning "{title}" — adjust controls, visuals, levels, or difficulty…', { title: shortTitle });
+        }
+        if (isTvDeliverableArtifact(primaryDeliverable)) {
+          return t('Continue tuning "{title}" — adjust shots, character consistency, dialogue, or pacing…', { title: shortTitle });
+        }
+        return t('Describe changes for "{title}", or ask a follow-up…', { title: shortTitle });
       }
     }
   }

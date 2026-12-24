@@ -1623,5 +1623,15 @@
   "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "ファイルの書き込みが完了前に中断されたため、プロジェクトファイルが不完全な可能性があります。「再試行」をクリックして続行してください。",
   "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "前回のファイル書き込みが完了前に中断されたため、一部のプロジェクトファイルが不完全な可能性があります。残りのファイルを書き終えるよう指示してください。",
   "TV canvas stage already covered": "TV キャンバスの工程は完了済みです",
-  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "この見積もりの全ノードはキャンバス上で実行中または完了済みのため、再確認は不要です。"
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "この見積もりの全ノードはキャンバス上で実行中または完了済みのため、再確認は不要です。",
+  "Base estimate {credits} credits (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.": "基本見積もり {credits} クレジット（別途、最大 {retakeCapPercent}% / {retakeCap} クレジットのリテイク予備枠あり）。確定後、右側のキャンバスで実行を開始します。",
+  "Base estimate {credits} credits (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.": "基本見積もり {credits} クレジット（別途、最大 {retakeCapPercent}% のリテイク予備枠あり）。確定後、右側のキャンバスで実行を開始します。",
+  "Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Remaining nodes will wait until you continue.": "このステージの基本見積もり {credits} クレジット（{count}/{total} ノードのみ、別途最大 {retakeCapPercent}% / {retakeCap} クレジットのリテイク予備枠あり）。残りのノードは続行するまで待機します。",
+  "Base estimate {credits} credits for this stage only ({count}/{total} nodes; + up to {retakeCapPercent}% separate retake reserve). Remaining nodes will wait until you continue.": "このステージの基本見積もり {credits} クレジット（{count}/{total} ノードのみ、別途最大 {retakeCapPercent}% のリテイク予備枠あり）。残りのノードは続行するまで待機します。",
+  "Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% / {retakeCap} credits separate retake reserve). Confirmed nodes start running directly on the right canvas.": "残り {count}/{total} ノードの基本見積もり {credits} クレジット（別途、最大 {retakeCapPercent}% / {retakeCap} クレジットのリテイク予備枠あり）。確定後、右側のキャンバスで実行を開始します。",
+  "Base estimate {credits} credits for the remaining {count}/{total} nodes (+ up to {retakeCapPercent}% separate retake reserve). Confirmed nodes start running directly on the right canvas.": "残り {count}/{total} ノードの基本見積もり {credits} クレジット（別途、最大 {retakeCapPercent}% のリテイク予備枠あり）。確定後、右側のキャンバスで実行を開始します。",
+  "Refine character look, shot pacing, or camera movement…": "キャラクターの見た目、カットのテンポ、カメラワークを調整…",
+  "Swap voiceover tone, dialogue lines, or background music…": "ナレーションの声色、セリフ、BGMを変更…",
+  "Adjust a single shot or quote the next production stage…": "特定のカットを再調整するか、次の制作ステージを見積もる…",
+  "Continue tuning \"{title}\" — adjust shots, character consistency, dialogue, or pacing…": "「{title}」を引き続き調整 — カット、キャラ一貫性、セリフ、テンポなど…"
 }

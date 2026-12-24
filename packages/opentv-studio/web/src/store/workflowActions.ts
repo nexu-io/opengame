@@ -7,14 +7,16 @@ import type { RunConfirmation } from '@shared/run-review';
 import { connectedSources, timelineSources } from '@shared/stitch-sources';
 import type { CanvasDocument, CanvasNodeData, ModelDescriptor, WorkflowJob } from '@shared/types';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
-import { isCloud } from '../api/cloud';
+import { cloudEnabled, isCloud } from '../api/cloud';
 import { api, ApiError, JobCancelledError } from '../api/client';
+import { getTaskQueueCopy } from '../i18n/task-queue';
 import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
 import { resolveCloudSelectionBatch } from './cloudBatchSelection';
 import { runInputTarget } from './runInputTarget';
 import type { WorkflowErrors } from './runPreflight';
-import { canvasKey, linkBilling, type AppState } from './useAppStore';
+import { collectRetryableFailedNodeIds, projectCanvasTaskState } from './taskQueueEngine';
+import { canvasKey, isCloudWorkspaceReadOnly, linkBilling, type AppState } from './useAppStore';
 
 export interface WorkflowActionContext {
   store: StoreApi<AppState>;
@@ -26,6 +28,7 @@ export interface WorkflowActionContext {
   hasUnsavedChanges: (key?: string) => boolean;
   flushBeforeMutation: (projectId: string, canvasId: string, saveCurrent?: boolean) => Promise<boolean>;
   updateJob: (job: WorkflowJob, expired?: boolean) => void;
+  mergeJobsSnapshot?: (projectId: string, jobs: WorkflowJob[]) => void;
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
 }
 
@@ -161,6 +164,7 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
           api.quoteBatch(projectId, batch, signal, approve),
         listJobs: (projectId) => api.listJobs(projectId),
         updateJob: (job) => ctx.updateJob(job),
+        replaceJobsSnapshot: ctx.mergeJobsSnapshot,
       },
       scope,
     );
@@ -863,4 +867,129 @@ export async function runExpandedWorkflow(ctx: WorkflowActionContext, canvas: Ca
   if (await confirmOtherBranches(state, canvas, ids) && ctx.stillOnCanvas(canvas)) {
     await ctx.store.getState().runWorkflow({ nodeIds: nodeId === undefined ? ids : [nodeId, ...ids] });
   }
+}
+
+/**
+ * Billing-safe batch retry for unresolved failed nodes on the active canvas (OPEND-8766):
+ * - Pre-filters invalid/incomplete nodes so 1 misconfigured node does not block retrying other valid failed nodes.
+ * - Routes pure `editor` failures concurrently through 0-credit stitch without blocking on the 10-min poll loop.
+ * - Routes billable nodes through `runNode` (1 node) or `runWorkflow({ nodeIds })` (2+ nodes) so cloud quote
+ *   confirmation is ALWAYS enforced and never bypassed.
+ */
+export async function retryFailedNodes(
+  ctx: WorkflowActionContext,
+  explicitNodeIds?: readonly string[],
+): Promise<void> {
+  const get = ctx.store.getState;
+  const state = get();
+  const canvas = state.getActiveCanvas();
+  if (!canvas || ctx.signal.aborted) return;
+
+  const cloudMode = isCloud();
+  const workspaceReadOnly = isCloudWorkspaceReadOnly(state.accountStatus);
+  if (workspaceReadOnly) return;
+
+  const tqCopy = getTaskQueueCopy(state.locale);
+  const projection = projectCanvasTaskState({
+    projectId: canvas.projectId,
+    canvasId: canvas.id,
+    canvas,
+    jobs: state.jobs,
+    locale: state.locale,
+    workspaceReadOnly,
+    isCloudMode: cloudMode,
+    canRunDirector: cloudEnabled('CanvasDirector'),
+  });
+
+  const filteredProjection =
+    explicitNodeIds && explicitNodeIds.length > 0
+      ? {
+          ...projection,
+          unresolvedFailures: projection.unresolvedFailures.filter((f) =>
+            explicitNodeIds.includes(f.nodeId),
+          ),
+        }
+      : projection;
+
+  const batch = collectRetryableFailedNodeIds(filteredProjection, canvas);
+  if (batch.allIds.length === 0) {
+    state.pushToast(tqCopy.noRetryableFailures, 'warning');
+    return;
+  }
+
+  const { validateCanvasNodeInputs } = await import('./runPreflight');
+  if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
+  const latest = get();
+  const latestCanvas = latest.getActiveCanvas();
+  if (!latestCanvas || !ctx.stillOnCanvas(latestCanvas)) return;
+
+  const nodeById = new Map(latestCanvas.nodes.map((n) => [n.id, n]));
+  const mediaHealth = latest.canvasMediaHealth[canvasKey(latestCanvas.projectId, latestCanvas.id)];
+  const entities = latest.getActiveProject()?.entities;
+
+  const validBillableIds: string[] = [];
+  const validEditorIds: string[] = [];
+  type ValidationIssue = NonNullable<ReturnType<typeof validateCanvasNodeInputs>>;
+  const invalidNodes: Array<{ nodeId: string; code: ValidationIssue['code']; message: string }> = [];
+
+  for (const nodeId of batch.billableIds) {
+    const node = nodeById.get(nodeId);
+    if (!node) continue;
+    const issue = validateCanvasNodeInputs(latestCanvas, node, {
+      locale: latest.locale,
+      entities,
+      models: latest.models,
+      mediaHealth,
+    });
+    if (issue && issue.code !== 'image_reference_model_conflict') {
+      invalidNodes.push({ nodeId, code: issue.code, message: issue.message });
+      continue;
+    }
+    validBillableIds.push(nodeId);
+  }
+
+  for (const editorId of batch.editorIds) {
+    const node = nodeById.get(editorId);
+    if (node && node.type === 'editor') {
+      validEditorIds.push(editorId);
+    }
+  }
+
+  const totalSkipped = invalidNodes.length + batch.skippedNonRetryableIds.length;
+  const validIds = [...validBillableIds, ...validEditorIds];
+
+  if (validIds.length === 0) {
+    const firstInvalid = invalidNodes[0];
+    if (firstInvalid) {
+      if (runInputTarget(firstInvalid.code)) {
+        ctx.store.setState({
+          focusNodeId: firstInvalid.nodeId,
+          runInputFocus: { canvas: latestCanvas, nodeId: firstInvalid.nodeId, code: firstInvalid.code },
+        });
+      }
+      latest.pushToast(firstInvalid.message, 'warning');
+    } else {
+      latest.pushToast(tqCopy.noRetryableFailures, 'warning');
+    }
+    return;
+  }
+
+  if (totalSkipped > 0) {
+    latest.pushToast(tqCopy.partialRetrySkipped(totalSkipped), 'warning');
+  }
+
+  // Pure 0-credit editor failure(s): fire concurrently without blocking the UI button on a 10-min stitch poll.
+  if (validBillableIds.length === 0 && validEditorIds.length >= 1) {
+    for (const editorId of validEditorIds) {
+      void runNode(ctx, editorId);
+    }
+    return;
+  }
+
+  if (validIds.length === 1) {
+    await runNode(ctx, validIds[0]!);
+    return;
+  }
+
+  await runWorkflow(ctx, { nodeIds: validIds });
 }

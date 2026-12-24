@@ -96,7 +96,7 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
   onApplyStyleToAll,
   onSelect,
 }) => {
-  const { editorCaptions } = useI18n();
+  const { editorCaptions, editorGuardrails } = useI18n();
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const selectedClip =
     selection?.kind === 'clip'
@@ -1223,6 +1223,38 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
             )}
           </label>
         </div>
+
+        {timeline.burnSubtitles !== false && (
+          <div className="otv-ve-field" data-testid="ve-project-subtitle-style">
+            <span className="otv-ve-label">{editorGuardrails.defaultSubtitleStyleLabel}</span>
+            <div className="otv-ve-pill-grid is-cols-3">
+              {(
+                [
+                  { id: 'classic', label: editorGuardrails.subtitleStyleClassic },
+                  { id: 'cinema', label: editorGuardrails.subtitleStyleCinema },
+                  { id: 'vivid', label: editorGuardrails.subtitleStyleVivid },
+                ] as const
+              ).map((style) => {
+                const active = (timeline.defaultSubtitleStyle ?? 'classic') === style.id;
+                return (
+                  <Button
+                    key={style.id}
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="otv-editor-toggle"
+                    aria-pressed={active}
+                    data-active={active}
+                    data-testid={`ve-project-subtitle-style-${style.id}`}
+                    onClick={() => onApplyStyleToAll(style.id)}
+                  >
+                    {style.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <details className="otv-ve-disclosure" data-testid="disclosure-export-params">
           <summary className="otv-ve-disclosure-summary">

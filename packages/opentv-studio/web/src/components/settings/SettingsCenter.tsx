@@ -1571,8 +1571,8 @@ export function SettingsCenter() {
               <h2 className="otv-sc-page-title" style={{ marginTop: 'var(--od-space-4)' }}>{BRAND.displayName} Studio</h2>
               <p className="otv-sc-page-desc">
                 {isZh
-                  ? '开源本地无限画布 AI 影视创作工作室 — Higgsfield & LibTV 开源替代'
-                  : 'Open-source local infinite-canvas AI film & drama studio — Open-source alternative to Higgsfield & LibTV'}
+                  ? 'OpenDesign 无限画布 AI 短剧、漫剧与影视创作工作室'
+                  : 'Infinite-canvas AI short drama, motion comic & film production studio by OpenDesign'}
               </p>
               {version && <span className="otv-sc-pill">v{version}</span>}
               {canCheckUpdates && <UpdateStatusLine />}

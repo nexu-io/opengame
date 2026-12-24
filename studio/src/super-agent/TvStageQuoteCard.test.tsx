@@ -277,4 +277,81 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(onContinue.mock.calls[0]?.[0]).toContain('remaining unfinished nodes');
   });
+
+  it('states base estimate plus separate retake reserve accurately in en and zh-CN without claiming baseline includes buffer', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+
+    const partialCard = makeCard({
+      baselineCost: '364',
+      retakeCap: '72',
+      retakeCapPercent: 20,
+      nodeIds: ['c1', 'c2'],
+      pricedNodeIds: ['c1', 'c2'],
+      totalCanvasNodeCount: 10,
+    });
+
+    await act(async () => {
+      root.render(
+        <I18nProvider key="en" initialLocale="en">
+          <TvStageQuoteCard card={partialCard} isLatest />
+        </I18nProvider>,
+      );
+    });
+    expect(container.textContent).toContain('Base estimate 364 credits');
+    expect(container.textContent).toContain('+ up to 20% / 72 credits separate retake reserve');
+    expect(container.textContent).not.toContain('includes up to');
+
+    await act(async () => {
+      root.render(
+        <I18nProvider key="zh-CN" initialLocale="zh-CN">
+          <TvStageQuoteCard card={partialCard} isLatest />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('本阶段基础预计 364 积分');
+    expect(container.textContent).toContain('另预留最高 20% / 72 积分重拍额度');
+    expect(container.textContent).not.toContain('含最高');
+
+    const remainingFinalCard = makeCard({
+      baselineCost: '364',
+      retakeCap: '72',
+      retakeCapPercent: 20,
+      nodeIds: ['c1', 'c2'],
+      pricedNodeIds: ['c1', 'c2'],
+      totalCanvasNodeCount: 10,
+      remainingUnfinishedNodeCount: 0,
+    });
+    await act(async () => {
+      root.render(
+        <I18nProvider key="zh-CN-remaining" initialLocale="zh-CN">
+          <TvStageQuoteCard card={remainingFinalCard} isLatest />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('剩余全部 2/10 个节点基础预计消耗 364 积分');
+    expect(container.textContent).toContain('另预留最高 20% / 72 积分重拍额度');
+    expect(container.textContent).not.toContain('含最高');
+
+    const zeroRetakeCard = makeCard({
+      baselineCost: '0',
+      retakeCap: '0',
+      retakeCapPercent: 20,
+      nodeIds: undefined,
+      nodeId: undefined,
+      pricedNodeIds: ['s1'],
+      totalCanvasNodeCount: undefined,
+    });
+    await act(async () => {
+      root.render(
+        <I18nProvider key="zh-CN-zero" initialLocale="zh-CN">
+          <TvStageQuoteCard card={zeroRetakeCard} isLatest />
+        </I18nProvider>,
+      );
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain('基础预计消耗 0 积分（另预留最高 20% 重拍额度）');
+    expect(container.textContent).not.toContain('含最高');
+  });
 });

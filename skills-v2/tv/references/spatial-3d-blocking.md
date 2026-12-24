@@ -1,6 +1,6 @@
 # 3D White-Box Spatial Blocking
 
-Zero-GPU deterministic 3D white-box set and prop blocking for multi-shot spatial consistency in TV Studio (active only when 3D spatial blocking is enabled for the session).
+Zero-GPU deterministic 3D white-box set and prop blocking for multi-shot spatial consistency in TV Studio (active when 3D spatial blocking is enabled for the session; when unavailable, follow Section 4).
 
 ## 1. When to use 3D white-box spatial blocking
 
@@ -48,3 +48,11 @@ Turn a deterministic, zero-GPU 3D set into spatially locked multi-shot video acr
    - *Single-angle camera move:* Stylized keyframe -> `image-to-video`.
    - *Start-to-end angle transition:* Angle A stylized keyframe (`first_frame`) + Angle B stylized keyframe (`last_frame`) -> `first-last-frame` video node.
    - *Multi-view consistency:* `quad` overview + shot-angle stylized keyframes + locked character turnaround sheet -> `reference-to-video` node (respecting the live video capability's maximum reference image count).
+
+## 4. Fallback when 3D spatial blocking is unavailable
+
+When live capability discovery or runtime reports 3D spatial blocking unavailable for the active session, fulfill spatial blocking natively inside TV Studio at zero detour cost:
+
+1. **Disclose & stay TV-native for spatial blocking:** State clearly that deterministic 3D white-box blocking is unavailable in this session, and deliver spatial continuity directly on the TV canvas rather than creating an unrequested WebGL/HTML substitute (keep separate web/HTML projects strictly for explicitly requested web or document deliverables).
+2. **Author isolated multi-angle scene anchors at zero spend:** Add `role: "scene"` image nodes in `idle` state on the TV canvas for the core angles needed (e.g., wide establishing layout, reverse/OTS view, focal landmark detail) with concise positive camera, lens, axis, and geometry locks and zero incoming `script`/`director` edges.
+3. **Wire & quote through standard TV stages:** Connect those scene anchors (plus locked character/prop anchors) via `ref_image` edges into `image-to-image` shot keyframes, and run all paid visual generation through TV Studio's staged quote cards rather than bypassing with standalone media generation.

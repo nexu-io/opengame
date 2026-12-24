@@ -22,6 +22,7 @@ import {
 } from '@/utils/nodeParamVisibility';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAiGenerate3dLine from 'open-design-ui/icons/ai-generate-3d-line';
+import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
 import RiAtLine from 'open-design-ui/icons/at-line';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
@@ -167,6 +168,11 @@ import {
   type IncompatibleModelEntry,
 } from './DockModelPickerContent';
 import { ImageSpecPopoverContent, VideoSpecPopoverContent } from './DockSpecControls';
+import {
+  detectAspectRatioMismatch,
+  resolveCanvasTargetAspectRatio,
+  resolveEffectiveNodeAspectRatio,
+} from './canvasGuardrails';
 import { DockPortraitHint } from './DockPortraitHint';
 import { RatioGlyph } from './RatioGlyph';
 import { useDockCostLabel } from './useDockCostLabel';
@@ -959,6 +965,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const userPresets = useAppStore((s) => s.userPresets);
   const projectAssets = useAppStore((s) => s.projectAssets);
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
+  const activeProjectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const activeProjectEntities = useAppStore((s) => s.getActiveProject()?.entities);
   const canvasMediaHealth = useAppStore((s) =>
     activeProjectId && activeCanvasId
@@ -1782,7 +1789,22 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     : followsFirstFrame
       ? { label: translations.workspace.matchFirstFrame, hint: translations.workspace.firstFrameRatioHint }
       : undefined;
-  const aspectLabel = aspectLock?.label ?? node.data.aspectRatio ?? '9:16';
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(canvas, activeProjectAspectRatio);
+  const effectiveAspect = resolveEffectiveNodeAspectRatio(
+    node.data,
+    canvasTargetAspect,
+    activeProjectAspectRatio,
+  );
+  const nodeOutputAsset = node.data.outputAssets?.[0] ?? output;
+  const aspectMismatch =
+    (node.type === 'image' || node.type === 'video') && !aspectLock
+      ? detectAspectRatioMismatch({
+          targetRatio: effectiveAspect.targetRatio,
+          width: nodeOutputAsset?.width,
+          height: nodeOutputAsset?.height,
+        })
+      : null;
+  const aspectLabel = aspectLock?.label ?? effectiveAspect.targetRatio;
   const assets = activeProjectId ? projectAssets[activeProjectId] ?? [] : [];
   const filteredRefAssets = useMemo(
     () =>
@@ -3823,13 +3845,30 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 ref={triggerRefHandlers.params}
                 type="button"
                 variant="plain"
-                className="otv-dock-inline-btn"
+                className={`otv-dock-inline-btn${aspectMismatch ? ' has-aspect-warning' : ''}`}
                 aria-expanded={openPop?.kind === 'params'}
+                title={
+                  aspectMismatch
+                    ? translations.canvasAudit.aspectMismatchTooltip(
+                        aspectMismatch.actual,
+                        aspectMismatch.expected,
+                        aspectMismatch.width,
+                        aspectMismatch.height,
+                      )
+                    : undefined
+                }
                 onClick={() =>
                   setOpenPop((prev) => (prev?.kind === 'params' ? null : { kind: 'params' }))
                 }
                 data-testid="dock-params-btn"
               >
+                {aspectMismatch && (
+                  <RiAlertLine
+                    size={12}
+                    className="otv-dock-aspect-warn-icon"
+                    aria-hidden="true"
+                  />
+                )}
                 {node.type === 'image' || node.type === 'video' ? (
                   <RatioGlyph ratio={String(aspectLabel)} size={12} />
                 ) : isTextOnlyNode ? (
@@ -3923,6 +3962,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                           onSelectTake={handleSelectTake}
                           allowedAspectRatios={allowedAspectRatios}
                           aspectLock={aspectLock}
+                          effectiveAspectRatio={effectiveAspect.targetRatio}
+                          aspectSource={effectiveAspect.source}
+                          canvasTargetAspect={canvasTargetAspect}
+                          aspectMismatch={aspectMismatch}
                           allowedResolutions={allowedResolutions}
                           scaleOptions={scaleOptions}
                           invalidUpscale={Boolean(invalidUpscale)}
@@ -3954,6 +3997,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                           onSelectTake={handleSelectTake}
                           allowedAspectRatios={allowedAspectRatios}
                           aspectLock={aspectLock}
+                          effectiveAspectRatio={effectiveAspect.targetRatio}
+                          aspectSource={effectiveAspect.source}
+                          canvasTargetAspect={canvasTargetAspect}
+                          aspectMismatch={aspectMismatch}
                           allowedResolutions={allowedResolutions}
                           scaleOptions={scaleOptions}
                           invalidUpscale={Boolean(invalidUpscale)}

@@ -1429,6 +1429,58 @@ describe('DesignProjectEditor', () => {
     }
   });
 
+  it('navigates the existing ScaledPreviewThumb iframe once when src updates across revisions instead of double-remounting', async () => {
+    vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb
+              active
+              src="/motion-api/design/raw/proj-live/index.html?rev=1"
+              title="Live Doc"
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const firstIframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(firstIframe).toBeTruthy();
+      expect(firstIframe.getAttribute('src')).toBe('/motion-api/design/raw/proj-live/index.html?rev=1&thumb=1');
+
+      await act(async () => {
+        firstIframe.dispatchEvent(new Event('load'));
+      });
+      expect(container.querySelector('.om-design-card-thumb')?.getAttribute('data-loaded')).toBe('true');
+
+      // Updating src to rev=2 should update the mounted iframe cleanly without bumping iframeEpoch.
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb
+              active
+              src="/motion-api/design/raw/proj-live/index.html?rev=2"
+              title="Live Doc"
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const updatedIframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(updatedIframe).toBe(firstIframe);
+      expect(updatedIframe.getAttribute('src')).toBe('/motion-api/design/raw/proj-live/index.html?rev=2&thumb=1');
+
+      await act(async () => {
+        updatedIframe.dispatchEvent(new Event('load'));
+      });
+      expect(container.querySelector('.om-design-card-thumb')?.getAttribute('data-loaded')).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shares a single actions Popover across DesignProjectList cards and targets the clicked project', async () => {
     const projectA = { ...mockProject, id: 'proj-alpha', title: 'Alpha Concept' };
     const projectB = { ...mockProject, id: 'proj-beta', title: 'Beta Concept' };

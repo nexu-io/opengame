@@ -320,9 +320,12 @@ function renderFileLink(
   );
 }
 
-function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
+const MAX_INLINE_NESTING_DEPTH = 4;
+
+function renderInline(text: string, opts: InlineRenderOptions, depth = 0): ReactNode[] {
+  if (depth >= MAX_INLINE_NESTING_DEPTH) return [text];
   const tokens: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\((?:<[^>\n]+>|[^\s)]+)\)|`[^`\n]+`|\[[^\]]+\]\((?:<[^>\n]+>|file:\/\/\/[^)\n]+|\/[^)\n]+|\.{1,2}\/[^)\n]+|[^)\s]+)\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>()]+|file:\/\/\/[^\s<>()]+|(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[A-Za-z0-9_@.-]+[\\/])*[A-Za-z0-9_@.-]+\.[a-z\d]+(?:#[A-Za-z0-9_./:-]+)?(?![A-Za-z0-9_/:?-]|\.[A-Za-z0-9_.-]))/gi;
+  const pattern = /(!\[[^\]]*\]\((?:<[^>\n]+>|[^\s)]+)\)|`[^`\n]+`|\[[^\]]+\]\((?:<[^>\n]+>|file:\/\/\/[^)\n]+|\/[^)\n]+|\.{1,2}\/[^)\n]+|[^)\s]+)\)|\*\*(?:[^*\n]|\*(?!\*))+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>()]+|file:\/\/\/[^\s<>()]+|(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[A-Za-z0-9_@.-]+[\\/])*[A-Za-z0-9_@.-]+\.[a-z\d]+(?:#[A-Za-z0-9_./:-]+)?(?![A-Za-z0-9_/:?-]|\.[A-Za-z0-9_.-]))/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -355,11 +358,11 @@ function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
         tokens.push(<code key={key++} className="om-sa-inline-code">{inner}</code>);
       }
     } else if (full.startsWith('**')) {
-      tokens.push(<strong key={key++}>{full.slice(2, -2)}</strong>);
+      tokens.push(<strong key={key++}>{renderInline(full.slice(2, -2), opts, depth + 1)}</strong>);
     } else if (full.startsWith('~~')) {
-      tokens.push(<del key={key++} className="om-sa-md-del">{full.slice(2, -2)}</del>);
+      tokens.push(<del key={key++} className="om-sa-md-del">{renderInline(full.slice(2, -2), opts, depth + 1)}</del>);
     } else if (full.startsWith('*')) {
-      tokens.push(<em key={key++}>{full.slice(1, -1)}</em>);
+      tokens.push(<em key={key++}>{renderInline(full.slice(1, -1), opts, depth + 1)}</em>);
     } else if (full.startsWith('[')) {
       const labelEnd = full.indexOf('](');
       const label = full.slice(1, labelEnd);

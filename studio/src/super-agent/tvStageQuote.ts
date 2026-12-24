@@ -455,7 +455,31 @@ export function collectExecutedTvQuoteIds(messages: readonly SuperAgentMessage[]
   return executed;
 }
 
-/** Extracts deduplicated TV stage quote cards for a turn, keeping only the latest per `(canvasId, batchId)`. */
+/**
+ * Builds a canonical deduplication scope key for a TV stage quote card.
+ * Quotes covering distinct node subsets stay independent even when they share the
+ * default `batchId` (`stage-default`), while re-quotes for the exact same scope
+ * deduplicate to the latest revision.
+ */
+function buildTvQuoteScopeKey(card: TvStageQuoteCardData): string {
+  const targetNodeIds = card.nodeIds?.length
+    ? card.nodeIds
+    : card.nodeId
+      ? [card.nodeId]
+      : card.pricedNodeIds;
+  const canonicalNodes = [...new Set(targetNodeIds)].sort();
+  const nodeScope = canonicalNodes.length > 0
+    ? `nodes:${canonicalNodes.join(',')}`
+    : card.canConfirmInChat
+      ? 'full'
+      : `quote:${card.id}`;
+  return `${card.canvasId}:${card.batchId || card.id}:${nodeScope}`;
+}
+
+/**
+ * Extracts deduplicated TV stage quote cards for a turn, keeping only the latest
+ * revision per `(canvasId, batchId, canonical node scope)`.
+ */
 export function extractTurnTvStageQuotes(
   workItems: readonly SuperAgentMessage[],
   artifacts: readonly SuperAgentArtifact[] | undefined,
@@ -465,7 +489,7 @@ export function extractTurnTvStageQuotes(
   for (const item of workItems) {
     const parsed = parseTvStageQuoteFromToolEvent(item.toolEvent, artifacts, executedQuoteIds);
     if (!parsed) continue;
-    const scopeKey = `${parsed.canvasId}:${parsed.batchId || parsed.id}`;
+    const scopeKey = buildTvQuoteScopeKey(parsed);
     byScope.delete(scopeKey);
     byScope.set(scopeKey, parsed);
   }
