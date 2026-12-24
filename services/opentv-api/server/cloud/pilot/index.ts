@@ -1,12 +1,13 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Amr } from '../auth/amr.ts';
+import { wrapCachedCatalogMedia } from '../auth/sessionCoalesce.ts';
 import { mapStatusToFailureCode, type CloudMonitor, type OpenTvFailureCode } from '../metrics.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { Denied, id, issue, router, subject } from './access.ts';
 import { serviceSecret, withTurn } from './grants.ts';
 import { kernel } from './kernel.ts';
-import { media } from './media.ts';
+import { media, type Media } from './media.ts';
 import { quotes } from './quotes.ts';
 
 export function pilot(
@@ -16,9 +17,10 @@ export function pilot(
   getBus?: () => Transport | null,
   monitor?: CloudMonitor,
   request: typeof fetch = fetch,
+  sharedWebMedia?: Media,
 ) {
-  const pilotPricing = media(env, request, monitor, 'internal_pilot');
-  const webPricing = media(env, request, monitor, 'web');
+  const pilotPricing = wrapCachedCatalogMedia(media(env, request, monitor, 'internal_pilot'));
+  const webPricing = sharedWebMedia ?? wrapCachedCatalogMedia(media(env, request, monitor, 'web'));
   const sessions = router()
     .use('*', async (c, next) => {
       c.set('callerSource', 'internal_pilot');

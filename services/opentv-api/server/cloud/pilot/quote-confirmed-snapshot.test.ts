@@ -1556,4 +1556,178 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
     );
     assert.equal(budgetRow!.reserved_cost, '20');
   });
+
+  it('loads live catalog upfront during quote preview/confirm so catalog-default models match /models/estimate and never fail retakes with unit price drift', async () => {
+    const dynamicCatalog: CloudCatalogModelEntry[] = [
+      makeCatalogEntry('nano-banana-2', 'image', {
+        resolutions: ['1K', '2K', '4K'],
+        defaultResolution: '2K',
+      }),
+      makeCatalogEntry('happywan-prime', 'video', {
+        resolutions: ['480p', '720p', '1080p'],
+        defaultResolution: '480p',
+        durations: [5, 10],
+        defaultDuration: 5,
+      }),
+    ];
+
+    const nodes = [
+      // Omitted explicit resolution: fallback would use 1K/720p, whereas live catalog defaults to 2K/480p.
+      makeNode('img-nb2', 'image', { model: 'opendesign:nano-banana-2', prompt: 'Red apple', batchCount: 4 }),
+      makeNode('img-nb2-b', 'image', { model: 'opendesign:nano-banana-2', prompt: 'Blue pear', batchCount: 4 }, { x: 100, y: 0 }),
+      makeNode('vid-hwp', 'video', { model: 'opendesign:happywan-prime', prompt: 'Ocean waves', batchCount: 4 }, { x: 200, y: 0 }),
+    ];
+
+    // Price depends on resolved resolution (mirroring live AMR pricing/estimate):
+    // nano-banana-2: 1K=800, 2K=1200; happywan-prime: 480p=3400, 720p=7001.
+    const priceBySpec = (bareModel: string, amrBody: Record<string, unknown> | null): bigint => {
+      if (bareModel === 'nano-banana-2') {
+        return amrBody?.resolution === '2K' ? 1200n : 800n;
+      }
+      if (bareModel === 'happywan-prime') {
+        return amrBody?.resolution === '480p' ? 3400n : 7001n;
+      }
+      throw new Error(`Unexpected model ${bareModel}`);
+    };
+
+    const f = createQuoteFixture({
+      nodes,
+      catalog: dynamicCatalog,
+      unitPrices: { 'nano-banana-2': 1200n, 'happywan-prime': 3400n },
+    });
+
+    // Replace fixture's model-only estimator with a resolution-sensitive AMR estimator.
+    let catalogCalls = 0;
+    let failCatalog = false;
+    const specAwareMedia: QuoteMediaEstimator = {
+      async catalog() {
+        catalogCalls += 1;
+        if (failCatalog) throw new Error('AMR catalog temporarily unavailable');
+        return structuredClone(dynamicCatalog);
+      },
+      prepareEstimate(spec, entry) {
+        return prepareMediaEstimateSpec(spec, process.env, entry);
+      },
+      async estimateUnit(_actor, spec, entry) {
+        const prepared = prepareMediaEstimateSpec(spec, process.env, entry);
+        return priceBySpec(prepared.bareModel, prepared.amrBody);
+      },
+      async estimate(_actor, spec, entry) {
+        const prepared = prepareMediaEstimateSpec(spec, process.env, entry);
+        return priceBySpec(prepared.bareModel, prepared.amrBody) * BigInt(prepared.batchCount);
+      },
+    };
+
+    const specPilotApp = new Hono<CloudEnv>();
+    specPilotApp.use('*', async (c, next) => {
+      c.set('actor', ACTOR);
+      c.set('sessionSecret', SESSION_SECRET);
+      await next();
+    });
+    specPilotApp.route('/', quotes(f.db, makeFakeAmr(), specAwareMedia, QUOTE_SECRET, () => f.bus));
+
+    const specInternalApp = internalSuperAgentRoutes(f.db, INTERNAL_TOKEN, {
+      quoteSecret: QUOTE_SECRET,
+      bus: f.bus,
+      media: specAwareMedia,
+      listCloudModels: async () => structuredClone(dynamicCatalog),
+    });
+
+    // 1. Both Pilot quote preview and SuperAgent internal preview price at catalog defaults:
+    //    4 * 1200 + 4 * 1200 + 4 * 3400 = 23200 (retakeCap = 4640 >= 1200 + 3400),
+    //    NOT un-cataloged fallback 4 * 800 + 4 * 800 + 4 * 7001 = 34404.
+    const previewRes = await specPilotApp.request('http://opentv.test/projects/p1/quote-confirmations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b-cat-parity' }),
+    });
+    assert.equal(previewRes.status, 200);
+    const card = (await previewRes.json()) as { quoteId: string; baselineCost: string; retakeCap: string };
+    assert.equal(card.baselineCost, '23200');
+    assert.equal(card.retakeCap, '4640');
+
+    const internalPreviewRes = await specInternalApp.request('http://opentv.test/projects/p1/quotes/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-internal-service-token': INTERNAL_TOKEN },
+      body: JSON.stringify({
+        workspaceId: ACTOR.workspaceId,
+        workspaceType: 'personal',
+        memberId: ACTOR.memberId,
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        batchId: 'b-cat-parity',
+      }),
+    });
+    assert.equal(internalPreviewRes.status, 200);
+    const internalCard = (await internalPreviewRes.json()) as { quoteId: string; baselineCost: string };
+    assert.equal(internalCard.baselineCost, '23200');
+    assert.equal(internalCard.quoteId, card.quoteId, 'SuperAgent preview quoteId must match Pilot confirm HMAC');
+
+    // 2. Confirm persists matching catalog-resolved unitCredits and estimateBody without calling catalog twice.
+    const beforeConfirmCatalogCalls = catalogCalls;
+    const confirmRes = await specPilotApp.request(
+      `http://opentv.test/projects/p1/quote-confirmations/${card.quoteId}/confirm`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b-cat-parity' }),
+      },
+    );
+    assert.equal(confirmRes.status, 200);
+    assert.equal(catalogCalls - beforeConfirmCatalogCalls, 1, 'confirm should reuse pricingCatalog without redundant catalog call');
+
+    const snapshot = f.state.confirmations.get(card.quoteId)?.confirmedSnapshot;
+    assert.ok(snapshot);
+    assert.equal(snapshot!.nodes['img-nb2']!.unitCredits, '1200');
+    assert.equal(snapshot!.nodes['img-nb2']!.estimateBody?.resolution, '2K');
+    assert.equal(snapshot!.nodes['vid-hwp']!.unitCredits, '3400');
+    assert.equal(snapshot!.nodes['vid-hwp']!.estimateBody?.resolution, '480p');
+
+    // 3. Post-confirm retakes via Pilot AND SuperAgent pass strict parity verification (zero false 409 unit price drift).
+    const retakeImg = await specPilotApp.request(
+      `http://opentv.test/projects/p1/quote-confirmations/${card.quoteId}/retakes`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          canvasId: 'c1',
+          expectedRevision: '1',
+          batchId: 'b-cat-parity',
+          targetNodeId: 'img-nb2',
+          requestId: 'req-nb2-retake',
+        }),
+      },
+    );
+    assert.equal(retakeImg.status, 200);
+
+    const retakeVidInternal = await specInternalApp.request('http://opentv.test/projects/p1/produce', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-internal-service-token': INTERNAL_TOKEN },
+      body: JSON.stringify({
+        workspaceId: ACTOR.workspaceId,
+        workspaceType: 'personal',
+        memberId: ACTOR.memberId,
+        projectId: 'p1',
+        canvasId: 'c1',
+        quoteId: card.quoteId,
+        expectedRevision: '1',
+        batchId: 'b-cat-parity',
+        stage: 'retake',
+        targetNodeId: 'vid-hwp',
+        requestId: 'req-hwp-retake',
+      }),
+    });
+    assert.equal(retakeVidInternal.status, 202);
+
+    // 4. Fail-open: transient catalog outage does not block quoting.
+    failCatalog = true;
+    const failOpenRes = await specPilotApp.request('http://opentv.test/projects/p1/quote-confirmations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'b-cat-failopen', nodeId: 'img-nb2' }),
+    });
+    assert.equal(failOpenRes.status, 200);
+    assert.equal(((await failOpenRes.json()) as { baselineCost: string }).baselineCost, '3200');
+  });
 });

@@ -774,10 +774,13 @@ test('web quote estimates attribute caller_source=web while pilot turns attribut
   );
   assert.match(
     prom,
+    /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="web",modality="catalog",outcome="ok",failure_code="none"\} 1\b/,
+  );
+  assert.match(
+    prom,
     /opentv_multimodal_requests_total\{product="opentv",surface="cloud",caller_source="internal_pilot",modality="catalog",outcome="ok",failure_code="none"\} 1\b/,
   );
   assert.doesNotMatch(prom, /opentv_multimodal_requests_total\{[^}]*caller_source="internal_pilot"[^}]*modality="estimate"/);
-  assert.doesNotMatch(prom, /opentv_multimodal_requests_total\{[^}]*caller_source="web"[^}]*modality="catalog"/);
 });
 
 test('Lens OTLP spans normalize dynamic routes and strip query strings', async t => {

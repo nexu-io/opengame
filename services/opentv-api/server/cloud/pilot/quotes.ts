@@ -644,6 +644,14 @@ export async function priceSelectedCanvasNodes<
   const needsLegacyResolution = rawSelected.some(
     (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
   );
+  // Load live catalog upfront whenever billable media nodes are present so quote preview,
+  // confirmation snapshots, retakes, and `/models/estimate` resolve identical catalog defaults
+  // (e.g. defaultResolution / defaultDuration / capabilities.audio) instead of pricing against
+  // un-cataloged fallbacks during quote preview and failing parity checks with 409 QUOTE_CHANGED.
+  const needsMediaCatalog = needsLegacyResolution || rawSelected.some((item) => {
+    const kind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
+    return kind === '' || kind === 'image' || kind === 'video' || kind === 'audio';
+  });
   let liveCatalog: CloudCatalogModelEntry[] | undefined = options?.catalog ? [...options.catalog] : undefined;
   let catalogLoaded = options?.catalog !== undefined;
   const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
@@ -654,7 +662,7 @@ export async function priceSelectedCanvasNodes<
     }
     return liveCatalog;
   };
-  if (needsLegacyResolution && !catalogLoaded) {
+  if (needsMediaCatalog && !catalogLoaded) {
     await loadLiveCatalog();
   }
   const pricedSelected = needsLegacyResolution
@@ -668,7 +676,8 @@ export async function priceSelectedCanvasNodes<
     const rawModel = typeof item.data?.model === 'string' ? item.data.model : '';
     if (!rawModel || !liveCatalog?.length) return undefined;
     const bare = normalizeCloudMediaModel(rawModel);
-    const mod = item.type === 'image' || item.type === 'video' || item.type === 'audio' ? item.type : undefined;
+    const rawKind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
+    const mod = rawKind === 'image' || rawKind === 'video' || rawKind === 'audio' ? rawKind : undefined;
     return findCatalogModel(liveCatalog, bare, mod);
   };
   const specs = new Map<string, PreparedMediaEstimateSpec>();
@@ -1249,13 +1258,8 @@ export function quotes(
       // once per confirmation or retake, before taking any database locks.
       const needsSpeech = parsedGraph.nodes.some(node =>
         (order ? node.id === order.targetNodeId : costs.has(node.id)) && isSpeechNode(node));
-      const needsMediaCatalog = needsSpeech || parsedGraph.nodes.some(node => {
-        if (order ? node.id !== order.targetNodeId : !costs.has(node.id)) return false;
-        const kind = String(node.type ?? (node.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
-        return kind === 'image' || kind === 'video' || kind === 'audio';
-      });
-      const catalog = pricingCatalog ?? (needsMediaCatalog && media.catalog
-        ? (needsSpeech ? await media.catalog(actor) : await media.catalog(actor).catch(() => []))
+      const catalog = pricingCatalog ?? (needsSpeech && media.catalog
+        ? await media.catalog(actor)
         : []);
       const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
       let confirmedSnapshot: ConfirmedQuoteSnapshot | undefined;
@@ -1263,30 +1267,6 @@ export function quotes(
       if (!order) {
         try {
           const plannedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
-          const confirmedSpecs = new Map(specs);
-          if (pricingCatalog === undefined && catalog.length > 0) {
-            for (const node of parsedGraph.nodes) {
-              if (!costs.has(node.id)) continue;
-              const nodeData = (node.data && typeof node.data === 'object' ? node.data : {}) as Record<string, unknown>;
-              const rawModel = typeof nodeData.model === 'string' ? nodeData.model : '';
-              if (!rawModel) continue;
-              const bare = normalizeCloudMediaModel(rawModel);
-              const mod = node.type === 'image' || node.type === 'video' || node.type === 'audio' ? node.type : undefined;
-              const catalogEntry = findCatalogModel(catalog, bare, mod);
-              if (!catalogEntry) continue;
-              const upstreamText = resolveAudioEstimateTextForGraph(parsedGraph, node);
-              const payload = {
-                ...nodeData,
-                ...(node.type ? { nodeType: node.type } : {}),
-                ...(upstreamText ? { prompt: upstreamText } : {}),
-              };
-              const prepared =
-                typeof media.prepareEstimate === 'function'
-                  ? media.prepareEstimate(payload, catalogEntry)
-                  : prepareMediaEstimateSpec(payload, process.env, catalogEntry);
-              confirmedSpecs.set(node.id, prepared);
-            }
-          }
           const assetDigests = await loadProjectAssetDigests(
             db,
             workspaceId,
@@ -1302,7 +1282,7 @@ export function quotes(
             graph: parsedGraph,
             steps: plannedSteps,
             unitCosts,
-            specs: confirmedSpecs,
+            specs,
             assetDigests,
           });
           boundConfirmSteps = applyConfirmedReferencesToSteps(plannedSteps, confirmedSnapshot);

@@ -373,6 +373,6 @@ export function cloudApp(
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
   app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
-  app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch));
+  app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch, cloudMedia));
   return app;
 }
