@@ -1027,7 +1027,7 @@ export function GameStudio({
       </div>;
 
   return <div className="om-game-studio">
-    <SectionErrorBoundary resetKey={openId}><GameSidebar games={mine} openId={openId} onOpen={game => open(game, 'game_sidebar')} /></SectionErrorBoundary>
+    <SectionErrorBoundary section="game-sidebar" resetKey={openId}><GameSidebar games={mine} openId={openId} onOpen={game => open(game, 'game_sidebar')} /></SectionErrorBoundary>
     <div className="om-game-main">
     <div ref={root} className="om-game-scroll">
     <div className="om-game-page">
@@ -1104,7 +1104,7 @@ export function GameStudio({
         {offline && <Alert variant="neutral" compact className="om-game-note w-full">{t('Showing the built-in games. Your games appear once the local game service is running.')}</Alert>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          <SectionErrorBoundary resetKey={category}>
+          <SectionErrorBoundary section="game-grid" resetKey={category}>
             {row.games.length ? <GameMasonry trialPlayer="studio" games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
               : searchQuery.trim() ? (
                 <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
@@ -1897,7 +1897,7 @@ function GameProject({
             </div>
           : url ? (
             !mine && onFeedNext && onFeedPrevious ? (
-              <SectionErrorBoundary resetKey={gameFrameKey}>
+              <SectionErrorBoundary section="game-feed-stage" resetKey={gameFrameKey}>
                 <GameFeedStage
                   game={game}
                   previousGame={feedPreviousGame}

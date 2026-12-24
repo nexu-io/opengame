@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -11,6 +11,7 @@ import {
   initCloudBrowserObservability,
   createCloudSentryMonitorPlugin,
   createCloudSentryReporter,
+  normalizeRouteTag,
   parseCloudSentryDsn,
   readCloudBrowserSentryConfig,
   sanitizeCloudText,
@@ -349,6 +350,7 @@ test('cloudSentry strips queries/fragments, shares session-scoped quota across r
   assert.match(header.event_id, /^[0-9a-f]{32}$/);
   assert.equal(itemHeader.type, 'event');
   assert.equal(payload.tags.product, 'opentv');
+  assert.equal(payload.tags.product_domain, 'opentv');
   assert.equal(payload.tags.surface, 'cloud');
   assert.equal(payload.tags.app, 'opentv-cloud-web');
   assert.equal(payload.tags.embedded, 'true');
@@ -426,6 +428,62 @@ test('sanitizeCloudText normalizes relative routes without query or fragment and
     sanitizeCloudText('Failed /projects/proj-secret/canvas?page=2.'),
     'Failed /projects/:id/canvas.',
   );
+});
+
+test('cloudSentry folds unknown request URL roots to /:unknown on outgoing events', () => {
+  const cases = [
+    {
+      locationUrl: 'https://opentv.example.com/unlisted/demo-private-path?secret=1',
+      routeTemplate: '/unlisted/demo-private-path',
+      expectedRequestUrl: 'https://opentv.example.com/:unknown',
+    },
+    {
+      locationUrl: 'https://opentv.example.com/studio/unlisted/demo-private-path?secret=1',
+      routeTemplate: '/studio/unlisted/demo-private-path',
+      expectedRequestUrl: 'https://opentv.example.com/:unknown',
+    },
+  ];
+  for (const [index, testCase] of cases.entries()) {
+    const capturedBodies: string[] = [];
+    const reporter = createCloudSentryReporter(
+      {
+        dsn: 'https://pub123@o100.ingest.sentry.io/42',
+        environment: 'test',
+        sampleRate: 1,
+        product: 'opentv',
+        surface: 'cloud',
+        app: 'opentv-cloud-web',
+      },
+      {
+        fetchImpl: async (_input, init) => {
+          capturedBodies.push(String(init?.body ?? ''));
+          return new Response('', { status: 200 });
+        },
+        random: () => 0.1,
+        now: () => 1_700_000_000_000 + index * 60_000,
+        isDnt: () => false,
+        storage: createMemoryStorage(),
+        getSessionId: () => `44444444-5555-4666-8777-88888888888${index}`,
+        getLocationUrl: () => testCase.locationUrl,
+        getRouteTemplate: () => testCase.routeTemplate,
+      },
+    );
+    assert.ok(reporter);
+    assert.equal(reporter.capture(new Error('unlisted route crash'), { kind: 'route_boundary' }), true);
+    assert.equal(capturedBodies.length, 1);
+    const lines = capturedBodies[0].split('\n');
+    const event = JSON.parse(lines[2]) as {
+      transaction: string;
+      tags: Record<string, string>;
+      request: { url: string };
+    };
+    assert.equal(event.transaction, '/:unknown');
+    assert.equal(event.tags.route, '/:unknown');
+    assert.equal(event.request.url, testCase.expectedRequestUrl);
+    const serialized = JSON.stringify(event);
+    assert.doesNotMatch(serialized, /demo-private-path/);
+    assert.doesNotMatch(serialized, /secret=1/);
+  }
 });
 
 test('cloudSentry marks unhandled_rejection events as unhandled in the Sentry mechanism', () => {
@@ -582,8 +640,9 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
     manyDebugIds[`Error\n    at https://apps.open-design.ai/opentv-app/assets/vendor-${i}.js:1:1`] =
       `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
   }
-  manyDebugIds['Error\n    at https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:1:10'] =
-    '11111111-2222-4333-8444-555555555555';
+  manyDebugIds[
+    'Error\n    at https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:1:10\n    at https://apps.open-design.ai/opentv-app/assets/vendor-0.js:5:2'
+  ] = '11111111-2222-4333-8444-555555555555';
   manyDebugIds['renderRow@https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js:1:1'] =
     '22222222-3333-4444-8555-666666666666';
   manyDebugIds['@https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js:12:4'] =
@@ -743,4 +802,30 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
       (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = prevDebugIds;
     }
   }
+});
+
+test('OpenTV route allowlists retain home-tab routes and fold unknown paths', () => {
+  const homeTabPaths = ['/pricing', '/mcp-hub', '/plugins', '/usage', '/academy', '/featured', '/challenge'];
+  for (const route of ['/', '/projects', '/assets', '/remake', '/interactive', '/skills', '/settings/mcp', ...homeTabPaths]) {
+    assert.equal(normalizeRouteTag(route), route, `cloud route tag ${route}`);
+    const mounted = `/studio/opentv-app${route === '/' ? '/' : route}`;
+    assert.equal(normalizeRouteTag(mounted), mounted, `cloud mounted route ${mounted}`);
+  }
+  // Dynamic entity IDs still normalize under known route roots, including mounted Studio paths.
+  assert.equal(normalizeRouteTag('/studio/opentv-app/projects/private-project'), '/studio/opentv-app/projects/:id');
+
+  // Genuinely unknown 404 paths never reach route tags or transactions.
+  for (const unknown of ['/totally-unknown/secret', '/studio/totally-unknown/secret']) {
+    assert.equal(normalizeRouteTag(unknown), '/:unknown', `cloud unknown ${unknown}`);
+  }
+
+  // clientDiagnostics must delegate to cloudSentry's single route allowlist so this test
+  // (and root tsconfig.cloud.json) never transitively pulls in packages/opentv-studio/web/src/host.ts.
+  const clientDiagnosticsSource = readFileSync(
+    new URL('../../packages/opentv-studio/web/src/diagnostics/clientDiagnostics.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(clientDiagnosticsSource, /import \{[^}]*\bnormalizeRouteTag\b[^}]*\} from '\.\.\/observability\/cloudSentry\.ts';/);
+  assert.match(clientDiagnosticsSource, /return normalizeRouteTag\(raw\);/);
+  assert.doesNotMatch(clientDiagnosticsSource, /CLIENT_KNOWN_ROUTE_ROOTS/);
 });

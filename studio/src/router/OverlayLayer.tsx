@@ -69,7 +69,7 @@ export function OverlayLayer({
   // Keep the Suspense boundary always mounted so startTransition holds the
   // underlying surface painted while the lazy overlay chunk loads.
   return (
-    <SettingsSurfaceBoundary>
+    <SettingsSurfaceBoundary surface="overlay">
       <Suspense fallback={null}>
         {shouldRenderLibrary && (
           <LazyConnectionDialog

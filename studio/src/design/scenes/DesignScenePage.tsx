@@ -485,7 +485,7 @@ export function DesignScenePage({
                   {t('Connect an Agent')}
                 </Button>
               </div>
-              <SectionErrorBoundary><DesignProjectList onOpen={onOpenProject} /></SectionErrorBoundary>
+              <SectionErrorBoundary section="design-project-list"><DesignProjectList onOpen={onOpenProject} /></SectionErrorBoundary>
             </div>
           </div>
         </>
@@ -568,7 +568,7 @@ export function DesignScenePage({
               ) : templates.length === 0 ? (
                 <div className="om-design-muted">{t('No matching templates.')}</div>
               ) : (
-                <SectionErrorBoundary resetKey={scene}>
+                <SectionErrorBoundary section="design-template-grid" resetKey={scene}>
                   <div className="om-studio-template-grid">
                     {templates.map((tpl, idx) => (
                       <article key={tpl.id} className="om-design-card om-design-gallery-card" onClick={event => {
@@ -783,7 +783,7 @@ export function DesignScenePage({
 
       {/* Motion-aligned full template detail view */}
       {previewTemplate && (
-        <SectionErrorBoundary resetKey={previewTemplate.id}>
+        <SectionErrorBoundary section="design-template-detail" resetKey={previewTemplate.id}>
           <DesignTemplateDetailModal
             templates={templates}
             index={Math.max(0, templates.findIndex(tItem => tItem.id === previewTemplate.id))}

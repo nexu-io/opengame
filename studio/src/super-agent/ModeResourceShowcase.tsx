@@ -2154,7 +2154,7 @@ export function ModeResourceShowcase({
       <Skeleton className="om-sa-showcase-skeleton" />
     </div>
   }>
-    <SectionErrorBoundary resetKey={locale}>
+    <SectionErrorBoundary section="showcase-game-community" resetKey={locale}>
       <LazyGameCommunityFeed
         suppressed={!active || routeCtx.suppressed}
         signedIn={cloud ? !cloudGuest : getMotionSignedIn()}
@@ -2236,7 +2236,7 @@ export function ModeResourceShowcase({
           )}
         </div>
         <TabPanel value="leaderboards">
-          <SectionErrorBoundary resetKey={locale}>
+          <SectionErrorBoundary section="showcase-game-leaderboards" resetKey={locale}>
             <GameLeaderboards
               games={publishedGameTemplates}
               externalGames={externalPlayableGames}
@@ -2267,10 +2267,10 @@ export function ModeResourceShowcase({
           </SectionErrorBoundary>
         </TabPanel>
         <TabPanel value="templates" className="om-sa-game-template-panel">
-          <SectionErrorBoundary resetKey={activeFilter}>{templates}</SectionErrorBoundary>
+          <SectionErrorBoundary section="showcase-templates" resetKey={activeFilter}>{templates}</SectionErrorBoundary>
         </TabPanel>
         {gameDiscoveryAvailable && <>
-          <TabPanel value="assets"><SectionErrorBoundary><GameAssets3D onUse={handleToggleFreeGameAsset} selectedIds={selectedFreeGameAssetIds} /></SectionErrorBoundary></TabPanel>
+          <TabPanel value="assets"><SectionErrorBoundary section="showcase-game-assets"><GameAssets3D onUse={handleToggleFreeGameAsset} selectedIds={selectedFreeGameAssetIds} /></SectionErrorBoundary></TabPanel>
           <TabPanel value="news">{renderGameNews()}</TabPanel>
         </>}
       </Tabs>

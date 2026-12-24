@@ -24,7 +24,7 @@ export function ModelSwitcher({ openSettings, capability, label }: { openSetting
   const [open, setOpen] = useState(false);
   useEffect(() => { const close = () => setOpen(false); window.addEventListener('motion:agents-open', close); return () => window.removeEventListener('motion:agents-open', close); }, []);
   return <Popover open={open} onOpenChange={setOpen} aria-label={t('Select model')} align="end" className="om-model-picker om-selection-panel" trigger={<Button size="sm" variant="ghost" className="om-button h-auto" aria-label={t('Select model')} title={t('Select model')}><span>{label || t('Models')}</span><RiArrowDownSLine size={12} /></Button>}>
-    {open && <SettingsSurfaceBoundary><ModelChoices capability={capability} close={() => setOpen(false)} openSettings={openSettings} /></SettingsSurfaceBoundary>}
+    {open && <SettingsSurfaceBoundary surface="model-switcher"><ModelChoices capability={capability} close={() => setOpen(false)} openSettings={openSettings} /></SettingsSurfaceBoundary>}
   </Popover>;
 }
 function ModelChoices({ capability, close, openSettings }: { capability?: ModelKind; close: () => void; openSettings?: () => void }) {

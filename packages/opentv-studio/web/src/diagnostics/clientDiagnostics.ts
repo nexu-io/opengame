@@ -1,7 +1,7 @@
 import { faultSummary } from '../../../../../packages/opentv-shared/desktop-fault.ts';
 import { isCloud } from '../api/cloud.ts';
 import { diagnostics, getHost } from '../host.ts';
-import { captureCloudException } from '../observability/cloudSentry.ts';
+import { captureCloudException, normalizeRouteTag } from '../observability/cloudSentry.ts';
 
 export type ClientDiagnosticErrorKind =
   | 'route_boundary'
@@ -39,11 +39,7 @@ let globalInstalled = false;
 export function normalizeClientRoute(pathname?: string): string | undefined {
   const raw = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '');
   if (!raw || !raw.startsWith('/')) return undefined;
-  return raw
-    .split('?')[0]
-    .split('#')[0]
-    .replace(/\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills)\/[^/]+/g, '/$1/:id')
-    .slice(0, 120);
+  return normalizeRouteTag(raw);
 }
 
 function isChunkLoadError(err: unknown): boolean {

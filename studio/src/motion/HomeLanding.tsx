@@ -304,7 +304,7 @@ export function HomeLanding({ showCampaignHero, modelsFirst = false, active, onE
         </HorizontalRail>
       </section>
       {afterModelsSlot}
-      <SectionErrorBoundary><HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} /></SectionErrorBoundary>
+      <SectionErrorBoundary section="home-model-grid"><HomeModelGrid active={active} showCampaign={showCampaignHero} onExpireCampaign={onExpireCampaign} onMarkCheckoutReturn={onMarkGridCheckoutReturn} onNavigate={onOpenModel} /></SectionErrorBoundary>
     </div>
   );
 }

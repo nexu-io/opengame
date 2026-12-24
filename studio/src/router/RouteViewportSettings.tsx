@@ -8,6 +8,7 @@ import type { LibraryAssetTab } from '../motion/AssetsPage';
 import type { WorkspaceSource } from '../utils/workspaceHistory';
 import { LazyBrandKitPage, LazySettingsCenter } from './lazyPages';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
+import type { ProductDomain } from '@openmotion/observability/browser';
 
 export function RouteLoadingFallback() {
   return (
@@ -18,8 +19,24 @@ export function RouteLoadingFallback() {
 }
 
 /** Non-settings routes recover through the generic page boundary; Settings keeps its own. */
-export function RouteSurface({ children }: { children: ReactNode }) {
-  return <RouteErrorBoundary>{children}</RouteErrorBoundary>;
+export function RouteSurface({
+  children,
+  surface,
+  keepAlive,
+  domain,
+  routeTemplate,
+}: {
+  children: ReactNode;
+  surface: string;
+  keepAlive?: boolean;
+  domain?: ProductDomain;
+  routeTemplate?: string;
+}) {
+  return (
+    <RouteErrorBoundary surface={surface} keepAlive={keepAlive} domain={domain} routeTemplate={routeTemplate}>
+      {children}
+    </RouteErrorBoundary>
+  );
 }
 
 interface RouteViewportSettingsProps {
@@ -59,7 +76,7 @@ export function RouteViewportSettings({
 }: RouteViewportSettingsProps) {
   if (visibleSettings === 'brand-kit' && brandKitEnabled) {
     return (
-      <SettingsSurfaceBoundary key="brand-kit">
+      <SettingsSurfaceBoundary key="brand-kit" surface="brand-kit">
         <LazyBrandKitPage
           inWorkspace={!hostChrome}
           onClose={source?.sidebarSearch ? returnToExplore : openHome}
@@ -74,7 +91,7 @@ export function RouteViewportSettings({
   }
   if (!visibleSettings || visibleSettings === 'brand-kit') return null;
   return (
-    <SettingsSurfaceBoundary key="settings">
+    <SettingsSurfaceBoundary key="settings" surface={`settings:${visibleSettings}`}>
       <LazySettingsCenter
         hasProject={Boolean(projectId)}
         section={visibleSettings}

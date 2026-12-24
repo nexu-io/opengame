@@ -190,14 +190,66 @@ export function parseCloudSentryDsn(raw: unknown): ParsedSentryDsn | null {
   return { dsn: parsed.toString(), envelopeUrl, dsnOrigin };
 }
 
+const OPENTV_KNOWN_ROUTE_ROOTS = new Set([
+  '',
+  'opentv',
+  'opentv-app',
+  'tv',
+  'studios',
+  'projects',
+  'canvases',
+  'canvas',
+  'storyboard',
+  'interactive',
+  'stories',
+  'releases',
+  'remake',
+  'adapt',
+  'materials',
+  'jobs',
+  'sessions',
+  'nodes',
+  'assets',
+  'templates',
+  'skills',
+  'plugins',
+  'mcp-hub',
+  'usage',
+  'pricing',
+  'academy',
+  'featured',
+  'challenge',
+  'settings',
+  'auth',
+  'api',
+  'r',
+  '404',
+]);
+const UUID_SEGMENT_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
 function normalizeRouteFromPathname(pathname: string | undefined): string {
   if (!pathname || !pathname.startsWith('/')) return '/';
-  const cleaned = pathname.split('?')[0].split('#')[0];
-  const normalized = cleaned
-    .replace(DYNAMIC_ROUTE_SEGMENT_RE, '/$1/:id')
-    .replace(/\/assets\/(?!index-|vendor-|main-|app\.|[\w.-]+\.(?:m?js|css|map)$)[^/?#]+(?:\/[^/?#]+)?/gi, '/assets/:id')
-    .replace(/\/[^/?#]*(?:@|%40)[^/?#]*/gi, '/:id');
+  const cleaned = pathname.split('?')[0].split('#')[0].replace(/\/{2,}/g, '/');
+  let normalized = cleaned
+    .replace(PREVIEW_CREDENTIAL_RE, ':id')
+    .replace(/\/[^/?#]*(?:@|%40)[^/?#]*/gi, '/:id')
+    .replace(UUID_SEGMENT_RE, ':id')
+    .replace(/\/assets\/(?!index-|vendor-|main-|app\.|[\w.-]+\.(?:m?js|css|map)$)[^/?#]+(?:\/[^/?#]+)?/gi, '/assets/:id');
+  for (let i = 0; i < 4; i += 1) {
+    const next = normalized.replace(DYNAMIC_ROUTE_SEGMENT_RE, '/$1/:id');
+    if (next === normalized) break;
+    normalized = next;
+  }
   return normalized.slice(0, 120);
+}
+
+export function normalizeRouteTag(pathname: string | undefined): string {
+  if (!pathname || !pathname.startsWith('/')) return '/';
+  const cleaned = pathname.split('?')[0].split('#')[0].replace(/\/{2,}/g, '/');
+  const effectivePath = cleaned.replace(/^\/studio(?=\/|$)/i, '') || '/';
+  const effectiveFirstSegment = effectivePath.split('/')[1]?.toLowerCase() ?? '';
+  if (!OPENTV_KNOWN_ROUTE_ROOTS.has(effectiveFirstSegment)) return '/:unknown';
+  return normalizeRouteFromPathname(cleaned);
 }
 
 /**
@@ -219,6 +271,27 @@ export function sanitizeCloudUrl(rawUrl: string): string {
   } catch {
     const withoutQueryOrHash = trimmed.split(/[?#]/, 1)[0];
     return withoutQueryOrHash.replace(DYNAMIC_ROUTE_SEGMENT_RE, '/$1/:id');
+  }
+}
+
+/**
+ * Sanitizes the outgoing `request.url` with the same unknown-root route boundary as
+ * `normalizeRouteTag`, so unknown paths become `/:unknown` instead of leaking raw slugs.
+ */
+function sanitizeCloudRequestUrl(rawUrl: string): string {
+  if (!rawUrl) return rawUrl;
+  const trimmed = rawUrl.trim();
+  const isRelative = trimmed.startsWith('/');
+  try {
+    const parsed = new URL(trimmed, isRelative ? 'https://opentv.invalid' : undefined);
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    const safePath = normalizeRouteTag(parsed.pathname);
+    return isRelative ? safePath : `${parsed.origin}${safePath}`;
+  } catch {
+    return sanitizeCloudUrl(rawUrl);
   }
 }
 
@@ -442,7 +515,17 @@ function collectDebugMetaImages(
   for (const [stackText, debugId] of Object.entries(debugMap)) {
     if (typeof debugId !== 'string' || !debugId.trim()) continue;
     const parsedFrames = parseStackFrames(stackText);
-    const framePath = parsedFrames?.find((frame) => frame.abs_path)?.abs_path;
+    // `parseStackFrames` returns frames oldest-first (Sentry order), so the
+    // evaluating chunk that registered `_sentryDebugIds` is the LAST frame.
+    let framePath: string | undefined;
+    if (parsedFrames) {
+      for (let i = parsedFrames.length - 1; i >= 0; i -= 1) {
+        if (parsedFrames[i]?.abs_path) {
+          framePath = parsedFrames[i].abs_path;
+          break;
+        }
+      }
+    }
     const rawUrl = framePath ?? extractStackFrameUrls(stackText)[0]?.replace(/:\d+:\d+$/, '');
     if (!rawUrl) continue;
     const codeFile = framePath ?? sanitizeCloudUrl(rawUrl);
@@ -638,7 +721,7 @@ export function createCloudSentryReporter(
     const quota = loadQuotaState(storage, quotaKey);
     if (quota.count >= MAX_EVENTS_PER_SESSION) return false;
 
-    const route = normalizeRouteFromPathname(meta.routeTemplate ?? getRouteTemplate());
+    const route = normalizeRouteTag(meta.routeTemplate ?? getRouteTemplate());
     const safeName = sanitizeCloudText(rawName).slice(0, 128);
     const safeMessage = sanitizeCloudText(rawMessage);
     const fingerprint = `${safeName}|${route}|${safeMessage.slice(0, 80)}`;
@@ -697,11 +780,12 @@ export function createCloudSentryReporter(
         ],
       },
       ...(debugImages ? { debug_meta: { images: debugImages } } : {}),
-      ...(locationUrl ? { request: { url: sanitizeCloudUrl(locationUrl) } } : {}),
+      ...(locationUrl ? { request: { url: sanitizeCloudRequestUrl(locationUrl) } } : {}),
       ...(userId ? { user: { id: userId } } : {}),
       tags: {
         ...safeCustomTags,
         product: config.product,
+        product_domain: 'opentv',
         surface: config.surface,
         app: config.app,
         embedded: embedded ? 'true' : 'false',

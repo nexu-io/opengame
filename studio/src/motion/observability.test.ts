@@ -17,14 +17,18 @@ import {
   flushBrowserObservability,
   initBrowserObservability,
   isBrowserObservabilityEnabled,
+  normalizeObservabilityRoute,
   recordPerformanceMetric,
   rememberStudioCrashFrame,
   resetBrowserObservabilityForTests,
+  resolveProductDomain,
   setObservabilityContext,
   waitForBrowserObservabilityReady,
   type SentryBrowserSdkLike,
 } from '@openmotion/observability/browser';
 import { browserRequest } from './diagnosticRequests';
+import { readWorkspacePage } from './workspacePageRouting';
+import { resolveWorkspaceRouteDomain, workspaceRouteRegistry } from '../router/routeRegistry';
 
 const TEST_DSN = 'https://publickey@sentry.example.invalid/42';
 
@@ -881,5 +885,278 @@ describe('@openmotion/observability/browser', () => {
     expect(sendThroughBeforeSend({ exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] } })).toBeNull();
     expect(sendThroughBeforeSend({ exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded' }] } })).toBeNull();
     expect(emitted).toHaveLength(1);
+  });
+
+  it('resolves product_domain across unified open-design-web routes and pages with safe route normalization', () => {
+    expect(normalizeObservabilityRoute('/studio/agent/00f65aa7-ef4d-4c62-aaa4-921fa3d117dc?foo=bar')).toBe('/studio/agent/:id');
+    expect(normalizeObservabilityRoute('/models/gemini-4')).toBe('/models/:id');
+    expect(normalizeObservabilityRoute('/models/hub/demo-client')).toBe('/models/hub/:id');
+    expect(normalizeObservabilityRoute('/models/hub')).toBe('/models/hub');
+    expect(normalizeObservabilityRoute('/studio/models/demo-model')).toBe('/studio/models/:id');
+    expect(normalizeObservabilityRoute('/studio/models/hub')).toBe('/studio/models/hub');
+    expect(normalizeObservabilityRoute('/studio/models/hub/demo-client')).toBe('/studio/models/hub/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/secret-user-input')).toBe('/studio/studios/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/secret-user-input/canvas/abc')).toBe('/studio/studios/:id');
+    expect(normalizeObservabilityRoute('/studios/shorts')).toBe('/studios/shorts');
+    expect(normalizeObservabilityRoute('/studios/marketing')).toBe('/studios/marketing');
+    expect(normalizeObservabilityRoute('/studios/explainer')).toBe('/studios/explainer');
+    expect(normalizeObservabilityRoute('/studios/3d')).toBe('/studios/3d');
+    expect(normalizeObservabilityRoute('/studio/design/secret-user-input')).toBe('/studio/design/:id');
+    expect(normalizeObservabilityRoute('/design/prototype')).toBe('/design/prototype');
+    expect(normalizeObservabilityRoute('/design/mobile-app')).toBe('/design/mobile-app');
+    expect(normalizeObservabilityRoute('/design/webgl')).toBe('/design/webgl');
+    expect(normalizeObservabilityRoute('/studio/design/projects/secret-project')).toBe('/studio/design/projects/:id');
+    expect(normalizeObservabilityRoute('/studio/design/raw/secret-project')).toBe('/studio/design/raw/:id');
+    expect(normalizeObservabilityRoute('/studio/design/editor/secret-project')).toBe('/studio/design/editor/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/tv/projects/secret-project')).toBe('/studio/studios/tv/projects/:id');
+    expect(normalizeObservabilityRoute('/studio/studios/game/play/secret-slug')).toBe('/studio/studios/game/play/:id');
+    expect(normalizeObservabilityRoute('/apps/drama-ad/runs/run-123')).toBe('/apps/drama-ad/runs/:id');
+    expect(normalizeObservabilityRoute('/editor/my-private-project/versions/v9')).toBe('/editor/:id/versions/:id');
+    expect(normalizeObservabilityRoute('/studios/game/play/secret-slug')).toBe('/studios/game/play/:id');
+    expect(normalizeObservabilityRoute('/studios/game/editor/alice%40example.com')).toBe('/studios/game/editor/:id');
+    expect(normalizeObservabilityRoute('/r/om_pt_abc.def')).toBe('/r/:id');
+    expect(normalizeObservabilityRoute('/totally/random/404-user-path')).toBe('/:unknown');
+    expect(normalizeObservabilityRoute('/studio/totally-random-404/secret-user-input')).toBe('/:unknown');
+    expect(normalizeObservabilityRoute('//arbitrary/secret-path')).toBe('/:unknown');
+    expect(normalizeObservabilityRoute('/explore/community')).toBe('/explore/community');
+    expect(normalizeObservabilityRoute('/explore/secret-user-search')).toBe('/explore/:id');
+    expect(normalizeObservabilityRoute('/settings/mcp')).toBe('/settings/mcp');
+    expect(normalizeObservabilityRoute('/settings/secret-tab')).toBe('/settings/:id');
+    expect(normalizeObservabilityRoute('/plugins/my-private-plugin')).toBe('/plugins/:id');
+    expect(normalizeObservabilityRoute('/studio/anything', { surface: 'not_found' })).toBe('/404');
+    expect(resolveProductDomain({ pathname: '/apps/drama-ad' })).toBe('opentv');
+    expect(resolveProductDomain({ pathname: '/studio/tv/projects/abc' })).toBe('opentv');
+    expect(resolveProductDomain({ pathname: '/opentv-app/projects/abc/canvas' })).toBe('opentv');
+    expect(resolveProductDomain({ pathname: '/studio/game/' })).toBe('game');
+    expect(resolveProductDomain({ pathname: '/studios/design' })).toBe('design');
+    expect(resolveProductDomain({ pathname: '/create/text-to-image' })).toBe('design');
+    expect(resolveProductDomain({ page: 'settings:brand-kit' })).toBe('design');
+    expect(resolveProductDomain({ pathname: '/studio/agent/00f65aa7-ef4d-4c62-aaa4-921fa3d117dc' })).toBe('agent');
+    expect(resolveProductDomain({ pathname: '/studio/create/text-to-video' })).toBe('media');
+    expect(resolveProductDomain({ pathname: '/sound' })).toBe('media');
+    expect(resolveProductDomain({ pathname: '/studio/motion' })).toBe('motion');
+    expect(resolveProductDomain({ pathname: '/editor/my-project' })).toBe('motion');
+    expect(resolveProductDomain({ page: 'editor' })).toBe('motion');
+    expect(resolveProductDomain({ pathname: '/settings/mcp' })).toBe('platform');
+    // KeepAlive background slot owns its domain even after user navigates elsewhere.
+    expect(resolveProductDomain({ page: 'game', surface: 'tv', pathname: '/studios/game' })).toBe('opentv');
+    // Shared chrome (overlay/model-switcher) inherits the live route's domain instead of stale page state.
+    expect(resolveProductDomain({ page: 'tv', surface: 'overlay', pathname: '/studios/game' })).toBe('game');
+    expect(resolveProductDomain({ page: 'tv', surface: 'explore', pathname: '/explore' })).toBe('platform');
+
+    // Declarative workspaceRouteRegistry assigns a valid productDomain to every route.
+    for (const route of workspaceRouteRegistry) {
+      expect(['opentv', 'game', 'design', 'motion', 'agent', 'media', 'platform']).toContain(route.productDomain);
+    }
+    const domainFor = (pathname: string, search = '') =>
+      resolveWorkspaceRouteDomain(readWorkspacePage(search, '', pathname), {
+        templatesPage: pathname === '/templates',
+        standaloneMcp: pathname === '/mcp',
+        pathname,
+      });
+    expect(domainFor('/studios/tv')).toBe('opentv');
+    expect(domainFor('/short-drama')).toBe('opentv');
+    expect(domainFor('/studios/game')).toBe('game');
+    expect(domainFor('/design')).toBe('design');
+    expect(domainFor('/brand-kit')).toBe('design');
+    expect(domainFor('/settings')).toBe('platform');
+    expect(domainFor('/agent')).toBe('agent');
+    expect(domainFor('/motion')).toBe('motion');
+    expect(domainFor('/editor/proj-1')).toBe('motion');
+    expect(domainFor('/cinema')).toBe('media');
+    expect(domainFor('/sound')).toBe('media');
+    expect(domainFor('/explore')).toBe('platform');
+  });
+
+  it('preserves the literal hub segment on Studio model hub routes in outgoing crash events', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    const beforeSend = vi.fn((event: unknown) => event);
+    vi.mocked(sdk.init).mockReturnValue({
+      sendEvent,
+      getOptions: () => ({ beforeSend, sampleRate: 1 }),
+    } as unknown as ReturnType<typeof sdk.init>);
+    vi.stubGlobal('location', new URL('https://open-design.ai/studio/models/hub/demo-client'));
+    try {
+      initBrowserObservability({
+        sdk,
+        config: {
+          dsn: TEST_DSN,
+          environment: 'production',
+          release: 'openmotion@1.0.0',
+          tracesSampleRate: 0,
+          errorSampleRate: 1,
+        },
+      });
+      expect(captureStudioRenderCrash(new Error('hub model crash'), 'RouteErrorBoundary')).toBe('unknown');
+      await Promise.resolve();
+      expect(sendEvent).toHaveBeenCalledTimes(1);
+      const sent = sendEvent.mock.calls[0]?.[0] as {
+        transaction?: string;
+        tags?: Record<string, unknown>;
+      };
+      expect(sent.transaction).toBe('/studio/models/hub/:id');
+      expect(sent.tags?.route_template).toBe('/studio/models/hub/:id');
+      expect(JSON.stringify(sent)).not.toContain('demo-client');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('overrides stale transition scope product_domain in beforeSend using live pathname and tracks lazy-boot context', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    vi.stubGlobal('location', new URL('https://open-design.ai/studios/game'));
+    try {
+      initBrowserObservability({
+        sdk,
+        config: { dsn: TEST_DSN, environment: 'production', tracesSampleRate: 0 },
+      });
+      // Simulate stale scope tag from previous route during startRouteTransition chunk load.
+      const beforeSend = getOptions()!.beforeSend as (event: Record<string, unknown>) => Record<string, unknown> | null;
+      const chunkErr = beforeSend({
+        message: 'ChunkLoadError',
+        tags: { product_domain: 'opentv' },
+      });
+      expect((chunkErr?.tags as Record<string, unknown>)?.product_domain).toBe('game');
+
+      // Explicit boundary event (e.g. KeepAlive background tv crash) keeps its boundary-derived domain.
+      const bgCrash = beforeSend({
+        message: 'StudioRenderError',
+        tags: { error_boundary: 'RouteErrorBoundary', product_domain: 'opentv' },
+      });
+      expect((bgCrash?.tags as Record<string, unknown>)?.product_domain).toBe('opentv');
+
+      // Navigating from a domain route to an explicit platform route clears stale domain tags too.
+      vi.stubGlobal('location', new URL('https://open-design.ai/explore'));
+      const exploreTransition = beforeSend({
+        message: 'ChunkLoadError',
+        tags: { product_domain: 'game' },
+      });
+      expect((exploreTransition?.tags as Record<string, unknown>)?.product_domain).toBe('platform');
+      vi.stubGlobal('location', new URL('https://open-design.ai/settings/mcp'));
+      const settingsTransition = beforeSend({
+        message: 'ChunkLoadError',
+        tags: { product_domain: 'game' },
+      });
+      expect((settingsTransition?.tags as Record<string, unknown>)?.product_domain).toBe('platform');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('captures /studio/editor-assets and split-prefix frames with canonical ~/ paths, debug_meta, and zero-PII metadata', async () => {
+    const { runInThisContext } = await import('node:vm');
+    const prevDebugIds = (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds;
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    const beforeSend = vi.fn((event: unknown) => event);
+    vi.mocked(sdk.init).mockReturnValue({
+      sendEvent,
+      getOptions: () => ({ beforeSend, sampleRate: 1 }),
+    } as unknown as ReturnType<typeof sdk.init>);
+
+    const chunk1 = 'https://open-design.ai/studio/editor-assets/SettingsModal-AbC123xy.js';
+    const chunk2 = 'https://open-design.ai/studio-assets/game/build-42/editor-assets/Select-DTq-bTu7.js';
+    const chunk3 = 'https://open-design.ai/studio/opentv-app/assets/CanvasBar-ZyX987wv.js';
+    vi.stubGlobal('location', new URL('https://open-design.ai/studio/agent/00f65aa7-ef4d-4c62-aaa4-921fa3d117dc?token=secret'));
+    vi.stubGlobal('performance', {
+      getEntriesByName: (url: string) =>
+        url === chunk1 || url === chunk2 || url === chunk3 ? [{ initiatorType: 'script', responseStatus: 200 }] : [],
+    });
+    (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = {
+      [`Error\n    at ${chunk1}:1:1\n    at ${chunk2}:9:9`]: '11111111-2222-4333-8444-555555555555',
+      [`Error\n    at ${chunk2}:1:1`]: '22222222-3333-4444-8555-666666666666',
+      [`Error\n    at ${chunk3}:1:1`]: '33333333-4444-4555-8666-777777777777',
+    };
+
+    const prevPrepareStackTrace = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
+    try {
+      // Vitest installs its own Error.prepareStackTrace; clear it to simulate a browser V8 runtime.
+      Reflect.deleteProperty(Error, 'prepareStackTrace');
+      initBrowserObservability({
+        sdk,
+        config: {
+          dsn: TEST_DSN,
+          environment: 'production',
+          release: 'opengame@abcdef123456',
+          tracesSampleRate: 0.02,
+          errorSampleRate: 1,
+        },
+      });
+
+      // Produce a real V8 Error with native CallSites across /studio, split-prefix, and merged OpenTV chunks.
+      const inner = runInThisContext(
+        "(() => function innerCrash() { return new TypeError('Minified React error #185; secret-user-prompt-text'); })()",
+        { filename: chunk1, lineOffset: 11, columnOffset: 0 },
+      ) as () => Error;
+      const mid = runInThisContext(
+        '((fn) => function midCall() { return fn(); })',
+        { filename: chunk2, lineOffset: 1, columnOffset: 0 },
+      ) as (fn: () => Error) => () => Error;
+      const outer = runInThisContext(
+        '((fn) => function outerCall() { return fn(); })',
+        { filename: chunk3, lineOffset: 4, columnOffset: 0 },
+      ) as (fn: () => Error) => () => Error;
+      const err = outer(mid(inner))();
+
+      rememberStudioCrashFrame(err);
+      const site = captureStudioRenderCrash(err, 'SettingsSurfaceBoundary', {
+        surface: 'settings:mcp',
+        keepAlive: false,
+        componentStack: '\n    at McpSettingsPanel (https://open-design.ai/studio/secret)\n    at SettingsCenter\n    at div\n    at RouteViewport',
+      });
+      await Promise.resolve();
+
+      expect(site).toMatch(/^SettingsModal-AbC123xy\.js:12:\d+$/);
+      expect(sendEvent).toHaveBeenCalledTimes(1);
+      const sent = sendEvent.mock.calls[0][0] as Record<string, unknown>;
+      const serialized = JSON.stringify(sent);
+      expect(serialized).not.toContain('secret-user-prompt-text');
+      expect(serialized).not.toContain('token=secret');
+      expect(serialized).not.toContain('00f65aa7-ef4d-4c62-aaa4-921fa3d117dc');
+      expect(sent.transaction).toBe('/studio/agent/:id');
+      expect(sent.tags).toMatchObject({
+        error_boundary: 'SettingsSurfaceBoundary',
+        boundary_surface: 'settings:mcp',
+        error_name: 'TypeError',
+        react_error_code: '185',
+        route_template: '/studio/agent/:id',
+        product_domain: 'agent',
+        keep_alive: 'false',
+      });
+      expect(sent.fingerprint).toEqual([
+        'StudioRenderError',
+        'SettingsSurfaceBoundary',
+        'settings:mcp',
+        'TypeError',
+        'react-185',
+        site,
+      ]);
+      expect(sent.contexts).toEqual({
+        react_boundary: {
+          component_names: ['McpSettingsPanel', 'SettingsCenter', 'RouteViewport'],
+        },
+      });
+      expect(sent.debug_meta).toEqual({
+        images: [
+          { type: 'sourcemap', code_file: '~/opentv-app/assets/CanvasBar-ZyX987wv.js', debug_id: '33333333-4444-4555-8666-777777777777' },
+          { type: 'sourcemap', code_file: '~/editor-assets/Select-DTq-bTu7.js', debug_id: '22222222-3333-4444-8555-666666666666' },
+          { type: 'sourcemap', code_file: '~/editor-assets/SettingsModal-AbC123xy.js', debug_id: '11111111-2222-4333-8444-555555555555' },
+        ],
+      });
+      const ex = (sent.exception as { values: Array<{ value: string; stacktrace: { frames: Array<Record<string, unknown>> } }> }).values[0];
+      expect(ex.value).toBe('SettingsSurfaceBoundary:settings:mcp (TypeError #185)');
+      expect(ex.stacktrace.frames).toEqual([
+        expect.objectContaining({ filename: '~/opentv-app/assets/CanvasBar-ZyX987wv.js', abs_path: '~/opentv-app/assets/CanvasBar-ZyX987wv.js', lineno: 5, in_app: true }),
+        expect.objectContaining({ filename: '~/editor-assets/Select-DTq-bTu7.js', abs_path: '~/editor-assets/Select-DTq-bTu7.js', lineno: 2, in_app: true }),
+        expect.objectContaining({ filename: '~/editor-assets/SettingsModal-AbC123xy.js', abs_path: '~/editor-assets/SettingsModal-AbC123xy.js', lineno: 12, in_app: true }),
+      ]);
+    } finally {
+      if (prevPrepareStackTrace) Object.defineProperty(Error, 'prepareStackTrace', prevPrepareStackTrace);
+      else Reflect.deleteProperty(Error, 'prepareStackTrace');
+      if (prevDebugIds === undefined) delete (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds;
+      else (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = prevDebugIds;
+      vi.unstubAllGlobals();
+    }
   });
 });

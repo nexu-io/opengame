@@ -1,10 +1,11 @@
-import { Component, type ReactNode } from 'react';
-import { captureStudioRenderCrash, rememberStudioCrashFrame } from '../../../packages/observability/browser';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { captureStudioRenderCrash, rememberStudioCrashFrame } from '@openmotion/observability/browser';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 
 interface Props {
   children: ReactNode;
+  section?: string;
   resetKey?: string | null;
   onFailure?: () => void;
 }
@@ -22,8 +23,11 @@ export class SectionErrorBoundary extends Component<Props, State> {
     return { failed: true };
   }
 
-  componentDidCatch(error: unknown) {
-    captureStudioRenderCrash(error, 'SectionErrorBoundary');
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    captureStudioRenderCrash(error, 'SectionErrorBoundary', {
+      surface: this.props.section,
+      componentStack: info?.componentStack,
+    });
     this.props.onFailure?.();
   }
 

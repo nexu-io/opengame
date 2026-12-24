@@ -60,6 +60,15 @@ export interface InitBrowserObservabilityOptions {
   readonly loader?: () => Promise<SentryBrowserSdkLike>;
 }
 
+export type ProductDomain =
+  | 'opentv'
+  | 'game'
+  | 'design'
+  | 'motion'
+  | 'agent'
+  | 'media'
+  | 'platform';
+
 export interface ObservabilityContextPatch {
   readonly userId?: string | null;
   readonly workspaceId?: string | null;
@@ -69,6 +78,7 @@ export interface ObservabilityContextPatch {
   readonly tracertSessionId?: string | null;
   readonly scopeId?: string | null;
   readonly page?: string | null;
+  readonly domain?: ProductDomain | null;
   readonly authMode?: string | null;
   readonly hostKind?: 'desktop' | 'connect-script' | 'web' | null;
   readonly shellVersion?: string | null;
@@ -117,6 +127,296 @@ let queuedOperations: QueuedOperation[] = [];
 let removeEarlyBootListeners: (() => void) | null = null;
 let bootEpoch = 0;
 let liveIdentityProvider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null = null;
+let currentStudioPage: string | null = null;
+let currentProductDomain: ProductDomain | null = null;
+
+const UUID_SEGMENT_RE =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const PREVIEW_CREDENTIAL_RE = /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g;
+const EMAIL_SEGMENT_RE = /\/[^/?#]*(?:@|%40)[^/?#]*/gi;
+const DYNAMIC_ROUTE_SEGMENT_RE =
+  /\/(projects|canvases|canvas|storyboard|interactive|stories|releases|remake|adapt|materials|jobs|sessions|nodes|assets|templates|skills|plugins|agent|super-agent|chats|runs|games|brand-kit|editor|play|versions|r|scenarios|model-hub|model-overview|creators|collections|auth)\/(?!:id(?:\/|$))[^/?#]+/gi;
+const KNOWN_STUDIO_ROUTE_SEGMENTS = new Set([
+  'design',
+  'motion',
+  'cinema',
+  'sound',
+  'shorts',
+  'marketing',
+  'ads',
+  'explainer',
+  '3d',
+  'game',
+  'tv',
+]);
+const KNOWN_DESIGN_ROUTE_SEGMENTS = new Set([
+  'projects',
+  'raw',
+  'editor',
+  'prototype',
+  'mobile-app',
+  'deck',
+  'document',
+  'poster',
+  'web-clone',
+  'live-artifact',
+  'webgl',
+]);
+const KNOWN_EXPLORE_SUBROUTES = new Set([
+  'community',
+  'product',
+  'templates',
+  'all',
+  'motion',
+  'game',
+  'design',
+  'tv',
+  'video',
+  'image',
+  'audio',
+]);
+const KNOWN_SETTINGS_SUBROUTES = new Set([
+  'account',
+  'subscription',
+  'providers',
+  'models',
+  'local',
+  'general',
+  'appearance',
+  'privacy',
+  'about',
+  'help',
+  'mcp',
+  'brand-kit',
+]);
+const KNOWN_ROUTE_ROOTS = new Set([
+  '',
+  'studios',
+  'apps',
+  'opentv',
+  'opentv-app',
+  'tv',
+  'game',
+  'design',
+  'motion',
+  'agent',
+  'super-agent',
+  'create',
+  'cinema',
+  'sound',
+  'audio',
+  'open',
+  'explore',
+  'settings',
+  'mcp-setup',
+  'brand-kit',
+  'assets',
+  'skills',
+  'plugins',
+  'templates',
+  'models',
+  'model-hub',
+  'model-overview',
+  'scenarios',
+  'workflows',
+  'editor',
+  'short-drama',
+  'auth',
+  'r',
+  '404',
+]);
+const MAX_OBSERVABILITY_ROUTE_LENGTH = 120;
+
+function extractRawPathname(rawPath?: string | null): string | undefined {
+  if (typeof rawPath !== 'string') return undefined;
+  const trimmed = rawPath.trim();
+  if (!trimmed) return undefined;
+  let pathname = trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      pathname = new URL(trimmed).pathname;
+    } catch {
+      pathname = trimmed.split(/[?#]/, 1)[0];
+    }
+  } else {
+    pathname = trimmed.split(/[?#]/, 1)[0];
+  }
+  if (!pathname.startsWith('/')) return undefined;
+  return pathname.replace(/\/{2,}/g, '/');
+}
+
+/**
+ * Strips origins, queries, fragments, emails, preview credentials, UUIDs, and
+ * dynamic entity slugs, folding unknown/404 paths so route tags stay low-cardinality
+ * and strictly free of PII or user-defined identifiers.
+ */
+export function normalizeObservabilityRoute(
+  rawPath?: string | null,
+  options?: { readonly surface?: string | null },
+): string | undefined {
+  if (options?.surface?.trim().toLowerCase() === 'not_found') return '/404';
+  const pathname = extractRawPathname(rawPath);
+  if (!pathname) return undefined;
+  // On merged-site deployments all Studio paths are mounted under `/studio/...`;
+  // validate the actual application root after stripping the optional `/studio` prefix
+  // so unknown paths like `/studio/<arbitrary-404>` fold cleanly to `/:unknown`.
+  const effectivePath = pathname.replace(/^\/studio(?=\/|$)/i, '') || '/';
+  const effectiveFirstSegment = effectivePath.split('/')[1]?.toLowerCase() ?? '';
+  if (!KNOWN_ROUTE_ROOTS.has(effectiveFirstSegment)) return '/:unknown';
+  let normalized = pathname
+    .replace(PREVIEW_CREDENTIAL_RE, ':id')
+    .replace(EMAIL_SEGMENT_RE, '/:id')
+    .replace(UUID_SEGMENT_RE, ':id')
+    .replace(
+      /^((?:\/studio)?\/explore)\/([^/?#]+)/i,
+      (_match, prefix: string, seg: string) =>
+        KNOWN_EXPLORE_SUBROUTES.has(seg.toLowerCase()) ? `${prefix}/${seg}` : `${prefix}/:id`,
+    )
+    .replace(
+      /^((?:\/studio)?\/settings)\/([^/?#]+)/i,
+      (_match, prefix: string, seg: string) =>
+        KNOWN_SETTINGS_SUBROUTES.has(seg.toLowerCase()) ? `${prefix}/${seg}` : `${prefix}/:id`,
+    )
+    .replace(
+      /^((?:\/studio)?\/studios)\/([^/?#]+)((?:\/[^?#]*)?)/i,
+      (_match, prefix: string, seg: string, rest: string) =>
+        KNOWN_STUDIO_ROUTE_SEGMENTS.has(seg.toLowerCase())
+          ? `${prefix}/${seg}${rest}`
+          : `${prefix}/:id`,
+    )
+    .replace(
+      /^((?:\/studio)?\/design)\/([^/?#]+)((?:\/[^?#]*)?)/i,
+      (_match, prefix: string, seg: string, rest: string) => {
+        if (!KNOWN_DESIGN_ROUTE_SEGMENTS.has(seg.toLowerCase())) return `${prefix}/:id`;
+        const tail = rest.replace(/^\//, '');
+        if (!tail) return `${prefix}/${seg}`;
+        const [, ...remaining] = tail.split('/');
+        return remaining.length > 0
+          ? `${prefix}/${seg}/:id/${remaining.join('/')}`
+          : `${prefix}/${seg}/:id`;
+      },
+    )
+    // Studio model hub routes keep the literal `hub` segment while redacting the model slug:
+    // `/studio/models/hub/<slug>` -> `/studio/models/hub/:id`.
+    .replace(
+      /^((?:\/studio)?\/models\/hub)(?:\/([^?#]+))?/i,
+      (_match, prefix: string, tail: string | undefined) => (tail ? `${prefix}/:id` : prefix),
+    )
+    // Direct model overview routes (`/models/<slug>`, `/studio/models/<slug>`) redact the model segment.
+    .replace(
+      /^((?:\/studio)?\/models)\/(?!hub(?:\/|$))[^/?#]+/i,
+      (_match, prefix: string) => `${prefix}/:id`,
+    );
+  // Loop so adjacent dynamic segments (e.g. /editor/my-proj/versions/v2) both normalize.
+  for (let i = 0; i < 4; i += 1) {
+    const next = normalized.replace(DYNAMIC_ROUTE_SEGMENT_RE, '/$1/:id');
+    if (next === normalized) break;
+    normalized = next;
+  }
+  const trimmed = normalized.replace(/\/+$/, '') || '/';
+  return trimmed.slice(0, MAX_OBSERVABILITY_ROUTE_LENGTH);
+}
+
+function domainFromPathname(rawPath?: string | null): ProductDomain | null {
+  const pathname = extractRawPathname(rawPath)?.toLowerCase();
+  if (!pathname) return null;
+  const stripped = pathname.replace(/^\/studio(?=\/|$)/, '') || '/';
+  if (/^\/(?:tv|studios\/tv|opentv(?:-app)?|short-drama|apps\/drama-ad|api\/opentv)(?:\/|$)/.test(stripped)) {
+    return 'opentv';
+  }
+  if (/^\/(?:game|studios\/game|apps\/game)(?:\/|$)/.test(stripped)) {
+    return 'game';
+  }
+  if (/^\/(?:design|studios\/design|brand-kit|settings\/brand-kit|motion-api\/design|create\/(?:text-to-image|image-[^/]+))(?:\/|$)/.test(stripped)) {
+    return 'design';
+  }
+  if (/^\/(?:motion|studios\/motion|editor)(?:\/|$)/.test(stripped)) {
+    return 'motion';
+  }
+  if (/^\/(?:agent|super-agent)(?:\/|$)/.test(stripped)) {
+    return 'agent';
+  }
+  if (/^\/(?:create|cinema|sound|audio|ads|studios\/ads)(?:\/|$)/.test(stripped)) {
+    return 'media';
+  }
+  if (/^\/(?:explore|settings|assets|skills|plugins|templates|models|model-hub|model-overview|scenarios|workflows|mcp-setup|404)(?:\/|$)/.test(stripped)) {
+    return 'platform';
+  }
+  return null;
+}
+
+function explicitDomainFromSurface(rawSurface?: string | null): ProductDomain | null {
+  const surface = rawSurface?.trim().toLowerCase() ?? '';
+  if (!surface) return null;
+  if (surface === 'tv' || surface === 'opentv' || surface === 'short_drama') return 'opentv';
+  if (surface === 'game' || surface === 'game_studio') return 'game';
+  if (surface === 'design' || surface === 'design_scene' || surface === 'brand-kit' || surface === 'settings:brand-kit') {
+    return 'design';
+  }
+  if (surface === 'motion' || surface === 'editor') return 'motion';
+  if (surface === 'agent' || surface === 'super_agent') return 'agent';
+  if (surface === 'creative_studio' || surface === 'cinema' || surface === 'ads') return 'media';
+  return null;
+}
+
+function platformDomainFromSurface(rawSurface?: string | null): ProductDomain | null {
+  const surface = rawSurface?.trim().toLowerCase() ?? '';
+  if (!surface) return null;
+  if (
+    surface === 'explore' ||
+    surface === 'not_found' ||
+    surface === 'assets' ||
+    surface === 'skills' ||
+    surface === 'plugins' ||
+    surface === 'mcp' ||
+    surface === 'model_hub' ||
+    surface === 'model_overview' ||
+    surface === 'scenario_hub' ||
+    surface === 'scenario' ||
+    surface === 'apps' ||
+    surface.startsWith('settings:')
+  ) {
+    return 'platform';
+  }
+  return null;
+}
+
+function domainFromPage(rawPage?: string | null): ProductDomain | null {
+  const page = rawPage?.trim().toLowerCase() ?? '';
+  if (!page) return null;
+  if (page === 'tv' || page === 'short_drama' || page === 'opentv') return 'opentv';
+  if (page === 'game' || page === 'game_studio') return 'game';
+  if (page === 'design_scene' || page === 'design' || page === 'settings:brand-kit') return 'design';
+  if (page === 'motion' || page === 'editor') return 'motion';
+  if (page === 'agent' || page === 'super_agent') return 'agent';
+  if (page === 'creative_studio' || page === 'cinema') return 'media';
+  return 'platform';
+}
+
+/**
+ * Maps Studio / mounted-app routes, boundary surfaces, and pages onto a fixed
+ * low-cardinality business-domain enum for single-project Sentry routing.
+ * Precedence:
+ * 1. Explicit domain-owned boundary surface (keeps KeepAlive background slots accurate).
+ * 2. Live pathname (beats stale scope/page state during route transitions & shared chrome).
+ * 3. Explicit platform-owned boundary surface (e.g. explore/settings/not_found).
+ * 4. Page state fallback, defaulting to `platform`.
+ */
+export function resolveProductDomain(hints?: {
+  readonly page?: string | null;
+  readonly pathname?: string | null;
+  readonly surface?: string | null;
+}): ProductDomain {
+  const byOwnedSurface = explicitDomainFromSurface(hints?.surface);
+  if (byOwnedSurface) return byOwnedSurface;
+  const byPath = domainFromPathname(hints?.pathname);
+  if (byPath) return byPath;
+  const byPlatformSurface = platformDomainFromSurface(hints?.surface);
+  if (byPlatformSurface) return byPlatformSurface;
+  const byPage = domainFromPage(hints?.page);
+  if (byPage) return byPage;
+  return 'platform';
+}
 
 export function registerObservabilityIdentityProvider(
   provider: (() => { userId: string | null; sessionId: string | null; anonymousId: string | null }) | null,
@@ -191,7 +491,18 @@ function applyContextToSdk(sdk: SentryBrowserSdkLike, patch: ObservabilityContex
     sdk.setTag('auth_mode', patch.authMode?.trim() || undefined);
   }
   if ('page' in patch) {
-    sdk.setTag('studio_page', patch.page?.trim() || undefined);
+    const normalizedPage = patch.page?.trim() || undefined;
+    currentStudioPage = normalizedPage ?? null;
+    sdk.setTag('studio_page', normalizedPage);
+    if (!('domain' in patch)) {
+      const pathname = typeof window !== 'undefined' ? window.location?.pathname : undefined;
+      currentProductDomain = resolveProductDomain({ page: normalizedPage, pathname });
+      sdk.setTag('product_domain', currentProductDomain);
+    }
+  }
+  if ('domain' in patch) {
+    currentProductDomain = patch.domain ?? null;
+    sdk.setTag('product_domain', patch.domain ?? undefined);
   }
   if ('hostKind' in patch) {
     sdk.setTag('host_kind', patch.hostKind?.trim() || undefined);
@@ -380,6 +691,32 @@ function initializeSdkInstance(
                 return null;
               }
             }
+            try {
+              const existingTags = (event.tags ?? {}) as Record<string, unknown>;
+              const hasExplicitBoundary =
+                typeof existingTags.error_boundary === 'string' && existingTags.error_boundary.trim().length > 0;
+              const livePathname = typeof window !== 'undefined' ? window.location?.pathname : undefined;
+              const livePathDomain = !hasExplicitBoundary ? domainFromPathname(livePathname) : null;
+              const hasProductDomain =
+                typeof existingTags.product_domain === 'string' && existingTags.product_domain.trim().length > 0;
+              // During React `startRouteTransition`, global scope tags can still hold the previous route's
+              // domain while the next route's chunks or API requests fail; prefer live pathname domain then.
+              if (livePathDomain && existingTags.product_domain !== livePathDomain) {
+                event.tags = { ...event.tags, product_domain: livePathDomain };
+              } else if (!hasProductDomain) {
+                const pathname =
+                  typeof event.transaction === 'string' && event.transaction.startsWith('/')
+                    ? event.transaction
+                    : typeof event.request?.url === 'string'
+                      ? event.request.url
+                      : livePathname;
+                const derivedDomain =
+                  currentProductDomain ?? resolveProductDomain({ page: currentStudioPage, pathname });
+                event.tags = { ...event.tags, product_domain: derivedDomain };
+              }
+            } catch {
+              // Domain enrichment must never disrupt event delivery.
+            }
             return initOptions.beforeSend ? initOptions.beforeSend(event, hint) : event;
           },
           beforeSendTransaction(event, hint) {
@@ -443,6 +780,9 @@ function initializeSdkInstance(
     sdk.setTag('deployment_mode', config.deploymentMode ?? 'cloud-container');
     if (config.appVersion) sdk.setTag('app_version', config.appVersion);
     sdk.setTag('embedded', isEmbeddedPresentation() ? 'true' : 'false');
+    const initialPathname = typeof window !== 'undefined' ? window.location?.pathname : undefined;
+    currentProductDomain = resolveProductDomain({ page: currentStudioPage, pathname: initialPathname });
+    sdk.setTag('product_domain', currentProductDomain);
 
     activeSdk = sdk;
     activeMonitorReset = () => monitor.setConsent('denied');
@@ -570,16 +910,35 @@ function isStudioModule(url: string): boolean {
   });
 }
 
+const MAX_STUDIO_CRASH_FRAMES = 5;
+const STUDIO_MODULE_PATH_RE =
+  /^(?:(?:\/studio|\/studio-assets\/game\/[\w.-]+)?\/(editor-assets)\/|(?:\/studio)?\/(opentv-app\/assets)\/)([\w.-]+-[\w-]{8}\.js)$/;
+const DEBUG_ID_STACK_ASSET_RE =
+  /(?:https?:\/\/[^/\s)]+)?(?:(?:\/studio|\/studio-assets\/game\/[\w.-]+)?\/(editor-assets)\/|(?:\/studio)?\/(opentv-app\/assets)\/)([\w.-]+\.js)/;
+const ALLOWED_RENDER_ERROR_NAMES = new Set([
+  'Error',
+  'TypeError',
+  'ReferenceError',
+  'RangeError',
+  'SyntaxError',
+  'URIError',
+  'ChunkLoadError',
+  'DOMException',
+]);
+const BOUNDARY_SURFACE_RE = /^[a-z0-9][a-z0-9:_-]{0,63}$/i;
+const COMPONENT_STACK_NAME_RE = /^\s*(?:at|in)\s+([A-Z][A-Za-z0-9_$]{0,63})(?:\s|$|\()/;
+const REACT_MINIFIED_ERROR_RE = /\bMinified React error #(\d{1,4})\b/;
+
 // A formatted stack can contain a previous, longer message. Even a matching
 // header cannot distinguish that text from frames. Only use native call sites.
-function nativeCrashSite(error: Error): NodeJS.CallSite | undefined {
+function nativeCrashSites(error: Error): NodeJS.CallSite[] {
   const readStack = Object.getOwnPropertyDescriptor(new Error(), 'stack')?.get;
-  if (!readStack || Object.getOwnPropertyDescriptor(error, 'stack')?.get !== readStack) return;
+  if (!readStack || Object.getOwnPropertyDescriptor(error, 'stack')?.get !== readStack) return [];
   const previous = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
-  if (previous && (!previous.configurable || !('value' in previous))) return;
-  if (Error.prepareStackTrace !== undefined) return;
+  if (previous && (!previous.configurable || !('value' in previous))) return [];
+  if (Error.prepareStackTrace !== undefined) return [];
 
-  let site: NodeJS.CallSite | undefined;
+  let sites: NodeJS.CallSite[] = [];
   function restore() {
     if (previous) Object.defineProperty(Error, 'prepareStackTrace', previous);
     else Reflect.deleteProperty(Error, 'prepareStackTrace');
@@ -588,7 +947,7 @@ function nativeCrashSite(error: Error): NodeJS.CallSite | undefined {
   // Restore it before delegating to V8's built-in string formatting.
   const collect = (value: Error, frames: NodeJS.CallSite[]) => {
     restore();
-    if (value === error) site = frames[0];
+    if (value === error) sites = frames;
     return readStack.call(value);
   };
   Object.defineProperty(Error, 'prepareStackTrace', { configurable: true, value: collect });
@@ -597,29 +956,159 @@ function nativeCrashSite(error: Error): NodeJS.CallSite | undefined {
   } finally {
     if (Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace')?.value === collect) restore();
   }
-  return site;
+  return sites;
 }
 
-const studioCrashFrames = new WeakMap<object, {
-  filename: string; lineno: number; colno: number; in_app: true;
-}>();
+interface StudioCrashFrame {
+  readonly filename: string;
+  readonly abs_path: string;
+  readonly lineno: number;
+  readonly colno: number;
+  readonly in_app: true;
+}
+
+interface StudioCrashCapture {
+  readonly site: string;
+  readonly frames: readonly StudioCrashFrame[];
+}
+
+export interface StudioRenderCrashMeta {
+  readonly surface?: string;
+  readonly routeTemplate?: string;
+  readonly keepAlive?: boolean;
+  readonly componentStack?: string | null;
+  readonly domain?: ProductDomain;
+}
+
+const studioCrashFrames = new WeakMap<object, StudioCrashCapture>();
 
 /** Read before React logs the error. Only report once componentDidCatch commits. */
 export function rememberStudioCrashFrame(error: unknown): void {
   try {
     if (!(error instanceof Error) || studioCrashFrames.has(error)) return;
-    const site = nativeCrashSite(error);
-    if (!site || site.isEval() || site.isNative()) return;
-    const url = site.getFileName();
-    const lineno = site.getLineNumber();
-    const colno = site.getColumnNumber();
-    if (!url || !lineno || !colno || !url.startsWith(location.origin + '/')) return;
-    const match = /^\/editor-assets\/[\w.-]+-([\w-]{8})\.js$/.exec(url.slice(location.origin.length));
-    if (!match || !isStudioModule(url)) return;
-    studioCrashFrames.set(error, { filename: 'studio-' + match[1] + '.js', lineno, colno, in_app: true });
+    const sites = nativeCrashSites(error);
+    if (sites.length === 0) return;
+    const verified: StudioCrashFrame[] = [];
+    let primarySite: string | undefined;
+    for (const site of sites) {
+      if (verified.length >= MAX_STUDIO_CRASH_FRAMES) break;
+      if (!site || site.isEval() || site.isNative()) continue;
+      const url = site.getFileName();
+      const lineno = site.getLineNumber();
+      const colno = site.getColumnNumber();
+      if (!url || !lineno || !colno || !url.startsWith(location.origin + '/')) continue;
+      const pathname = url.slice(location.origin.length);
+      const match = STUDIO_MODULE_PATH_RE.exec(pathname);
+      if (!match || !isStudioModule(url)) continue;
+      const assetBucket = match[1] ?? match[2];
+      const basename = match[3];
+      if (!assetBucket || !basename) continue;
+      // Canonicalize to `~/editor-assets/<file>` or `~/opentv-app/assets/<file>` so
+      // frames align with `web-sourcemaps` (`--url-prefix "~"`) across root, `/studio`,
+      // and split-prefix deploys without leaking host origin or mount paths.
+      const canonicalPath = `~/${assetBucket}/${basename}`;
+      if (!primarySite) primarySite = `${basename}:${lineno}:${colno}`;
+      verified.push({
+        filename: canonicalPath,
+        abs_path: canonicalPath,
+        lineno,
+        colno,
+        in_app: true,
+      });
+    }
+    if (verified.length === 0 || !primarySite) return;
+    // Sentry expects stacktrace frames oldest-first (throwing frame last).
+    studioCrashFrames.set(error, {
+      site: primarySite,
+      frames: verified.reverse(),
+    });
   } catch {
     // Unsupported engines, inaccessible stacks and unverified sites stay unknown.
   }
+}
+
+function collectStudioDebugMetaImages(
+  frames: readonly StudioCrashFrame[],
+): Array<{ readonly type: 'sourcemap'; readonly code_file: string; readonly debug_id: string }> | undefined {
+  const debugMap = (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds;
+  if (!debugMap || typeof debugMap !== 'object') return undefined;
+
+  const idByPath = new Map<string, string>();
+  const idByBasename = new Map<string, string>();
+  for (const [stackText, debugId] of Object.entries(debugMap)) {
+    if (typeof debugId !== 'string' || !debugId.trim()) continue;
+    // The debug ID footer executes `(new Error()).stack` at module evaluation time,
+    // so the topmost frame line in `stackText` identifies the owning chunk.
+    let matchedPath: string | undefined;
+    let matchedBasename: string | undefined;
+    for (const line of stackText.split('\n')) {
+      const m = DEBUG_ID_STACK_ASSET_RE.exec(line);
+      const bucket = m?.[1] ?? m?.[2];
+      const base = m?.[3];
+      if (bucket && base) {
+        matchedPath = `~/${bucket}/${base}`;
+        matchedBasename = base;
+        break;
+      }
+    }
+    if (!matchedPath || !matchedBasename) continue;
+    const trimmedId = debugId.trim();
+    if (!idByPath.has(matchedPath)) idByPath.set(matchedPath, trimmedId);
+    if (!idByBasename.has(matchedBasename)) idByBasename.set(matchedBasename, trimmedId);
+  }
+  if (idByPath.size === 0) return undefined;
+
+  const seen = new Set<string>();
+  const images: Array<{ readonly type: 'sourcemap'; readonly code_file: string; readonly debug_id: string }> = [];
+  for (const frame of frames) {
+    const codeFile = frame.abs_path;
+    if (seen.has(codeFile)) continue;
+    const basename = codeFile.slice(codeFile.lastIndexOf('/') + 1);
+    const debugId = idByPath.get(codeFile) ?? idByBasename.get(basename);
+    if (!debugId) continue;
+    seen.add(codeFile);
+    images.push({ type: 'sourcemap', code_file: codeFile, debug_id: debugId });
+  }
+  return images.length > 0 ? images : undefined;
+}
+
+function extractSafeRenderErrorName(error: unknown): string {
+  try {
+    if (error instanceof Error && typeof error.name === 'string' && ALLOWED_RENDER_ERROR_NAMES.has(error.name)) {
+      return error.name;
+    }
+  } catch {
+    // Ignore hostile error getters.
+  }
+  return 'Error';
+}
+
+function extractReactMinifiedErrorCode(error: unknown): string | undefined {
+  try {
+    if (error instanceof Error && typeof error.message === 'string') {
+      return REACT_MINIFIED_ERROR_RE.exec(error.message)?.[1];
+    }
+  } catch {
+    // Ignore hostile error getters.
+  }
+  return undefined;
+}
+
+function sanitizeBoundarySurface(value: string | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return BOUNDARY_SURFACE_RE.test(trimmed) ? trimmed : undefined;
+}
+
+function extractSafeComponentNames(componentStack: string | null | undefined): string[] {
+  if (typeof componentStack !== 'string' || !componentStack) return [];
+  const names: string[] = [];
+  for (const line of componentStack.split('\n')) {
+    if (names.length >= 8) break;
+    const match = COMPONENT_STACK_NAME_RE.exec(line);
+    if (match?.[1]) names.push(match[1]);
+  }
+  return names;
 }
 
 async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
@@ -648,11 +1137,38 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
 export function captureStudioRenderCrash(
   error: unknown,
   boundary: 'RouteErrorBoundary' | 'SettingsSurfaceBoundary' | 'SectionErrorBoundary',
+  meta?: StudioRenderCrashMeta,
 ): string {
-  const frame = error && typeof error === 'object' ? studioCrashFrames.get(error) : undefined;
-  const site = frame ? [frame.filename, frame.lineno, frame.colno].join(':') : 'unknown';
+  const captured = error && typeof error === 'object' ? studioCrashFrames.get(error) : undefined;
+  const site = captured ? captured.site : 'unknown';
   if (!enabled || !activeConfig) return site;
   try {
+    const surface = sanitizeBoundarySurface(meta?.surface);
+    const errorName = extractSafeRenderErrorName(error);
+    const reactErrorCode = extractReactMinifiedErrorCode(error);
+    const rawPathname = meta?.routeTemplate ?? (typeof window !== 'undefined' ? window.location?.pathname : undefined);
+    const routeTemplate = normalizeObservabilityRoute(rawPathname, { surface });
+    const domain =
+      meta?.domain ??
+      resolveProductDomain({
+        page: currentStudioPage,
+        surface,
+        pathname: rawPathname,
+      });
+    const componentNames = extractSafeComponentNames(meta?.componentStack);
+    const debugImages = captured ? collectStudioDebugMetaImages(captured.frames) : undefined;
+    const fingerprint = ['StudioRenderError', boundary];
+    if (surface) fingerprint.push(surface);
+    if (errorName !== 'Error') fingerprint.push(errorName);
+    if (reactErrorCode) fingerprint.push(`react-${reactErrorCode}`);
+    fingerprint.push(site);
+
+    const detailSuffix =
+      errorName !== 'Error' || reactErrorCode
+        ? ` (${errorName}${reactErrorCode ? ` #${reactErrorCode}` : ''})`
+        : '';
+    const exceptionValue = `${boundary}${surface ? `:${surface}` : ''}${detailSuffix}`;
+
     const event: SentryTypes.ErrorEvent = {
       type: undefined,
       event_id: crypto.randomUUID().replaceAll('-', ''),
@@ -661,14 +1177,29 @@ export function captureStudioRenderCrash(
       level: 'error',
       environment: activeConfig.environment,
       release: activeConfig.release,
-      tags: { app: resolveBrowserAppName(), app_surface: 'studio-web', error_boundary: boundary },
-      fingerprint: ['StudioRenderError', boundary, site],
+      ...(routeTemplate ? { transaction: routeTemplate } : {}),
+      tags: {
+        app: resolveBrowserAppName(),
+        app_surface: 'studio-web',
+        error_boundary: boundary,
+        product_domain: domain,
+        error_name: errorName,
+        ...(surface ? { boundary_surface: surface } : {}),
+        ...(routeTemplate ? { route_template: routeTemplate } : {}),
+        ...(typeof meta?.keepAlive === 'boolean' ? { keep_alive: meta.keepAlive ? 'true' : 'false' } : {}),
+        ...(reactErrorCode ? { react_error_code: reactErrorCode } : {}),
+      },
+      fingerprint,
       exception: { values: [{
         type: 'StudioRenderError',
-        value: boundary,
+        value: exceptionValue,
         mechanism: { type: 'react', handled: true },
-        ...(frame && { stacktrace: { frames: [frame] } }),
+        ...(captured && { stacktrace: { frames: [...captured.frames] } }),
       }] },
+      ...(debugImages ? { debug_meta: { images: debugImages } } : {}),
+      ...(componentNames.length > 0
+        ? { contexts: { react_boundary: { component_names: componentNames } } }
+        : {}),
     };
     if (activeSdk) void sendRenderCrash(event);
     else enqueueOperation({ kind: 'render_crash', event });
@@ -746,8 +1277,24 @@ export function createReactRootErrorHandlers(): {
  */
 export function setObservabilityContext(patch: ObservabilityContextPatch): void {
   if (!enabled) return;
+  if ('page' in patch) {
+    const normalizedPage = patch.page?.trim() || undefined;
+    currentStudioPage = normalizedPage ?? null;
+    if (!('domain' in patch)) {
+      const pathname = typeof window !== 'undefined' ? window.location?.pathname : undefined;
+      currentProductDomain = resolveProductDomain({ page: normalizedPage, pathname });
+    }
+  }
+  if ('domain' in patch) {
+    currentProductDomain = patch.domain ?? null;
+  }
   if (!activeSdk) {
-    pendingContext = { ...pendingContext, ...patch };
+    if ('page' in patch && !('domain' in patch)) {
+      const { domain: _staleDomain, ...restPending } = pendingContext;
+      pendingContext = { ...restPending, ...patch };
+    } else {
+      pendingContext = { ...pendingContext, ...patch };
+    }
     return;
   }
   try {
@@ -827,4 +1374,6 @@ export function resetBrowserObservabilityForTests(): void {
   pendingContext = {};
   queuedOperations = [];
   liveIdentityProvider = null;
+  currentStudioPage = null;
+  currentProductDomain = null;
 }

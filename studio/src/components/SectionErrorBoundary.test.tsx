@@ -25,14 +25,18 @@ it('isolates a crash, reports it once and retries only the failed section', asyn
   const render = (resetKey: string) => act(async () => root.render(
     <I18nProvider initialLocale="en">
       <textarea defaultValue="Draft" />
-      <SectionErrorBoundary resetKey={resetKey}><Preview /></SectionErrorBoundary>
+      <SectionErrorBoundary section="preview-card" resetKey={resetKey}><Preview /></SectionErrorBoundary>
     </I18nProvider>,
   ));
   try {
     await render('a');
     const draft = host.querySelector('textarea')!;
     draft.value = 'Edited';
-    expect(report).toHaveBeenCalledExactlyOnceWith(error, 'SectionErrorBoundary');
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      error,
+      'SectionErrorBoundary',
+      expect.objectContaining({ surface: 'preview-card', componentStack: expect.stringContaining('Preview') }),
+    );
     expect(host.textContent).not.toContain(error.message);
     const retry = () => act(async () => host.querySelector('button')!.click());
     await retry();

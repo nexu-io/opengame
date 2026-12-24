@@ -4,7 +4,7 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import { Button } from 'open-design-ui/button';
 import React from 'react';
 import { useRouteError } from 'react-router';
-import { recordClientDiagnosticError } from '../../diagnostics/clientDiagnostics';
+import { normalizeClientRoute, recordClientDiagnosticError } from '../../diagnostics/clientDiagnostics';
 import { useAppStore } from '../../store/useAppStore';
 import { isChunkLoadError } from '../../utils/lazyWithRetry';
 
@@ -14,7 +14,7 @@ export function RootRouteErrorBoundary() {
   React.useEffect(() => {
     if (reported.current && Object.is(reported.current.error, error)) return;
     reported.current = { error };
-    recordClientDiagnosticError({ kind: 'route_boundary', error, routeTemplate: '/' });
+    recordClientDiagnosticError({ kind: 'route_boundary', error, routeTemplate: normalizeClientRoute() ?? '/' });
   }, [error]);
 
   const isZh = useAppStore((s) => s.locale === 'zh-CN');

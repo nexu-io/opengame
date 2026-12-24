@@ -83,7 +83,7 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { clickMethod, trackStudioClick } from './editorTracking';
 import { reportCreativePageView } from './exploreTracking';
 import type { ScenarioId } from '../../../shared/scenarios';
-import { isWorkspacePageOpen, resolveNavTrackingPage, resolveRouteArrival, resolveV2PageArrival, resolveWorkspaceRouteRedirect, routeArrivalTarget } from '../router/routeRegistry';
+import { isWorkspacePageOpen, resolveNavTrackingPage, resolveRouteArrival, resolveV2PageArrival, resolveWorkspaceRouteDomain, resolveWorkspaceRouteRedirect, routeArrivalTarget } from '../router/routeRegistry';
 import { V2RouteContext, type V2RouteContextValue } from '../router/V2RouteContext';
 import { RouteViewport } from '../router/RouteViewport';
 import { OverlayLayer } from '../router/OverlayLayer';
@@ -369,36 +369,55 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
-  useEffect(() => {
+  useLayoutEffect(() => {
     const activePage = settings
       ? `settings:${settings}`
       : assetsOpen
         ? 'assets'
         : skillsOpen
           ? 'skills'
-          : templatesPage
-            ? 'templates'
-            : page.notFound
-              ? 'not_found'
-              : page.motion
-              ? 'motion'
-              : page.explore
-                ? 'explore'
-                : page.modelOverview
-                  ? 'model_overview'
-                  : page.modelHub
-                    ? 'model_hub'
-                    : page.designScene
-                      ? 'design_scene'
-                      : page.studio || page.shortDrama
-                        ? 'creative_studio'
-                        : 'editor';
+          : page.plugins
+            ? 'plugins'
+            : templatesPage
+              ? 'templates'
+              : page.notFound
+                ? 'not_found'
+                : page.specialty?.id === 'tv'
+                  ? 'tv'
+                  : page.specialty?.id === 'game'
+                    ? 'game'
+                    : page.superAgent
+                      ? 'agent'
+                      : page.scenario
+                        ? `scenario:${page.scenario}`
+                        : page.scenarioHub
+                          ? 'scenario_hub'
+                          : page.workflowApps
+                            ? 'apps'
+                            : page.cinemaLanding
+                              ? 'cinema'
+                            : page.motion
+                              ? 'motion'
+                              : page.explore
+                                ? 'explore'
+                                : page.modelOverview
+                                  ? 'model_overview'
+                                  : page.modelHub
+                                    ? 'model_hub'
+                                    : page.designScene
+                                      ? 'design_scene'
+                                      : page.shortDrama
+                                        ? 'short_drama'
+                                        : page.studio
+                                          ? 'creative_studio'
+                                          : 'editor';
     setObservabilityContext({
       projectId: projectId ?? null,
       sessionId: sessionId ?? null,
       page: activePage,
+      domain: resolveWorkspaceRouteDomain(page, { templatesPage, standaloneMcp }),
     });
-  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio, page.shortDrama]);
+  }, [projectId, sessionId, page, templatesPage, standaloneMcp]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;

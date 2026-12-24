@@ -4960,7 +4960,7 @@ export function SuperAgentWorkspace({
   }, [setGlobalViewedChat, viewedChatForRead]);
 
   const sidebarNode = usesGlobalSidebar ? null : (
-    <SectionErrorBoundary resetKey={chatId}>
+    <SectionErrorBoundary section="super-agent-sidebar" resetKey={chatId}>
       <ConversationSidebar
         conversations={conversations}
         externalTasks={externalTasks}
@@ -5165,7 +5165,7 @@ export function SuperAgentWorkspace({
             onOpenModelSettings={onOpenModelSettings}
             onOpenGameStudio={onOpenGameStudio ? () => onOpenGameStudio() : undefined}
             onOpenModelHub={onOpenModelHub}
-            homeTemplates={homeTemplates && <SectionErrorBoundary>{homeTemplates}</SectionErrorBoundary>}
+            homeTemplates={homeTemplates && <SectionErrorBoundary section="super-agent-home-templates">{homeTemplates}</SectionErrorBoundary>}
             onOpenMcp={onOpenMcp}
             onError={message => showToast(message)}
           />
@@ -5308,7 +5308,7 @@ export function SuperAgentWorkspace({
           className="om-sa-viewer-slot"
           style={viewerSizeStyle}
         >
-          <SectionErrorBoundary resetKey={JSON.stringify([chatId, activeTabId, playingGameId])} onFailure={() => setViewerExpanded(false)}>
+          <SectionErrorBoundary section="super-agent-artifact-pane" resetKey={JSON.stringify([chatId, activeTabId, playingGameId])} onFailure={() => setViewerExpanded(false)}>
             <Suspense fallback={<RouteSurfaceFallback compact />}>
               <DraftRecoveryContext.Provider value={recovery.register}>
                 <ArtifactBrowserPane
