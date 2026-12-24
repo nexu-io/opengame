@@ -10,6 +10,7 @@ export interface WebLensPublicConfig {
   readonly monitor?: {
     readonly dsn: string;
     readonly tracesSampleRate?: number;
+    readonly errorSampleRate?: number;
   };
 }
 

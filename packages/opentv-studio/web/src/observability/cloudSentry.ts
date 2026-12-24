@@ -8,7 +8,7 @@ import type {
 } from '@powerformer/lens';
 
 export const CLOUD_OBSERVABILITY_GLOBAL_KEY = '__OPENMOTION_OBSERVABILITY__' as const;
-export const DEFAULT_CLOUD_SENTRY_SAMPLE_RATE = 0.25;
+export const DEFAULT_CLOUD_SENTRY_SAMPLE_RATE = 0.1;
 const CRITICAL_RENDER_CRASH_KINDS = new Set<CloudExceptionMeta['kind']>([
   'route_boundary',
   'react_uncaught',

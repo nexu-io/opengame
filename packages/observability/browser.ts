@@ -308,9 +308,19 @@ function initializeSdkInstance(
       ...sdk,
       init(initOptions) {
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
+        const resolvedErrorSampleRate =
+          typeof config.errorSampleRate === 'number' && Number.isFinite(config.errorSampleRate)
+            ? Math.min(1, Math.max(0, config.errorSampleRate))
+            : undefined;
+        // Perform non-fatal error sampling before Lens's `initOptions.beforeSend` charges its
+        // per-session error quota (`maxErrorsPerSession = 15`), and keep SDK `sampleRate` at 1
+        // when enabled so Sentry v11 (`Client._processEvent` when `session.status === "ok"`)
+        // neither double-samples nor burns session quota on sampled-out handled errors.
+        const sdkSampleRate =
+          resolvedErrorSampleRate !== undefined ? (resolvedErrorSampleRate <= 0 ? 0 : 1) : undefined;
         renderCrashClient = sdk.init({
           ...initOptions,
-          ...(config.errorSampleRate !== undefined ? { sampleRate: config.errorSampleRate } : {}),
+          ...(sdkSampleRate !== undefined ? { sampleRate: sdkSampleRate } : {}),
           beforeSend(event, hint) {
             // Drop common browser noise and duplicate bundle failures before Lens charges its session quota.
             if (shouldDropBrowserEvent(
@@ -321,6 +331,21 @@ function initializeSdkInstance(
               return null;
             }
             if (!allowEvent(event)) return null;
+            const bypassSampling =
+              Boolean(
+                hint &&
+                  typeof hint === 'object' &&
+                  '__bypassErrorSampleRate' in hint &&
+                  (hint as { __bypassErrorSampleRate?: unknown }).__bypassErrorSampleRate === true,
+              );
+            if (!bypassSampling && resolvedErrorSampleRate !== undefined) {
+              if (
+                resolvedErrorSampleRate <= 0 ||
+                (resolvedErrorSampleRate < 1 && Math.random() >= resolvedErrorSampleRate)
+              ) {
+                return null;
+              }
+            }
             return initOptions.beforeSend ? initOptions.beforeSend(event, hint) : event;
           },
           beforeSendTransaction(event, hint) {
@@ -563,14 +588,14 @@ async function sendRenderCrash(event: SentryTypes.ErrorEvent): Promise<void> {
     // Fatal React render-boundary crashes capture at 100% whenever error reporting is enabled
     // (unified with OpenTV cloudSentry), while preserving errorSampleRate <= 0 as a hard kill-switch
     // and still enforcing Lens consent + session error quota via beforeSend.
-    const rawSampleRate = options.sampleRate ?? activeConfig?.errorSampleRate;
+    const rawSampleRate = activeConfig?.errorSampleRate ?? options.sampleRate;
     if (typeof rawSampleRate === 'number' && Number.isFinite(rawSampleRate) && rawSampleRate <= 0) {
       return;
     }
     // Sentry 11 runs beforeSend in captureEvent, upstream of sendEvent.
-    // Apply Lens consent and quota once, then send only the prepared event
-    // without scope attachments, session updates or consecutive deduplication.
-    const allowed = await options.beforeSend?.(event, {});
+    // Apply Lens consent and quota once (bypassing non-fatal error sampling), then send only
+    // the prepared event without scope attachments, session updates or consecutive deduplication.
+    const allowed = await options.beforeSend?.(event, { __bypassErrorSampleRate: true } as never);
     if (allowed && client === renderCrashClient) client.sendEvent(event);
   } catch {
     // Reporting must never interrupt recovery or trigger another exception.

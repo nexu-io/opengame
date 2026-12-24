@@ -288,6 +288,56 @@ describe('@openmotion/observability/browser', () => {
     }
   });
 
+  it('samples non-fatal errors before Lens session quota so dropped events never starve fatal render crashes', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    let capturedOptions: Record<string, unknown> | undefined;
+    vi.mocked(sdk.init).mockImplementation((opts) => {
+      capturedOptions = opts as Record<string, unknown>;
+      return {
+        sendEvent,
+        getOptions: () => opts,
+      } as unknown as ReturnType<typeof sdk.init>;
+    });
+    expect(
+      initBrowserObservability({
+        sdk,
+        config: {
+          dsn: TEST_DSN,
+          environment: 'production',
+          tracesSampleRate: 0,
+          errorSampleRate: 0.1,
+        },
+      }),
+    ).toBe(true);
+
+    const options = capturedOptions!;
+    expect(options.sampleRate).toBe(1);
+    const beforeSend = options.beforeSend as (event: Record<string, unknown>, hint?: unknown) => unknown;
+
+    // 20 sampled-out non-fatal errors (Math.random >= 0.1) drop BEFORE charging Lens's 15-error quota
+    const highRandom = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        expect(beforeSend({ message: `dropped-non-fatal-${i}` }, {})).toBeNull();
+      }
+      // Fatal render crash still captures at 100% even when Math.random >= 0.1 and after 20 sampled-out errors
+      captureStudioRenderCrash(new Error('fatal'), 'RouteErrorBoundary');
+      await Promise.resolve();
+      expect(sendEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      highRandom.mockRestore();
+    }
+
+    // Surviving non-fatal error (Math.random < 0.1) still passes and gets scrubbed
+    const lowRandom = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      expect(beforeSend({ message: 'kept-non-fatal' }, {})).not.toBeNull();
+    } finally {
+      lowRandom.mockRestore();
+    }
+  });
+
   it('fails closed cleanly if the lazy Sentry SDK chunk fails to load', async () => {
     (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY] = {
       dsn: TEST_DSN,
@@ -330,7 +380,9 @@ describe('@openmotion/observability/browser', () => {
     expect(options.sendDefaultPii).toBe(false);
     expect(options.propagateTraceparent).toBe(true);
     expect(options.tracesSampleRate).toBe(0.02);
-    expect(options.sampleRate).toBe(0.25);
+    // SDK sampleRate stays 1 when errorSampleRate > 0 because sampling runs in beforeSend
+    // ahead of Lens's per-session quota check (preventing Sentry v11 quota burn and double-sampling).
+    expect(options.sampleRate).toBe(1);
     expect(sdk.browserTracingIntegration).toHaveBeenCalledWith(
       expect.objectContaining({
         shouldCreateSpanForRequest: expect.any(Function),
@@ -379,6 +431,7 @@ describe('@openmotion/observability/browser', () => {
     // First-party Studio stacks, ErrorBoundary failures, and wrapped exception chains must never be dropped as noise.
     const studioFrame = { filename: 'https://apps.open-design.ai/editor-assets/index-abc12345.js', lineno: 42, colno: 17 };
     const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+    const samplePassSpy = vi.spyOn(Math, 'random').mockReturnValue(0.05);
     let keptCount = 0;
     try {
       expect(beforeSend({
@@ -442,10 +495,14 @@ describe('@openmotion/observability/browser', () => {
     expect(preservedFrame).toMatchObject({ lineno: 42, colno: 17 });
 
     // Remaining allowed events hit the tightened 15-event per-session cap; next event is dropped.
-    for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - keptCount; i++) {
-      expect(beforeSend({ message: `err-${i}` })).not.toBeNull();
+    try {
+      for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - keptCount; i++) {
+        expect(beforeSend({ message: `err-${i}` })).not.toBeNull();
+      }
+      expect(beforeSend({ message: 'err-over-cap' })).toBeNull();
+    } finally {
+      samplePassSpy.mockRestore();
     }
-    expect(beforeSend({ message: 'err-over-cap' })).toBeNull();
 
     // beforeBreadcrumb drops Sentry ingest URLs
     const beforeBreadcrumb = options.beforeBreadcrumb as (

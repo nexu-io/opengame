@@ -7,7 +7,11 @@ import type { StructuredLogEntry } from '@powerformer/lens/node';
 import { createApp } from '../src/app.js';
 import { createProbes } from '../src/health.js';
 import { readCloudAnalyticsConfig } from '../src/observability/analytics-config.js';
-import { createCloudObservability, normalizeHttpRoute } from '../src/observability/lens.js';
+import {
+  createCloudObservability,
+  normalizeHttpRoute,
+  promoteSentryDisabledTraceparent,
+} from '../src/observability/lens.js';
 import { sanitizeQueryString, sanitizeSensitiveText, sanitizeSensitiveValue } from '../src/observability/sanitize.js';
 import { parseSentryDsn, type CloudSentryTransport } from '../src/observability/sentry.js';
 import { normalizeTracertEnvironment } from '../src/observability/tracert.js';
@@ -523,6 +527,41 @@ test('readCloudAnalyticsConfig allowlists phc_ keys, rejects legacy Sentry passw
   assert.equal(killSwitched.host, null);
   assert.equal(killSwitched.lens?.tracker, undefined);
   assert.equal(killSwitched.lens?.monitor?.dsn, 'https://webPublicKey@sentry.example.com/99');
+
+  // Explicit WEB_SENTRY_TRACES_SAMPLE_RATE=0 and WEB_SENTRY_ERROR_SAMPLE_RATE=0.1 propagate to browser monitor config.
+  const sampled = readCloudAnalyticsConfig({
+    WEB_SENTRY_DSN: 'https://webPublicKey@sentry.example.com/99',
+    WEB_SENTRY_TRACES_SAMPLE_RATE: '0',
+    WEB_SENTRY_ERROR_SAMPLE_RATE: '0.1',
+  });
+  assert.deepEqual(sampled.lens?.monitor, {
+    dsn: 'https://webPublicKey@sentry.example.com/99',
+    tracesSampleRate: 0,
+    errorSampleRate: 0.1,
+  });
+
+  // Omitted WEB_SENTRY_TRACES_SAMPLE_RATE defaults to 0 so Lens never reverts to 0.1 traces.
+  assert.equal(killSwitched.lens?.monitor?.tracesSampleRate, 0);
+
+  // promoteSentryDisabledTraceparent preserves Tempo OTLP sampling for browser tracesSampleRate=0 while honoring S2S -00.
+  const tid = '1234567890abcdef1234567890abcdef';
+  const sid = 'fedcba0987654321';
+  assert.equal(
+    promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, `${tid}-${sid}`, undefined, 1),
+    `00-${tid}-${sid}-01`,
+  );
+  assert.equal(
+    promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, `${tid}-${sid}-0`, 'sentry-sample_rate=0', 1),
+    `00-${tid}-${sid}-01`,
+  );
+  assert.equal(
+    promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, undefined, undefined, 1),
+    undefined,
+  );
+  assert.equal(
+    promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, `${tid}-${sid}-0`, 'sentry-sample_rate=0.1', 1),
+    undefined,
+  );
 });
 
 test('GET /api/analytics/config serves browser config, enforces Allow: GET on 405 & preview 403, and 500s flow to Sentry', async t => {

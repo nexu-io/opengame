@@ -90,7 +90,7 @@ test('mountOpentvStaticApp injects low-sampling Sentry and unlocked host Tracert
   assert.equal(obsPayload.surface, 'cloud');
   assert.equal(obsPayload.app, 'opentv-cloud-web');
 
-  // Production inherits base.errorSampleRate (or unified production default 0.25) instead of a private 0.2 override.
+  // Production inherits base.errorSampleRate (or unified production default 0.1) instead of a private 0.2 override.
   const prodObs = buildOpentvCloudObservabilityConfig(
     buildBrowserObservabilityConfig({
       dsn: 'https://pubkey123@o456.ingest.sentry.io/789',
@@ -538,7 +538,7 @@ test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 
       sampleRate: '',
     },
   });
-  assert.equal(emptyFallbackProdCfg?.sampleRate, 0.25);
+  assert.equal(emptyFallbackProdCfg?.sampleRate, 0.1);
 
   // Keep a no-op onCaughtError for the WebMonitorPlugin contract without duplicate boundary reports.
   const rootHandlers = createCloudReactErrorHandlers();
