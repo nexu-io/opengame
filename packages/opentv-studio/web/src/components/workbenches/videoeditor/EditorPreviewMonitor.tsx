@@ -229,24 +229,34 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   );
 
   const renewClipMedia = useCallback(
-    async (clip: Pick<EditorTimelineClip, 'assetPath' | 'sourceProjectId'>, manual: boolean) => {
+    async (
+      clip: Pick<EditorTimelineClip, 'assetPath' | 'sourceProjectId'>,
+      manual: boolean,
+      isActiveVisual: boolean,
+    ) => {
       if (!isCloud()) return;
       const owner = clip.sourceProjectId || projectId;
       if (!owner || !clip.assetPath || isExternalAssetUrl(clip.assetPath)) return;
       const key = `${owner}:${clip.assetPath}`;
       if (!manual && autoRenewedRef.current.has(key)) return;
       autoRenewedRef.current.add(key);
-      if (mountedRef.current) setRenewingClipKey(key);
+      const urlBefore = isActiveVisual ? api.getAssetFileUrl(owner, clip.assetPath) : '';
+      if (isActiveVisual && mountedRef.current) setRenewingClipKey(key);
       try {
         await api.renewMedia(owner, clip.assetPath);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || !isActiveVisual) return;
         setMediaFailState({ key: '', count: 0 });
-        setReadyVideoKey('');
-        setRetryNonce((n) => n + 1);
+        // Only force a nonce remount when the resolved URL string stayed identical (e.g. CDN fallback);
+        // when S3 returned a fresh presigned URL, the signed-cache tick already remounts via activeVideoKey.
+        const urlAfter = api.getAssetFileUrl(owner, clip.assetPath);
+        if (!urlAfter || urlAfter === urlBefore) {
+          setReadyVideoKey('');
+          setRetryNonce((n) => n + 1);
+        }
       } catch {
         // Non-blocking: fall back to retry UI without disrupting timeline editing or other clips.
       } finally {
-        if (mountedRef.current) {
+        if (isActiveVisual && mountedRef.current) {
           setRenewingClipKey((curr) => (curr === key ? '' : curr));
         }
       }
@@ -257,15 +267,30 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   useEffect(() => {
     if (!activeClip || !activeMediaExhausted || !activeRenewKey) return;
     if (autoRenewedRef.current.has(activeRenewKey)) return;
-    void renewClipMedia(activeClip, false);
+    void renewClipMedia(activeClip, false, true);
   }, [activeClip, activeMediaExhausted, activeRenewKey, renewClipMedia]);
+
+  // Recover background cloud audio clips whose cached presigned URL expired or was evicted
+  // before `<audio>` could fire `onError`, without disturbing active video playback.
+  useEffect(() => {
+    if (!isCloud() || !projectId) return;
+    for (const clip of audioClips) {
+      const owner = clip.sourceProjectId || projectId;
+      if (!owner || !clip.assetPath || isExternalAssetUrl(clip.assetPath)) continue;
+      if (resolveMediaSrc(projectId, clip)) continue;
+      const key = `${owner}:${clip.assetPath}`;
+      if (autoRenewedRef.current.has(key)) continue;
+      void renewClipMedia(clip, false, false);
+    }
+  }, [audioClips, projectId, signedAssetVersion, renewClipMedia]);
 
   const handleRetryPreview = useCallback(() => {
     setMediaFailState({ key: activeMediaKey, count: 0 });
     setReadyVideoKey('');
-    setRetryNonce((n) => n + 1);
     if (activeClip && activeRenewKey) {
-      void renewClipMedia(activeClip, true);
+      void renewClipMedia(activeClip, true, true);
+    } else {
+      setRetryNonce((n) => n + 1);
     }
   }, [activeClip, activeMediaKey, activeRenewKey, renewClipMedia]);
 
@@ -666,13 +691,21 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
         {audioClips.map((clip) => {
           const src = resolveMediaSrc(projectId, clip);
           if (!src) return null;
+          const audioOwner = clip.sourceProjectId || projectId || '';
+          const audioKey = audioOwner && clip.assetPath ? `${audioOwner}:${clip.assetPath}` : '';
           return (
             <audio
               key={`${clip.id}:${src}`}
               src={src}
               preload="auto"
+              onLoadedMetadata={() => {
+                if (audioKey) autoRenewedRef.current.delete(audioKey);
+              }}
+              onCanPlay={() => {
+                if (audioKey) autoRenewedRef.current.delete(audioKey);
+              }}
               onError={() => {
-                void renewClipMedia(clip, false);
+                void renewClipMedia(clip, false, false);
               }}
               ref={(node) => {
                 if (node) audioRefsMap.current.set(clip.id, node);

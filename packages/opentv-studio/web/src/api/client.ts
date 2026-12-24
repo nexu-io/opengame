@@ -10,7 +10,7 @@ import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, wor
 import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
-import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, signTimelineAssets, upload, type AssetRow } from './cloudAssets';
+import { assetItem, cloudAssetId, refreshExpiringTimelineAssets, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, signTimelineAssets, upload, type AssetRow } from './cloudAssets';
 import {
   exportTvAssetToWorkspaceLibrary,
   importWorkspaceAssetToProject,
@@ -240,6 +240,11 @@ export const api = {
     clips: ReadonlyArray<Pick<import('@shared/types').EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
     refresh = false,
   ) => (isCloud() ? signTimelineAssets(request, projectId, clips, refresh) : Promise.resolve()),
+  refreshExpiringTimelineAssets: (
+    projectId: string,
+    clips: ReadonlyArray<Pick<import('@shared/types').EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
+    options?: { leadTimeMs?: number; failedKeys?: Set<string> },
+  ) => (isCloud() ? refreshExpiringTimelineAssets(request, projectId, clips, options) : Promise.resolve()),
   async getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/health');
   },

@@ -3,15 +3,22 @@ import test from 'node:test';
 import { switchWorkspace } from '../web/src/api/cloud.ts';
 import {
   MAX_PERSISTED_SIGNED_ENTRIES,
+  PROACTIVE_REFRESH_LEAD_MS,
   SIGNED_ASSET_STORAGE_PREFIX,
   assetItem,
+  computeNextSignedRefreshDelayMs,
   getSignedCacheVersion,
   seedSignedAssetUrls,
   signedUrl,
   subscribeSignedAssets,
   type AssetRow,
 } from '../web/src/api/cloudAssetCache.ts';
-import { signAssets, signCanvases } from '../web/src/api/cloudAssets.ts';
+import {
+  collectTimelineClipAssetGroups,
+  refreshExpiringTimelineAssets,
+  signAssets,
+  signCanvases,
+} from '../web/src/api/cloudAssets.ts';
 import { isExpiredSignedAssetUrl, isExpiringSignedAssetUrl } from '../../opentv-shared/asset-urls.ts';
 import { resolveTimelineClipMediaCandidates } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
 
@@ -331,6 +338,47 @@ test('editor timeline signing, cache notifications, prefixed UUID lookup, and ex
         ),
       /HTTP 404/,
     );
+
+    // Proactive refresh renews expiring clips (including audio & non-active clips) before eviction,
+    // skips fresh clips, and records truly missing clips in failedKeys so they are never polled in a loop.
+    const nowMs = Date.now();
+    const soonUrl = `https://s3.example.test/ws/ws_editor_preview/blobs/soon?X-Amz-Expires=70`;
+    const farUrl = `https://s3.example.test/ws/ws_editor_preview/blobs/far?X-Amz-Expires=900`;
+    const renewedSoonUrl = `https://s3.example.test/ws/ws_editor_preview/blobs/soon?renewed=2&X-Amz-Expires=900`;
+    seedSignedAssetUrls([
+      { projectId: 'proj-long', assetId: 'clip-soon', url: soonUrl },
+      { projectId: 'proj-long', assetId: 'clip-far', url: farUrl },
+    ]);
+    const clips = [
+      { assetPath: 'clip-soon', sourceProjectId: undefined },
+      { assetPath: 'clip-far', sourceProjectId: undefined },
+      { assetPath: 'clip-deleted', sourceProjectId: undefined },
+    ];
+    const groups = collectTimelineClipAssetGroups('proj-long', clips);
+    assert.equal(computeNextSignedRefreshDelayMs(groups, { nowMs }), 0);
+
+    const failedKeys = new Set<string>();
+    const refreshedBatches: string[][] = [];
+    await refreshExpiringTimelineAssets(
+      async <T,>(_path: string, init?: RequestInit) => {
+        const payload = JSON.parse(String(init?.body ?? '{}')) as { assetIds: string[] };
+        refreshedBatches.push(payload.assetIds);
+        return {
+          urls: {
+            'clip-soon': { url: renewedSoonUrl, expiresAt: new Date(nowMs + 15 * 60_000).toISOString() },
+          },
+        } as T;
+      },
+      'proj-long',
+      clips,
+      { nowMs, failedKeys },
+    );
+    assert.deepEqual(refreshedBatches, [['clip-soon', 'clip-deleted']]);
+    assert.equal(signedUrl('proj-long', 'clip-soon'), renewedSoonUrl);
+    assert.equal(signedUrl('proj-long', 'clip-far'), farUrl);
+    assert.equal(failedKeys.has('proj-long:clip-deleted'), true);
+    const nextDelay = computeNextSignedRefreshDelayMs(groups, { nowMs, skipKeys: failedKeys });
+    assert.ok(nextDelay !== null && nextDelay > 10 * 60_000 && nextDelay <= 15 * 60_000 - PROACTIVE_REFRESH_LEAD_MS + 5_000);
   } finally {
     switchWorkspace(undefined);
     ss.restore();

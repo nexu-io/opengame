@@ -2,6 +2,7 @@ import { uploadCloudBlob } from '../../../../../packages/opentv-shared/cloud-upl
 import type { CanvasDocument, EditorTimelineClip } from '../../../../../packages/opentv-shared/types.ts';
 import { cloudSignal } from './cloud.ts';
 import {
+  PROACTIVE_REFRESH_LEAD_MS,
   assetItem,
   cloudAssetId,
   evictSignedCacheEntry,
@@ -10,6 +11,7 @@ import {
   notifySignedCacheListeners,
   seedSignedAssetUrls,
   setSignedCacheEntry,
+  signedEntryExpiresAtMs,
   signedUrl,
   type AssetRow,
   type SignedAssetEntry,
@@ -92,6 +94,77 @@ export async function signTimelineAssets(
   const groups = collectTimelineClipAssetGroups(projectId, clips);
   if (!groups.size) return;
   await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids, refresh)));
+}
+
+/**
+ * Proactively re-signs only timeline clip assets that are missing or within `leadTimeMs` of
+ * expiring (default 90s before S3 expiry, i.e. 30s before `signedUrl()` eviction), keeping
+ * video previews, background audio tracks, and non-active timeline thumbnails alive past the
+ * 15-minute presigned URL TTL. Any IDs that remain unresolved after signing are added to
+ * `failedKeys` so genuinely missing/deleted assets are not repeatedly polled.
+ */
+export async function refreshExpiringTimelineAssets(
+  request: CloudRequest,
+  projectId: string,
+  clips: ReadonlyArray<Pick<EditorTimelineClip, 'assetPath' | 'sourceProjectId'>>,
+  options?: { leadTimeMs?: number; nowMs?: number; failedKeys?: Set<string> },
+): Promise<void> {
+  const leadTimeMs = options?.leadTimeMs ?? PROACTIVE_REFRESH_LEAD_MS;
+  const nowMs = options?.nowMs ?? Date.now();
+  const failedKeys = options?.failedKeys;
+  const groups = collectTimelineClipAssetGroups(projectId, clips);
+  const dueByProject = new Map<string, string[]>();
+  for (const [owner, ids] of groups) {
+    const due: string[] = [];
+    for (const rawId of ids) {
+      const normalized = cloudAssetId(rawId);
+      if (!normalized || failedKeys?.has(`${owner}:${normalized}`)) continue;
+      const expiresAtMs = signedEntryExpiresAtMs(owner, rawId);
+      if (expiresAtMs === undefined || expiresAtMs <= nowMs + leadTimeMs) {
+        due.push(rawId);
+      }
+    }
+    if (due.length > 0) dueByProject.set(owner, due);
+  }
+  if (!dueByProject.size) return;
+  await Promise.allSettled(
+    [...dueByProject].map(async ([owner, ids]) => {
+      const signal = cloudSignal();
+      if (!signal) return;
+      const cache = getSignedCache(signal);
+      const uniqueIds = [...new Set(ids.map(cloudAssetId))].filter(Boolean);
+      for (let i = 0; i < uniqueIds.length; i += 100) {
+        signal.throwIfAborted();
+        const assetIds = uniqueIds.slice(i, i + 100);
+        try {
+          const { urls } = await request<{ urls: Record<string, SignedAssetEntry> }>('/assets/sign', {
+            method: 'POST',
+            signal,
+            body: JSON.stringify({ projectId: owner, assetIds }),
+          });
+          signal.throwIfAborted();
+          let wrote = false;
+          for (const id of assetIds) {
+            const value = urls?.[id];
+            if (value) {
+              setSignedCacheEntry(cache, owner, id, value, { persist: false, notify: false });
+              failedKeys?.delete(`${owner}:${id}`);
+              wrote = true;
+            } else {
+              failedKeys?.add(`${owner}:${id}`);
+            }
+          }
+          if (wrote) {
+            flushSignedCache(cache);
+            notifySignedCacheListeners();
+          }
+        } catch (error) {
+          if (signal.aborted) throw error;
+          for (const id of assetIds) failedKeys?.add(`${owner}:${id}`);
+        }
+      }
+    }),
+  );
 }
 
 export async function signCanvases(request: CloudRequest, docs: CanvasDocument[]) {

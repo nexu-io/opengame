@@ -28,7 +28,9 @@ import { Tabs, TabsIndicator, TabsList, TabsPanel, TabsTrigger } from 'open-desi
 import type { AssetItem, AssetRef, CanvasNode, EditorTimelineClip, EditorTimelineState, EditorTrackKind } from '@shared/types';
 import { isExpiringSignedAssetUrl } from '@shared/asset-urls';
 import { api } from '@/api/client';
-import { getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
+import { isCloud } from '@/api/cloud';
+import { collectTimelineClipAssetGroups } from '@/api/cloudAssets';
+import { computeNextSignedRefreshDelayMs, getSignedCacheVersion, subscribeSignedAssets } from '@/api/cloudAssetCache';
 import { useWindowInsets } from '@/components/chrome/useWindowInsets';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -251,12 +253,17 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     return affected;
   }, [activeProjectId]);
 
+  const failedProactiveSignKeysRef = useRef<Set<string>>(new Set());
+
   // Check unique files on open and when sources change, not on every trim or drag.
   // Also pre-sign all timeline clips (including older takes and cross-project clips) so cloud
   // preview and timeline thumbnails never stall on unsigned or expired presigned URLs.
   useEffect(() => {
+    failedProactiveSignKeysRef.current.clear();
     if (activeProjectId && timelineRef.current.clips.length > 0) {
-      void api.signTimelineAssets(activeProjectId, timelineRef.current.clips).catch(() => {
+      void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
+        failedKeys: failedProactiveSignKeysRef.current,
+      }).catch(() => {
         // Non-blocking: individual clip preview auto-renewal still recovers on demand.
       });
     }
@@ -265,6 +272,63 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     });
     return () => sourceCheck.current?.abort();
   }, [activeProjectId, checkSources, sourceSignature]);
+
+  // Proactively refresh all timeline clip presigned URLs (active video, audio tracks, and
+  // non-active timeline thumbnails) shortly before their 15-minute TTL expires so long editing
+  // sessions never lose thumbnails or unmount audio tracks.
+  useEffect(() => {
+    if (!isCloud() || !activeProjectId || timelineRef.current.clips.length === 0) return;
+    let cancelled = false;
+    let timerId: number | undefined;
+    const schedule = () => {
+      if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+        timerId = undefined;
+      }
+      const groups = collectTimelineClipAssetGroups(activeProjectId, timelineRef.current.clips);
+      const delayMs = computeNextSignedRefreshDelayMs(groups, {
+        skipKeys: failedProactiveSignKeysRef.current,
+      });
+      if (delayMs === null) return;
+      timerId = window.setTimeout(() => {
+        timerId = undefined;
+        if (cancelled || (typeof document !== 'undefined' && document.hidden)) return;
+        void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
+          failedKeys: failedProactiveSignKeysRef.current,
+        }).catch(() => {
+          // Non-blocking: failed keys are recorded and retried on user action or source change.
+        });
+      }, Math.max(5_000, Math.min(delayMs, 2_147_483_647)));
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (timerId !== undefined) {
+          window.clearTimeout(timerId);
+          timerId = undefined;
+        }
+        return;
+      }
+      const groups = collectTimelineClipAssetGroups(activeProjectId, timelineRef.current.clips);
+      const delayMs = computeNextSignedRefreshDelayMs(groups, {
+        skipKeys: failedProactiveSignKeysRef.current,
+      });
+      if (delayMs === 0) {
+        void api.refreshExpiringTimelineAssets(activeProjectId, timelineRef.current.clips, {
+          failedKeys: failedProactiveSignKeysRef.current,
+        }).catch(() => {});
+      } else {
+        schedule();
+      }
+    };
+    schedule();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [activeProjectId, sourceSignature, signedAssetVersion]);
 
   const missingClipIds = useMemo(() => new Set(timeline.clips
     .filter(clip => missingSources.has(sourceKey(clip))).map(clip => clip.id)),

@@ -204,6 +204,64 @@ export function signedUrl(project: string, id: string) {
   return '';
 }
 
+export const PROACTIVE_REFRESH_LEAD_MS = SIGNED_URL_SAFETY_BUFFER_MS + 30_000;
+
+/**
+ * Returns the parsed expiry timestamp (epoch ms) of a cached signed URL without mutating the
+ * cache or notifying subscribers, supporting prefixed generated UUID fallback lookup.
+ */
+export function signedEntryExpiresAtMs(project: string, id: string): number | undefined {
+  const signal = cloudSignal();
+  if (!signal) return undefined;
+  const cache = getSignedCache(signal);
+  const primaryId = cloudAssetId(id);
+  const lookup = (candidateId: string): number | undefined => {
+    const entry = cache.get(cacheKey(project, candidateId));
+    if (!entry || typeof entry.url !== 'string' || !/^https:\/\//i.test(entry.url)) return undefined;
+    const ms = Date.parse(entry.expiresAt);
+    return Number.isFinite(ms) ? ms : undefined;
+  };
+  const exact = lookup(primaryId);
+  if (exact !== undefined) return exact;
+  if (primaryId.includes('/')) {
+    const leaf = primaryId.split('/').pop() ?? '';
+    const uuidMatch = GENERATED_UUID_EXT_RE.exec(leaf);
+    if (uuidMatch) return lookup(uuidMatch[1]);
+  }
+  return undefined;
+}
+
+/**
+ * Computes milliseconds until the soonest cached signed URL in `groups` enters its proactive
+ * refresh window (`expiresAt - leadTimeMs`), so long-lived views (e.g. VideoEditorWorkbench)
+ * can renew all video, audio, and thumbnail URLs BEFORE `signedUrl()` evicts them.
+ * Returns `0` if any entry is already due (unless skipped), or `null` if no valid cached entries exist.
+ */
+export function computeNextSignedRefreshDelayMs(
+  groups: ReadonlyMap<string, readonly string[]>,
+  options?: { leadTimeMs?: number; nowMs?: number; skipKeys?: ReadonlySet<string> },
+): number | null {
+  const leadTimeMs = options?.leadTimeMs ?? PROACTIVE_REFRESH_LEAD_MS;
+  const nowMs = options?.nowMs ?? Date.now();
+  const skipKeys = options?.skipKeys;
+  let soonestDelay: number | null = null;
+  for (const [project, ids] of groups) {
+    for (const rawId of ids) {
+      const normalized = cloudAssetId(rawId);
+      if (!normalized || skipKeys?.has(`${project}:${normalized}`)) continue;
+      const expiresAtMs = signedEntryExpiresAtMs(project, rawId);
+      if (expiresAtMs === undefined) {
+        return 0;
+      }
+      const delay = Math.max(0, expiresAtMs - leadTimeMs - nowMs);
+      if (soonestDelay === null || delay < soonestDelay) {
+        soonestDelay = delay;
+      }
+    }
+  }
+  return soonestDelay;
+}
+
 function parseSignedUrlExpiresAtIso(url: string, nowMs = Date.now()): string {
   const fallbackMs = 15 * 60_000;
   try {
