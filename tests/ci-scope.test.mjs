@@ -315,34 +315,33 @@ test('CI computes scope once without credentials and gates each full job before 
   assert.deepEqual(installEnv.match(/OPENGAME_NPM_REGISTRY: .+/g), [
     "OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}",
   ]);
-  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   // The environment and fetch step share the same condition on ready and synchronize.
   const access = new Script(trusted);
   const repository = 'nexu-io/opengame';
-  // GitHub's startsWith ignores case.
-  const startsWith = (value, prefix) => String(value).toLowerCase().startsWith(String(prefix).toLowerCase());
   const needs = { policy: { outputs: { daily_sdk: '' } } };
   for (const action of ['ready_for_review', 'synchronize']) {
     for (const full_name of [repository, 'contributor/fork']) {
       const pull_request = { base: { ref: 'pilot/mfe' }, head: { ref: 'topic', repo: { full_name } }, draft: false };
       const github = { repository, event_name: 'pull_request', event: { action, pull_request } };
-      assert.equal(access.runInNewContext({ github, needs, startsWith }), full_name === repository);
+      assert.equal(access.runInNewContext({ github, needs }), full_name === repository);
     }
   }
-  // Shared-site consolidation branches and PRs stacked on them; forks never qualify.
-  for (const [base, head, allowed] of [
-    ['feat/site-merge-1222', 'topic', true],
-    ['topic-under-review', 'feat/site-merge-mount-api-prefix', true],
-    ['feat/site-merge-mount-api-prefix', 'topic', true],
-    ['feat/other', 'topic', false],
-    ['feat/site-merge', 'feat/site-mergex', false],
+  // Every same-repository PR base is eligible, while forks never qualify.
+  for (const [base, head] of [
+    ['main', 'topic'],
+    ['feat/opendesign-2-0-strategy', 'topic'],
+    ['pilot/mfe', 'topic'],
+    ['feat/site-merge-1222', 'topic'],
+    ['topic-under-review', 'feat/site-merge-mount-api-prefix'],
+    ['unlisted-target', 'topic'],
   ]) {
     for (const full_name of [repository, 'contributor/fork']) {
       const pull_request = { base: { ref: base }, head: { ref: head, repo: { full_name } }, draft: false };
       const github = { repository, event_name: 'pull_request', event: { action: 'synchronize', pull_request } };
-      assert.equal(access.runInNewContext({ github, needs, startsWith }), allowed && full_name === repository, `${base} <- ${head} (${full_name})`);
+      assert.equal(access.runInNewContext({ github, needs }), full_name === repository, `${base} <- ${head} (${full_name})`);
     }
   }
   for (const job of ['game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
