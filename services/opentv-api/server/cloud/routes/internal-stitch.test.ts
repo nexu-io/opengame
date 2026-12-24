@@ -124,16 +124,26 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
         const activeNodes = [...new Set(jobs.filter(j => ['queued', 'running'].includes(j.status)).map(j => j.nodeId))];
         return { rows: activeNodes.map(node_id => ({ node_id })), rowCount: activeNodes.length } as unknown as QueryResult;
       }
-      if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status, r\.revision::text AS revision FROM tv_jobs j/i.test(normalized)) {
-        const [, runId, proj, canv] = params as [string, string, string, string];
+      if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status, r\.revision::text AS revision FROM tv_dag_runs r LEFT JOIN tv_jobs j/i.test(normalized)) {
+        const [ws, runId, proj, canv] = params as [string, string, string, string];
+        const run = runs.get(runId);
+        if (!run || run.workspaceId !== ws || run.projectId !== proj || run.canvasId !== canv) {
+          return { rows: [], rowCount: 0 } as unknown as QueryResult;
+        }
         const matched = jobs.filter(j => j.runId === runId && j.projectId === proj && j.canvasId === canv);
+        if (matched.length === 0) {
+          return {
+            rows: [{ job_id: null, run_id: null, node_id: null, status: null, revision: run.revision }],
+            rowCount: 1,
+          } as unknown as QueryResult;
+        }
         return {
           rows: matched.map(j => ({
             job_id: j.jobId,
             run_id: j.runId,
             node_id: j.nodeId,
             status: j.status,
-            revision: runs.get(j.runId)?.revision ?? j.revision ?? revision,
+            revision: run.revision,
           })),
           rowCount: matched.length,
         } as unknown as QueryResult;
@@ -170,6 +180,11 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
         const [workspaceId, proj, canv, runId, rev] = params as [string, string, string, string, string];
         if (!runs.has(runId)) {
           runs.set(runId, { workspaceId, projectId: proj, canvasId: canv, runId, revision: String(rev), status: 'running' });
+          return { rows: [], rowCount: 1 } as unknown as QueryResult;
+        }
+        if (/ON CONFLICT \(workspace_id, run_id\) DO UPDATE/i.test(normalized) && !jobs.some(j => j.runId === runId)) {
+          const existing = runs.get(runId)!;
+          existing.revision = String(rev);
           return { rows: [], rowCount: 1 } as unknown as QueryResult;
         }
         return { rows: [], rowCount: 0 } as unknown as QueryResult;
@@ -1150,5 +1165,166 @@ describe('OPEND-8760 + OPEND-8745 Unified 0-Credit Editor Stitch & Quote Preview
     assert.equal(stitchMixedBody.error, 'QUOTE_CONFIRMATION_REQUIRED');
     assert.deepEqual(stitchMixedBody.billableNodeIds, ['vid_ep1_s1']);
     assert.equal(hRevAdvance.getEstimateCalls(), 0);
+  });
+
+  it('PR #1811 P1 Fix: persists all-reused stitch requestId mapping so replay returns original jobs after completion while still retrying failed/cancelled jobs', async () => {
+    const { graph, storedAssetIds } = build36NodeCompletedCanvas();
+
+    // 1. All-reused multi-editor request -> completes ('succeeded') -> replaying same requestId returns original jobs with 0 new enqueues
+    const hAllReused = createStitchTestHarness({
+      graph,
+      storedAssetIds,
+      revision: '12',
+      existingJobs: [
+        {
+          workspaceId: 'ws-8760',
+          jobId: 'job-all-reused-ep1',
+          runId: 'run-prior-1',
+          projectId: 'proj-8760',
+          canvasId: 'canvas-8760',
+          nodeId: 'ed_ep1',
+          status: 'running',
+          revision: '12',
+        },
+        {
+          workspaceId: 'ws-8760',
+          jobId: 'job-all-reused-ep2',
+          runId: 'run-prior-2',
+          projectId: 'proj-8760',
+          canvasId: 'canvas-8760',
+          nodeId: 'ed_ep2',
+          status: 'queued',
+          revision: '12',
+        },
+      ],
+    });
+
+    const firstRes = await hAllReused.app.request(`/projects/${hAllReused.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hAllReused.headers(),
+      body: JSON.stringify({
+        requestId: 'req-all-reused-replay',
+        workspaceId: hAllReused.wsId,
+        memberId: 'm-1',
+        projectId: hAllReused.projectId,
+        canvasId: hAllReused.canvasId,
+        nodeIds: ['ed_ep1', 'ed_ep2'],
+      }),
+    });
+    assert.equal(firstRes.status, 202);
+    const firstBody = (await firstRes.json()) as TvInternalEditorStitchResponse;
+    assert.equal(firstBody.jobId, 'job-all-reused-ep1');
+    assert.equal(firstBody.runId, 'run-prior-1');
+    assert.equal(firstBody.executedRunId, 'run-prior-1');
+    assert.equal(firstBody.status, 'running');
+    assert.deepEqual(firstBody.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.equal(firstBody.jobs?.every(j => j.reused === true), true);
+    assert.equal(hAllReused.enqueuedMedia.length, 0);
+    assert.equal(hAllReused.runs.size, 3, 'Must persist deterministicRunId row in tv_dag_runs for all-reused requestId');
+
+    // Both reused jobs finish -> active-dedup query now finds nothing!
+    hAllReused.jobs.find(j => j.jobId === 'job-all-reused-ep1')!.status = 'succeeded';
+    hAllReused.jobs.find(j => j.jobId === 'job-all-reused-ep2')!.status = 'succeeded';
+
+    const replayAfterFinish = await hAllReused.app.request(`/projects/${hAllReused.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hAllReused.headers(),
+      body: JSON.stringify({
+        requestId: 'req-all-reused-replay',
+        workspaceId: hAllReused.wsId,
+        memberId: 'm-1',
+        projectId: hAllReused.projectId,
+        canvasId: hAllReused.canvasId,
+        nodeIds: ['ed_ep1', 'ed_ep2'],
+      }),
+    });
+    assert.equal(replayAfterFinish.status, 202);
+    const replayBody = (await replayAfterFinish.json()) as TvInternalEditorStitchResponse;
+    assert.equal(replayBody.jobId, 'job-all-reused-ep1');
+    assert.equal(replayBody.runId, 'run-prior-1');
+    assert.equal(replayBody.executedRunId, 'run-prior-1');
+    assert.equal(replayBody.revision, '12');
+    assert.equal(replayBody.status, 'succeeded');
+    assert.deepEqual(replayBody.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.deepEqual(replayBody.jobIds, ['job-all-reused-ep1', 'job-all-reused-ep2']);
+    assert.equal(replayBody.jobs?.find(j => j.nodeId === 'ed_ep1')?.status, 'succeeded');
+    assert.equal(replayBody.jobs?.find(j => j.nodeId === 'ed_ep2')?.status, 'succeeded');
+    assert.equal(replayBody.jobs?.every(j => j.reused === true), true);
+    assert.equal(hAllReused.jobs.length, 2, 'Replay after completion must not insert fresh tv_jobs rows');
+    assert.equal(hAllReused.enqueuedMedia.length, 0, 'Replay after completion must not enqueue duplicate FFmpeg jobs');
+
+    // 2. All-reused request whose reused job transitions to 'failed' -> retrying same requestId enqueues a fresh job cleanly!
+    const hAllReusedFail = createStitchTestHarness({
+      graph,
+      storedAssetIds,
+      revision: '12',
+      existingJobs: [
+        {
+          workspaceId: 'ws-8760',
+          jobId: 'job-all-reused-will-fail',
+          runId: 'run-prior-fail',
+          projectId: 'proj-8760',
+          canvasId: 'canvas-8760',
+          nodeId: 'ed_ep1',
+          status: 'running',
+          revision: '12',
+        },
+      ],
+    });
+    const initFailRes = await hAllReusedFail.app.request(`/projects/${hAllReusedFail.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hAllReusedFail.headers(),
+      body: JSON.stringify({
+        requestId: 'req-all-reused-fail-retry',
+        workspaceId: hAllReusedFail.wsId,
+        memberId: 'm-1',
+        projectId: hAllReusedFail.projectId,
+        canvasId: hAllReusedFail.canvasId,
+        nodeId: 'ed_ep1',
+      }),
+    });
+    assert.equal(initFailRes.status, 202);
+    assert.equal(hAllReusedFail.enqueuedMedia.length, 0);
+
+    hAllReusedFail.jobs.find(j => j.jobId === 'job-all-reused-will-fail')!.status = 'failed';
+    const retryRes = await hAllReusedFail.app.request(`/projects/${hAllReusedFail.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hAllReusedFail.headers(),
+      body: JSON.stringify({
+        requestId: 'req-all-reused-fail-retry',
+        workspaceId: hAllReusedFail.wsId,
+        memberId: 'm-1',
+        projectId: hAllReusedFail.projectId,
+        canvasId: hAllReusedFail.canvasId,
+        nodeId: 'ed_ep1',
+      }),
+    });
+    assert.equal(retryRes.status, 202);
+    const retryBody = (await retryRes.json()) as TvInternalEditorStitchResponse;
+    assert.notEqual(retryBody.jobId, 'job-all-reused-will-fail', 'Must not replay a failed reused job');
+    assert.equal(retryBody.status, 'queued');
+    assert.equal(retryBody.jobs?.[0]?.reused, false);
+    assert.equal(hAllReusedFail.enqueuedMedia.length, 1);
+
+    // Once the retried job succeeds, replaying the same requestId returns that succeeded job without duplicating work
+    hAllReusedFail.jobs.find(j => j.jobId === retryBody.jobId)!.status = 'succeeded';
+    const replayAfterRetry = await hAllReusedFail.app.request(`/projects/${hAllReusedFail.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hAllReusedFail.headers(),
+      body: JSON.stringify({
+        requestId: 'req-all-reused-fail-retry',
+        workspaceId: hAllReusedFail.wsId,
+        memberId: 'm-1',
+        projectId: hAllReusedFail.projectId,
+        canvasId: hAllReusedFail.canvasId,
+        nodeId: 'ed_ep1',
+      }),
+    });
+    assert.equal(replayAfterRetry.status, 202);
+    const replayAfterRetryBody = (await replayAfterRetry.json()) as TvInternalEditorStitchResponse;
+    assert.equal(replayAfterRetryBody.jobId, retryBody.jobId);
+    assert.equal(replayAfterRetryBody.status, 'succeeded');
+    assert.equal(replayAfterRetryBody.jobs?.[0]?.reused, true);
+    assert.equal(hAllReusedFail.enqueuedMedia.length, 1);
   });
 });

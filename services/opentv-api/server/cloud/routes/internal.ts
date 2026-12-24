@@ -2896,22 +2896,32 @@ export function internalSuperAgentRoutes(
       let effectiveRunId = deterministicRunId ?? randomUUID();
 
       if (deterministicRunId) {
-        const replayRes = await client.query<{ job_id: string; run_id: string; node_id: string; status: string; revision?: string }>(
+        const replayRes = await client.query<{
+          job_id: string | null;
+          run_id: string | null;
+          node_id: string | null;
+          status: string | null;
+          revision?: string;
+        }>(
           `SELECT j.job_id, j.run_id, j.node_id, j.status, r.revision::text AS revision
-           FROM tv_jobs j
-           JOIN tv_dag_runs r USING (workspace_id, run_id)
+           FROM tv_dag_runs r
+           LEFT JOIN tv_jobs j USING (workspace_id, run_id)
            WHERE r.workspace_id = $1 AND r.run_id = $2 AND r.project_id = $3 AND r.canvas_id = $4
-           ORDER BY j.node_id ASC, j.job_id ASC`,
+           ORDER BY j.node_id ASC NULLS LAST, j.job_id ASC NULLS LAST`,
           [scope.workspaceId, deterministicRunId, projectId, row.canvas_id],
         );
         if (replayRes.rows.length > 0) {
           const replayRevision = replayRes.rows[0].revision ?? currentRevision;
-          const hasFailedOrCancelled = replayRes.rows.some(
+          const ownReplayRows = replayRes.rows.filter(
+            (r): r is { job_id: string; run_id: string; node_id: string; status: string; revision?: string } =>
+              Boolean(r.job_id && r.node_id && r.status),
+          );
+          const hasFailedOrCancelled = ownReplayRows.some(
             r => r.status === 'failed' || r.status === 'cancelled',
           );
           if (!hasFailedOrCancelled) {
             const replayedByNode = new Map<string, TvInternalEditorStitchJobItem>();
-            for (const r of replayRes.rows) {
+            for (const r of ownReplayRows) {
               if (!replayedByNode.has(r.node_id)) {
                 replayedByNode.set(r.node_id, {
                   jobId: r.job_id,
@@ -2923,8 +2933,9 @@ export function internalSuperAgentRoutes(
               }
             }
 
-            // If the original mixed batch reused active jobs from earlier runs for some target editors,
-            // resolve those sibling jobs on the same replayRevision so replay never drops editors or re-enqueues them.
+            // If the original mixed or all-reused batch reused active jobs from earlier runs for some or all
+            // target editors, resolve those sibling jobs on the same replayRevision so replay never drops
+            // editors or re-enqueues them even after they finish.
             const missingTargetIds = targetEditorIds.filter(id => !replayedByNode.has(id));
             let siblingFailedOrMissing = false;
             if (missingTargetIds.length > 0) {
@@ -2966,26 +2977,31 @@ export function internalSuperAgentRoutes(
               for (const [nodeId, item] of replayedByNode) {
                 if (!targetEditorIds.includes(nodeId)) orderedReplayJobs.push(item);
               }
-              const primaryReplayJob =
-                orderedReplayJobs.find(j => j.runId === deterministicRunId) ?? orderedReplayJobs[0];
-              const replayedResponse: TvInternalEditorStitchResponse = {
-                jobId: primaryReplayJob.jobId,
-                runId: primaryReplayJob.runId ?? deterministicRunId,
-                executedRunId: deterministicRunId,
-                projectId,
-                canvasId: row.canvas_id,
-                nodeId: primaryReplayJob.nodeId,
-                revision: replayRevision,
-                status: primaryReplayJob.status,
-                stage: 'stitch',
-                zeroCredit: true,
-                costCredits: '0',
-                editorNodeIds: orderedReplayJobs.map(j => j.nodeId),
-                jobIds: orderedReplayJobs.map(j => j.jobId),
-                jobs: orderedReplayJobs,
-                embedPath: embedPathFor(projectId, row.canvas_id),
-              };
-              return { status: 202 as const, body: replayedResponse };
+              if (orderedReplayJobs.length > 0) {
+                const ownPrimaryReplayJob = orderedReplayJobs.find(j => j.runId === deterministicRunId);
+                const primaryReplayJob = ownPrimaryReplayJob ?? orderedReplayJobs[0];
+                const replayExecutedRunId = ownPrimaryReplayJob
+                  ? deterministicRunId
+                  : (primaryReplayJob.runId ?? deterministicRunId);
+                const replayedResponse: TvInternalEditorStitchResponse = {
+                  jobId: primaryReplayJob.jobId,
+                  runId: primaryReplayJob.runId ?? replayExecutedRunId,
+                  executedRunId: replayExecutedRunId,
+                  projectId,
+                  canvasId: row.canvas_id,
+                  nodeId: primaryReplayJob.nodeId,
+                  revision: replayRevision,
+                  status: primaryReplayJob.status,
+                  stage: 'stitch',
+                  zeroCredit: true,
+                  costCredits: '0',
+                  editorNodeIds: orderedReplayJobs.map(j => j.nodeId),
+                  jobIds: orderedReplayJobs.map(j => j.jobId),
+                  jobs: orderedReplayJobs,
+                  embedPath: embedPathFor(projectId, row.canvas_id),
+                };
+                return { status: 202 as const, body: replayedResponse };
+              }
             }
           }
           // Prior deterministic run (or a reused sibling editor) failed/cancelled: mint a fresh runId so retry enqueues cleanly!
@@ -3334,6 +3350,21 @@ export function internalSuperAgentRoutes(
       }
 
       if (toCreate.length === 0) {
+        // Persist the deterministic run marker under deterministicRunId so subsequent requestId replays
+        // still resolve the reused editor jobs on this revision even after they finish.
+        if (deterministicRunId) {
+          await client.query(
+            `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
+             VALUES ($1, $2, $3, $4, $5::bigint)
+             ON CONFLICT (workspace_id, run_id) DO UPDATE
+             SET revision = EXCLUDED.revision
+             WHERE NOT EXISTS (
+               SELECT 1 FROM tv_jobs j
+               WHERE j.workspace_id = tv_dag_runs.workspace_id AND j.run_id = tv_dag_runs.run_id
+             )`,
+            [scope.workspaceId, projectId, row.canvas_id, deterministicRunId, currentRevision],
+          );
+        }
         const responseJobs = targetEditorIds
           .map(id => jobByEditorId.get(id))
           .filter((j): j is TvInternalEditorStitchJobItem => Boolean(j));
