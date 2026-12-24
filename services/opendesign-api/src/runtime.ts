@@ -14,7 +14,7 @@ import { createDbArchiveUploadTokenStore } from './archive/tokens.js';
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { createPresenceStore } from './collab/presence.js';
-import { Pool } from 'pg';
+import { createPool, runtimeDatabases, sessionDatabase } from './db/pool.js';
 import type { DesignRuntime } from './app.js';
 import { browserAuthorizer } from './auth/runtime-authorizer.js';
 import { createOpenGameIdentityResolver } from './auth/opengame-resolver.js';
@@ -315,12 +315,11 @@ export function createRuntimeFromEnv(
   }
   const token = env.SHELF_SERVICE_TOKEN || env.APP_SHELF_SERVICE_TOKEN;
   const archiveStorage = s3;
-  const pool = new Pool({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 10000 });
-  pool.on('error', () => {
+  const pool = createPool(env, () => {
     if (observability) observability.lens.log('error', 'pg_pool_connection_lost');
     else console.error('PostgreSQL pool connection lost');
   });
-  const db = createPgDesignDatabase(pool);
+  const { db, pilotLocks } = runtimeDatabases(pool);
   const shelfTargets = originTarget(baseUrl);
   const amrTargets = originTarget(env.AMR_API_INTERNAL_URL || env.OPENDESIGN_API_URL);
   const pilotTargets = originTarget(env.PILOT_URLS);
@@ -380,7 +379,7 @@ export function createRuntimeFromEnv(
     };
   }
   const presence = createPresenceStore(env);
-  const pilot = pilotRuntime(env, db, shelf, integration?.pilot, pilotFetch, integration?.bindBuiltinTool);
+  const pilot = pilotRuntime(env, db, shelf, integration?.pilot, pilotFetch, integration?.bindBuiltinTool, pilotLocks);
   if (pilot && integration) {
     const handle = integration.onMemberChange;
     integration.onMemberChange = async event => {
@@ -403,10 +402,15 @@ export function createRuntimeFromEnv(
         ...(amrFetch && { fetcher: amrFetch }),
       })
     : undefined;
+  let closing: Promise<void> | undefined;
+  async function close() {
+    try { presence.close(); await pilot?.close(); }
+    finally { await pool.end(); }
+  }
   return {
     ...(s3 && { s3 }),
     design: {
-      db: designDb, presence,
+      db: designDb, sessionDb: sessionDatabase(pool), presence,
       ...(mcp && { mcp }),
       ...(identityResolver && { identityResolver }),
       ...(superAgentToken && { superAgentServiceToken: superAgentToken }),
@@ -423,6 +427,6 @@ export function createRuntimeFromEnv(
       ...(shareAuth && { shareAuth }),
       ...(env.SHARE_WEB_DIST_DIR?.trim() && { shareWebDistDir: env.SHARE_WEB_DIST_DIR.trim() }),
     },
-    async close() { presence.close(); await pilot?.close(); await pool.end(); },
+    close: () => closing ??= close(),
   };
 }

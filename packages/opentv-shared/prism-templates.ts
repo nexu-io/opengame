@@ -303,11 +303,23 @@ export function mapPrismPublicationToTemplates(
     if (rows) {
       for (const [loc, row] of rows) {
         if (row.isVisible === false) continue;
+        const locTags = Array.isArray(row.tags)
+          ? [...new Set(row.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0))]
+          : undefined;
+        const locDuration = sanitizeShortText(row.durationLabel, 48);
+        const locEpisodes = sanitizeShortText(row.episodesLabel, 64);
+        const locPrompt = sanitizeShortText(row.creationPrompt, MAX_TEMPLATE_CREATION_PROMPT_CHARS);
+        const locBeats = sanitizeBeats(row.beats);
         i18n[loc] = {
           name: row.name,
           description: row.summary,
           ...(row.badge ? { badge: row.badge } : {}),
           ...(row.posterTag ? { posterTag: row.posterTag } : {}),
+          ...(locTags && locTags.length > 0 ? { tags: locTags } : {}),
+          ...(locDuration ? { durationLabel: locDuration } : {}),
+          ...(locEpisodes ? { episodesLabel: locEpisodes } : {}),
+          ...(locPrompt ? { creationPrompt: locPrompt } : {}),
+          ...(locBeats ? { beats: locBeats } : {}),
         };
       }
     }
@@ -393,4 +405,43 @@ export function mapPrismPublicationToTemplates(
   }
 
   return results;
+}
+
+/**
+ * Resolves a localized template entry from `i18n` for a given UI locale (e.g. `en-US`, `de-DE`,
+ * `pt-BR`, `ja-JP`, `zh-CN`). Handles Prism's short/lowercase keys (`en`, `de`, `pt-br`, `ja`,
+ * `zh-CN`) and falls back to English for non-Chinese locales before defaulting to primary fields.
+ */
+export function resolveTemplateLocalization(
+  i18n: Readonly<Record<string, WorkflowTemplateLocalization>> | undefined,
+  locale: string,
+): WorkflowTemplateLocalization | undefined {
+  if (!i18n) return undefined;
+  const entries = Object.entries(i18n);
+  if (entries.length === 0) return undefined;
+
+  const trimmed = locale.trim();
+  const lower = trimmed.toLowerCase();
+  const base = lower.split(/[-_]/)[0] ?? '';
+
+  // 1. Exact key match (e.g. `zh-CN` -> `zh-CN`)
+  if (i18n[trimmed]) return i18n[trimmed];
+
+  // 2. Case-insensitive exact match (e.g. `pt-BR` -> `pt-br`)
+  const ciExact = entries.find(([k]) => k.toLowerCase() === lower);
+  if (ciExact) return ciExact[1];
+
+  // 3. Base language match (e.g. `en-US` -> `en`, `de-DE` -> `de`, `ja-JP` -> `ja`)
+  if (base) {
+    const byBase = entries.find(([k]) => k.toLowerCase().split(/[-_]/)[0] === base);
+    if (byBase) return byBase[1];
+  }
+
+  // 4. For non-Chinese locales, fall back to English before letting primary Chinese bleed through.
+  if (base !== 'zh') {
+    const enMatch = entries.find(([k]) => k.toLowerCase().split(/[-_]/)[0] === 'en');
+    if (enMatch) return enMatch[1];
+  }
+
+  return undefined;
 }

@@ -263,7 +263,7 @@ export function workspacePageHref(
   // `community=real` is not an Explore community: it switches the game Community tab to recorded counts only, for
   // checking, and has to survive navigation (for example the root page redirecting to the game page).
   const realCommunityCounts = url.searchParams.get('community') === 'real';
-  for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'category', 'entry']) url.searchParams.delete(key);
+  for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'story', 'category', 'entry']) url.searchParams.delete(key);
   if (realCommunityCounts) url.searchParams.set('community', 'real');
   if (current.settings === 'mcp' || page.settings === 'mcp') url.searchParams.delete('example');
   if (currentSearchPage === 'api') url.searchParams.delete('tool');
@@ -439,9 +439,17 @@ export function workspacePageHref(
       : `/model-hub/${encodeURIComponent(page.modelHub)}`;
   } else if (page.specialty) {
     if (page.specialty.id === 'tv') {
-      const sub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
-      url.pathname = `/studios/tv${sub}`;
+      const rawSub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
+      const [subPathOnly, subSearch = ''] = rawSub.split('?');
+      url.pathname = `/studios/tv${subPathOnly}`;
       url.searchParams.delete('tvPath');
+      if (subSearch) {
+        const subParams = new URLSearchParams(subSearch);
+        const story = subParams.get('story')?.trim();
+        const mode = subParams.get('mode')?.trim().toLowerCase();
+        if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) url.searchParams.set('story', story);
+        if (mode === 'edit' || mode === 'split' || mode === 'play') url.searchParams.set('mode', mode);
+      }
     } else {
       url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;
     }

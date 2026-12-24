@@ -226,7 +226,12 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('expired');
-    expect((confirmBtn as HTMLButtonElement).disabled).toBe(true);
+    // OPEND-8758: 409 conflict replaces the primary action with a live 1-click "Refresh quote" button.
+    const refreshBtn = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Refresh quote'),
+    );
+    expect(refreshBtn).toBeDefined();
+    expect((refreshBtn as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('displays human-readable node labels, partial-stage scope ratio, and offers one-click continuation after confirming a partial stage', async () => {

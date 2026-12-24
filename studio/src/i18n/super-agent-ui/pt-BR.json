@@ -1616,5 +1616,18 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "Pop-up bloqueado pelo navegador. Permita pop-ups para este site e tente novamente.",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Aviso de sobreposição: {active} nó(s) já estão em execução e {completed} já estão concluídos. Confirmar irá regenerá-los e cobrá-los novamente.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Aviso de sobreposição: {active} nó(s) já estão em execução neste canvas. Confirmar irá executá-los e cobrá-los novamente.",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Aviso de sobreposição: {completed} nó(s) já estão concluídos. Confirmar irá regenerá-los e cobrá-los novamente."
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Aviso de sobreposição: {completed} nó(s) já estão concluídos. Confirmar irá regenerá-los e cobrá-los novamente.",
+  "Short Drama project": "Projeto de minissérie",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "A tela foi alterada ou esta cotação expirou. Atualize a cotação para continuar.",
+  "Refresh quote": "Atualizar cotação",
+  "Refreshing quote…": "Atualizando cotação…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Cotação atualizada com o estado mais recente da tela. Revise os créditos e confirme.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Não foi possível atualizar a cotação. Peça ao Super Agent para gerar uma nova cotação.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "Confirmados {count} nós ({credits} créditos). Todos os nós do fluxo nesta tela agora estão em execução ou concluídos.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Estimativa de {credits} créditos para os {count}/{total} nós restantes (inclui até {retakeCapPercent}% de margem). Os nós confirmados iniciam diretamente na tela à direita.",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "O modelo atingiu o limite de tokens de raciocínio ou saída antes de responder. Clique em “Tentar novamente” ou simplifique o pedido para continuar.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "A gravação dos arquivos foi interrompida antes de concluir, portanto os arquivos do projeto podem estar incompletos. Clique em “Tentar novamente” para continuar.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "A última gravação de arquivos foi interrompida antes de concluir, portanto alguns arquivos do projeto podem estar incompletos. Peça para eu continuar e finalizar os arquivos restantes.",
+  "TV canvas stage already covered": "Etapa da tela TV já coberta",
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "Todos os nós deste orçamento já estão em execução ou concluídos na tela. Não é necessário confirmar novamente."
 }

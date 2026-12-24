@@ -49,6 +49,7 @@ import {
   importSubtitlesFromCanvas,
   MIN_CLIP_DURATION_SEC,
   matchesMediaTarget,
+  reconcileSavedEditorTimeline,
   resolveAudioTrackKind,
   resolveMediaTrack,
   type MediaTarget,
@@ -191,10 +192,10 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const canvasTargetAspect = resolveCanvasTargetAspectRatio(canvas, projectAspectRatio);
   const [timeline, setTimeline] = useState<EditorTimelineState>(() => {
     if (editorNode?.data.editorTimeline) {
-      return editorNode.data.editorTimeline;
+      return reconcileSavedEditorTimeline(editorNode.data.editorTimeline, editorNode, canvas);
     }
     if (modal?.kind === 'video-editor' && modal.nodeId === effectiveNodeId && modal.initialTimeline) {
-      return modal.initialTimeline;
+      return reconcileSavedEditorTimeline(modal.initialTimeline, editorNode, canvas);
     }
     return buildInitialTimelineFromCanvas(
       effectiveNodeId,
@@ -229,7 +230,8 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const [submitting, setSubmitting] = useState(false);
   const [jobId, setJobId] = useState<string>();
   const renderJob = useAppStore(s => s.jobs.find(j => j.projectId === activeProjectId && j.canvasId === canvas?.id &&
-    j.kind === 'stitch' && j.nodeId === effectiveNodeId && !j.finishedAt && (!submitting || j.id === jobId)));
+    j.kind === 'stitch' && j.nodeId === effectiveNodeId && !j.finishedAt &&
+    (j.status === 'running' || j.status === 'queued') && (!submitting || j.id === jobId)));
   const rendering = submitting || Boolean(renderJob);
   const [latestRender, setLatestRender] = useState<AssetItem | null>(null);
 

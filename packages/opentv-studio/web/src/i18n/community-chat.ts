@@ -1,4 +1,4 @@
-import type { Locale } from './locale.ts';
+import { withLocaleFallback, type Locale } from './locale.ts';
 
 const discord = {
   platform: 'discord',
@@ -10,7 +10,25 @@ const discord = {
   open: 'Open #opentv',
 } as const;
 
-export const communityChat = {
+type CommunityChatEntry =
+  | {
+      readonly platform: 'feishu';
+      readonly label: string;
+      readonly title: string;
+      readonly description: string;
+      readonly open: string;
+    }
+  | {
+      readonly platform: 'discord';
+      readonly label: string;
+      readonly title: string;
+      readonly tooltip: string;
+      readonly description: string;
+      readonly join: string;
+      readonly open: string;
+    };
+
+export const communityChat: Record<Locale, CommunityChatEntry> = withLocaleFallback<CommunityChatEntry>({
   'zh-CN': {
     platform: 'feishu',
     label: '飞书交流群',
@@ -35,4 +53,4 @@ export const communityChat = {
     join: '서버 가입',
     open: '#opentv 열기',
   },
-} as const satisfies Record<Locale, object>;
+});

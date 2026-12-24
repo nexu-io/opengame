@@ -31,7 +31,7 @@ import {
 } from '@/components/canvas/canvasGuardrails';
 import { useAppStore } from '@/store/useAppStore';
 import { displayNodeLabel, openMediaLightbox, resolveMediaStageLayout } from '@/utils/nodeVisuals';
-import { countEditorSubtitles } from '@/utils/editorSubtitles';
+import { countReconciledEditorSubtitles, reconcileSavedEditorTimeline } from '@/components/workbenches/videoeditor/timelineUtils';
 import { ReviewCaptions } from '../ReviewCaptions';
 import { isEditorNodeStitching } from './editorStitchState';
 import { NodeFrame } from './NodeFrame';
@@ -64,11 +64,13 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const { sources: visualAssets, audioAssets } = plan;
   const videoAssets = visualAssets.filter(a => a.kind === 'video');
   const imageAssets = visualAssets.filter(a => a.kind === 'image');
-  const savedTimeline = nodeData.editorTimeline;
+  const savedTimeline = nodeData.editorTimeline
+    ? reconcileSavedEditorTimeline(nodeData.editorTimeline, { id, data: nodeData }, canvas)
+    : undefined;
   const saved = savedTimeline && timelineSources(savedTimeline);
   const timelineVideoCount = saved?.clips.length ?? 0;
   const timelineAudioCount = savedTimeline?.clips.filter(c => c.track !== 'video').length ?? 0;
-  const subtitleCount = countEditorSubtitles(nodeData);
+  const subtitleCount = countReconciledEditorSubtitles({ id, data: nodeData }, canvas);
   const hasRenderableClips = !(saved ?? plan).blocked;
   const blockedReason = saved ? exportTask.timeline : connectedStitchHint(exportTask, visualAssets.length, plan.missingNodes.length);
 

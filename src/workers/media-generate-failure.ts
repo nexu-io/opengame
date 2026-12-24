@@ -40,8 +40,32 @@ export function classifyMediaGenerationFailure(
   if (code.includes('MODEL_NOT_FOUND') || code.includes('INVALID_MODEL') || code.includes('UNKNOWN_MODEL')) {
     return { failureStage: 'validation', failureCode: 'invalid_input', failureCategory: 'product' };
   }
-  if (code === 'QUOTA_EXCEEDED' || code === 'BILLING_PAST_DUE' || code.includes('BALANCE') || code.includes('CREDIT') || code.includes('INSUFFICIENT_FUNDS') || code.includes('PAYMENT_REQUIRED')) {
+  if (
+    code === 'QUOTA_EXCEEDED' ||
+    code === 'BILLING_PAST_DUE' ||
+    code === 'SIGNUP_GRANT_EXHAUSTED' ||
+    code === 'SIGNUP_GRANT_EXPIRED' ||
+    code === 'SIGNUP_GRANT_INSUFFICIENT' ||
+    code === 'SIGNUP_GRANT_UNAVAILABLE' ||
+    code.includes('BALANCE') ||
+    code.includes('CREDIT') ||
+    code.includes('INSUFFICIENT_FUNDS') ||
+    code.includes('PAYMENT_REQUIRED')
+  ) {
     return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+  }
+  if (code === 'SIGNUP_GRANT_UNSUPPORTED_OPERATION') {
+    return { failureStage: 'validation', failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (
+    code === 'WORKSPACE_TASK_LEASE_UNAVAILABLE' ||
+    code === 'PAID_MEDIA_QUOTE_UNAVAILABLE' ||
+    code === 'MEDIA_SUBMIT_UNCONFIRMED' ||
+    code === 'REQUEST_STATE_UNKNOWN' ||
+    code === 'MEDIA_EXECUTION_UNKNOWN' ||
+    code === 'AUDIO_OUTCOME_UNKNOWN'
+  ) {
+    return { failureStage: mappedStage, failureCode: 'upstream_error', failureCategory: 'infra' };
   }
   if (
     code.includes('ENTITLEMENT') ||

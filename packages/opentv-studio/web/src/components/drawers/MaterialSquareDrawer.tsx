@@ -5,7 +5,12 @@ import RiUserAddLine from 'open-design-ui/icons/user-add-line';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
-import { MATERIAL_CATEGORY_TABS, OFFICIAL_MATERIAL_PRESETS } from '@shared/material-presets';
+import {
+  getMaterialPresetAllSnippets,
+  getMaterialPresetPromptSnippet,
+  MATERIAL_CATEGORY_TABS,
+  OFFICIAL_MATERIAL_PRESETS,
+} from '@shared/material-presets';
 import {
   addNodeStylePreset,
   appendPresetPromptSnippet,
@@ -52,6 +57,8 @@ export const MaterialSquareDrawer: React.FC = () => {
   }, [sourceFilter, userPresets, category]);
 
   const applyPreset = (preset: MaterialPreset) => {
+    const localizedSnippet = getMaterialPresetPromptSnippet(preset, locale);
+    const localizedName = isZh ? preset.name : preset.nameEn;
     if (presetTargetNode) {
       const { presets: nextPresets, added } = addNodeStylePreset(
         presetTargetNode.data.presets,
@@ -61,14 +68,14 @@ export const MaterialSquareDrawer: React.FC = () => {
       const allPresets = [...OFFICIAL_MATERIAL_PRESETS, ...userPresets];
       const presetById = new Map(allPresets.map((p) => [p.id, p]));
       const protectedSnippets = getAllSelectedPresetIds(presetTargetNode.data.presets)
-        .map((id) => presetById.get(id)?.promptSnippet.trim())
-        .filter(
-          (s): s is string =>
-            typeof s === 'string' && s.length > 0 && s !== preset.promptSnippet.trim(),
-        );
+        .flatMap((id) => {
+          const item = presetById.get(id);
+          return item ? getMaterialPresetAllSnippets(item) : [];
+        })
+        .filter((s) => s.length > 0 && s !== localizedSnippet);
       const nextPrompt = appendPresetPromptSnippet(
         presetTargetNode.data.prompt,
-        preset.promptSnippet,
+        localizedSnippet,
         protectedSnippets,
       );
 
@@ -95,8 +102,8 @@ export const MaterialSquareDrawer: React.FC = () => {
     const { presets: initialPresets } = addNodeStylePreset(undefined, preset.category, preset.id);
     addNode(targetType, {
       data: {
-        label: preset.category === 'character' ? `${isZh ? '角色' : 'Character'}: ${preset.name}` : preset.name,
-        prompt: preset.promptSnippet,
+        label: preset.category === 'character' ? `${isZh ? '角色' : 'Character'}: ${localizedName}` : localizedName,
+        prompt: localizedSnippet,
         aspectRatio: preset.aspectHint ?? '9:16',
         presets: initialPresets,
       },

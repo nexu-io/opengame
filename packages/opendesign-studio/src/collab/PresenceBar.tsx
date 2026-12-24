@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Button } from 'open-design-ui/button';
 import type { CollabCloudMemberDirectoryEntry } from '../shims/contracts';
 import type { CollabPresenceMember } from './collab-client';
 import styles from './PresenceBar.module.css';
@@ -156,8 +157,10 @@ export function PresenceBar({
       role="group"
       aria-label={label}
     >
-      <button
+      <Button
         type="button"
+        variant="plain"
+        data-variant="plain"
         className={styles.bar}
         aria-label={label}
         aria-expanded={open}
@@ -181,7 +184,7 @@ export function PresenceBar({
             +{overflow}
           </span>
         )}
-      </button>
+      </Button>
       {open ? (
         <div id={popoverId} className={styles.popover} role="dialog" aria-label={t('collabPresence.dialogTitle')}>
           <div className={styles.popoverHeader}>

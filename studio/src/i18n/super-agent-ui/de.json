@@ -1616,5 +1616,18 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "Pop-up vom Browser blockiert. Erlaube Pop-ups für diese Website und versuche es erneut.",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Überschneidungswarnung: {active} Knoten laufen bereits und {completed} sind bereits abgeschlossen. Eine Bestätigung generiert und berechnet sie erneut.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Überschneidungswarnung: {active} Knoten laufen bereits auf dieser Leinwand. Eine Bestätigung startet und berechnet sie erneut.",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Überschneidungswarnung: {completed} Knoten sind bereits abgeschlossen. Eine Bestätigung generiert und berechnet sie erneut."
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Überschneidungswarnung: {completed} Knoten sind bereits abgeschlossen. Eine Bestätigung generiert und berechnet sie erneut.",
+  "Short Drama project": "Kurzdrama-Projekt",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "Die Leinwand wurde geändert oder dieses Angebot ist abgelaufen. Aktualisiere das Angebot, um fortzufahren.",
+  "Refresh quote": "Angebot aktualisieren",
+  "Refreshing quote…": "Angebot wird aktualisiert…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Angebot mit dem aktuellen Leinwandstand aktualisiert. Prüfe die Credits und bestätige.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Das Angebot konnte nicht aktualisiert werden. Bitte den Super Agent um ein neues Angebot.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "{count} Knoten bestätigt ({credits} Credits). Alle verbleibenden Workflow-Knoten dieser Leinwand laufen nun oder sind abgeschlossen.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Geschätzte {credits} Credits für die verbleibenden {count}/{total} Knoten (inkl. bis zu {retakeCapPercent} % Puffer). Bestätigte Knoten starten direkt auf der rechten Leinwand.",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Das Modell hat vor einer Antwort sein Denk- oder Ausgabe-Token-Limit erreicht. Klicke auf „Erneut versuchen“ oder vereinfache die Anfrage, um fortzufahren.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "Das Schreiben der Dateien wurde vor dem Abschluss unterbrochen, sodass die Projektdateien möglicherweise unvollständig sind. Klicke auf „Erneut versuchen“, um fortzufahren.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "Der letzte Dateischreibvorgang wurde vor dem Abschluss unterbrochen, sodass einige Projektdateien möglicherweise unvollständig sind. Bitte mich fortzufahren und die restlichen Dateien fertigzustellen.",
+  "TV canvas stage already covered": "TV-Leinwand-Stufe bereits abgedeckt",
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "Alle Knoten in diesem Angebot laufen bereits oder sind auf der Leinwand abgeschlossen. Keine erneute Bestätigung nötig."
 }

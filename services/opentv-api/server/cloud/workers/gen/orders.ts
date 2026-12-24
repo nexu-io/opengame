@@ -10,7 +10,8 @@ import {
 } from '../../pilot/model-capabilities.ts';
 import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
-import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
+import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
+import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
@@ -89,7 +90,7 @@ const PERMANENT_429_CODES = new Set([
 ]);
 
 const MAX_PRE_BILLING_429_ATTEMPTS = 6;
-const MAX_PRE_BILLING_429_WINDOW_MS = 180_000;
+const MAX_PRE_BILLING_429_WINDOW_MS = 300_000;
 const PRE_BILLING_429_COUNTER_TTL_SEC = 900;
 const preBilling429Key = (ws: string, key: string) => `tv:gen:429:${ws}:${key}`;
 const fallback429Counts = new Map<string, { count: number; expiresAt: number }>();
@@ -742,6 +743,10 @@ async function finish(
         const takeKind = modality === 'image' ? 'image' : modality === 'audio' ? 'audio' : 'video';
         updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
       }
+    } else if (state === 'failed') {
+      // Always persist concrete errorCode/errorMessage onto the canvas node so failed/timed-out
+      // nodes never silently revert to blank idle state (OPEND-8748).
+      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg);
     }
     return true;
   });
@@ -1303,19 +1308,46 @@ async function dispatchEditorStitch(
     return;
   }
   const editorInputs = step.editorInputs ?? { videoNodeIds: [], audioNodeIds: [] };
-  const clips: string[] = [];
+  const editorNodeId = order.node_id ?? step.nodeId;
+  const editorNodeData = editorNodeId ? canvas.nodes.get(editorNodeId) : undefined;
+  const editorTimeline =
+    editorNodeData?.editorTimeline && typeof editorNodeData.editorTimeline === 'object'
+      ? (editorNodeData.editorTimeline as Record<string, unknown>)
+      : undefined;
+  const hasExplicitTimelineClips = Array.isArray(editorTimeline?.clips) && editorTimeline.clips.length > 0;
+  const allCanvasNodes = [...canvas.nodes.entries()].map(([id, data]) => ({
+    id,
+    type: typeof data.nodeType === 'string' ? data.nodeType : undefined,
+    data,
+  }));
+  const resolvedPlan = buildResolvedStitchPlan({
+    nodes: allCanvasNodes,
+    edges: [
+      ...editorInputs.videoNodeIds.map(source => ({ source, target: editorNodeId })),
+      ...editorInputs.audioNodeIds.map(source => ({ source, target: editorNodeId })),
+    ],
+    nodeId: editorNodeId,
+    ...(hasExplicitTimelineClips ? { timeline: editorTimeline } : {}),
+    ...(editorInputs.subtitles?.length ? { subtitles: editorInputs.subtitles } : {}),
+  });
+
+  const clips: string[] = hasExplicitTimelineClips ? [...resolvedPlan.clips] : [];
   const missingVideoIds: string[] = [];
-  for (const vidNodeId of editorInputs.videoNodeIds) {
-    const resolved = resolveNodeOutputAssetId(canvas.nodes.get(vidNodeId));
-    if (resolved) clips.push(resolved.assetId);
-    else missingVideoIds.push(vidNodeId);
+  if (!hasExplicitTimelineClips) {
+    for (const vidNodeId of editorInputs.videoNodeIds) {
+      const resolved = resolveNodeOutputAssetId(canvas.nodes.get(vidNodeId));
+      if (resolved) clips.push(resolved.assetId);
+      else missingVideoIds.push(vidNodeId);
+    }
   }
-  const audio: string[] = [];
+  const audio: string[] = hasExplicitTimelineClips ? [...resolvedPlan.audio] : [];
   const missingAudioIds: string[] = [];
-  for (const audNodeId of editorInputs.audioNodeIds) {
-    const resolved = resolveNodeOutputAssetId(canvas.nodes.get(audNodeId));
-    if (resolved) audio.push(resolved.assetId);
-    else missingAudioIds.push(audNodeId);
+  if (!hasExplicitTimelineClips) {
+    for (const audNodeId of editorInputs.audioNodeIds) {
+      const resolved = resolveNodeOutputAssetId(canvas.nodes.get(audNodeId));
+      if (resolved) audio.push(resolved.assetId);
+      else missingAudioIds.push(audNodeId);
+    }
   }
   if (missingVideoIds.length > 0 || missingAudioIds.length > 0) {
     const missing = [...missingVideoIds, ...missingAudioIds];
@@ -1365,8 +1397,11 @@ async function dispatchEditorStitch(
       orderSeq: order.order_seq,
       writeToCanvas: true,
       clips,
+      ...(resolvedPlan.clipConfigs.length > 0 ? { clipConfigs: resolvedPlan.clipConfigs } : {}),
       audio,
-      subtitles: editorInputs.subtitles ?? [],
+      ...(resolvedPlan.audioTracks.length > 0 ? { audioTracks: resolvedPlan.audioTracks } : {}),
+      subtitles: resolvedPlan.subtitles.length > 0 ? resolvedPlan.subtitles : (editorInputs.subtitles ?? []),
+      ...(Object.keys(resolvedPlan.packaging).length > 0 ? { packaging: resolvedPlan.packaging } : {}),
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to enqueue media stitch job';

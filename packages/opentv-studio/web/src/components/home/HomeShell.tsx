@@ -21,7 +21,6 @@ import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiTranslate2 from 'open-design-ui/icons/translate-2';
 import RiVipDiamondLine from 'open-design-ui/icons/vip-diamond-line';
-import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
@@ -128,13 +127,33 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
 
   const mainNav: Array<{ id: HomeTab; label: string; icon: typeof RiEditBoxLine }> = [
     { id: 'home', label: t.app.home, icon: RiEditBoxLine },
-    ...(!cloud || cloudEnabled('AdaptStudio') ? [{ id: 'remake' as const, label: t.app.adaptDrama, icon: RiFilmLine }] : []),
     ...(!cloud || cloudEnabled('InteractiveStudio') ? [{ id: 'interactive' as const, label: t.app.interactiveFilm, icon: RiGitBranchLine }] : []),
     { id: 'projects', label: t.app.projects, icon: RiKanbanView },
     { id: 'assets', label: t.app.assets, icon: RiMultiImageLine },
     ...(!cloud || cloudEnabled('RemoteMcp') ? [{ id: 'mcp' as const, label: t.app.mcp, icon: RiPlugLine }] : []),
     ...(!cloud ? [{ id: 'plugins' as const, label: t.app.plugins, icon: RiPuzzleLine }] : []),
   ];
+
+  const creationModes = mainNav.filter(({ id }) => id === 'home' || id === 'interactive');
+  const studioLinks = mainNav.filter(item => !creationModes.includes(item) && item.id !== 'projects' && item.id !== 'assets');
+
+  function studioLink(item: (typeof mainNav)[number]) {
+    return (
+      <NavLink
+        key={item.id}
+        to={homeTabToPath(item.id)}
+        end={item.id === 'home'}
+        data-current={item.id === 'home' && matchedTab === 'remake' ? 'page' : undefined}
+        className="otv-studio-subnav-item"
+        data-testid={`nav-${item.id}`}
+        onMouseEnter={() => void preloadHomeTab(item.id)}
+        onFocus={() => void preloadHomeTab(item.id)}
+        onClick={() => trackUiClick('sidebar', 'nav_item', { option_value: item.id, nav_target: item.id })}
+      >
+        {item.label}
+      </NavLink>
+    );
+  }
 
   const communityNav: Array<{ id: HomeTab; label: string; icon: typeof RiBookOpenLine }> = [
     { id: 'featured', label: t.app.featured, icon: RiSparkling2Line },
@@ -170,31 +189,8 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
       {homeMotionCss && <LazyStyle id="otv-home-motion" css={homeMotionCss} />}
       {studioEmbed && (
         <nav className="otv-studio-subnav" aria-label={t.app.home}>
-          {[...mainNav, ...communityNav]
-            .filter(({ id }) => id !== 'projects' && id !== 'assets' && id !== 'featured')
-            .map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.id}
-                to={homeTabToPath(item.id)}
-                end={item.id === 'home'}
-                className={({ isActive }) => `otv-studio-subnav-item ${isActive ? 'active' : ''}`}
-                data-testid={`nav-${item.id}`}
-                onMouseEnter={() => void preloadHomeTab(item.id)}
-                onFocus={() => void preloadHomeTab(item.id)}
-                onClick={() =>
-                  trackUiClick('sidebar', 'nav_item', {
-                    option_value: item.id,
-                    nav_target: item.id,
-                  })
-                }
-              >
-                <Icon size={14} />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
+          <div className="otv-studio-modes">{creationModes.map(studioLink)}</div>
+          {studioLinks.length > 0 && <div className="otv-studio-links">{studioLinks.map(studioLink)}</div>}
         </nav>
       )}
       {!hostChrome && !studioEmbed && (

@@ -12,7 +12,7 @@ import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrow
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 import { designClient } from '../design/designClient';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
@@ -586,6 +586,7 @@ export function ConversationStream({
       requestId?: string;
       keepDraftAttachments?: boolean;
       engine?: SuperAgentEngine;
+      model?: string;
       interactionTrack?: SuperAgentInteractionTrack;
       supportsChoiceCard?: boolean;
       choiceCardResponse?: SuperAgentChoiceCardResponse;
@@ -1155,8 +1156,8 @@ export function ConversationStream({
     : undefined;
   const [signInAgentId, setSignInAgentId] = useState<string | null>(null);
   const signInDialogAgent = signInAgentId ? effectiveAgents.find(item => item.id === signInAgentId) as LocalAgent | undefined : undefined;
-  /** Re-run the failed request (same text and attachments), optionally on another Agent. */
-  const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine) => {
+  /** Re-run the failed request (same text and attachments), optionally on another Agent or cloud model. */
+  const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine, model?: string) => {
     const lastUser = chat ? [...chat.messages].reverse().find(message => message.role === 'user') : undefined;
     if (!lastUser?.text.trim()) return false;
     return onSend(lastUser.text, {
@@ -1169,16 +1170,28 @@ export function ConversationStream({
       ...(lastUser.interactionTrack ? { interactionTrack: lastUser.interactionTrack } : {}),
       ...(lastUser.supportsChoiceCard !== undefined ? { supportsChoiceCard: lastUser.supportsChoiceCard } : {}),
       ...(engine ? { engine } : {}),
+      ...(model ? { model } : {}),
     });
   }, [chat, onSend]);
+  const fallbackCloudModel = useMemo(() => {
+    if (activeRuntime?.id !== PILOT_RUNTIME_ID || chat?.state !== 'failed') return undefined;
+    const models = activeAgent?.models ?? [];
+    const currentModel = chat.model || (selection.model !== 'default' ? selection.model : undefined);
+    const candidate = models.find(item => item.default && item.id !== currentModel)
+      ?? models.find(item => item.id !== currentModel);
+    if (!candidate) return undefined;
+    return { id: candidate.id, label: candidate.label || candidate.id };
+  }, [activeAgent?.models, activeRuntime?.id, chat?.model, chat?.state, selection.model]);
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   const pendingApprovals = chat?.approvals ?? [];
   const hasPendingApproval = pendingApprovals.length > 0;
   useImperativeHandle(catalogComposerRef, () => (conversationId, prompt) => {
-    if (chat?.id !== conversationId || loading || hasPendingApproval) return;
+    const activeId = chat?.id ?? null;
+    const requestedId = conversationId || null;
+    if (activeId !== requestedId || loading || hasPendingApproval) return;
     focusModeComposer();
-    composerRef.current?.appendPrompt(prompt);
+    if (prompt) composerRef.current?.appendPrompt(prompt);
   }, [chat?.id, loading, hasPendingApproval, focusModeComposer]);
   const approvalKey = pendingApprovals.map(item => item.id).join(',');
   const busy = chat?.state === 'running' || chat?.state === 'waiting';
@@ -3079,7 +3092,7 @@ export function ConversationStream({
     item => item.kind === 'design-project' && Boolean(item.projectId),
   ) ?? null;
   const activeTvArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
-    item => isTvCanvasArtifact(item),
+    item => isTvStudioArtifact(item),
   ) ?? null;
   const isMotionProjectReady = Boolean(
     chat
@@ -3596,7 +3609,7 @@ export function ConversationStream({
                       onClick={() => onOpenArtifactId(activeTvArtifact.id)}
                     >
                       <RiClapperboardLine size={14} />
-                      <span>{t('TV Studio')}</span>
+                      <span>{t('Short Drama Studio')}</span>
                     </Button>
                   )}
                 </div>
@@ -3733,6 +3746,19 @@ export function ConversationStream({
               onOpenInBrandKit={onOpenInBrandKit}
               onApprove={onApprove}
               onChooseModel={() => setModelMenuOpen(true)}
+              fallbackCloudModel={fallbackCloudModel}
+              onSwitchModelAndRetry={(modelId, mode) => {
+                if (mode === 'continue') {
+                  void onSend(t('Continue from where you stopped and finish the task.'), {
+                    interactionTrack: 'direct',
+                    supportsChoiceCard: false,
+                    keepDraftAttachments: true,
+                    model: modelId,
+                  });
+                } else {
+                  void resendFailedTurn(undefined, modelId);
+                }
+              }}
               onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
                 interactionTrack: 'direct',
                 supportsChoiceCard: false,

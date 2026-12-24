@@ -833,6 +833,46 @@ jobs:
           PR_BUDGET_SECONDS: '600'
         run: node .github/scripts/ci-timing.mjs
 
+  atlas:
+    name: Design and TV migrations
+    needs: policy
+    if: needs.policy.outputs.full == 'true' || needs.policy.outputs.opentv_only == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: atlas_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d atlas_dev"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      # Community Edition includes offline lint without requiring an Atlas Pro login.
+      - name: Validate and lint both SQL histories with Atlas v1.2.0
+        env:
+          ATLAS_NO_UPDATE_NOTIFIER: 'true'
+          DEV_URL: postgres://postgres:postgres@127.0.0.1:5432/atlas_dev?sslmode=disable
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://atlasbinaries.com/atlas/atlas-community-linux-amd64-v1.2.0 -o atlas
+          echo '19a1f09eaa5469011d2cfb07cd8bdcaa5bb39fbf7c31bd63a60ba9d9aa7f562d  atlas' | sha256sum -c -
+          chmod 0555 atlas
+          export PATH="$RUNNER_TEMP:$PATH"
+          cd "$GITHUB_WORKSPACE"
+          atlas version
+          for dir in services/opendesign-api/migrations services/opentv-api/server/db/migrations; do
+            atlas migrate validate --dir "file://$dir"
+            atlas migrate lint --dir "file://$dir" --dev-url "$DEV_URL" --latest 1
+          done
+
   cloud:
     name: Cloud backend & migrations
     needs: policy
@@ -1053,7 +1093,7 @@ jobs:
   standalone:
     # Run after skips and failures, but release the PR concurrency group on cancellation.
     if: ${{ github.event_name != 'pull_request' || !cancelled() }}
-    needs: [policy, checks, opentv, game, cloud, cloud-unit, platform-reliability, studio, distribution, windows-shim]
+    needs: [policy, checks, opentv, atlas, game, cloud, cloud-unit, platform-reliability, studio, distribution, windows-shim]
     permissions:
       contents: read
       actions: read
@@ -1111,7 +1151,7 @@ jobs:
             (process.env.GITHUB_EVENT_NAME === 'push' && (process.env.GITHUB_REF === 'refs/heads/main' || process.env.GITHUB_REF === 'refs/heads/cloud/main')) ||
             (process.env.GITHUB_EVENT_NAME === 'pull_request' && (process.env.PR_BASE_REF === 'main' || process.env.PR_BASE_REF === 'cloud/main'));
           const pilotPr = process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.PR_BASE_REF === 'pilot/mfe';
-          for (const job of ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim']) {
+          for (const job of ['policy', 'checks', 'opentv', 'atlas', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim']) {
             const result = results[job]?.result;
             const separateOutsidePR = job === 'platform-reliability' || job === 'cloud-unit' || job === 'studio';
             const cloudJob = job === 'cloud' || job === 'cloud-unit';
@@ -1123,7 +1163,7 @@ jobs:
               pilotPr;
             const required =
               job === 'policy' ||
-              (job === 'opentv' && opentvOnly === 'true') ||
+              ((job === 'opentv' || job === 'atlas') && opentvOnly === 'true') ||
               (job === 'checks' && gameRules === 'true') ||
               (job === 'windows-shim' && windowsShim === 'true') ||
               (full === 'true' && job !== 'opentv' && job !== 'windows-shim' && (!cloudJob || cloudTarget) &&

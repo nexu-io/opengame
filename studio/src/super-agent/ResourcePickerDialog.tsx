@@ -176,7 +176,7 @@ export function resourceKindLabel(kind: SuperAgentResourceKind): string {
     case 'design-skill': return 'Design skill';
     case 'design-project': return 'Design project';
     case 'motion-project': return 'Motion project';
-    case 'tv-project': return 'TV project';
+    case 'tv-project': return 'Short Drama project';
     case 'workflow': return 'Workflow';
     case 'model': return 'Model';
     case 'game-project': return 'Game project';

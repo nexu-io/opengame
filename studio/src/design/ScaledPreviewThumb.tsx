@@ -201,6 +201,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   crop,
   className = 'om-design-card-thumb',
   overlay,
+  onAuthExpired,
 }: {
   src: string;
   title: string;
@@ -215,12 +216,18 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   className?: string;
   /** Drawn over the page once it has loaded. */
   overlay?: ReactNode;
+  /** Called at most once per `src` when the isolated preview origin signals an expired preview token. */
+  onAuthExpired?: () => void;
 }) {
   const instanceId = useId();
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hoveredRef = useRef(false);
   const inViewRef = useRef(false);
+  const onAuthExpiredRef = useRef(onAuthExpired);
+  onAuthExpiredRef.current = onAuthExpired;
+  const authExpiredRef = useRef(false);
+  const authNotifiedSrcRef = useRef<string | null>(null);
   const [pageVisible, setPageVisible] = useState(() =>
     typeof document === 'undefined' ? true : !document.hidden,
   );
@@ -254,6 +261,8 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   // Another page loads in the same frame: it is not shown until it has loaded.
   useEffect(() => {
     clearReadyFallback();
+    authExpiredRef.current = false;
+    authNotifiedSrcRef.current = null;
     setLoaded(false);
     return clearReadyFallback;
   }, [thumbSrc, clearReadyFallback]);
@@ -375,22 +384,33 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   }, [shouldMount, thumbSrc, iframeEpoch]);
 
   useEffect(() => {
-    if (!shouldMount || !waitForReady) {
+    if (!shouldMount) {
       clearReadyFallback();
       return;
     }
-    const receiveReady = (event: MessageEvent) => {
-      if (event.source === iframeRef.current?.contentWindow && event.data?.type === 'om:thumb-ready') {
+    const receiveMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.data?.type === 'om:thumb-auth-expired') {
+        authExpiredRef.current = true;
+        clearReadyFallback();
+        setLoaded(false);
+        if (authNotifiedSrcRef.current !== thumbSrc) {
+          authNotifiedSrcRef.current = thumbSrc;
+          onAuthExpiredRef.current?.();
+        }
+        return;
+      }
+      if (waitForReady && event.data?.type === 'om:thumb-ready' && !authExpiredRef.current) {
         clearReadyFallback();
         setLoaded(true);
       }
     };
-    window.addEventListener('message', receiveReady);
+    window.addEventListener('message', receiveMessage);
     return () => {
       clearReadyFallback();
-      window.removeEventListener('message', receiveReady);
+      window.removeEventListener('message', receiveMessage);
     };
-  }, [shouldMount, waitForReady, clearReadyFallback]);
+  }, [shouldMount, waitForReady, thumbSrc, clearReadyFallback]);
 
   const setPlaying = (play: boolean) => {
     hoveredRef.current = play;
@@ -411,19 +431,22 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   };
 
   const handleIframeLoad = () => {
+    if (authExpiredRef.current) return;
     if (!waitForReady) {
       setLoaded(true);
     } else {
       clearReadyFallback();
       readyFallbackTimerRef.current = setTimeout(() => {
         readyFallbackTimerRef.current = null;
-        setLoaded(true);
+        if (!authExpiredRef.current) setLoaded(true);
       }, READY_FALLBACK_MS);
     }
     if (hoveredRef.current && playOnHover) {
       try {
         iframeRef.current?.contentWindow?.postMessage({ type: 'om:thumb-play', play: true }, '*');
-      } catch { /* ignore */ }
+      } catch {
+        // fail-open: sandboxed or detached iframe may reject postMessage
+      }
     }
   };
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
-import { AuthError, digest, randomToken, required } from './common.js';
+import { createPool, sessionDatabase } from '../db/pool.js';
+import { AuthError, digest, randomToken } from './common.js';
 import type { Queryable } from '../db/types.js';
 import type { Identity } from './identity.js';
 
@@ -26,12 +26,9 @@ export async function liveBrowserIdentity(db: Queryable, id: string) {
   return rows[0] ?? null;
 }
 
-export function postgresSessions(env: NodeJS.ProcessEnv) {
-  const db = new Pool({
-    connectionString: required(env.DATABASE_URL, 'DATABASE_URL'),
-    connectionTimeoutMillis: 3000, query_timeout: 5000,
-  });
-  db.on('error', () => console.error('Session database connection lost'));
+export function postgresSessions(env: NodeJS.ProcessEnv, shared?: Queryable) {
+  const owned = shared ? undefined : createPool(env);
+  const db = shared ?? sessionDatabase(owned!);
   return {
     async create(identity: Identity) {
       const token = randomToken();
@@ -60,7 +57,7 @@ export function postgresSessions(env: NodeJS.ProcessEnv) {
         WHERE id = $1 AND revoked_at IS NULL AND expires_at > NOW()`, [id, workspaceId]);
       if (!result.rowCount) throw new AuthError(401, 'UNAUTHORIZED');
     },
-    close: () => db.end(),
+    async close() { await owned?.end(); },
   };
 }
 export type Sessions = ReturnType<typeof postgresSessions>;

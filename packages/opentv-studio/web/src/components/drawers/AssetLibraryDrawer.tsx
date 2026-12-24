@@ -33,7 +33,7 @@ import {
   isCrossStudioAsset,
   toWorkspaceModalityParam,
 } from '@shared/workspace-assets';
-import { isCloud } from '@/api/cloud';
+import { cloudEnabled, isCloud } from '@/api/cloud';
 import { api } from '@/api/client';
 import { useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
@@ -300,6 +300,13 @@ export const AssetLibraryDrawer: React.FC = () => {
       if (current.activeProjectId !== activeProjectId || current.activeCanvasId !== canvasId) return;
     }
     if (asset.kind === 'model3d') {
+      if (!cloudEnabled('Sculta3D')) {
+        pushToast(
+          isZh ? '云端暂未开放 3D 导演台功能' : '3D Director Stage is not enabled in cloud mode',
+          'info',
+        );
+        return;
+      }
       const isLiveGlb = /\.(glb|gltf)$/i.test(asset.name) || /\.(glb|gltf)$/i.test(asset.relativePath);
       if (isLiveGlb) {
         const created = addNode('stage3d', {
@@ -521,7 +528,9 @@ export const AssetLibraryDrawer: React.FC = () => {
             ...(scope === 'workspace'
               ? []
               : [{ id: 'script' as const, label: isZh ? '文本/脚本' : 'Text', icon: <RiFileTextLine size={12} aria-hidden="true" /> }]),
-            { id: 'model3d', label: isZh ? '3D 模型' : '3D', icon: <ModelAssetIcon size={12} /> },
+            ...(cloudEnabled('Sculta3D')
+              ? [{ id: 'model3d' as const, label: isZh ? '3D 模型' : '3D', icon: <ModelAssetIcon size={12} /> }]
+              : []),
           ] as const
         ).map((k) => (
           <Button
@@ -604,8 +613,12 @@ export const AssetLibraryDrawer: React.FC = () => {
                     : 'Images, videos, and audio saved for your team appear here.'
                   : cloudMode
                     ? isZh
-                      ? '上传图片、视频、音频、脚本或 3D 模型，随时拖拽到画布使用。'
-                      : 'Upload images, videos, audio, scripts, or 3D models to use on the canvas.'
+                      ? cloudEnabled('Sculta3D')
+                        ? '上传图片、视频、音频、脚本或 3D 模型，随时拖拽到画布使用。'
+                        : '上传图片、视频、音频或脚本，随时拖拽到画布使用。'
+                      : cloudEnabled('Sculta3D')
+                        ? 'Upload images, videos, audio, scripts, or 3D models to use on the canvas.'
+                        : 'Upload images, videos, audio, or scripts to use on the canvas.'
                     : isZh
                       ? '上传本地图片、视频、音频、脚本或 3D 模型，或连接本地文件夹随时取用。'
                       : 'Upload local images, videos, audio, scripts, or 3D models, or link a local folder.'}

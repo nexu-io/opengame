@@ -6,14 +6,17 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownSeparator, DropdownTrigger } from 'open-design-ui/dropdown';
 import RiMoreLine from 'open-design-ui/icons/more-line';
-import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
-import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
+import RiAddLine from 'open-design-ui/icons/add-line';
+import RiFolderFill from 'open-design-ui/icons/folder-fill';
+import RiCloseLine from 'open-design-ui/icons/close-line';
+import { Dialog } from '@base-ui/react/dialog';
+import { api } from '@/api/client';
+import { RecentProjectTrack } from '../home/RecentProjects';
 import { PortalContainer } from '../../productRoot';
 import { useI18n } from '../../store/useI18n';
-import { defaultProjectCover, ProjectCover, useProjectCovers } from '../home/CardCover';
-import { Divider } from 'open-design-ui/divider';
-import RiAddLine from 'open-design-ui/icons/add-line';
-import RiEditLine from 'open-design-ui/icons/edit-line';
+import { defaultProjectCover, useProjectCovers } from '../home/CardCover';
+import { ScriptComposerControls } from './ScriptComposerControls';
+import RiFileTextLine from 'open-design-ui/icons/file-text-line';
 import RiPlayFill from 'open-design-ui/icons/play-fill';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
 import RiUploadLine from 'open-design-ui/icons/upload-line';
@@ -21,12 +24,11 @@ import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiFileCopyLine from 'open-design-ui/icons/file-copy-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShareForwardLine from 'open-design-ui/icons/share-forward-line';
-import { INTERACTIVE_TEMPLATES } from '@shared/interactive-templates';
+import { getLocalizedInteractiveTemplates, localizeInteractiveTemplateMeta } from '@shared/interactive-templates';
 import type { InteractiveStoryDocument, InteractiveStorySummary, InteractiveTemplateMeta } from '@shared/interactive-types';
 import { InteractiveShareModal } from './InteractiveShareModal';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { interactiveApi } from '@/api/interactive';
-import { productMediaUrl } from '@/api/transport';
 import { SelectDropdown } from '@/components/common/SelectDropdown';
 import { LazyStyle } from '../common/LazyStyle';
 import interactiveCss from './interactive.css?inline';
@@ -37,26 +39,16 @@ import { trackUiClick } from '@/tracking/tracert';
 import { difficultyLabels, TemplateTopologyPreview } from './TemplateTopologyPreview';
 import { deriveInteractiveHubStoriesState } from './interactiveHubState';
 
-const HUB_POSTERS = [
-  { name: 'midnight-station', focus: '50% 28%' },
-  { name: 'game-cyber-boss', focus: '50% 34%' },
-  { name: 'palace-reborn', focus: '50% 26%' },
-  { name: 'game-fantasy-fork', focus: '50% 34%' },
-  { name: 'neon-rain', focus: '50% 28%' },
-  { name: 'game-anime-mystery', focus: '50% 24%' },
-  { name: 'rooftop-sunset', focus: '50% 36%' },
-  { name: 'game-pixel-dungeon', focus: '50% 48%' },
-] as const;
-
 const row: CSSProperties = { display: 'flex', gap: 'var(--od-space-10)', alignItems: 'center', flexWrap: 'wrap' };
 const grid: CSSProperties = { display: 'grid', gap: 'var(--od-space-16)', gridTemplateColumns: 'repeat(auto-fit,minmax(min(320px,100%),1fr))' };
 const panel: CSSProperties = { display: 'grid', gap: 'var(--od-space-12)', alignContent: 'start', padding: 'var(--od-space-20)',
   background: 'var(--otv-surface-1)', border: '1px solid var(--otv-border-subtle)', borderRadius: 'var(--otv-radius-lg)' };
 
-export function ScriptImport({ zh, busy, onImport }: {
+export function ScriptImport({ zh, busy, onImport, composer }: {
   zh: boolean;
   busy: boolean;
-  onImport: (scriptText: string, title?: string) => void;
+  onImport: (scriptText: string, title?: string, aspectRatio?: '16:9' | '9:16') => void;
+  composer?: boolean;
 }) {
   const { hub } = getInteractiveStudioCopy(zh);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -64,10 +56,10 @@ export function ScriptImport({ zh, busy, onImport }: {
   const [title, setTitle] = useState('');
   const [reading, setReading] = useState(false);
   const [error, setError] = useState(false);
-  return (
-    <div className="otv-ig-script" style={{ display: 'grid', gap: 'var(--od-space-12)' }}>
-      <h3>{hub.importScript}</h3>
-      <input ref={fileInput} data-testid="interactive-script-file" type="file" hidden accept=".txt,.md,.markdown,text/plain,text/markdown"
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const send = useRef<HTMLButtonElement>(null);
+  const picker = (
+    <input ref={fileInput} data-testid="interactive-script-file" type="file" hidden accept=".txt,.md,.markdown,text/plain,text/markdown"
         onChange={async event => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
@@ -75,7 +67,9 @@ export function ScriptImport({ zh, busy, onImport }: {
           setReading(true);
           setError(false);
           try {
-            setText(await file.text());
+            const content = await file.text();
+            if (!content.trim()) { setError(true); return; }
+            setText(content);
             setTitle(file.name.replace(/\.[^.]+$/, ''));
           } catch {
             setError(true);
@@ -83,6 +77,50 @@ export function ScriptImport({ zh, busy, onImport }: {
             setReading(false);
           }
         }} />
+  );
+  if (composer) {
+    const disabled = busy || reading;
+    return (
+      <header className="otv-ig-composer otv-home-agent-inner" aria-label={hub.title}>
+        <div className="otv-composer-card">
+          {picker}
+          <div className="otv-source-row">
+            <div className="otv-source-actions">
+              <div className="otv-script-slot">
+                <Button type="button" variant="plain" className="otv-source-tile" disabled={disabled}
+                  title={title || hub.chooseFile + ' (.txt, .md)'} onClick={() => fileInput.current?.click()}>
+                  <RiFileTextLine size={19} aria-hidden="true" />
+                  <span>{title || hub.importScript}</span>
+                </Button>
+              </div>
+            </div>
+            <div className="otv-source-text">
+              <textarea ref={editor} data-testid="interactive-script-text" rows={1} aria-label={hub.script}
+                placeholder={hub.composerHint} disabled={disabled} value={text}
+                onChange={event => {
+                  setText(event.target.value);
+                  if (!event.target.value.trim()) setTitle('');
+                  setError(false);
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    send.current?.click();
+                  }
+                }} />
+              {error && <span role="alert">{hub.fileError}</span>}
+            </div>
+          </div>
+          <ScriptComposerControls zh={zh} disabled={disabled} text={text} title={title} editor={editor} send={send}
+            pick={() => fileInput.current?.click()} update={value => { setText(value); setError(false); }} onImport={onImport} />
+        </div>
+      </header>
+    );
+  }
+  return (
+    <div className="otv-ig-script" style={{ display: 'grid', gap: 'var(--od-space-12)' }}>
+      <h3>{hub.importScript}</h3>
+      {picker}
       <textarea className="otv-ig-textarea" data-testid="interactive-script-text" rows={5}
         aria-label={hub.script} disabled={reading || busy} value={text}
         onChange={event => setText(event.target.value)}
@@ -128,8 +166,8 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
     </div>;
   }
   return <section className="otv-ig-stack">
-    <div style={{ ...row, justifyContent: 'space-between' }}>
-      <h2>{hub.templates}</h2>
+    <div className="otv-projects-heading" style={row}>
+      <strong role="heading" aria-level={2}>{hub.templates}</strong>
       <Button size="sm" variant="ghost" icon={<RiRefreshLine />} data-testid="interactive-refresh-templates"
         disabled={refreshing || busy} onClick={onRefresh}>
         {hub.refreshTemplates}
@@ -182,38 +220,26 @@ export function InteractiveHubView() {
   const { hub, isZh: zh } = getInteractiveStudioCopy(locale);
   const shareCopy = getInteractiveShareCopy(locale);
   const projects = useAppStore(state => state.projects);
-  const activeProjectId = useAppStore(state => state.activeProjectId);
   const createProject = useAppStore(state => state.createProject);
   const deleteProject = useAppStore(state => state.deleteProject);
   const pushToast = useAppStore(state => state.pushToast);
   const navigate = useNavigate();
   const [stories, setStories] = useState<InteractiveStorySummary[]>();
-  const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(INTERACTIVE_TEMPLATES);
+  const [templates, setTemplates] = useState<InteractiveTemplateMeta[]>(() => getLocalizedInteractiveTemplates(locale));
   const [refreshingTemplates, setRefreshingTemplates] = useState(false);
   const [creatingTemplateId, setCreatingTemplateId] = useState<string | null>(null);
   const [shareTarget, setShareTarget] = useState<{ projectId: string; story: InteractiveStoryDocument } | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [projectId, setProjectId] = useState(activeProjectId);
-  const [canvasId, setCanvasId] = useState('');
-  const canvasPanel = useRef<HTMLElement>(null);
-  const scriptPanel = useRef<HTMLElement>(null);
   const templateReqSeq = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const project = projects.find(item => item.id === projectId) ?? projects[0];
-  const canvas = project?.canvases.find(item => item.id === (canvasId || project.activeCanvasId)) ?? project?.canvases[0];
-  const featured = templates.find(template => template.featured) ?? templates[0];
-  const latestStory = stories?.[0];
   const {
     storiesLoading,
-    showMyStoriesSection,
-    showResumeSkeleton,
-    featuredCtaVariant,
   } = deriveInteractiveHubStoriesState(stories, loadError);
   useEffect(() => {
     let cancelled = false;
@@ -225,10 +251,11 @@ export function InteractiveHubView() {
   }, [reload]);
 
   useEffect(() => {
+    setTemplates(getLocalizedInteractiveTemplates(locale));
     const reqId = ++templateReqSeq.current;
     interactiveApi.listTemplates({ locale }).then(result => {
       if (mounted.current && reqId === templateReqSeq.current && result.templates.length > 0) {
-        setTemplates(result.templates);
+        setTemplates(result.templates.map(item => localizeInteractiveTemplateMeta(item, locale)));
       }
     }).catch(() => {
       // fail-open: keep bundled built-in interactive templates if catalog fetch fails.
@@ -242,7 +269,9 @@ export function InteractiveHubView() {
     setRefreshingTemplates(true);
     interactiveApi.listTemplates({ locale, refresh: true }).then(result => {
       if (!mounted.current || reqId !== templateReqSeq.current) return;
-      if (result.templates.length > 0) setTemplates(result.templates);
+      if (result.templates.length > 0) {
+        setTemplates(result.templates.map(item => localizeInteractiveTemplateMeta(item, locale)));
+      }
       if (result.syncError) pushToast(result.syncError, 'error');
     }).catch(error => {
       if (!mounted.current || reqId !== templateReqSeq.current) return;
@@ -252,13 +281,13 @@ export function InteractiveHubView() {
     });
   }
 
-  function open(owner: string, id: string, play = false, targetCanvasId?: string) {
+  function open(owner: string, id: string, play = false, canvasId?: string) {
     const params = new URLSearchParams({ story: id });
     if (play) {
       params.set('mode', 'play');
       trackUiClick('interactive', 'play_story', { work_id: owner, trigger: 'hub' });
     }
-    void navigate(`${buildWorkspacePath(owner, 'interactive', targetCanvasId)}?${params}`);
+    void navigate(`${buildWorkspacePath(owner, 'interactive', canvasId)}?${params}`);
   }
   async function run(operation: () => Promise<void>) {
     if (busy) return;
@@ -285,7 +314,7 @@ export function InteractiveHubView() {
         const template = templates.find(item => item.id === body.templateId);
         const owner = await createProject({
           name: template?.title ?? body.title ?? hub.untitled,
-          aspectRatio: template?.aspectRatio ?? '16:9', launchAgent: false,
+          aspectRatio: template?.aspectRatio ?? body.aspectRatio ?? '16:9', launchAgent: false,
         });
         ownerId = owner.id;
         const { story } = await interactiveApi.createStory(owner.id, body);
@@ -307,252 +336,173 @@ export function InteractiveHubView() {
   const t = useI18n();
   const portal = use(PortalContainer);
   const covers = useProjectCovers(projects);
-  const library = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const [edges, setEdges] = useState({ left: false, right: false });
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const activeProjectId = useAppStore(state => state.activeProjectId);
+  const [projectId, setProjectId] = useState(activeProjectId);
+  const [canvasId, setCanvasId] = useState('');
+  const project = projects.find(item => item.id === projectId) ?? projects[0];
+  const [loaded, setLoaded] = useState<{ id: string; canvases: { id: string; name: string }[] }>();
+  const remoteId = canvasOpen && project && !project.canvases.length ? project.id : undefined;
   useEffect(() => {
-    const el = library.current;
-    if (!el || !stories?.length) return;
-    const update = () => {
-      const left = el.scrollLeft > 1;
-      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-      setEdges(prev => prev.left === left && prev.right === right ? prev : { left, right });
+    if (!remoteId) return;
+    let cancelled = false;
+    setLoaded(undefined);
+    void api.listCanvases(remoteId).then(docs => {
+      if (!cancelled) setLoaded({ id: remoteId, canvases: docs.map(({ id, name }) => ({ id, name })) });
+    }).catch(() => {
+      if (cancelled) return;
+      setLoaded({ id: remoteId, canvases: [] });
+      pushToast(hub.operationFailed, 'error');
+    });
+    return () => { cancelled = true; };
+  }, [remoteId, pushToast, hub.operationFailed]);
+  const canvases = remoteId ? (loaded?.id === remoteId ? loaded.canvases : []) : project?.canvases ?? [];
+  const canvas = canvases.find(item => item.id === (canvasId || project?.activeCanvasId)) ?? canvases[0];
+  const films = [...(stories ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((item, index) => {
+    const sources = covers.get(item.projectId) ?? [defaultProjectCover(index)];
+    const status = item.publishable ? hub.ready : item.errorCount ? hub.issues(item.errorCount) : hub.reviewNeeded;
+    return {
+      id: `${item.projectId}:${item.id}`,
+      name: item.title.trim() || hub.untitled,
+      updatedAt: item.updatedAt,
+      sources: item.coverUrl ? [item.coverUrl, ...sources] : sources,
+      details: `${hub.filmStats(item)} · ${status}`,
+      onOpen: () => open(item.projectId, item.id),
+      disabled: busy,
+      loading: false,
+      testId: `interactive-story-${item.id}`,
+      actions: (
+        <div className="otv-film-menu">
+          <Dropdown>
+            <DropdownTrigger render={<IconButton size="sm" variant="ghost" icon={<RiMoreLine />} disabled={busy}
+              aria-label={t.workspace.moreActions} title={t.workspace.moreActions} data-testid={`interactive-more-${item.id}`} />} />
+            <DropdownContent container={portal} placement="bottom-end" positionerClassName="otv-od-positioner">
+              <DropdownItem icon={<RiPlayFill />} data-testid={`interactive-play-${item.id}`}
+                onClick={() => open(item.projectId, item.id, true)}>{hub.playNow}</DropdownItem>
+              {standalone && <DropdownItem icon={<RiShareForwardLine />} disabled={busy}
+                data-testid={`interactive-share-${item.id}`}
+                onClick={() => void run(async () => {
+                  trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'open', trigger: 'hub' });
+                  const loaded = await interactiveApi.getStory(item.projectId, item.id);
+                  setShareTarget({ projectId: item.projectId, story: loaded.story });
+                })}
+              >{shareCopy.manageShare}</DropdownItem>}
+              {standalone && item.share?.status === 'published' && item.share.url && (
+                <DropdownItem
+                  icon={<RiFileCopyLine />}
+                  disabled={busy}
+                  aria-label={shareCopy.copyQuickLink}
+                  title={shareCopy.copyQuickLink}
+                  data-testid={`interactive-copy-share-${item.id}`}
+                  onClick={() => {
+                    const url = item.share?.url;
+                    if (!url) return;
+                    trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'copy', trigger: 'hub' });
+                    if (!navigator.clipboard?.writeText) {
+                      pushToast(shareCopy.copyFailed, 'error');
+                      return;
+                    }
+                    void navigator.clipboard.writeText(url).then(
+                      () => pushToast(shareCopy.copied, 'success'),
+                      () => pushToast(shareCopy.copyFailed, 'error'),
+                    );
+                  }}
+                >{shareCopy.copyQuickLink}</DropdownItem>
+              )}
+              {standalone && <DropdownSeparator />}
+              <DropdownItem icon={<RiDeleteBinLine />} disabled={busy} aria-label={hub.deleteFilm}
+                data-testid={`interactive-delete-${item.id}`} onClick={() => {
+                  if (!window.confirm(hub.confirmDelete(item.title))) return;
+                  void run(async () => {
+                    await interactiveApi.deleteStory(item.projectId, item.id);
+                    setStories(previous => previous?.filter(story => story.id !== item.id || story.projectId !== item.projectId));
+                  });
+                }}>{hub.deleteFilm}</DropdownItem>
+            </DropdownContent>
+          </Dropdown>
+        </div>
+      ),
     };
-    update();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    observer?.observe(el);
-    el.addEventListener('scroll', update, { passive: true });
-    return () => {
-      observer?.disconnect();
-      el.removeEventListener('scroll', update);
-    };
-  }, [stories, expanded]);
-
-  function scrollStories(direction: number) {
-    const el = library.current;
-    if (!el || el.children.length < 2) return;
-    const step = el.children[1].getBoundingClientRect().left - el.children[0].getBoundingClientRect().left;
-    el.scrollBy({ left: direction * step });
-  }
-
-  const myStoriesSection = showMyStoriesSection && (
-    <section className="otv-ig-stack" aria-busy={storiesLoading || undefined}>
-      <div className="otv-ig-library-head">
-        <h2>{hub.myFilms}</h2>
-        {!!stories?.length && (expanded || edges.left || edges.right) && (
-          <div className="otv-ig-library-controls">
-            <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {expanded ? hub.collapse : hub.expandAll}
-            </Button>
-            {!expanded && <>
-              <IconButton size="sm" variant="ghost" aria-label={t.home.scrollLeft} icon={<RiArrowLeftSLine />}
-                disabled={!edges.left} onClick={() => scrollStories(-1)} />
-              <IconButton size="sm" variant="ghost" aria-label={t.home.scrollRight} icon={<RiArrowRightSLine />}
-                disabled={!edges.right} onClick={() => scrollStories(1)} />
-            </>}
-          </div>
-        )}
+  });
+  const myStoriesSection = (
+    <section className="otv-home-hero-grid" data-projects={Math.max(2, films.length)} aria-busy={storiesLoading || undefined}>
+      <div className="otv-projects-heading">
+        <strong>{t.home.recentProjects}</strong>
+        <Button size="sm" variant="plain" style={{ visibility: films.length ? 'visible' : 'hidden' }}
+          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? hub.collapse : t.home.viewAllProjects + ' ›'}
+        </Button>
       </div>
-      <div
-        className="otv-ig-library"
-        data-testid={storiesLoading ? 'interactive-stories-skeleton' : 'interactive-story-list'}
-        ref={library}
-        data-expanded={expanded || undefined}
-      >
-        {storiesLoading ? (
-          [0, 1, 2].map(idx => (
-            <div key={idx} className="otv-film-card otv-ig-skeleton-card" aria-hidden="true">
-              <div className="otv-film-cover" />
-              <div className="otv-film-body">
-                <span className="otv-ig-skel-line is-title" />
-                <span className="otv-ig-skel-line is-md" />
-                <div className="otv-ig-skel-actions">
-                  <span className="otv-ig-skel-pill" />
-                  <span className="otv-ig-skel-pill" />
-                </div>
-              </div>
-            </div>
-          ))
-        ) : loadError ? (
-          <Button variant="outline" onClick={() => setReload(reload + 1)}>{hub.loadFailed}</Button>
-        ) : stories?.map((item, index) => {
-          const title = item.title.trim() || hub.untitled;
-          const projectName = item.projectName?.trim();
-          const projectLabel = projectName && projectName !== title ? projectName : null;
-          const sources = covers.get(item.projectId) ?? [defaultProjectCover(index)];
-          return (
-            <article key={`${item.projectId}:${item.id}`} className="otv-film-card" data-testid={`interactive-story-${item.id}`}>
-              <div className="otv-film-cover">
-                <ProjectCover sources={item.coverUrl ? [item.coverUrl, ...sources] : sources} />
-                {projectLabel && <span title={projectLabel}>{projectLabel}</span>}
-                {standalone && item.share?.status === 'published' && (
-                  <span data-testid={`interactive-shared-badge-${item.id}`}>
-                    {typeof item.share.plays === 'number' ? shareCopy.sharedWithPlays(item.share.plays) : shareCopy.sharedBadge}
-                  </span>
-                )}
-              </div>
-              <div className="otv-film-body">
-                <div className="otv-film-title">
-                  <h3 title={title}>{title}</h3>
-                  <span className="otv-film-status" data-ready={item.publishable || undefined}>
-                    {item.publishable ? hub.ready : item.errorCount ? hub.issues(item.errorCount) : hub.reviewNeeded}
-                  </span>
-                </div>
-                <div className="otv-film-stats">{hub.filmStats(item)}</div>
-                <div className="otv-film-actions">
-                  <Button size="sm" className="otv-film-edit" disabled={busy} onClick={() => open(item.projectId, item.id)}>{hub.edit}</Button>
-                  <Button size="sm" variant="secondary" icon={<RiPlayFill />} disabled={busy} data-testid={`interactive-play-${item.id}`}
-                    onClick={() => open(item.projectId, item.id, true)}>{hub.playNow}</Button>
-                  <Dropdown>
-                    <DropdownTrigger render={<IconButton size="sm" variant="ghost" icon={<RiMoreLine />} disabled={busy}
-                      aria-label={t.workspace.moreActions} title={t.workspace.moreActions} data-testid={`interactive-more-${item.id}`} />} />
-                    <DropdownContent container={portal} placement="bottom-end" positionerClassName="otv-od-positioner">
-                      {standalone && <DropdownItem icon={<RiShareForwardLine />} disabled={busy}
-                        data-testid={`interactive-share-${item.id}`}
-                        onClick={() => void run(async () => {
-                          trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'open', trigger: 'hub' });
-                          const loaded = await interactiveApi.getStory(item.projectId, item.id);
-                          setShareTarget({ projectId: item.projectId, story: loaded.story });
-                        })}
-                      >{shareCopy.manageShare}</DropdownItem>}
-                      {standalone && item.share?.status === 'published' && item.share.url && (
-                        <DropdownItem
-                          icon={<RiFileCopyLine />}
-                          disabled={busy}
-                          aria-label={shareCopy.copyQuickLink}
-                          title={shareCopy.copyQuickLink}
-                          data-testid={`interactive-copy-share-${item.id}`}
-                          onClick={() => {
-                            const url = item.share?.url;
-                            if (!url) return;
-                            trackUiClick('interactive', 'share_story', { work_id: item.projectId, option_value: 'copy', trigger: 'hub' });
-                            if (!navigator.clipboard?.writeText) {
-                              pushToast(shareCopy.copyFailed, 'error');
-                              return;
-                            }
-                            void navigator.clipboard.writeText(url).then(
-                              () => pushToast(shareCopy.copied, 'success'),
-                              () => pushToast(shareCopy.copyFailed, 'error'),
-                            );
-                          }}
-                        >{shareCopy.copyQuickLink}</DropdownItem>
-                      )}
-                      {standalone && <DropdownSeparator />}
-                      <DropdownItem icon={<RiDeleteBinLine />} disabled={busy} aria-label={hub.deleteFilm}
-                        data-testid={`interactive-delete-${item.id}`} onClick={() => {
-                          if (!window.confirm(hub.confirmDelete(item.title))) return;
-                          void run(async () => {
-                            await interactiveApi.deleteStory(item.projectId, item.id);
-                            setStories(previous => previous?.filter(story => story.id !== item.id || story.projectId !== item.projectId));
-                          });
-                        }}>{hub.deleteFilm}</DropdownItem>
-                    </DropdownContent>
-                  </Dropdown>
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+      <Button variant="plain" className="otv-hero-card otv-hero-card--canvas" disabled={busy}
+        data-testid="interactive-create-blank" onClick={() => create({ mode: 'blank' })}>
+        <span className="otv-hero-plus-tile" aria-hidden="true"><RiAddLine size={22} /></span>
+        <span className="otv-hero-title">{hub.newFilm}</span>
+      </Button>
+      <Button variant="plain" className="otv-hero-card otv-hero-card--import" disabled={busy}
+        data-testid="interactive-open-canvas" onClick={() => setCanvasOpen(true)}>
+        <span className="otv-hero-folder-icon" aria-hidden="true"><RiFolderFill size={32} /><span className="otv-hero-folder-sheets" /></span>
+        <span className="otv-hero-title">{hub.importCanvas}</span>
+      </Button>
+      {films.length > 0 && <RecentProjectTrack items={films} expanded={expanded} label={t.home.recentProjects} />}
+      {loadError && <Button variant="outline" onClick={() => setReload(reload + 1)}>{hub.loadFailed}</Button>}
     </section>
   );
   return (
     <div className="otv-ig-hub" data-testid="interactive-hub">
       <LazyStyle id="interactive" css={interactiveCss} />
       <LazyStyle id="interactive-hub" css={interactiveHubCss} />
-      <header className="otv-ig-hub-hero" aria-labelledby="otv-ig-hub-title">
-        <div className="otv-ig-poster-strip" aria-hidden="true">
-          <div className="otv-ig-poster-track" style={{ '--poster-count': HUB_POSTERS.length } as CSSProperties}>
-            {[0, 1].map(copy => (
-              <div className="otv-ig-poster-set" key={copy}>
-                {HUB_POSTERS.map(({ name, focus }) => (
-                  <img
-                    key={name}
-                    src={productMediaUrl(`/stills/ig-${name}.webp`)}
-                    style={{ objectPosition: focus }}
-                    alt=""
-                    decoding="async"
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="otv-ig-hub-intro">
-          <h1 id="otv-ig-hub-title">{hub.title}</h1>
-          <p>{hub.subtitle}</p>
-        </div>
-        <div className="otv-ig-hub-actions">
-          {showResumeSkeleton ? (
-            <span
-              className="otv-ig-skel-cta"
-              aria-hidden="true"
-              data-testid="interactive-resume-skeleton"
-            />
-          ) : latestStory && (
-            <Button icon={<RiEditLine />} data-testid="interactive-resume-latest" disabled={busy}
-              onClick={() => open(latestStory.projectId, latestStory.id)}>
-              {hub.resume(latestStory.title)}
-            </Button>
-          )}
-          <Button variant={featuredCtaVariant} icon={<RiPlayFill />} data-testid="interactive-create-featured"
-            disabled={busy} onClick={() => create({ mode: 'template', templateId: featured.id })}>
-            {hub.tryFeatured(featured.title)}
-          </Button>
-          <Button variant="secondary" icon={<RiAddLine />} data-testid="interactive-create-blank"
-            disabled={busy} onClick={() => create({ mode: 'blank' })}>{hub.newBlank}</Button>
-          <Button variant="secondary" onClick={() => scriptPanel.current?.querySelector('textarea')?.focus()}>
-            {hub.importScript}
-          </Button>
-          <Button variant="secondary" onClick={() => canvasPanel.current?.scrollIntoView({ block: 'center' })}>
-            {hub.importCanvas}
-          </Button>
-        </div>
-      </header>
+      <ScriptImport zh={zh} busy={busy} composer
+        onImport={(scriptText, title, aspectRatio) => create({ mode: 'script', scriptText, title, aspectRatio })} />
       <div className="otv-ig-hub-body">
         {myStoriesSection}
         <TemplateLibrary zh={zh} busy={busy} creatingTemplateId={creatingTemplateId} templates={templates}
           refreshing={refreshingTemplates} onRefresh={refreshTemplates}
           onCreate={templateId => create({ mode: 'template', templateId })} />
-        <Divider />
-        <div style={grid}>
-          <section ref={canvasPanel} className="otv-ig-card" style={panel}>
-            <h3>{hub.importExisting}</h3>
-            <SelectDropdown
-              testId="interactive-project"
-              variant="outline"
-              size="md"
-              ariaLabel={hub.selectProject}
-              placeholder={hub.noProjects}
-              disabled={busy || !projects.length}
-              value={project?.id ?? ''}
-              style={{ width: '100%' }}
-              options={projects.map(item => ({ value: item.id, label: item.name }))}
-              onValueChange={nextId => { setProjectId(nextId); setCanvasId(''); }}
-            />
-            <SelectDropdown
-              testId="interactive-canvas"
-              variant="outline"
-              size="md"
-              ariaLabel={hub.projectCanvas}
-              placeholder={hub.noCanvases}
-              disabled={busy || !canvas}
-              value={canvas?.id ?? ''}
-              style={{ width: '100%' }}
-              options={(project?.canvases ?? []).map(item => ({ value: item.id, label: item.name }))}
-              onValueChange={setCanvasId}
-            />
-            <Button data-testid="interactive-import-canvas" disabled={!project || !canvas || busy} onClick={() => void run(async () => {
-              trackUiClick('interactive', 'import_canvas', { work_id: project.id, trigger: 'hub' });
-              const { story } = await interactiveApi.importFromCanvas(project.id, { canvasId: canvas.id });
-              open(project.id, story.id, false, canvas.id);
-            })}>{hub.importCreate}</Button>
-          </section>
-          <section ref={scriptPanel} className="otv-ig-card" style={panel}>
-            <ScriptImport zh={zh} busy={busy} onImport={(scriptText, title) => create({ mode: 'script', scriptText, title })} />
-          </section>
-        </div>
       </div>
+      <Dialog.Root open={canvasOpen} onOpenChange={setCanvasOpen}>
+        <Dialog.Portal container={portal}>
+          <Dialog.Viewport className="otv-modal-backdrop">
+            <Dialog.Popup className="otv-modal otv-source-modal">
+              <div className="otv-modal-header">
+                <Dialog.Title className="otv-modal-title">{hub.importExisting}</Dialog.Title>
+                <Dialog.Close render={<IconButton variant="ghost" size="sm" aria-label={t.app.close} icon={<RiCloseLine size={16} />} />} />
+              </div>
+              <div className="otv-source-body">
+                <SelectDropdown
+                  testId="interactive-project"
+                  variant="outline"
+                  size="sm"
+                  ariaLabel={hub.selectProject}
+                  placeholder={hub.noProjects}
+                  disabled={busy || !projects.length}
+                  value={project?.id ?? ''}
+                  style={{ width: '100%' }}
+                  options={projects.map(item => ({ value: item.id, label: item.name }))}
+                  onValueChange={nextId => { setProjectId(nextId); setCanvasId(''); }}
+                />
+                <SelectDropdown
+                  testId="interactive-canvas"
+                  variant="outline"
+                  size="sm"
+                  ariaLabel={hub.projectCanvas}
+                  placeholder={remoteId && loaded?.id !== remoteId ? t.app.loading : hub.noCanvases}
+                  disabled={busy || !canvas}
+                  value={canvas?.id ?? ''}
+                  style={{ width: '100%' }}
+                  options={canvases.map(item => ({ value: item.id, label: item.name }))}
+                  onValueChange={setCanvasId}
+                />
+                <Button data-testid="interactive-import-canvas" disabled={!project || !canvas || busy} onClick={() => void run(async () => {
+                  trackUiClick('interactive', 'import_canvas', { work_id: project.id, trigger: 'hub' });
+                  const { story } = await interactiveApi.importFromCanvas(project.id, { canvasId: canvas.id });
+                  open(project.id, story.id, false, canvas.id);
+                })}>{hub.importCreate}</Button>
+              </div>
+            </Dialog.Popup>
+          </Dialog.Viewport>
+        </Dialog.Portal>
+      </Dialog.Root>
       {standalone && shareTarget && (
         <InteractiveShareModal
           projectId={shareTarget.projectId}

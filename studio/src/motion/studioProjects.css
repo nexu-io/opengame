@@ -70,6 +70,12 @@
 }
 .om-tv-asset-subtabs {
   justify-self: start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+[data-motion-studio] .om-choice-tabs.om-tv-asset-subtabs .om-nav-item {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Unified project card overlays & creator footer (aligned with OpenDesign Cloud cards) */

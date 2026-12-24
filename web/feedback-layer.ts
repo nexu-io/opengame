@@ -6,10 +6,11 @@ export function mountFeedbackLayer(element: HTMLElement): () => void {
   element.before(marker);
   const originalPopover = element.getAttribute('popover');
   const canPopover = typeof element.showPopover === 'function';
-  const modalSelector = 'dialog[open], [data-feedback-modal][data-open]';
+  const customModalSelector = '[data-feedback-modal][data-open], [data-slot="modal-panel"][data-odui-component="modal"][data-open]';
+  const modalSelector = `dialog[open], ${customModalSelector}`;
   let dialogs = Array.from(doc.querySelectorAll<HTMLElement>(modalSelector));
   const isModal = (dialog: HTMLElement) => {
-    if (!(dialog instanceof HTMLDialogElement)) return dialog.matches('[data-feedback-modal][data-open]');
+    if (!(dialog instanceof HTMLDialogElement)) return dialog.matches(customModalSelector);
     try { return dialog.matches(':modal'); } catch { return dialog.open; }
   };
   const refresh = () => {
@@ -28,7 +29,7 @@ export function mountFeedbackLayer(element: HTMLElement): () => void {
     let changed = false;
     for (const record of records) {
       if (record.type === 'attributes' && record.target instanceof HTMLElement
-        && (record.target instanceof HTMLDialogElement || record.target.hasAttribute('data-feedback-modal'))) {
+        && (record.target instanceof HTMLDialogElement || record.target.matches('[data-feedback-modal], [data-slot="modal-panel"][data-odui-component="modal"]'))) {
         const dialog = record.target;
         dialogs = dialogs.filter(item => item !== dialog);
         if (dialog.matches(modalSelector)) dialogs.push(dialog);
@@ -43,7 +44,7 @@ export function mountFeedbackLayer(element: HTMLElement): () => void {
     }
     if (changed || dialogs.some(dialog => !dialog.isConnected)) refresh();
   });
-  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-open', 'data-feedback-modal', 'aria-hidden', 'data-base-ui-inert'] });
+  observer.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-open', 'data-feedback-modal', 'data-slot', 'data-odui-component', 'aria-hidden', 'data-base-ui-inert'] });
   const onToggle = (event: Event) => {
     const target = event.target;
     // An unrelated popover opened later must not cover existing feedback.

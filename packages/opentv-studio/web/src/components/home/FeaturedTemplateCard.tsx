@@ -27,9 +27,8 @@ export function FeaturedTemplateCard({
   preview, actionTestId, actionLabel, disabled, loading, onUse,
 }: FeaturedTemplateCardProps) {
   const t = useI18n();
-  const zh = useAppStore(s => s.locale === 'zh-CN');
   const fallback = <span className="otv-featured-fallback" aria-hidden="true">{title}</span>;
-  const actionText = mode === 'canvas' ? t.home.useTemplate : (zh ? '做同款' : 'Remix');
+  const actionText = mode === 'canvas' ? t.home.useTemplate : t.featuredWall.remix;
   const action = (
     <span className={buttonClasses('primary', buttonSizes.lg)}>
       {actionText}

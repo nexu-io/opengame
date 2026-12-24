@@ -207,12 +207,13 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     expect(openExternalSpy).toHaveBeenCalledWith('https://router.open-design.ai/?od_locale=en');
   });
 
-  it('shows Marketing Studio and TV Studio in the primary studios top bar when enabled and hides Marketing Studio when gated off', () => {
+  it('shows Marketing Studio and Short Drama Studio in the primary studios top bar when enabled and hides Marketing Studio when gated off', () => {
     const onChooseStudio = vi.fn();
     const el = renderTopNav('en', { onChooseStudio });
     const adsBtn = el.querySelector<HTMLButtonElement>('.om-home-topnav-links button[data-studio="ads"]');
     expect(adsBtn?.textContent?.trim()).toBe('Marketing Studio');
-    expect(el.querySelector('.om-home-topnav-links [data-studio="tv"]')).not.toBeNull();
+    const tvBtn = el.querySelector<HTMLButtonElement>('.om-home-topnav-links button[data-studio="tv"]');
+    expect(tvBtn?.textContent?.trim()).toBe('Short Drama Studio');
 
     act(() => {
       adsBtn!.click();

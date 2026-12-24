@@ -7,6 +7,8 @@ import RiBookmarkLine from 'open-design-ui/icons/bookmark-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiDeleteBinLine from 'open-design-ui/icons/delete-bin-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
+import RiScissorsCutLine from 'open-design-ui/icons/scissors-cut-line';
+import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import { DuplicateIcon } from '@/components/common/ToolIcons';
 import { Button } from 'open-design-ui/button';
 import { Divider } from 'open-design-ui/divider';
@@ -17,8 +19,11 @@ export interface MultiSelectBarProps {
   selectedCount: number;
   isZh: boolean;
   runDisabledReason?: string;
+  canSendToEditor?: boolean;
   onAlign: (mode: AlignMode) => void;
   onRunSelected: () => void;
+  onAddToChat?: () => void;
+  onSendToEditor?: () => void;
   onSaveSubgraph?: () => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
@@ -29,8 +34,11 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
   selectedCount,
   isZh,
   runDisabledReason,
+  canSendToEditor = false,
   onAlign,
   onRunSelected,
+  onAddToChat,
+  onSendToEditor,
   onSaveSubgraph,
   onDuplicateSelected,
   onDeleteSelected,
@@ -110,6 +118,34 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
       >
         <span>{isZh ? '批量运行' : 'Run Selected'}</span>
       </Button>
+
+      {onAddToChat && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="multiselect-add-to-chat"
+          icon={<RiSparkling2Line size={13} aria-hidden="true" />}
+          onClick={onAddToChat}
+          title={isZh ? '将所选节点上下文带入 AI 对话' : 'Attach selected nodes to AI Chat'}
+        >
+          <span>{isZh ? '添加到对话' : 'Add to Chat'}</span>
+        </Button>
+      )}
+
+      {onSendToEditor && canSendToEditor && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="multiselect-send-to-editor"
+          icon={<RiScissorsCutLine size={13} aria-hidden="true" />}
+          onClick={onSendToEditor}
+          title={isZh ? '将所选媒体节点导入多轨剪辑工作台' : 'Send selected media clips to Video Editor'}
+        >
+          <span>{isZh ? '去剪辑' : 'Edit'}</span>
+        </Button>
+      )}
 
       {onSaveSubgraph && (
         <Button

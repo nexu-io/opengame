@@ -32,16 +32,19 @@ function mount(x = 100, y = 200, mvpEditor = true) {
 }
 
 function click(label: string) {
-  const button = Array.from(document.querySelectorAll("button")).find(el => el.textContent === label);
-  expect(button).toBeTruthy();
-  act(() => button!.click());
+  const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"], button')).find(
+    (el) => el.textContent === label,
+  );
+  expect(item).toBeTruthy();
+  act(() => item!.click());
 }
 
 it("escapes the clipping panel while retaining locale and MVP menu actions", () => {
   const { host, onClose, onDelete, onRename } = mount();
   const menu = document.querySelector('[role="menu"]')!;
   expect(host.contains(menu)).toBe(false);
-  expect(menu.parentElement?.parentElement).toBe(document.body);
+  expect(menu.closest("[data-base-ui-portal]")?.parentElement).toBe(document.body);
+  expect(menu.getAttribute("data-odui-component")).toBe("context-menu");
   expect(Array.from(menu.querySelectorAll('[role="menuitem"]')).map(el => el.textContent)).toEqual(["重命名", "删除"]);
   click("重命名");
   expect(document.querySelector("input")?.value).toBe("clip.mp4");

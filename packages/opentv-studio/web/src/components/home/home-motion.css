@@ -87,9 +87,7 @@
     transition: rotate 320ms var(--home-ease), scale 160ms var(--home-ease);
   }
 
-  .otv-home-view .otv-hero-folder-icon {
-    display: inline-flex;
-    position: relative;
+  .otv-hero-folder-icon {
     transition: scale 150ms var(--home-ease);
   }
 

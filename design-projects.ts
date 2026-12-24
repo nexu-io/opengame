@@ -1750,6 +1750,20 @@ export class DesignProjects {
     return this.local;
   }
 
+  /**
+   * Signs a fresh cloud preview base URL for `projectId` when cloud preview signing is configured,
+   * or returns undefined on desktop or when `projectId` cannot carry a signed preview token (OPEND-8724).
+   */
+  signPreviewBase(projectId: string): string | undefined {
+    if (!this.previewBase) return undefined;
+    try {
+      return this.previewBase(projectId);
+    } catch {
+      // fail-open: non-UUID or unsignable project ids fall back to local raw route without crashing chat reads
+      return undefined;
+    }
+  }
+
   /** Refuses work that needs the person's own computer, which the cloud API cannot do. */
   private requireLocal(what: string): void {
     if (!this.local) throw new DesignError('UNSUPPORTED', `${what} is not available in the cloud yet`, 501);

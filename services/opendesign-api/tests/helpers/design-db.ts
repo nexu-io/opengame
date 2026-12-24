@@ -8,7 +8,7 @@ export function createSqlitePgDb(t: TestContext): TransactionalDb {
   const sql = new DatabaseSync(':memory:');
   t.after(() => sql.close());
   sql.exec('PRAGMA foreign_keys = ON;');
-  sql.exec(readFileSync(new URL('../../migrations/0003_design_core.sql', import.meta.url), 'utf8')
+  sql.exec(readFileSync(new URL('../../migrations/20261201000003_design_core.sql', import.meta.url), 'utf8')
     .replace(
       "status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved'))",
       "status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'pending_review', 'resolved'))",
@@ -65,8 +65,8 @@ export function createSqlitePgDb(t: TestContext): TransactionalDb {
     'CREATE INDEX IF NOT EXISTS design_comments_project_status ON design_project_comments (project_id, status, created_at ASC);',
   );
   for (const migration of [
-    '0005_design_project_moves.sql', '0009_design_mcp_requests.sql', '0012_design_platform_sessions.sql',
-    '0013_design_platform_member_removals.sql',
+    '20261201000005_design_project_moves.sql', '20261201000009_design_mcp_requests.sql', '20261201000012_design_platform_sessions.sql',
+    '20261201000013_design_platform_member_removals.sql',
   ]) {
     sql.exec(readFileSync(new URL('../../migrations/' + migration, import.meta.url), 'utf8')
       .replaceAll('TIMESTAMPTZ', 'TEXT')

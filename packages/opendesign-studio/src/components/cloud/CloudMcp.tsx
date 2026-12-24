@@ -1,3 +1,4 @@
+import { Button } from 'open-design-ui/button';
 import { CloudToolbarButton } from './CloudToolbarButton';
 import type { DesignMcpToken } from '../../shims/contracts';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -95,7 +96,7 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
     aria-labelledby={heading} onCancel={close} onClose={close}>
     <div className={styles.row}>
       <h2 id={heading}>{title}</h2>
-      <button className={actions.action} onClick={close}>{t('common.close')}</button>
+      <Button type="button" variant="plain" data-variant="plain" className={actions.action} onClick={close}>{t('common.close')}</Button>
     </div>
     <p>{info}</p>
     <div className={styles.config}>
@@ -107,29 +108,29 @@ function Manager({ client, projectId, writable, close }: Props & { close(): void
     {secret ? <section className={styles.config}>
       <strong>{once}</strong>
       <code dir="ltr" translate="no">{secret}</code>
-      <button className={actions.action} onClick={async () => {
+      <Button type="button" variant="plain" data-variant="plain" className={actions.action} onClick={async () => {
         try { await navigator.clipboard.writeText(secret); setCopied(true); }
         catch { setError(failed); }
-      }}>{t(copied ? 'fileViewer.copied' : 'fileViewer.copy')}</button>
+      }}>{t(copied ? 'fileViewer.copied' : 'fileViewer.copy')}</Button>
     </section> : <div className={styles.row}>
       <select aria-label={title} value={editing && writable ? 'write' : 'read'}
         disabled={busy} onChange={e => setEditing(e.target.value === 'write')}>
         <option value="read">{read}</option>
         <option value="write" disabled={!writable}>{write}</option>
       </select>
-      <button className={actions.action} data-prominent="true" disabled={busy || !!error}
-        onClick={() => void update()}>{t('common.create')}</button>
+      <Button type="button" variant="plain" data-variant="plain" className={actions.action} data-prominent="true" disabled={busy || !!error}
+        onClick={() => void update()}>{t('common.create')}</Button>
     </div>}
-    {error && <p role="alert">{error} <button className={actions.action} disabled={busy}
-      onClick={() => reload(n => n + 1)}>{t('ds.refresh')}</button></p>}
+    {error && <p role="alert">{error} <Button type="button" variant="plain" data-variant="plain" className={actions.action} disabled={busy}
+      onClick={() => reload(n => n + 1)}>{t('ds.refresh')}</Button></p>}
     {busy && <p role="status">{t('common.loading')}</p>}
     {tokens.map(token => <article key={token.credentialId}>
       <div className={styles.row}>
         <strong>{token.scopes.length === 2 ? write : read}</strong>
         {token.revokedAt ? <span>{revoked} · {format(token.revokedAt)}</span>
           : Date.parse(token.expiresAt) <= Date.now() ? <span>{expired}</span>
-          : <button className={actions.action} disabled={busy}
-              onClick={() => void update(token.credentialId)}>{revoke}</button>}
+          : <Button type="button" variant="plain" data-variant="plain" className={actions.action} disabled={busy}
+              onClick={() => void update(token.credentialId)}>{revoke}</Button>}
       </div>
       <code dir="ltr">{token.credentialId}</code>
       <div>{format(token.createdAt)} → {format(token.expiresAt)}</div>

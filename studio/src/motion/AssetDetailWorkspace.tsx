@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { SettingsDialog } from './settingsPrimitives';
+import { Modal } from 'open-design-ui/modal';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
 import { useI18n } from '../i18n/I18n';
@@ -187,38 +187,31 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
         </aside>}
       </ResizablePane>
     </div>
-    {!readOnly && confirmDeleteVersionId && onDeleteVersion && (
-      <SettingsDialog
-        onClose={() => { if (!deletingVersion) setConfirmDeleteVersionId(null); }}
+    {!readOnly && onDeleteVersion && (
+      <Modal
+        open={Boolean(confirmDeleteVersionId)}
+        size="sm"
         title={t('Delete version')}
+        confirmVariant="danger"
+        confirmLoading={deletingVersion}
+        labels={{ cancel: t('Cancel'), confirm: t('Delete'), close: t('Close') }}
+        onOpenChange={open => { if (!open && !deletingVersion) setConfirmDeleteVersionId(null); }}
+        onConfirm={async () => {
+          if (!confirmDeleteVersionId) return false;
+          setDeletingVersion(true);
+          try {
+            await onDeleteVersion(confirmDeleteVersionId);
+            setConfirmDeleteVersionId(null);
+            return false;
+          } finally {
+            setDeletingVersion(false);
+          }
+        }}
       >
-        <div className="om-asset-action-dialog">
-          <p className="om-muted">
-            {t('Delete this version? This cannot be undone.')}
-          </p>
-          <div className="om-asset-action-dialog-foot">
-            <Button size="sm" type="button" variant="ghost" disabled={deletingVersion} onClick={() => setConfirmDeleteVersionId(null)}>
-              {t('Cancel')}
-            </Button>
-            <Button size="sm"
-              type="button"
-              variant="danger"
-              loading={deletingVersion}
-              onClick={async () => {
-                setDeletingVersion(true);
-                try {
-                  await onDeleteVersion(confirmDeleteVersionId);
-                  setConfirmDeleteVersionId(null);
-                } finally {
-                  setDeletingVersion(false);
-                }
-              }}
-            >
-              {t('Delete')}
-            </Button>
-          </div>
-        </div>
-      </SettingsDialog>
+        <p className="m-0 text-text-muted">
+          {t('Delete this version? This cannot be undone.')}
+        </p>
+      </Modal>
     )}
   </section>;
 }

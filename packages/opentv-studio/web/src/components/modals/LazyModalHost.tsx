@@ -1,4 +1,5 @@
-import { useNavigate } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { cloudEnabled } from '../../api/cloud';
 import { useAppStore } from '../../store/useAppStore';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
@@ -57,8 +58,44 @@ const VideoEditorWorkbench = lazyWithRetry(
 
 export function LazyModalHost() {
   const navigate = useNavigate();
+  const location = useLocation();
   const modal = useAppStore((s) => s.modal);
+  const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const closeModal = useAppStore((s) => s.closeModal);
+
+  const openedContextRef = useRef<{
+    modal: typeof modal;
+    pathname: string;
+    projectId: string | null;
+    canvasId: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    const isWorkspaceOverlay = modal?.kind === 'video-editor' || modal?.kind === 'director-3d';
+    if (!isWorkspaceOverlay) {
+      openedContextRef.current = null;
+      return;
+    }
+    const prev = openedContextRef.current;
+    if (!prev || prev.modal !== modal) {
+      openedContextRef.current = {
+        modal,
+        pathname: location.pathname,
+        projectId: activeProjectId,
+        canvasId: activeCanvasId,
+      };
+      return;
+    }
+    const leftWorkspace = !location.pathname.startsWith('/projects/');
+    const switchedTarget =
+      prev.projectId !== activeProjectId || prev.canvasId !== activeCanvasId;
+    if (leftWorkspace || switchedTarget) {
+      openedContextRef.current = null;
+      closeModal();
+    }
+  }, [modal, location.pathname, activeProjectId, activeCanvasId, closeModal]);
+
   if (!modal) return null;
 
   const resetKey = 'nodeId' in modal ? `${modal.kind}:${modal.nodeId}` : modal.kind;

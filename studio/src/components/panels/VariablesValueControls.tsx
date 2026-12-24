@@ -5,6 +5,7 @@
  * immediately.
  */
 
+import { Slider } from "open-design-ui/slider";
 import { ColorField } from "../editor/propertyPanelColor";
 import { FieldInput, NativeSelect } from "../ui/FormField";
 import { useState } from "react";
@@ -101,14 +102,7 @@ function NumberControl({
   onCommit: (value: unknown) => void;
 }) {
   const numberValue = typeof current === "number" ? current : Number(current) || 0;
-  const hasRange = decl.min !== undefined && decl.max !== undefined;
-  // Drag ticks stay local; commit once on release — each commit reloads the
-  // whole preview iframe, so per-tick commits would thrash it.
-  const [dragValue, setDragValue] = useState<number | null>(null);
-  const commitDrag = () => {
-    if (dragValue !== null && dragValue !== numberValue) onCommit(dragValue);
-    setDragValue(null);
-  };
+  const hasRange = decl.min !== undefined && decl.max !== undefined && decl.max > decl.min;
   const commitRaw = (raw: string) => {
     const n = Number(raw);
     onCommit(Number.isFinite(n) ? n : raw);
@@ -116,16 +110,17 @@ function NumberControl({
   return (
     <div className="flex items-center gap-2">
       {hasRange && (
-        <input
-          type="range"
-          min={decl.min}
-          max={decl.max}
+        <Slider
+          label={decl.label}
+          min={decl.min!}
+          max={decl.max!}
           step={decl.step ?? 1}
-          value={dragValue ?? numberValue}
-          onChange={(e) => setDragValue(Number(e.target.value))}
-          onPointerUp={commitDrag}
-          onKeyUp={commitDrag}
-          onBlur={commitDrag}
+          value={Math.min(decl.max!, Math.max(decl.min!, numberValue))}
+          // Drag ticks stay inside Slider's draft; commit once on release — each commit
+          // reloads the whole preview iframe, so per-tick commits would thrash it.
+          onCommit={(next) => {
+            if (next !== numberValue) onCommit(next);
+          }}
           className="flex-1"
         />
       )}

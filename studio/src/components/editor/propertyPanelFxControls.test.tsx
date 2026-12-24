@@ -43,7 +43,7 @@ function mount(value: number) {
     );
   });
   const number = () => host.querySelector<HTMLInputElement>(".hf-fx-number")!;
-  const slider = () => host.querySelector<HTMLInputElement>(".hf-fx-slider")!;
+  const slider = () => host.querySelector<HTMLElement>(".hf-fx-slider [data-slider-control]")!;
   const type = (text: string) => {
     act(() => {
       number().focus();
@@ -87,11 +87,20 @@ describe("FxParamRow number field", () => {
 
 describe("FxParamRow commit", () => {
   it("stays quiet when a gesture changed nothing", () => {
-    // commit() hangs off pointerup, keyup and blur, all reachable without an
-    // edit. Firing then costs a source patch, a selection resync, a preview
-    // reload and an audio restart for a gesture that moved nothing.
-    const { slider, number, onCommit } = mount(1000);
-    act(() => slider().dispatchEvent(new Event("pointerup", { bubbles: true })));
+    // commit() hangs off blur for the number field and release for the slider.
+    // Firing on a bare click or blur costs a source patch, a selection resync,
+    // a preview reload and an audio restart for a gesture that moved nothing.
+    const { host, slider, number, onCommit } = mount(1000);
+    const control = slider();
+    const thumb = host.querySelector<HTMLElement>('.hf-fx-slider input[type="range"]')!.parentElement!;
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
+    thumb.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 7, left: 0, right: 10, bottom: 17, width: 10, height: 10 }) as DOMRect;
+    act(() => {
+      thumb.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 5, button: 0 }));
+      thumb.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 5, buttons: 0 }));
+    });
     act(() => number().dispatchEvent(new Event("blur", { bubbles: true })));
     expect(onCommit).not.toHaveBeenCalled();
   });
@@ -102,14 +111,41 @@ describe("FxParamRow commit", () => {
     // thumb and release without moving it. `latest` was seeded at mount and only
     // written by an edit, so it still held 1000 — and the release wrote it back,
     // undoing the carve with no gesture that looks like an edit.
-    const { slider, onCommit, type, receive } = mount(1000);
+    const { host, slider, number, onCommit, type, receive } = mount(1000);
+    const control = slider();
+    const thumb = host.querySelector<HTMLElement>('.hf-fx-slider input[type="range"]')!.parentElement!;
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
+    thumb.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 7, left: 0, right: 10, bottom: 17, width: 10, height: 10 }) as DOMRect;
     // An edit happened earlier in this row's life, so `latest` holds 1000.
     type("1000");
-    act(() => slider().dispatchEvent(new Event("pointerup", { bubbles: true })));
+    act(() => number().dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
     onCommit.mockClear();
 
     receive(400);
-    act(() => slider().dispatchEvent(new Event("pointerup", { bubbles: true })));
+    act(() => {
+      thumb.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 5, button: 0 }));
+      thumb.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 5, buttons: 0 }));
+    });
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("does not leak an aborted slider drag into a subsequent number-field blur", () => {
+    const { slider, number, onCommit } = mount(1000);
+    const control = slider();
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 5, button: 0 }));
+      control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 50, buttons: 1 }));
+      control.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 50, button: 2 }));
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 50, buttons: 0 }));
+    });
+    act(() => {
+      number().focus();
+      number().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
     expect(onCommit).not.toHaveBeenCalled();
   });
 });

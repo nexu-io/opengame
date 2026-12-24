@@ -38,7 +38,7 @@ export function App() {
       let lastReported = '';
       const notifyActiveCanvas = (pathname: string) => {
         const parsed = parseWorkspacePath(toRelativePath(pathname));
-        if (!parsed?.projectId || !parsed.canvasId) return;
+        if (!parsed?.projectId || !parsed.canvasId || parsed.viewMode !== 'canvas') return;
         const key = `${parsed.projectId}:${parsed.canvasId}`;
         if (key === lastReported) return;
         lastReported = key;
@@ -53,12 +53,28 @@ export function App() {
       });
     }
 
-    const notify = (pathname: string) => {
-      window.parent.postMessage({ type: 'opentv:route', path: toRelativePath(pathname) }, window.location.origin);
+    const toRelativeRoute = (pathname: string, search: string) => {
+      const relPath = toRelativePath(pathname);
+      const parsed = parseWorkspacePath(relPath);
+      if (parsed?.viewMode === 'interactive' && search) {
+        const params = new URLSearchParams(search);
+        const filtered = new URLSearchParams();
+        const story = params.get('story')?.trim();
+        const mode = params.get('mode')?.trim().toLowerCase();
+        if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) filtered.set('story', story);
+        if (mode === 'edit' || mode === 'split' || mode === 'play') filtered.set('mode', mode);
+        const serialized = filtered.toString();
+        if (serialized) return `${relPath}?${serialized}`;
+      }
+      return relPath;
     };
-    notify(router.state.location.pathname);
+
+    const notify = (pathname: string, search: string) => {
+      window.parent.postMessage({ type: 'opentv:route', path: toRelativeRoute(pathname, search) }, window.location.origin);
+    };
+    notify(router.state.location.pathname, router.state.location.search);
     const unsubscribe = router.subscribe((state) => {
-      notify(state.location.pathname);
+      notify(state.location.pathname, state.location.search);
     });
     const handleHostMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
@@ -74,7 +90,7 @@ export function App() {
       }
       if (data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;
       const target = data.path.startsWith('/') && !data.path.startsWith('//') ? data.path : '/';
-      const currentRel = toRelativePath(router.state.location.pathname);
+      const currentRel = toRelativeRoute(router.state.location.pathname, router.state.location.search);
       if (target !== currentRel) {
         void router.navigate(target);
       }

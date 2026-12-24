@@ -28,7 +28,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useStore } from 'zustand';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import type {
   AdaptAnalysis,
   AdaptBeatStage,
@@ -59,12 +59,7 @@ import { useI18n } from '../../store/useI18n';
 import { isApiMounted } from '../../api/transport';
 import { useLinkPreview } from './useLinkPreview';
 import { classifyVideoLink, storyLimits, validateVideo } from './adapt-input';
-import {
-  cacheRemakePlatformImport,
-  getCachedRemakePlatformImport,
-  resolveRemakeCapabilitiesState,
-  type RemakeCapabilityResolution,
-} from './remakeCapabilities';
+import { useRemakeCapabilities } from './useRemakeCapabilities';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { clearSourceDraft, sourceDraftStore, type SourceTab } from './source-draft';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -828,6 +823,7 @@ export function AdaptStudio() {
   const refreshProjects = useAppStore((s) => s.refreshProjects);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const location = useLocation();
   const [boot] = useState<BootTarget | null>(readBootTarget);
   const [restoring, setRestoring] = useState(Boolean(boot));
 
@@ -1054,6 +1050,7 @@ export function AdaptStudio() {
     }
     if (request !== sessionRequestRef.current) return;
     setAnalysis(null);
+    setCustomDirection('');
     adoptDraft(null);
     setWorkflow(null);
     setRuns([]);
@@ -1089,7 +1086,12 @@ export function AdaptStudio() {
         if (disposed || outcome === 'superseded') return;
         if (outcome === 'failed') syncSessionUrl(null, null);
         setRestoring(false);
-        if (outcome !== 'opened' || !boot.fromUrl) return;
+        if (outcome !== 'opened' || !boot.fromUrl || disposed) return;
+        const direction = location.state?.adaptationDirection;
+        if (typeof direction === 'string' && direction.trim()) {
+          setCustomDirection(direction);
+          setUseCustomOnly(true);
+        }
         const pending = remakeApi.resumeDraft(boot.id, boot.runId);
         if (!pending) return;
         const request = sessionRequestRef.current;
@@ -1129,35 +1131,7 @@ export function AdaptStudio() {
 
   const scrape = cloudEnabled('YtDlpScrape');
   const scope = cloudScope();
-  const cloudGeneration = scope?.generation ?? null;
-  const [capabilitiesResolution, setCapabilitiesResolution] = useState<RemakeCapabilityResolution | null>(
-    () => getCachedRemakePlatformImport(cloudGeneration),
-  );
-  useEffect(() => {
-    if (cloudGeneration === null || scrape) return;
-    const cached = getCachedRemakePlatformImport(cloudGeneration);
-    if (cached) {
-      setCapabilitiesResolution(cached);
-      return;
-    }
-    const controller = new AbortController();
-    void remakeApi.platformImport(controller.signal).then(result => {
-      if (!controller.signal.aborted) {
-        setCapabilitiesResolution(cacheRemakePlatformImport(cloudGeneration, result.platformImport === true));
-      }
-    }).catch(() => {
-      if (!controller.signal.aborted) {
-        // Older cloud deployments or transient errors settle cleanly without caching transient failure.
-        setCapabilitiesResolution({ generation: cloudGeneration, platformImport: false });
-      }
-    });
-    return () => controller.abort();
-  }, [cloudGeneration, scrape]);
-  const capabilityState = resolveRemakeCapabilitiesState({
-    scrape,
-    cloudGeneration,
-    resolved: capabilitiesResolution,
-  });
+  const capabilityState = useRemakeCapabilities(scrape);
   const capabilitiesLoading = capabilityState.loading;
   const platform = capabilityState.platform;
   const mode = capabilityState.validationMode;

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  artifactToSuperAgentIntent,
+  hasSuperAgentPrimaryProject,
+} from '../../../shared/super-agent.ts';
+import {
+  conversationEntryMode,
+  hasTvCanvasProject,
+  isTvPilotConversation,
+} from './input.ts';
+import {
   extractHtmlTitle,
   isDesignOutputsRecoveryEligible,
   promoteOutputsHtmlToDesignProject,
@@ -200,6 +209,28 @@ test('OPEND-8324: outputs recovery skips when design project is already mounted,
       },
       mountedProjects: [],
       turnArtifactIds: new Set(['tv:1']),
+    }),
+    false,
+  );
+  const interactiveArtifact = {
+    id: 'tv-interactive:tv-1:story-1',
+    kind: 'web' as const,
+    title: 'Midnight Elevator',
+    url: '/opentv-app/projects/tv-1/interactive?cloud=1&embed=studio&story=story-1',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const interactiveChat = { ...baseChat, intent: undefined, remote: undefined, artifacts: [interactiveArtifact] };
+  assert.equal(artifactToSuperAgentIntent(interactiveArtifact), 'tv');
+  assert.equal(hasSuperAgentPrimaryProject(interactiveChat), true);
+  assert.equal(conversationEntryMode(interactiveChat), 'tv');
+  assert.equal(hasTvCanvasProject(interactiveChat), true);
+  assert.equal(isTvPilotConversation(interactiveChat), true);
+  assert.equal(
+    isDesignOutputsRecoveryEligible({
+      chat: { ...baseChat, intent: 'chat', artifacts: [interactiveArtifact] },
+      mountedProjects: [],
+      turnArtifactIds: new Set([interactiveArtifact.id]),
     }),
     false,
   );

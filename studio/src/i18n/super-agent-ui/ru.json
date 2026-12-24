@@ -1615,5 +1615,18 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "Всплывающее окно заблокировано браузером. Разрешите всплывающие окна для этого сайта и повторите попытку.",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются, а {completed} уже завершены. Подтверждение запустит их повторно и снова спишет кредиты.",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Предупреждение о пересечении: {active} узлов уже выполняются на этом холсте. Подтверждение запустит их повторно и снова спишет кредиты.",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {completed} узлов уже завершены. Подтверждение создаст их повторно и снова спишет кредиты."
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Предупреждение о пересечении: {completed} узлов уже завершены. Подтверждение создаст их повторно и снова спишет кредиты.",
+  "Short Drama project": "Проект мини-драмы",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "Холст изменился или расчёт устарел. Обновите расчёт, чтобы продолжить.",
+  "Refresh quote": "Обновить расчёт",
+  "Refreshing quote…": "Обновление расчёта…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "Расчёт обновлён по актуальному состоянию холста. Проверьте кредиты и подтвердите.",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "Не удалось обновить расчёт. Попросите Super Agent пересчитать стоимость.",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "Подтверждено {count} узлов ({credits} кредитов). Все узлы сценария на этом холсте запущены или уже завершены.",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "Ориентировочно {credits} кредитов за оставшиеся {count}/{total} узлов (включая до {retakeCapPercent}% запаса). Подтверждённые узлы сразу запустятся на холсте справа.",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "Модель достигла лимита токенов размышления или вывода до формирования ответа. Нажмите «Повторить» или упростите запрос, чтобы продолжить.",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "Запись файлов была прервана до завершения, поэтому файлы проекта могут быть неполными. Нажмите «Повторить», чтобы продолжить.",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "Последняя запись файла была прервана до завершения, поэтому часть файлов проекта может быть неполной. Попросите меня продолжить и дописать оставшиеся файлы.",
+  "TV canvas stage already covered": "Этап холста TV уже выполнен",
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "Все узлы из этой оценки уже выполняются или завершены на холсте. Повторное подтверждение не требуется."
 }

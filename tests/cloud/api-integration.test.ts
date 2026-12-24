@@ -8729,6 +8729,23 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
       const expired = signDesignPreviewToken({ projectId: PROJECT_ID, workspaceId: PROJECT_ID, userId: PROJECT_ID, nowMs: Date.now() - 2 * 3600_000 }, secret).token;
       assert.equal((await app.request(raw(PROJECT_ID, expired))).status, 401, 'an expired token is refused');
 
+      // Thumbnail iframes (`?thumb=1`) get a sandboxed transparent HTML sentinel that posts
+      // `om:thumb-auth-expired` to the parent instead of exposing raw 401 JSON in the card (OPEND-8724).
+      const expiredThumb = await app.request(`${raw(PROJECT_ID, expired)}?rev=1&thumb=1`);
+      assert.equal(expiredThumb.status, 401);
+      assert.equal(expiredThumb.headers.get('set-cookie'), null);
+      assert.match(expiredThumb.headers.get('content-type') ?? '', /^text\/html\b/i);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /frame-ancestors https:\/\/motion\.example\.test/);
+      const thumbBody = await expiredThumb.text();
+      assert.match(thumbBody, /om:thumb-auth-expired/);
+      assert.doesNotMatch(thumbBody, /UNAUTHORIZED/);
+
+      const expiredThumbHead = await app.request(`${raw(PROJECT_ID, expired)}?thumb=1`, { method: 'HEAD' });
+      assert.equal(expiredThumbHead.status, 401);
+      assert.equal(await expiredThumbHead.text(), '');
+
       // The app origin never serves project pages, and the routes that need a headless browser or the person's own
       // computer stay deferred.
       for (const [method, url] of [

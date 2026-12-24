@@ -292,6 +292,36 @@ export function getStaleNodeIds(nodes: CanvasNode[]): string[] {
     .map((n) => n.id);
 }
 
+const RENDERABLE_EDITOR_SOURCE_KINDS = new Set([
+  'video',
+  'editor',
+  'image',
+  'character',
+  'scene',
+  'prop',
+  'media',
+]);
+
+export function isRenderableEditorNode(
+  graph: { nodes: readonly CanvasNode[]; edges?: readonly CanvasEdge[] },
+  node: CanvasNode,
+): boolean {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
+  if (rawKind !== 'editor') return false;
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  for (const edge of graph.edges ?? []) {
+    if (edge?.target !== node.id) continue;
+    const src = nodeMap.get(edge.source);
+    if (!src) continue;
+    const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '')
+      .trim()
+      .toLowerCase();
+    if (RENDERABLE_EDITOR_SOURCE_KINDS.has(srcKind)) return true;
+  }
+  return false;
+}
+
 export function computeAlignedPositions(
   nodes: CanvasNode[],
   selectedIds: string[],

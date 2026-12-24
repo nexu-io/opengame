@@ -512,13 +512,14 @@ export const OPENDESIGN_KERNEL_TOOLS: readonly KernelToolDefinition[] = [
     name: 'opendesign_present',
     title: 'OpenDesign · Present',
     description:
-      'Host presentation (read-only). target=artifact (studio+projectId, canvasId? for TV, or assetId+versionId) returns previewUrl/handoff; target=workspace_surface (explore|templates|providers) opens onboarding or sign-in/upgrade cards.',
+      'Host presentation (read-only). target=artifact (studio+projectId, TV canvasId/storyId?, or assetId+versionId) returns previewUrl/handoff; target=workspace_surface opens explore/templates/providers cards.',
     inputSchema: obj(
       {
         target: { enum: ['artifact', 'workspace_surface'] },
         studio: studioEnum,
         projectId: idStr,
         canvasId: idStr,
+        storyId: idStr,
         sessionId: idStr,
         assetId: uuid,
         versionId: uuid,

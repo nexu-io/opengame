@@ -1251,15 +1251,23 @@ describe("FxSection chain", () => {
     // The carve module leads the rack, so its header is the first one — open
     // the EQ's own.
     click(host.querySelector(".hf-fx-eq-module .hf-fx-node-name"));
-    const fader = host.querySelectorAll<HTMLInputElement>(".hf-fx-eq-fader")[0]!;
-    expect(fader, "the EQ did not open").toBeTruthy();
-    typeInto(fader, "4");
+    const control = host.querySelectorAll<HTMLElement>(".hf-fx-eq-fader [data-slider-control]")[0]!;
+    expect(control, "the EQ did not open").toBeTruthy();
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 120, bottom: 24, width: 120, height: 24 }) as DOMRect;
+    // -12..+12 dB over 120px: 0 dB is x=60, +4 dB is x=80.
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 60, button: 0 }));
+      control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 80, buttons: 1 }));
+    });
     // Heard, not written — a persisting write per drag event reloads the
     // composition and restarts the audio.
     expect(onChainPreview).toHaveBeenCalled();
     expect(onChainChange).not.toHaveBeenCalled();
 
-    act(() => fader.dispatchEvent(new Event("pointerup", { bubbles: true })));
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, buttons: 0 }));
+    });
     const next = onChainChange.mock.calls[0]![0] as HfAudioFxChain;
     expect(next.nodes.find((n) => n.label === "Bass")!.params!.gain).toBe(4);
     expect(next.nodes.find((n) => n.label === "Middle")!.params!.gain).toBe(0);
@@ -1303,19 +1311,21 @@ describe("FxSection chain", () => {
     // Details, because this is about the drag mechanics on a real control and
     // the frequency it asserts on is not the one knob the module opens with.
     openDetails(host);
-    const slider = fxCard(host).querySelector<HTMLInputElement>(".hf-fx-slider")!;
-    act(() => slider.dispatchEvent(new Event("pointerdown", { bubbles: true })));
-    for (const v of ["5000", "10000", "15000"]) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      act(() => {
-        setter?.call(slider, v);
-        slider.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    }
+    const control = fxCard(host).querySelector<HTMLElement>(".hf-fx-slider [data-slider-control]")!;
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20, button: 0 }));
+      for (const x of [40, 60, 80]) {
+        control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: x, buttons: 1 }));
+      }
+    });
     expect(onChainPreview.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(onChainChange).not.toHaveBeenCalled();
 
-    act(() => slider.dispatchEvent(new Event("pointerup", { bubbles: true })));
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, buttons: 0 }));
+    });
     expect(onChainChange).toHaveBeenCalledTimes(1);
   });
 
@@ -1326,20 +1336,22 @@ describe("FxSection chain", () => {
     // and then jump to where it ended.
     const { host } = mount({ chain: chainOf("peaking") });
     const card = fxCard(host);
-    const slider = card.querySelector<HTMLInputElement>(".hf-fx-slider")!;
+    const control = card.querySelector<HTMLElement>(".hf-fx-slider [data-slider-control]")!;
     const number = card.querySelector<HTMLInputElement>(".hf-fx-number")!;
     const before = number.value;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    act(() => slider.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
     act(() => {
-      setter?.call(slider, "8000");
-      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 50, button: 0 }));
+      control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 80, buttons: 1 }));
     });
     const dragged = number.value;
     expect(dragged).not.toBe(before);
     // Release. The parent is a spy here, so the prop never updates — exactly the
     // window the snap happened in.
-    act(() => slider.dispatchEvent(new Event("pointerup", { bubbles: true })));
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, buttons: 0 }));
+    });
     expect(number.value).toBe(dragged);
   });
 
@@ -1355,14 +1367,14 @@ describe("FxSection chain", () => {
     };
     const { host, root } = renderInto(<FxSection {...shared} chain={chainOf("peaking")} />);
     openDetails(host);
-    const slider = fxCard(host).querySelector<HTMLInputElement>(".hf-fx-slider")!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    act(() => slider.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    const control = fxCard(host).querySelector<HTMLElement>(".hf-fx-slider [data-slider-control]")!;
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
     act(() => {
-      setter?.call(slider, "8000");
-      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 50, button: 0 }));
+      control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 80, buttons: 1 }));
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, buttons: 0 }));
     });
-    act(() => slider.dispatchEvent(new Event("pointerup", { bubbles: true })));
     // The write came back as something else entirely.
     act(() =>
       root.render(

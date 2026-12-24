@@ -24,7 +24,7 @@ import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import {
   buildTvCanvasArtifactUrl,
   isAllowedTvHandoffFile,
-  parseTvStudioCanvasSubPath,
+  parseTvStudioWorkspaceSubPath,
   readValidTvWorkspaceId,
   TV_HANDOFF_MAX_FILES,
   TV_HANDOFF_MAX_TOTAL_BYTES,
@@ -246,21 +246,27 @@ export function RouteViewport({
   const designStudioCloudActive = Boolean(
     designStudioEnabled && opendesignCloudEnabled && page.designScene && !templatesPage && !settings,
   );
-  const tvCanvasRouteTarget = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
-    ? parseTvStudioCanvasSubPath(page.tvPath)
+  const tvWorkspaceRouteTarget = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
+    ? parseTvStudioWorkspaceSubPath(page.tvPath)
     : null;
-  const tvCanvasProjectId = tvCanvasRouteTarget?.projectId ?? null;
-  const tvCanvasId = tvCanvasRouteTarget?.canvasId ?? null;
+  const tvCanvasKind = tvWorkspaceRouteTarget?.kind ?? null;
+  const tvCanvasProjectId = tvWorkspaceRouteTarget?.projectId ?? null;
+  const tvCanvasId = tvWorkspaceRouteTarget?.canvasId ?? null;
+  const tvStoryId = tvWorkspaceRouteTarget?.kind === 'interactive' ? (tvWorkspaceRouteTarget.storyId ?? null) : null;
+  const tvInteractiveMode = tvWorkspaceRouteTarget?.kind === 'interactive' ? (tvWorkspaceRouteTarget.mode ?? null) : null;
   const tvCanvasCompanionActive = Boolean(tvCanvasProjectId);
   const requestedTvCanvas = useMemo(
     () => (tvCanvasProjectId
       ? {
+          kind: tvCanvasKind ?? ('canvas' as const),
           projectId: tvCanvasProjectId,
           ...(tvCanvasId ? { canvasId: tvCanvasId } : {}),
+          ...(tvStoryId ? { storyId: tvStoryId } : {}),
+          ...(tvInteractiveMode ? { mode: tvInteractiveMode } : {}),
           ...(activeTvWorkspaceId ? { workspaceId: activeTvWorkspaceId } : {}),
         }
       : null),
-    [tvCanvasProjectId, tvCanvasId, activeTvWorkspaceId],
+    [tvCanvasKind, tvCanvasProjectId, tvCanvasId, tvStoryId, tvInteractiveMode, activeTvWorkspaceId],
   );
   const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
   tvStudioActiveRef.current = tvStudioActive;
@@ -863,7 +869,7 @@ export function RouteViewport({
                     if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                       const msg = timedOut
                         ? t('Upload timed out. Please retry with fewer or smaller files.')
-                        : t('Upload cancelled after leaving TV Studio');
+                        : t('Upload cancelled after leaving Short Drama Studio');
                       if (timedOut) showToast(msg, 'error');
                       return { ok: false, error: msg };
                     }
@@ -875,7 +881,7 @@ export function RouteViewport({
                       if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                         const msg = timedOut
                           ? t('Upload timed out. Please retry with fewer or smaller files.')
-                          : t('Upload cancelled after leaving TV Studio');
+                          : t('Upload cancelled after leaving Short Drama Studio');
                         if (timedOut) showToast(msg, 'error');
                         return { ok: false, error: msg };
                       }
@@ -890,19 +896,19 @@ export function RouteViewport({
                 if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                   const msg = timedOut
                     ? t('Upload timed out. Please retry with fewer or smaller files.')
-                    : t('Upload cancelled after leaving TV Studio');
+                    : t('Upload cancelled after leaving Short Drama Studio');
                   if (timedOut) showToast(msg, 'error');
                   return { ok: false, error: msg };
                 }
 
-                const title = launch.title || prompt.slice(0, 48) || t('TV Studio');
+                const title = launch.title || prompt.slice(0, 48) || t('Short Drama Studio');
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
                 if (tvProjectId) {
                   attachments.push({
                     id: tvProjectId,
                     kind: 'tv-project',
                     title,
-                    subtitle: 'TV Studio',
+                    subtitle: 'Short Drama Studio',
                   });
                 }
 
@@ -937,6 +943,7 @@ export function RouteViewport({
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
+                  ...(launch.modelId ? { modelId: launch.modelId } : {}),
                   interactionTrack: isZeroToOneWithoutAttachments ? 'creative-align' : 'direct',
                   supportsChoiceCard: isZeroToOneWithoutAttachments,
                   ...(hasTvCanvas

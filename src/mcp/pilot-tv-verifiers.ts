@@ -1109,6 +1109,32 @@ export function runTvCanvasAudit(
     }
   }
 
+  // 6b. OPEND-8741: Flag direct narrative script/director edges into image nodes that already have
+  // their own prompt (e.g. character turnaround / scene anchor sheets) without an explicit `prompt` handle.
+  for (const [targetId, incoming] of incomingByTarget) {
+    const targetNode = nodeById.get(targetId);
+    if (!targetNode || nodeTypeOf(targetNode) !== 'image') continue;
+    const targetData = (targetNode.data && typeof targetNode.data === 'object' ? targetNode.data : {}) as Record<string, unknown>;
+    const hasOwnImagePrompt =
+      (typeof targetData.prompt === 'string' && targetData.prompt.trim().length > 0)
+      || (typeof targetData.text === 'string' && targetData.text.trim().length > 0);
+    if (!hasOwnImagePrompt) continue;
+    for (const { edge, sourceNode } of incoming) {
+      const srcType = nodeTypeOf(sourceNode);
+      const handle = str(edge.targetHandle).toLowerCase();
+      if ((srcType === 'script' || srcType === 'director') && handle !== 'prompt' && handle !== 'text') {
+        issues.push({
+          code: 'script_wired_to_anchor_image',
+          severity: 'warning',
+          nodeId: targetId,
+          edgeId: str(edge.id) || undefined,
+          message: `Script/director node "${sourceNode.id}" is wired directly into image node "${targetId}" which already defines its own visual prompt. Remove narrative script edges from character/scene anchor image nodes to avoid cross-shot prompt contamination.`,
+          fixHint: `Disconnect edge "${sourceNode.id}" -> "${targetId}" via canvas_author disconnect_nodes; keep visual anchors driven only by their own prompt and visual reference edges ("ref_image").`,
+        });
+      }
+    }
+  }
+
   const errorCount = issues.filter(i => i.severity === 'error').length;
   const warningCount = issues.filter(i => i.severity === 'warning').length;
   const passed = errorCount === 0;
@@ -1362,6 +1388,149 @@ export function runTvInteractiveAudit(story: TvInternalInteractiveStoryGraph): T
         message: `Reachable scene "${scene.id}" cannot reach any ending scene (trapped in a loop or dead branch).`,
         fixHint: `Add a choice or path from "${scene.id}" (or its branch) that leads to an ending scene.`,
       });
+    }
+
+    // 7. Timing bounds within scene media duration (when durationMs is specified).
+    const durationMs = typeof scene.media?.durationMs === 'number' && Number.isFinite(scene.media.durationMs) && scene.media.durationMs > 0
+      ? scene.media.durationMs
+      : undefined;
+    if (durationMs !== undefined) {
+      const triggerAtMs = scene.choiceTrigger?.triggerAtMs;
+      if (typeof triggerAtMs === 'number' && Number.isFinite(triggerAtMs) && (triggerAtMs < 0 || triggerAtMs > durationMs)) {
+        issues.push({
+          code: 'timing_out_of_bounds',
+          severity: 'error',
+          nodeId: scene.id,
+          message: `Scene "${scene.id}" choiceTrigger.triggerAtMs (${triggerAtMs}) is outside [0, ${durationMs}].`,
+          fixHint: `Clamp choiceTrigger.triggerAtMs on scene "${scene.id}" within [0, ${durationMs}].`,
+        });
+      }
+    }
+
+    // 8. Stage interaction coordinates & choice references.
+    const choiceIds = new Set((scene.choices ?? []).map(c => c.id).filter(Boolean));
+    const interaction = scene.branchInteraction;
+    if (interaction) {
+      const checkPct = (val: unknown, label: string) => {
+        if (typeof val === 'number' && (!Number.isFinite(val) || val < 0 || val > 100)) {
+          issues.push({
+            code: 'invalid_interaction',
+            severity: 'error',
+            nodeId: scene.id,
+            message: `Scene "${scene.id}" has out-of-range ${label} (${val}); expected 0..100.`,
+            fixHint: `Adjust ${label} on scene "${scene.id}" to stay within 0..100.`,
+          });
+        }
+      };
+      const checkRadius = (val: unknown, label: string) => {
+        if (typeof val === 'number' && (!Number.isFinite(val) || val <= 0 || val > 45)) {
+          issues.push({
+            code: 'invalid_interaction',
+            severity: 'error',
+            nodeId: scene.id,
+            message: `Scene "${scene.id}" has invalid ${label} (${val}); expected (0, 45].`,
+            fixHint: `Set ${label} on scene "${scene.id}" strictly inside (0, 45].`,
+          });
+        }
+      };
+      if (interaction.actor) {
+        checkPct(interaction.actor.startX, 'branchInteraction.actor.startX');
+        checkPct(interaction.actor.startY, 'branchInteraction.actor.startY');
+      }
+      if (interaction.dropTarget) {
+        checkPct(interaction.dropTarget.xPct, 'branchInteraction.dropTarget.xPct');
+        checkPct(interaction.dropTarget.yPct, 'branchInteraction.dropTarget.yPct');
+        checkRadius(interaction.dropTarget.radiusPct, 'branchInteraction.dropTarget.radiusPct');
+      }
+      if (Array.isArray(interaction.zones)) {
+        for (const zone of interaction.zones) {
+          if (!zone) continue;
+          checkPct(zone.xPct, 'branchInteraction.zone.xPct');
+          checkPct(zone.yPct, 'branchInteraction.zone.yPct');
+          checkRadius(zone.radiusPct, 'branchInteraction.zone.radiusPct');
+          if (zone.choiceId && !choiceIds.has(zone.choiceId)) {
+            issues.push({
+              code: 'invalid_interaction',
+              severity: 'error',
+              nodeId: scene.id,
+              choiceId: zone.choiceId,
+              message: `Scene "${scene.id}" interaction zone references missing choiceId "${zone.choiceId}".`,
+              fixHint: `Bind each interaction zone on scene "${scene.id}" to an existing choiceId.`,
+            });
+          }
+        }
+      }
+    }
+
+    // 9. Timed events: timing bounds, hotspot geometry, and condition_route fallback guard.
+    if (Array.isArray(scene.events)) {
+      for (const ev of scene.events) {
+        if (!ev) continue;
+        if (durationMs !== undefined) {
+          if (typeof ev.triggerAtMs === 'number' && Number.isFinite(ev.triggerAtMs) && (ev.triggerAtMs < 0 || ev.triggerAtMs > durationMs)) {
+            issues.push({
+              code: 'timing_out_of_bounds',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" event "${ev.id ?? ev.kind ?? 'event'}" triggerAtMs (${ev.triggerAtMs}) is outside [0, ${durationMs}].`,
+              fixHint: `Clamp event triggerAtMs on scene "${scene.id}" within [0, ${durationMs}].`,
+            });
+          }
+          if (
+            typeof ev.endAtMs === 'number'
+            && Number.isFinite(ev.endAtMs)
+            && (ev.endAtMs < 0 || ev.endAtMs > durationMs || (typeof ev.triggerAtMs === 'number' && ev.endAtMs < ev.triggerAtMs))
+          ) {
+            issues.push({
+              code: 'timing_out_of_bounds',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" event "${ev.id ?? ev.kind ?? 'event'}" endAtMs (${ev.endAtMs}) is invalid for duration ${durationMs}ms.`,
+              fixHint: `Ensure endAtMs on scene "${scene.id}" satisfies triggerAtMs <= endAtMs <= ${durationMs}.`,
+            });
+          }
+        }
+        if (ev.hotspot) {
+          const { xPct, yPct, widthPct, heightPct } = ev.hotspot;
+          const invalidRect =
+            (typeof xPct === 'number' && (!Number.isFinite(xPct) || xPct < 0 || xPct > 100))
+            || (typeof yPct === 'number' && (!Number.isFinite(yPct) || yPct < 0 || yPct > 100))
+            || (typeof widthPct === 'number' && (!Number.isFinite(widthPct) || widthPct <= 0 || widthPct > 100))
+            || (typeof heightPct === 'number' && (!Number.isFinite(heightPct) || heightPct <= 0 || heightPct > 100));
+          if (invalidRect) {
+            issues.push({
+              code: 'invalid_interaction',
+              severity: 'error',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" hotspot event "${ev.id ?? 'hotspot'}" has out-of-range coordinates or dimensions.`,
+              fixHint: `Keep hotspot xPct/yPct within 0..100 and widthPct/heightPct within (0, 100].`,
+            });
+          }
+        }
+        if (ev.kind === 'condition_route' && Array.isArray(ev.branches) && ev.branches.length > 0) {
+          // Match interactive-engine.ts: isFallback wins unconditionally, and evaluateCondition
+          // returns true for missing conditions or empty 'all' clauses, but false for empty 'any' clauses.
+          const hasFallback = ev.branches.some((branch) => {
+            if (!branch) return false;
+            if (branch.isFallback) return true;
+            if (!branch.condition) return true;
+            return (
+              branch.condition.mode !== 'any'
+              && Array.isArray(branch.condition.clauses)
+              && branch.condition.clauses.length === 0
+            );
+          });
+          if (!hasFallback) {
+            issues.push({
+              code: 'missing_condition_fallback',
+              severity: 'warning',
+              nodeId: scene.id,
+              message: `Scene "${scene.id}" condition_route event "${ev.id ?? 'condition_route'}" has no unguarded fallback branch.`,
+              fixHint: `Add a fallback branch (isFallback: true or unguarded) on scene "${scene.id}" so playback never stalls.`,
+            });
+          }
+        }
+      }
     }
   }
 

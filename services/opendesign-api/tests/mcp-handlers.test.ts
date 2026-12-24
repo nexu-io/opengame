@@ -1,3 +1,4 @@
+import { hashMigrations } from './helpers/migrations.js';
 import { deploymentOrigin } from '../src/origins.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -464,8 +465,9 @@ test('0010 upgrades populated 0009 without changing projects, versions or creden
   const migrations = await mkdtemp(join(tmpdir(), 'mcp-0009-'));
   t.after(() => rm(migrations, { recursive: true, force: true }));
   for (const name of await listMigrationFiles()) {
-    if (name < '0010_') await copyFile(new URL('../migrations/' + name, import.meta.url), join(migrations, name));
+    if (name < '20261201000010_') await copyFile(new URL('../migrations/' + name, import.meta.url), join(migrations, name));
   }
+  hashMigrations(migrations);
   const f = await fixture(t, { migrations });
   const bearer = await f.issue('p');
   const input = write();
@@ -479,12 +481,13 @@ test('0010 upgrades populated 0009 without changing projects, versions or creden
     ORDER BY p.project_id`)).rows;
   const before = await snapshot();
   assert.equal(before.length, 3);
-  const usage = '0010_design_mcp_usage.sql';
+  const usage = '20261201000010_design_mcp_usage.sql';
   await copyFile(new URL('../migrations/' + usage, import.meta.url), join(migrations, usage));
+  hashMigrations(migrations);
   await migrate(f.client, migrations);
   await migrate(f.client, migrations);
   assert.deepEqual(await snapshot(), before);
-  assert.equal((await f.client.query('SELECT 1 FROM opendesign_schema_migrations WHERE version=$1', [usage])).rowCount, 1);
+  assert.equal((await f.client.query('SELECT 1 FROM atlas_schema_revisions WHERE version=$1', [usage.slice(0, 14)])).rowCount, 1);
   assert.equal((await f.client.query('SELECT 1 FROM design_mcp_usage')).rowCount, 0);
   assert.equal((await f.rpc(bearer, 'design_write_entry', input)).revision, '2');
   assert.equal((await f.client.query('SELECT 1 FROM design_mcp_usage')).rowCount, 1);

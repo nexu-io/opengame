@@ -22,7 +22,7 @@ export function WorkflowFailures({ noticeRef }: { noticeRef: React.Ref<HTMLDivEl
   const cursor = useRef(new Map<string, number>());
   if (!canvas || !project) return null;
   const job = jobs.filter(j => j.kind === 'workflow' && j.projectId === project.id && j.canvasId === canvas.id)
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+    .sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''))[0];
   if (!job?.finishedAt || !job.nodeFailures?.length || job.id === dismissed ||
       job.status === 'cancelled') return null;
   const groups = new Map<NodeFailure['reason'], string[]>();

@@ -818,7 +818,7 @@ test('workflow critical-path budget excludes runner queue wait and flags PR over
 
 test('standalone accepts exactly the expected outcomes for each scope and event', async () => {
   const gate = jobBody(await readFile(ciPath, 'utf8'), 'standalone');
-  const jobs = ['policy', 'checks', 'opentv', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim'];
+  const jobs = ['policy', 'checks', 'opentv', 'atlas', 'game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution', 'windows-shim'];
   assert(gate.includes("if: ${{ github.event_name != 'pull_request' || !cancelled() }}"));
   assert(gate.includes(`needs: [${jobs.join(', ')}]`));
   assert(gate.includes('actions: read'));
@@ -864,6 +864,7 @@ test('standalone accepts exactly the expected outcomes for each scope and event'
       const cloudApiChecks = 'false';
       const results = Object.fromEntries(jobs.map(job => [job, { result: full === 'true' ? 'success' : 'skipped' }]));
       results.policy = { result: 'success', outputs: { full, opentv_only: opentvOnly, opengame_runtime: opengameRuntime, cloud_api_checks: cloudApiChecks, studio_mode: studioMode, game_rules: gameRules, game_package: gamePackage, windows_shim: windowsShim } };
+      if (opentvOnly === 'true') results.atlas.result = 'success';
       results.opentv = { result: opentvOnly === 'true' ? 'success' : 'skipped' };
       results['windows-shim'] = { result: windowsShim === 'true' ? 'success' : 'skipped' };
       if (gameRules === 'true') results.checks.result = 'success';

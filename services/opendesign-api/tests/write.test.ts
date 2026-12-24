@@ -450,7 +450,7 @@ test('all ordinary writers lock and recheck before the MCP fence and any receipt
     writeback: (requestId: string) => edit.writeback(deps, { ...receipt, requestId }),
   };
   // Until D1 lands the frozen guard is a no-op. With migration 0009, observe its real locking query.
-  const hasStore = existsSync(new URL('../migrations/0009_design_mcp_requests.sql', import.meta.url));
+  const hasStore = existsSync(new URL('../migrations/20261201000009_design_mcp_requests.sql', import.meta.url));
   const beforeReceipt = ['project-lock', 'recheck', ...(hasStore ? ['guard'] : [])];
   for (const [name, write] of Object.entries(writers)) {
     events.length = 0;

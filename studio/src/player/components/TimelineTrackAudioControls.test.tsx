@@ -37,14 +37,18 @@ it('unmutes authored muted media without resetting its gain', async () => {
 it('commits a volume adjustment once on release for all clips', async () => {
   const host = render([video, audio]);
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Mute audio · Track"]')!.focus());
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="Volume"]')!;
-  expect(input).not.toBeNull();
+  const control = document.querySelector<HTMLElement>('[data-slider-control]')!;
+  expect(control).not.toBeNull();
+  control.getBoundingClientRect = () =>
+    ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '45');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    control.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 70, button: 0 }));
+    control.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 45, buttons: 1 }));
   });
   expect(write).not.toHaveBeenCalled();
-  await act(async () => input.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));
+  await act(async () => {
+    control.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 45, buttons: 0 }));
+  });
   expect(write).toHaveBeenCalledExactlyOnceWith([{ element: video, value: '0.45' }, { element: audio, value: '0.45' }], 'data-volume', 'Change volume');
 });
 

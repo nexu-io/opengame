@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { isRenderableEditorNode } from '../../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
@@ -184,6 +185,7 @@ export function buildCloudVideoBody(
   rawData: Record<string, unknown>,
   hasFrameInput: boolean,
   capabilities?: CloudModelCapabilities,
+  canvasAspectRatio?: string,
 ): Record<string, unknown> {
   const data = sanitizePlanNodeData(rawData);
   const rawDuration =
@@ -198,7 +200,9 @@ export function buildCloudVideoBody(
       ? data.aspectRatio.trim()
       : typeof data.ratio === 'string' && data.ratio.trim()
         ? data.ratio.trim()
-        : undefined;
+        : typeof canvasAspectRatio === 'string' && canvasAspectRatio.trim()
+          ? canvasAspectRatio.trim()
+          : undefined;
   const ratio = hasFrameInput || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
   const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
   const resolution = rawResolution !== undefined
@@ -377,23 +381,7 @@ function sortEditorSources(sources: string[], nodes: Map<string, CanvasNode>): s
   });
 }
 
-export function isRenderableEditorNode(
-  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
-  node: CanvasNode,
-): boolean {
-  const data = (node.data ?? {}) as Record<string, unknown>;
-  const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
-  if (rawKind !== 'editor') return false;
-  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]));
-  for (const edge of graph.edges ?? []) {
-    if (edge?.target !== node.id) continue;
-    const src = nodeMap.get(edge.source);
-    if (!src) continue;
-    const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
-    if (VIDEO_SOURCE_KINDS.has(srcKind) || IMAGE_SOURCE_KINDS.has(srcKind)) return true;
-  }
-  return false;
-}
+export { isRenderableEditorNode };
 
 function audioKind(mode: string, model: string) {
   if (mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(model)) return 'sfx';
@@ -408,32 +396,121 @@ export function isSpeechNode(node: CanvasNode): boolean {
     && audioKind(String(data.mode ?? '').trim().toLowerCase(), normalizeCloudMediaModel(String(data.model))) === 'tts';
 }
 
+const STAGE_DIRECTION_HINT_RE =
+  /(?:男声|女声|老者|少年|少女|反派|低沉|苍老|沙哑|温柔|冷静|悲伤|愤怒|激动|颤抖|耳语|低语|说书|旁白|播音|语速|气口|停顿|语气|情绪|古韵|声线|音色|voice|tone|whisper|narrator|slow|fast|calm|angry|sad|elder|deep|warm|dramatic)/i;
+
+/**
+ * Strips leading stage/voice acting directions from TTS text so speech models never read
+ * prompt instructions out loud (OPEND-8742). Leaves pure dialogue untouched.
+ */
+export function sanitizeSpokenTtsText(rawText: string): string {
+  let text = rawText.trim();
+  if (!text) return '';
+
+  // 1. Strip explicit metadata header lines like "音色：苍老男声\n情绪：悲壮\n台词：..."
+  const lines = text.split(/\r?\n/);
+  const keptLines: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const labelMatch = /^(?:音色|声线|声音|语气|情绪|语速|风格|指导|舞台指导|voice|style|tone|emotion|delivery|direction|instructions?)\s*[:：]\s*(.+)$/i.exec(line);
+    if (labelMatch) continue;
+    const dialogueMatch = /^(?:台词|旁白|正文|念白|口播|对白|dialogue|text|spoken)\s*[:：]\s*(.+)$/i.exec(line);
+    if (dialogueMatch) {
+      keptLines.push(dialogueMatch[1].trim());
+      continue;
+    }
+    keptLines.push(line);
+  }
+  if (keptLines.length > 0) {
+    text = keptLines.join('\n').trim();
+  }
+
+  // 2. Strip repeated leading bracketed stage directions: 【...】 / [...] / （...） / (...)
+  for (let pass = 0; pass < 4; pass++) {
+    const bracketMatch = /^(?:【([^】]{1,120})】|\[([^\]]{1,120})\]|（([^）]{1,120})）|\(([^)]{1,120})\))\s*[:：—–-]?\s*/.exec(text);
+    if (!bracketMatch) break;
+    const inside = (bracketMatch[1] ?? bracketMatch[2] ?? bracketMatch[3] ?? bracketMatch[4] ?? '').trim();
+    const rest = text.slice(bracketMatch[0].length).trim();
+    if (!rest) break;
+    if (STAGE_DIRECTION_HINT_RE.test(inside) || bracketMatch[1] !== undefined || bracketMatch[2] !== undefined) {
+      text = rest;
+      continue;
+    }
+    break;
+  }
+
+  // 3. Strip leading "角色（声音指导）：台词" or "苍老男声说书，语速缓慢：台词" prefixes when followed by spoken text.
+  const speakerPrefix = /^([^。！？!?\n]{2,64})\s*[:：]\s*([\s\S]+)$/.exec(text);
+  if (speakerPrefix) {
+    const head = speakerPrefix[1].trim();
+    const body = speakerPrefix[2].trim();
+    if (body.length > 0 && STAGE_DIRECTION_HINT_RE.test(head)) {
+      text = body;
+    }
+  }
+
+  // Strip wrapping quotes if the remaining text is a single quoted line.
+  const quoted = /^[“"「『]([\s\S]+)[”"」』]$/.exec(text);
+  if (quoted && quoted[1].trim().length > 0) {
+    text = quoted[1].trim();
+  }
+  return text.trim() || rawText.trim();
+}
+
+const SEMANTIC_VOICE_KEYWORDS: Record<string, readonly string[]> = {
+  narrator_elder: ['elder', 'old', 'story', 'narrator', 'shushu', 'laoren', 'male', 'zh_male'],
+  male_deep: ['deep', 'low', 'villain', 'boss', 'bass', 'haishen', 'male', 'zh_male'],
+  male_warm: ['warm', 'calm', 'gentle', 'male', 'zh_male'],
+  female_young: ['girl', 'young', 'vv', 'female', 'zh_female'],
+  female_warm: ['warm', 'soft', 'gentle', 'female', 'zh_female'],
+  narrator_en: ['narrator', 'en', 'adam', 'josh', 'rachel'],
+  male_en: ['en_male', 'adam', 'josh', 'antoni', 'male'],
+  female_en: ['en_female', 'rachel', 'bella', 'elli', 'female'],
+};
+
 function speechVoice(model: string, voiceId: unknown, catalog: readonly CloudCatalogModelEntry[]): string {
   const requested = typeof voiceId === 'string' ? voiceId.trim() : '';
   const entry = catalog.find(item => item.modality === 'audio' && item.id.replace(/^opendesign:/, '') === model);
   const voices = entry?.voices;
   const declaredDefault = entry?.defaultVoice?.trim() || undefined;
-  if (voices?.length) return voices.includes(requested) ? requested : (declaredDefault ?? voices[0]);
+  if (voices?.length) {
+    if (voices.includes(requested)) return requested;
+    const semanticHints = SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()];
+    if (semanticHints) {
+      for (const hint of semanticHints) {
+        const matched = voices.find(v => v.toLowerCase().includes(hint));
+        if (matched) return matched;
+      }
+    }
+    return declaredDefault ?? voices[0];
+  }
   if (declaredDefault && (!requested || (/^elevenlabs[-/]/i.test(model) && /_bigtts$/i.test(requested)))) {
     return declaredDefault;
   }
 
   if (/^elevenlabs[-/]/i.test(model)) {
     // Rachel is the standard ElevenLabs fallback when AMR has no resolved voice list.
-    return requested && !/_bigtts$/i.test(requested) ? requested : '21m00Tcm4TlvDq8ikWAM';
+    return requested && !/_bigtts$/i.test(requested) && !SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()]
+      ? requested
+      : '21m00Tcm4TlvDq8ikWAM';
   }
-  if (requested) return requested;
+  if (requested && !SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()]) return requested;
   if (/^(?:byteplus|doubao)[-/]/i.test(model)) return 'zh_female_vv_uranus_bigtts';
   throw new InvalidGraph('A supported speech voice is required for this model.');
 }
 
 // Freeze only provider inputs and dependency IDs. Never enqueue a cookie or arbitrary node metadata.
 export function planSteps(
-  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
+  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string },
   target?: string,
   catalog: readonly CloudCatalogModelEntry[] = [],
 ): Step[] {
   if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
+  const canvasAspectRatio =
+    typeof graph.aspectRatio === 'string' && graph.aspectRatio.trim()
+      ? graph.aspectRatio.trim()
+      : undefined;
   const nodes = new Map<string, CanvasNode>();
   const incomingEdges = new Map<string, CanvasEdge[]>();
   for (const node of graph.nodes) {
@@ -557,15 +634,16 @@ export function planSteps(
       if (TEXT_SOURCE_KINDS.has(srcKind)) {
         if (!seenPromptSources.has(source)) {
           seenPromptSources.add(source);
-          // Prevent full-script/director text from polluting audio TTS dialogue/BGM cues when the audio node
-          // already specifies its own prompt (OPEND-8354), unless explicitly wired to a prompt/text handle.
-          const skipFullScriptForAudio =
-            rawKind === 'audio'
+          // Prevent full-episode script/director narrative from polluting character/scene anchor images,
+          // shot videos, or audio TTS/BGM prompts when the target node already defines its own prompt
+          // (OPEND-8354, OPEND-8741), unless explicitly wired to a `prompt` or `text` handle.
+          const skipFullScriptNarrative =
+            (rawKind === 'audio' || rawKind === 'image' || rawKind === 'video')
             && (srcKind === 'script' || srcKind === 'director')
             && hasOwnPrompt
             && handle !== 'prompt'
             && handle !== 'text';
-          if (!skipFullScriptForAudio) {
+          if (!skipFullScriptNarrative) {
             const fallbackText = extractUpstreamPromptText(srcData);
             prompts.push(fallbackText);
             promptSourceRefs.push({ sourceNodeId: source, fallbackText });
@@ -630,7 +708,9 @@ export function planSteps(
         : {};
 
     if (rawKind === 'image') {
-      const requestedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+      const requestedAspectRatio =
+        (typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined)
+        ?? canvasAspectRatio;
       const requestedResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
       const catalogEntry = findCatalogModel(catalog, bareModel, 'image');
       const maxInputImages =
@@ -659,6 +739,11 @@ export function planSteps(
 
     if (rawKind === 'audio') {
       const kind = audioKind(mode, bareModel);
+      const spokenText = kind === 'tts' ? sanitizeSpokenTtsText(joinedPrompt) : joinedPrompt;
+      const rawSpeed = typeof data.speed === 'number' && Number.isFinite(data.speed) && data.speed >= 0.5 && data.speed <= 2
+        ? data.speed
+        : undefined;
+      const rawEmotion = typeof data.emotion === 'string' && data.emotion.trim() ? data.emotion.trim() : undefined;
       const body = kind === 'sfx'
         ? JSON.stringify({
             model: bareModel,
@@ -674,7 +759,11 @@ export function planSteps(
           : JSON.stringify({
               model: bareModel,
               voice: speechVoice(bareModel, data.voiceId ?? data.voice, catalog),
-              parameters: { text: joinedPrompt },
+              parameters: {
+                text: spokenText,
+                ...(rawSpeed !== undefined ? { speed: rawSpeed } : {}),
+                ...(rawEmotion ? { emotion: rawEmotion } : {}),
+              },
             });
       steps.push({
         nodeId: id,
@@ -742,7 +831,14 @@ export function planSteps(
       ...(finalStaticAssets.length > 0 ? { staticAssets: finalStaticAssets } : {}),
     };
     const body = JSON.stringify(
-      buildCloudVideoBody(bareModel, joinedPrompt, data, reconciled.hasFrameInput, videoCatalogEntry?.capabilities),
+      buildCloudVideoBody(
+        bareModel,
+        joinedPrompt,
+        data,
+        reconciled.hasFrameInput,
+        videoCatalogEntry?.capabilities,
+        canvasAspectRatio,
+      ),
     );
     steps.push({
       nodeId: id,

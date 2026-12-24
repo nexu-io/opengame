@@ -2,7 +2,7 @@ import { Dialog, DialogTitle, Input } from '../../shims/components';
 import {
   ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Monitor, Palette, Smartphone, X,
 } from '../../shims/lucide-icons';
-import { Button } from 'open-design-ui';
+import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { hostedPreviewUrl } from '../../platform/hosted-runtime';
@@ -125,33 +125,39 @@ export function CloudTemplateGalleryModal({
               />
             </div>
             <div className={styles.categories}>
-              <button
+              <Button
                 type="button"
+                variant="plain"
+                data-variant="plain"
                 className={styles.catBtn}
                 data-active={category === '__all__'}
                 onClick={() => setCategory('__all__')}
               >
                 {copy.allCategories} ({templates.length})
-              </button>
+              </Button>
               {categories.map(cat => (
-                <button
+                <Button
                   key={cat}
                   type="button"
+                  variant="plain"
+                  data-variant="plain"
                   className={styles.catBtn}
                   data-active={category === cat}
                   onClick={() => setCategory(cat)}
                 >
                   {cat}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
 
           <div className={styles.galleryGrid} data-testid="cloud-template-gallery-grid">
             {filtered.map(item => (
-              <button
+              <Button
                 key={item.templateId}
                 type="button"
+                variant="plain"
+                data-variant="plain"
                 className={styles.galleryCard}
                 onClick={() => setSelectedId(item.templateId)}
               >
@@ -160,7 +166,7 @@ export function CloudTemplateGalleryModal({
                 <span className={styles.galleryCardFoot}>
                   <span className={styles.pill}>{item.category || 'General'}</span>
                 </span>
-              </button>
+              </Button>
             ))}
             {filtered.length === 0 && <div className={styles.emptyState}>{copy.noMatches}</div>}
           </div>
@@ -440,33 +446,39 @@ export function CloudDesignSystemsModal({
               />
             </div>
             <div className={styles.categories}>
-              <button
+              <Button
                 type="button"
+                variant="plain"
+                data-variant="plain"
                 className={styles.catBtn}
                 data-active={category === '__all__'}
                 onClick={() => setCategory('__all__')}
               >
                 {copy.allCategories} ({systems.length})
-              </button>
+              </Button>
               {categories.map(cat => (
-                <button
+                <Button
                   key={cat}
                   type="button"
+                  variant="plain"
+                  data-variant="plain"
                   className={styles.catBtn}
                   data-active={category === cat}
                   onClick={() => setCategory(cat)}
                 >
                   {cat}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
 
           <div className={styles.galleryGrid} data-testid="cloud-design-systems-grid">
             {filtered.map(item => (
-              <button
+              <Button
                 key={item.id}
                 type="button"
+                variant="plain"
+                data-variant="plain"
                 className={styles.galleryCard}
                 onClick={() => setSelectedId(item.id)}
               >
@@ -480,7 +492,7 @@ export function CloudDesignSystemsModal({
                 <span className={styles.galleryCardFoot}>
                   <span className={styles.pill}>{item.category}</span>
                 </span>
-              </button>
+              </Button>
             ))}
             {filtered.length === 0 && <div className={styles.emptyState}>{copy.noMatches}</div>}
           </div>
@@ -581,9 +593,11 @@ export function CloudDesignSystemsStrip({
       </div>
       <div className={styles.systemsStrip}>
         {featured.map(item => (
-          <button
+          <Button
             key={item.id}
             type="button"
+            variant="plain"
+            data-variant="plain"
             className={styles.systemCard}
             onClick={() => onSelectSystem(item.id)}
           >
@@ -596,7 +610,7 @@ export function CloudDesignSystemsStrip({
               <strong>{item.name}</strong>
               <small>{item.category}</small>
             </span>
-          </button>
+          </Button>
         ))}
       </div>
     </section>

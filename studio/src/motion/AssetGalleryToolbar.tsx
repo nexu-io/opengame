@@ -90,7 +90,7 @@ export function AssetGalleryToolbar({
       : games
         ? t('Search games')
         : tv
-          ? t('Search TV projects')
+          ? t('Search Short Drama projects')
           : t('Search library assets');
 
   return <div className="om-asset-gallery-toolbar">
@@ -144,7 +144,7 @@ export function AssetGalleryToolbar({
             aria-current={tv ? 'page' : undefined}
             onClick={onTv}
           >
-            {t('TV', undefined, 'asset library')}
+            {t('Short Drama')}
           </Button>
         )}
         {mediaKindItems.map(item => (

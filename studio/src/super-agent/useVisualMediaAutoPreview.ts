@@ -14,12 +14,12 @@ import {
   resolveViewerMediaUrl,
   waitForMediaPreviewReady,
 } from './imagePreviewReadiness';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 
 function isStudioProjectArtifact(artifact: SuperAgentArtifact | undefined): boolean {
   return Boolean(
     artifact && (
-      isTvCanvasArtifact(artifact)
+      isTvStudioArtifact(artifact)
       || artifact.kind === 'game-project'
       || artifact.kind === 'design-project'
       || artifact.kind === 'motion-project'

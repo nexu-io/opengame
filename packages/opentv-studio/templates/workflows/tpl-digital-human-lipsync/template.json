@@ -11,14 +11,23 @@
   "posterGradient": "linear-gradient(135deg, #101624 0%, #1d2846 50%, #3b1d4a 100%)",
   "posterAccent": "#a78bfa",
   "posterTag": "数字人播报",
-  "tags": ["数字人", "口型同步", "Lip-Sync", "播报"],
+  "tags": [
+    "数字人",
+    "口型同步",
+    "Lip-Sync",
+    "播报"
+  ],
   "i18n": {
     "en-US": {
       "name": "Digital Presenter · Lip-Sync & Voiceover",
       "description": "Generate an animated presenter portrait + Gemini TTS narration, then fuse both tracks through veed/lipsync and export.",
       "badge": "Lip-Sync",
       "posterTag": "DIGITAL HUMAN",
-      "tags": ["lipsync", "presenter", "tts"]
+      "tags": [
+        "lipsync",
+        "presenter",
+        "tts"
+      ]
     }
   },
   "createdAt": "2026-01-01T00:00:00.000Z",
@@ -26,7 +35,10 @@
     {
       "id": "l-portrait",
       "type": "image",
-      "position": { "x": 80, "y": 120 },
+      "position": {
+        "x": 80,
+        "y": 120
+      },
       "data": {
         "label": "数字人形象照",
         "nodeType": "image",
@@ -39,12 +51,15 @@
     {
       "id": "l-base-video",
       "type": "video",
-      "position": { "x": 490, "y": 80 },
+      "position": {
+        "x": 490,
+        "y": 80
+      },
       "data": {
         "label": "自然动作底片",
         "nodeType": "video",
         "status": "idle",
-        "model": "minimax/h3-developer/image-to-video",
+        "model": "doubao-seedance-2-0",
         "aspectRatio": "9:16",
         "durationSec": 5,
         "prompt": "Natural subtle breathing, blinking, gentle head nod toward camera."
@@ -53,15 +68,18 @@
     {
       "id": "l-tts",
       "type": "audio",
-      "position": { "x": 490, "y": 700 },
+      "position": {
+        "x": 490,
+        "y": 700
+      },
       "data": {
         "label": "口播台词 TTS",
         "nodeType": "audio",
         "status": "idle",
-        "model": "google/gemini-2.5-flash-tts",
+        "model": "byteplus-tts-2",
         "mode": "text-to-speech",
-        "voiceId": "Kore",
-        "speakerVoice": "Kore",
+        "voiceId": "zh_female_xiaohe_uranus_bigtts",
+        "speakerVoice": "zh_female_xiaohe_uranus_bigtts",
         "audioTrackKind": "voiceover",
         "dialogueText": "大家好，欢迎来到 OpenTV，用十分之一成本做出电影级短剧。",
         "prompt": "大家好，欢迎来到 OpenTV，用十分之一成本做出电影级短剧。"
@@ -70,7 +88,10 @@
     {
       "id": "l-lipsync",
       "type": "video",
-      "position": { "x": 990, "y": 200 },
+      "position": {
+        "x": 990,
+        "y": 200
+      },
       "data": {
         "label": "Lip-Sync 口型同步",
         "nodeType": "video",
@@ -84,7 +105,10 @@
     {
       "id": "l-editor",
       "type": "editor",
-      "position": { "x": 1400, "y": 200 },
+      "position": {
+        "x": 1400,
+        "y": 200
+      },
       "data": {
         "label": "导出成片",
         "nodeType": "editor",
@@ -95,9 +119,25 @@
     }
   ],
   "edges": [
-    { "id": "le-1", "source": "l-portrait", "target": "l-base-video" },
-    { "id": "le-2", "source": "l-base-video", "target": "l-lipsync" },
-    { "id": "le-3", "source": "l-tts", "target": "l-lipsync" },
-    { "id": "le-4", "source": "l-lipsync", "target": "l-editor" }
+    {
+      "id": "le-1",
+      "source": "l-portrait",
+      "target": "l-base-video"
+    },
+    {
+      "id": "le-2",
+      "source": "l-base-video",
+      "target": "l-lipsync"
+    },
+    {
+      "id": "le-3",
+      "source": "l-tts",
+      "target": "l-lipsync"
+    },
+    {
+      "id": "le-4",
+      "source": "l-lipsync",
+      "target": "l-editor"
+    }
   ]
 }

@@ -54,11 +54,6 @@
   background: var(--motion-audio-preview-action-hover);
   color: var(--motion-audio-preview-on-action);
 }
-:root[data-motion-ui] .motion-audio-preview-controls input[data-studio-control="seek-preview"]::-webkit-slider-runnable-track {
-  background: linear-gradient(to right, var(--motion-audio-preview-ink) 0 var(--preview-progress, 0%), var(--motion-audio-preview-line) var(--preview-progress, 0%) 100%);
-}
-:root[data-motion-ui] .motion-audio-preview-controls input[data-studio-control="seek-preview"]::-moz-range-track {
-  background: linear-gradient(to right, var(--motion-audio-preview-ink) 0 var(--preview-progress, 0%), var(--motion-audio-preview-line) var(--preview-progress, 0%) 100%);
-}
-:root[data-motion-ui] .motion-audio-preview-controls input[data-studio-control="seek-preview"]::-webkit-slider-thumb { background: var(--motion-audio-preview-ink); }
-:root[data-motion-ui] .motion-audio-preview-controls input[data-studio-control="seek-preview"]::-moz-range-thumb { background: var(--motion-audio-preview-ink); }
+:root[data-motion-ui] .motion-audio-preview-controls [data-studio-control="seek-preview"] [data-slider-control] > div { background: var(--motion-audio-preview-line); }
+:root[data-motion-ui] .motion-audio-preview-controls [data-studio-control="seek-preview"] [data-slider-control] > div > div:first-child { background: var(--motion-audio-preview-ink); }
+:root[data-motion-ui] .motion-audio-preview-controls [data-studio-control="seek-preview"] [data-slider-control] > div > div:last-child { background: var(--motion-audio-preview-ink); }

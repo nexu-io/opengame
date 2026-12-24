@@ -133,7 +133,7 @@ export function useStudioProjectCardManager({
   onToast: (message: string) => void;
   onError: (message: string) => void;
 }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<ManagedProjectTarget | null>(null);
@@ -243,7 +243,7 @@ export function useStudioProjectCardManager({
           tvWorkspaceId,
         );
         refreshTv();
-        onToast(isZh ? '已删除 TV 项目' : 'TV project deleted');
+        onToast(t('Short Drama project deleted'));
       }
       setDeleting(null);
     } catch (error) {
@@ -251,7 +251,7 @@ export function useStudioProjectCardManager({
     } finally {
       setDialogBusy(false);
     }
-  }, [deleting, dialogBusy, isZh, onToast, refreshDesign, refreshGames, refreshMotion, refreshTv, tvWorkspaceId]);
+  }, [deleting, dialogBusy, isZh, onToast, refreshDesign, refreshGames, refreshMotion, refreshTv, t, tvWorkspaceId]);
 
   const designActions = useMemo<StudioProjectCardActions<DesignProject>>(() => ({
     busyId,

@@ -18,6 +18,8 @@ export interface GenerationRoutesOptions {
   readonly sseMaxLifetimeMs?: number;
   /** Interval between SSE keepalive comments (default 15s). */
   readonly sseHeartbeatMs?: number;
+  /** Optional process shutdown signal used to flush a graceful reconnect event and close open SSE streams before SIGKILL. */
+  readonly shutdownSignal?: AbortSignal;
 }
 
 async function isTeamEventReadable(
@@ -102,12 +104,34 @@ export function generation(db: Pool, connection?: Transport, options: Generation
     if (project && project !== 'adapt-studio' && await checkTvProjectAccess(db, actor, project) === 'hidden') {
       return c.notFound();
     }
+    const shutdownSignal = options.shutdownSignal;
+    if (shutdownSignal?.aborted) {
+      const payload = JSON.stringify({ type: 'reconnect', reason: 'server_shutdown', retryMs: 1000 });
+      return new Response(`event: reconnect\ndata: ${payload}\nretry: 1000\n\n`, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-store',
+          Connection: 'close',
+        },
+      });
+    }
     const subscriber = bus().client.duplicate();
     return streamSSE(c, async stream => {
       const { promise, resolve } = Promise.withResolvers<void>();
       let expired = false;
+      let shuttingDown = Boolean(shutdownSignal?.aborted);
       let aborted = false;
       let pending = Promise.resolve();
+      const onShutdown = () => {
+        shuttingDown = true;
+        resolve();
+      };
+      if (shuttingDown) {
+        resolve();
+      } else {
+        shutdownSignal?.addEventListener('abort', onShutdown, { once: true });
+      }
       stream.onAbort(() => {
         aborted = true;
         resolve();
@@ -119,11 +143,11 @@ export function generation(db: Pool, connection?: Transport, options: Generation
         const eventProjectId = suffix.startsWith('proj:') ? suffix.slice('proj:'.length) : null;
         if (project && eventProjectId !== project) return;
         pending = pending.then(async () => {
-          if (aborted || expired) return;
+          if (aborted || expired || shuttingDown) return;
           if (actor.workspaceType === 'team') {
             if (!eventProjectId) return;
             const readable = await isTeamEventReadable(db, actor, eventProjectId, message);
-            if (!readable || aborted || expired) return;
+            if (!readable || aborted || expired || shuttingDown) return;
           }
           await stream.writeSSE({ data: message });
         }).catch(() => {
@@ -138,18 +162,27 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       }, sseMaxLifetimeMs);
       const heartbeat = setInterval(() => void stream.write(': keepalive\n\n'), sseHeartbeatMs);
       try {
-        await subscriber.psubscribe(prefix + '*');
-        await stream.write(': connected\n\n');
-        await promise;
+        if (!shuttingDown && !aborted) {
+          await subscriber.psubscribe(prefix + '*');
+        }
+        if (!shuttingDown && !aborted) {
+          await stream.write(': connected\n\n');
+          await promise;
+        }
         await pending;
-        if (expired && !aborted) {
+        if ((expired || shuttingDown) && !aborted) {
           await stream.writeSSE({
             event: 'reconnect',
-            data: JSON.stringify({ type: 'reconnect', reason: 'session_refresh', retryMs: 1000 }),
+            data: JSON.stringify({
+              type: 'reconnect',
+              reason: shuttingDown ? 'server_shutdown' : 'session_refresh',
+              retryMs: 1000,
+            }),
             retry: 1000,
           });
         }
       } finally {
+        shutdownSignal?.removeEventListener('abort', onShutdown);
         clearTimeout(expiry);
         clearInterval(heartbeat);
         subscriber.disconnect();

@@ -1,10 +1,11 @@
 import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { designPreviewHref, type DesignProject } from '../../../shared/design-project';
+import { designPreviewHref, designPreviewRenewAfterMs, type DesignProject } from '../../../shared/design-project';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
@@ -14,9 +15,11 @@ import { projectHref } from './workspaceRouting';
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from './swrCache';
 import { motionApi, type ProjectCatalog, type SavedProject } from './useWorkspace';
 import {
+  ProjectCardCaption,
   ProjectCardMoreMenu,
   ProjectCoverVisibilityBadge,
   ProjectCreatorMeta,
+  type ProjectCardMenuCallbacks,
   type ProjectOwnerFallback,
 } from './ProjectCardPrimitives';
 import './assets.css';
@@ -29,6 +32,21 @@ export type StudioProjectCardActions<T> = {
   onDelete?: (project: T) => void;
   busyId?: string | null;
 };
+
+function buildProjectMenuCallbacks<T extends { id: string }>(
+  project: T,
+  actions: StudioProjectCardActions<T> | undefined,
+  deleteKind: 'trash' | 'delete',
+): ProjectCardMenuCallbacks | undefined {
+  if (!actions) return undefined;
+  return {
+    busy: actions.busyId === project.id,
+    deleteKind,
+    onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
+    onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
+    onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
+  };
+}
 
 export type TvProjectSummary = {
   id: string;
@@ -240,11 +258,55 @@ function useCloudProjectList<T>(
   };
 }
 
+const MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES = 2;
+const DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS = 10_000;
+/** A new expiry at least this long after the last attempt starts a fresh retry-burst budget. */
+const DESIGN_THUMB_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
+
+function useBoundedThumbAuthRefresh(refresh: () => void, resetKey?: unknown): () => void {
+  const stateRef = useRef({ count: 0, lastAt: 0 });
+  useEffect(() => {
+    stateRef.current = { count: 0, lastAt: 0 };
+  }, [resetKey]);
+  return useCallback(() => {
+    const now = Date.now();
+    const current = stateRef.current;
+    if (current.count > 0 && now - current.lastAt >= DESIGN_THUMB_AUTH_RETRY_WINDOW_MS) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      stateRef.current = { count: 0, lastAt: 0 };
+    }
+    const state = stateRef.current;
+    if (state.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
+    if (now - state.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
+    stateRef.current = { count: state.count + 1, lastAt: now };
+    refresh();
+  }, [refresh]);
+}
+
 const loadMyDesignProjects = () =>
   designClient.listProjects().then(res => (Array.isArray(res.projects) ? res.projects : []));
 
 export function useMyDesignProjects(active: boolean, workspaceKey = ''): MyDesignProjects {
-  return useCloudProjectList(active, loadMyDesignProjects, workspaceKey);
+  const result = useCloudProjectList(active, loadMyDesignProjects, workspaceKey);
+  const loadedAtRef = useRef(0);
+  const projectsRef = useRef(result.projects);
+  if (projectsRef.current !== result.projects) {
+    projectsRef.current = result.projects;
+    if (result.projects) loadedAtRef.current = Date.now();
+  }
+  const hasSignedPreview = Boolean(result.projects?.some(project => project.previewBase));
+  useVisibilityPolling(
+    () => {
+      const list = projectsRef.current;
+      if (!list?.length) return;
+      const renewAfter = Math.min(...list.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAtRef.current >= renewAfter) {
+        result.refresh();
+      }
+    },
+    { enabled: active && hasSignedPreview, intervalMs: 60_000, immediate: true, resetKey: workspaceKey },
+  );
+  return result;
 }
 
 export type MyMotionProjects = { projects: SavedProject[] | null; error: boolean; retry: () => void; refresh: () => void };
@@ -280,7 +342,7 @@ async function fetchMyTvProjects(tvWorkspaceId?: string): Promise<TvProjectSumma
       ? item.title
       : typeof item.name === 'string' && item.name.trim()
         ? item.name
-        : 'Untitled TV Project',
+        : 'Untitled Short Drama Project',
   }));
 }
 
@@ -335,6 +397,7 @@ export function DesignProjectsGrid({
   active?: boolean;
 }) {
   const { t } = useI18n();
+  const handleThumbAuthExpired = useBoundedThumbAuthRefresh(data.refresh, data.projects?.length ?? 0);
   const shown = useMemo(() => {
     const base = (data.projects ?? []).filter(project => {
       const scenarioOk = !scenarioFilter
@@ -423,13 +486,7 @@ export function DesignProjectsGrid({
                 canToggleVisibility={canManage}
                 canRename={canManage}
                 canDelete={canManage}
-                callbacks={actions ? {
-                  busy: actions.busyId === project.id,
-                  deleteKind: 'trash',
-                  onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
-                  onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-                  onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-                } : undefined}
+                callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
               />
             </div>
           );
@@ -449,6 +506,7 @@ export function DesignProjectsGrid({
           currentUser={currentUser}
           actions={actions}
           active={active}
+          onAuthExpired={handleThumbAuthExpired}
           t={t}
         />
       ))}
@@ -601,6 +659,7 @@ function DesignProjectTile({
   currentUser,
   actions,
   active = true,
+  onAuthExpired,
   t,
 }: {
   project: DesignProject;
@@ -609,6 +668,7 @@ function DesignProjectTile({
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<DesignProject>;
   active?: boolean;
+  onAuthExpired?: () => void;
   t: Translate;
 }) {
   const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
@@ -626,6 +686,7 @@ function DesignProjectTile({
               active={active}
               viewport={project.scenario === 'deck' ? { width: 1280, height: 720 } : undefined}
               className="om-asset-design-thumb"
+              onAuthExpired={onAuthExpired}
             />
           ) : (
             <RiLayout2Line size={30} />
@@ -653,13 +714,7 @@ function DesignProjectTile({
         canToggleVisibility={canManage}
         canRename={canManage}
         canDelete={canManage}
-        callbacks={actions ? {
-          busy: actions.busyId === project.id,
-          deleteKind: 'trash',
-          onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
-          onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-          onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-        } : undefined}
+        callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
       />
     </div>
   );
@@ -712,26 +767,20 @@ function MotionProjectTile({
         canToggleVisibility={canToggleVisibility}
         canRename={canMutate}
         canDelete={canMutate}
-        callbacks={actions ? {
-          busy: actions.busyId === project.id,
-          deleteKind: 'trash',
-          onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
-          onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-          onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-        } : undefined}
+        callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
       />
     </div>
   );
 }
 
-function tvProjectTag(project: TvProjectSummary, isZh: boolean): string {
+function tvProjectTag(project: TvProjectSummary, isZh: boolean, t: Translate): string {
   switch (project.kind) {
     case 'short-drama': return isZh ? '# 短剧' : '# Short Drama';
     case 'comic-drama': return isZh ? '# 漫剧' : '# Comic Drama';
     case 'commercial': return isZh ? '# 商业广告' : '# Commercial';
     case 'music-video': return isZh ? '# 音乐 MV' : '# Music Video';
     case 'video': return isZh ? '# 视频' : '# Video';
-    default: return '# TV';
+    default: return `# ${t('Short Drama')}`;
   }
 }
 
@@ -764,20 +813,16 @@ function TvProjectTile({
           </span>
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
-        <span className="om-asset-tile-caption">
-          <strong title={project.title}>{project.title}</strong>
-          <ProjectCreatorMeta
-            ownerName={project.ownerName}
-            ownerAvatarUrl={project.ownerAvatarUrl}
-            isOwner={project.isOwner}
-            currentUser={currentUser}
-            fallbackLabel="TV Studio"
-            timeLabel={timeLabel}
-          />
-          <span className="om-asset-tile-meta">
-            <span className="om-asset-type-pill">{tvProjectTag(project, isZh)}</span>
-          </span>
-        </span>
+        <ProjectCardCaption
+          title={project.title}
+          ownerName={project.ownerName}
+          ownerAvatarUrl={project.ownerAvatarUrl}
+          isOwner={project.isOwner}
+          currentUser={currentUser}
+          fallbackLabel={t('Short Drama Studio')}
+          timeLabel={timeLabel}
+          typePill={tvProjectTag(project, isZh, t)}
+        />
       </Button>
       <ProjectCardMoreMenu
         visibility={project.visibility}
@@ -785,13 +830,7 @@ function TvProjectTile({
         canToggleVisibility={canManage}
         canRename={canManage}
         canDelete={canManage}
-        callbacks={actions ? {
-          busy: actions.busyId === project.id,
-          deleteKind: 'delete',
-          onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
-          onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-          onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-        } : undefined}
+        callbacks={buildProjectMenuCallbacks(project, actions, 'delete')}
       />
     </div>
   );
@@ -979,6 +1018,7 @@ export function DesignProjectsRow({
       .slice(0, 5),
     [data.projects],
   );
+  const handleThumbAuthExpired = useBoundedThumbAuthRefresh(data.refresh, data.projects?.length ?? 0);
   if (!items.length) return null;
   const heading = isZh ? '设计项目' : 'Design projects';
   return (
@@ -991,6 +1031,7 @@ export function DesignProjectsRow({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          onAuthExpired={handleThumbAuthExpired}
           t={t}
         />
       ))}
@@ -1031,7 +1072,7 @@ export function TvProjectsRow({
     [data.projects],
   );
   if (!items.length) return null;
-  const heading = isZh ? 'TV 视频项目' : 'TV projects';
+  const heading = t('Short Drama projects');
   return (
     <StudioProjectsShelfRow heading={heading} viewAllLabel={t('View all')} onViewAll={onViewAll}>
       {items.map(project => (
@@ -1158,13 +1199,7 @@ export function MotionProjectsGrid({
                 canToggleVisibility={canToggleVisibility}
                 canRename={canMutate}
                 canDelete={canMutate}
-                callbacks={actions ? {
-                  busy: actions.busyId === project.id,
-                  deleteKind: 'trash',
-                  onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
-                  onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-                  onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-                } : undefined}
+                callbacks={buildProjectMenuCallbacks(project, actions, 'trash')}
               />
             </div>
           );
@@ -1239,7 +1274,7 @@ export function TvProjectsGrid({
   if (data.error && !data.projects) {
     return (
       <div className="om-asset-empty">
-        <p>{isZh ? '加载 TV 项目失败' : 'Could not load TV projects'}</p>
+        <p>{t('Could not load Short Drama projects')}</p>
         <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
@@ -1251,12 +1286,12 @@ export function TvProjectsGrid({
         <RiClapperboardLine size={36} />
         <h2 className="om-subtitle">
           {query.trim() || visibilityFilter !== 'all'
-            ? (isZh ? '未找到匹配的 TV 项目' : 'No matching TV projects')
-            : (isZh ? '还没有 TV 项目' : 'No TV projects yet')}
+            ? t('No matching Short Drama projects')
+            : t('No Short Drama projects yet')}
         </h2>
         {!query.trim() && visibilityFilter === 'all' && (
           <Button size="sm" variant="primary" onClick={openTvStudioHome}>
-            {isZh ? '去 TV 工作室创作' : 'Create in TV Studio'}
+            {t('Create in Short Drama Studio')}
           </Button>
         )}
       </div>
@@ -1265,7 +1300,7 @@ export function TvProjectsGrid({
 
   if (viewMode === 'list') {
     return (
-      <div className="om-asset-list" role="list" aria-label={isZh ? 'TV 项目' : 'TV projects'}>
+      <div className="om-asset-list" role="list" aria-label={t('Short Drama projects')}>
         {shown.map(project => {
           const timeLabel = formatRelativeTime(project.createdAt, t);
           const isTeamItem = project.visibility === 'team';
@@ -1283,7 +1318,7 @@ export function TvProjectsGrid({
                     ownerAvatarUrl={project.ownerAvatarUrl}
                     isOwner={project.isOwner}
                     currentUser={currentUser}
-                    fallbackLabel="TV Studio"
+                    fallbackLabel={t('Short Drama Studio')}
                     timeLabel={timeLabel}
                   />
                 </span>
@@ -1293,7 +1328,7 @@ export function TvProjectsGrid({
                     {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}
-                <span className="om-asset-type-pill">{tvProjectTag(project, isZh)}</span>
+                <span className="om-asset-type-pill">{tvProjectTag(project, isZh, t)}</span>
               </Button>
               <ProjectCardMoreMenu
                 variant="list"
@@ -1302,13 +1337,7 @@ export function TvProjectsGrid({
                 canToggleVisibility={canManage}
                 canRename={canManage}
                 canDelete={canManage}
-                callbacks={actions ? {
-                  busy: actions.busyId === project.id,
-                  deleteKind: 'delete',
-                  onToggleVisibility: actions.onToggleVisibility ? next => actions.onToggleVisibility!(project, next) : undefined,
-                  onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-                  onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-                } : undefined}
+                callbacks={buildProjectMenuCallbacks(project, actions, 'delete')}
               />
             </div>
           );
@@ -1318,7 +1347,7 @@ export function TvProjectsGrid({
   }
 
   return (
-    <div className="om-asset-grid" aria-label={isZh ? 'TV 项目' : 'TV projects'}>
+    <div className="om-asset-grid" aria-label={t('Short Drama projects')}>
       {shown.map(project => (
         <TvProjectTile
           key={project.id}

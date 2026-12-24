@@ -417,8 +417,10 @@ export function CloudDesignFilesView({
                     onChange={() => togglePath(file.path)}
                   />
                 </label>
-                <button
+                <Button
                   type="button"
+                  variant="plain"
+                  data-variant="plain"
                   className={styles.designFileOpen}
                   aria-label={copy.openFile(file.path)}
                   onClick={() => onOpenFile(file.path)}
@@ -452,7 +454,7 @@ export function CloudDesignFilesView({
                       {updatedLabel && <span> · {updatedLabel}</span>}
                     </div>
                   </div>
-                </button>
+                </Button>
               </article>
             );
           })}

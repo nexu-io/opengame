@@ -151,7 +151,7 @@
   "Design a modern interactive website prototype for an AI creative studio with a bold hero, interactive feature tabs, pricing toggle, and responsive mobile layout, then open it in the Artifact Viewer.": "为一个 AI 创意工作室设计一套现代交互式网站原型，包含醒目的首屏视觉、交互功能标签页、价格切换器以及响应式移动端布局，并在产物浏览器中打开。",
   "Drop media files to attach to this conversation": "松开以将媒体文件附加到当前会话",
   "Editable HyperFrames HTML/GSAP timeline film": "可编辑的 HyperFrames HTML/GSAP 时间轴影片",
-  "Expand viewer": "最大化查看器",
+  "Expand viewer": "全屏",
   "File edit approval": "文件修改确认",
   "Generate Image Artwork": "生成图像作品",
   "Generate media asset": "生成媒体素材确认",
@@ -1610,5 +1610,18 @@
   "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。",
   "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "注意：包含 {active} 个运行中节点、{completed} 个已完成节点，确认将重复生成并再次扣费。",
   "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "注意：包含 {active} 个正在运行/排队的节点，确认将重复生成并再次扣费。",
-  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。"
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "注意：包含 {completed} 个已完成节点，确认将重新生成并再次扣费。",
+  "Short Drama project": "短剧项目",
+  "The canvas changed or this quote expired. Refresh the quote to continue.": "画布内容已变更或当前报价已过期，点击刷新报价即可继续。",
+  "Refresh quote": "刷新报价",
+  "Refreshing quote…": "正在刷新报价…",
+  "Quote refreshed with latest canvas state. Review credits and confirm.": "已按最新画布刷新报价，核对积分后即可直接确认生成。",
+  "Could not refresh this TV canvas quote. Ask Super Agent to re-quote.": "暂时无法刷新报价，请让 Super Agent 重新报价。",
+  "Confirmed {count} nodes ({credits} credits). All remaining workflow nodes on this canvas are now running or completed.": "已确认本阶段 {count} 个节点（{credits} 积分），当前画布全部工作流节点均已启动或完成。",
+  "Estimated {credits} credits for the remaining {count}/{total} nodes (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.": "本阶段预计消耗 {credits} 积分（剩余全部 {count}/{total} 个节点，含最高 {retakeCapPercent}% 重拍缓冲）；确认后将直接在右侧画布开始生成。",
+  "The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.": "模型在生成回复前达到思考或输出长度上限，点击「重试」或精简需求后继续。",
+  "File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.": "文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。",
+  "The last file write was interrupted before completing, so some project files may be incomplete. Ask me to continue and finish writing the remaining files.": "上次文件写入在完成前意外中断，部分项目文件可能不完整，请让我继续补全剩余文件。",
+  "TV canvas stage already covered": "该阶段节点已全部覆盖",
+  "All nodes in this quote are already running or completed on the canvas. No need to confirm again.": "本报价包含的所有节点在画布上均已运行或完成，无需再次确认。"
 }

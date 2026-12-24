@@ -232,14 +232,47 @@ const TIMESTAMP_ID_RE = /^\d{8,}(?:[_-]\d+)?$/;
 const SCRAMBLED_TYPE_RE = /^[a-z]{1,4}\d{2,}[a-z]{1,6}$/i;
 const RANDOM_MIXED_TOKEN_RE = /^(?=[A-Za-z0-9]{4,12}$)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]+$/;
 
+const ZH_NODE_LABEL_EN_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^图片生成$/, 'Image Generation'],
+  [/^视频生成$/, 'Video Generation'],
+  [/^语音合成$|^角色对白配音$|^旁白配音$|^配音$|^口播台词/, 'Voiceover TTS'],
+  [/^背景音乐$|^配乐$/, 'Background Music'],
+  [/^剧情梗概$|^故事梗概$/, 'Story Premise'],
+  [/^剧本|^分镜脚本|^漫剧分镜/, 'Storyboard Script'],
+  [/^AI\s*导演|^导演/, 'AI Director'],
+  [/^角色三视图|^角色设定|^角色参考/, 'Character Turnaround'],
+  [/^开场关键帧|^基准关键帧|^关键帧/, 'Keyframe'],
+  [/^分镜\s*(\d+)/, 'Shot $1'],
+  [/^动态漫片段\s*(\d+)/, 'Motion Comic Clip $1'],
+  [/^漫剧画格\s*(\d+)/, 'Comic Panel $1'],
+  [/^竖屏成片$|^导出成片$|^漫剧合成器$|^终剪成片$|^剪辑成片$/, 'Final Edit'],
+  [/^参考图|^场景参考/, 'Reference Image'],
+  [/^口型同步|^Lip-Sync/, 'Lip-Sync'],
+];
+
+const CJK_CHAR_RE = /[\u4e00-\u9fff]/;
+
+function localizeTemplateNodeLabelForEnglish(trimmed: string, fallback: string): string {
+  for (const [pattern, replacement] of ZH_NODE_LABEL_EN_MAP) {
+    if (pattern.test(trimmed)) {
+      const mapped = trimmed.replace(pattern, replacement).trim();
+      if (mapped && !CJK_CHAR_RE.test(mapped)) return mapped;
+    }
+  }
+  return fallback;
+}
+
 /**
  * Cleans auto-generated or garbled node labels from legacy template graphs
  * (e.g. "im3713age", "1758448936999141_4", "33131", "aQvtTt", "_leading").
+ * When `zh` is `false`, Chinese sample node labels (e.g. "图片生成") are localized
+ * into clean English so non-Chinese locales never leak CJK node cards (OPEND-8765).
  */
 export function sanitizeTemplateNodeLabel(
   rawLabel: string | undefined,
   typeTag: string,
   index: number,
+  zh = true,
 ): string {
   const fallback = `${typeTag} ${index + 1}`;
   if (typeof rawLabel !== 'string') return fallback;
@@ -251,11 +284,14 @@ export function sanitizeTemplateNodeLabel(
   // Reject opaque random ASCII tokens without spaces or CJK (e.g. "aQvtTt").
   if (
     !/\s/.test(trimmed) &&
-    !/[\u4e00-\u9fff]/.test(trimmed) &&
+    !CJK_CHAR_RE.test(trimmed) &&
     RANDOM_MIXED_TOKEN_RE.test(trimmed) &&
     !/^(Image|Video|Audio|Text|Shot|Clip|Scene|Script|Node|Stage|Editor|Director)/i.test(trimmed)
   ) {
     return fallback;
+  }
+  if (!zh && CJK_CHAR_RE.test(trimmed)) {
+    return localizeTemplateNodeLabelForEnglish(trimmed, fallback);
   }
   return trimmed;
 }

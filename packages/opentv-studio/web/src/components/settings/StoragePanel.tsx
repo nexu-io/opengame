@@ -1,13 +1,13 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useState } from 'react';
-import { formatStorage, storageText, type StorageCommand, type StorageGroup, type StorageRow } from '@shared/storage';
+import { formatStorage, getStorageText, type StorageCommand, type StorageGroup, type StorageRow } from '@shared/storage';
 import { getHost, storage } from '../../host';
 import { useAppStore } from '../../store/useAppStore';
 
 export function StoragePanel() {
   const host = getHost();
   const locale = useAppStore(state => state.locale);
-  const t = storageText[locale];
+  const t = getStorageText(locale);
   const [rows, setRows] = useState<StorageRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<'failure' | 'openUpdateFailure' | 'updateFailure'>();

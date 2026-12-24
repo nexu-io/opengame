@@ -554,6 +554,10 @@ export function assignDefaultDagPositions<
  */
 export function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGraphDocument {
   const firstLastFrameVideoIds = new Set<string>();
+  const canvasAspectRatio =
+    typeof graph.aspectRatio === 'string' && graph.aspectRatio.trim()
+      ? graph.aspectRatio.trim()
+      : undefined;
   const nodes = graph.nodes.map(node => {
     const labeled = ensureNodeLabel(node);
     const data = { ...labeled.data };
@@ -565,10 +569,18 @@ export function normalizeAuthorGraph(graph: TvCanvasGraphDocument): TvCanvasGrap
       if (typeof data.imageMode === 'string' && data.imageMode.trim().toLowerCase() === 'image-edit') {
         data.imageMode = 'image-to-image';
       }
+      // Inherit canvas aspect ratio onto image nodes that omit an explicit ratio (OPEND-8741).
+      if (canvasAspectRatio && (typeof data.aspectRatio !== 'string' || !data.aspectRatio.trim())) {
+        data.aspectRatio = canvasAspectRatio;
+      }
     } else if (type === 'video') {
       const mode = String(data.mode ?? data.videoMode ?? '').trim().toLowerCase();
       if (FIRST_LAST_FRAME_MODES.has(mode)) {
         firstLastFrameVideoIds.add(labeled.id);
+      }
+      // Inherit canvas aspect ratio onto video nodes that omit an explicit ratio (OPEND-8741).
+      if (canvasAspectRatio && (typeof data.aspectRatio !== 'string' || !data.aspectRatio.trim())) {
+        data.aspectRatio = canvasAspectRatio;
       }
     }
     return { ...labeled, data };

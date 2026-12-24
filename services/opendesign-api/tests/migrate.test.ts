@@ -1,3 +1,4 @@
+import { hashMigrations } from './helpers/migrations.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,62 +9,43 @@ import { Client, Pool } from 'pg';
 import { createHash, randomUUID } from 'node:crypto';
 import { createDbArchiveUploadTokenStore } from '../src/archive/tokens.js';
 import { createPgDatabase } from '../src/db/types.js';
-import { listMigrationFiles, migrate } from '../src/db/migrate.js';
+import { atlasConnectionUrl, legacyBaseline, listMigrationFiles, migrate } from '../src/db/migrate.js';
 
-test('ordered SQL runs once, rolls back the failed version, and resumes on retry', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'cloud-migrations-'));
-  t.after(() => rm(dir, { recursive: true }));
-  await writeFile(join(dir, '0002.sql'), 'second');
-  await writeFile(join(dir, '0001.sql'), 'first');
-  await writeFile(join(dir, 'README.md'), 'ignore');
-  const versions = new Set<string>();
-  const events: string[] = [];
-  let current: string;
-  let fail = true;
-  const query = async (sql: string, params: string[]) => {
-    if (sql.startsWith('CREATE TABLE')) return;
-    if (sql.startsWith('INSERT INTO')) {
-      current = params[0]!;
-      return { rowCount: versions.has(current) ? 0 : 1 };
-    }
-    events.push(sql);
-    if (sql === 'COMMIT') versions.add(current);
-    if (sql === 'second' && fail) throw new Error('invalid SQL');
-  };
-  const db = { query: query as Client['query'] };
-  await assert.rejects(migrate(db, dir), /0002.sql/);
-  assert.deepEqual(events, ['BEGIN', 'first', 'COMMIT', 'BEGIN', 'second', 'ROLLBACK']);
-  fail = false;
-  events.length = 0;
-  await migrate(db, dir);
-  await migrate(db, dir);
-  assert.deepEqual(events.filter((e) => e !== 'BEGIN' && e !== 'COMMIT'), ['second']);
-  assert.deepEqual([...versions], ['0001.sql', '0002.sql']);
+test('baseline requires a known contiguous prefix and deduplicates historical aliases', () => {
+  const core = ['0001_init.sql', '0002_auth_sessions.sql', '0002_design_core.sql'];
+  assert.equal(legacyBaseline([]), undefined);
+  assert.equal(legacyBaseline([...core, '0003_design_core.sql'].reverse()), '20261201000003');
+  assert.throws(() => legacyBaseline([...core, '0004_other.sql']), /Unknown/);
+  assert.throws(() => legacyBaseline(['0002_design_core.sql']), /Gap/);
+});
+
+test('migration URLs reject search_path before connecting', async () => {
+  await assert.rejects(migrate('postgres://localhost/unused?sslmode=require&search_path=other'),
+    /DATABASE_URL.*search_path/);
+});
+
+test('atlasConnectionUrl strips Node pg uselibpqcompat while preserving libpq parameters', () => {
+  const cleaned = atlasConnectionUrl(
+    new URL('postgresql://user:pass@db.example.org:5432/open_design_design?sslmode=require&uselibpqcompat=true&useLibpqCompat=true&lock_timeout=5000'),
+  );
+  assert.equal(cleaned.href, 'postgresql://user:pass@db.example.org:5432/open_design_design?sslmode=require&lock_timeout=5000');
 });
 
 test('rejects duplicate numeric migration prefixes before querying the database', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'cloud-migrations-dup-'));
   t.after(() => rm(dir, { recursive: true }));
-  await writeFile(join(dir, '0001_init.sql'), 'SELECT 1;');
-  await writeFile(join(dir, '0004_archive_upload_tokens.sql'), 'SELECT 2;');
-  await writeFile(join(dir, '0004_design_project_moves.sql'), 'SELECT 3;');
-  let called = false;
-  const db = {
-    query: (async () => {
-      called = true;
-      return { rowCount: 0 };
-    }) as unknown as Client['query'],
-  };
-  await assert.rejects(migrate(db, dir), /Duplicate migration sequence 0004/);
-  assert.equal(called, false);
+  await writeFile(join(dir, '20261201000001_init.sql'), 'SELECT 1;');
+  await writeFile(join(dir, '20261201000004_archive_upload_tokens.sql'), 'SELECT 2;');
+  await writeFile(join(dir, '20261201000004_design_project_moves.sql'), 'SELECT 3;');
+  await assert.rejects(migrate('invalid', dir), /Duplicate migration sequence 20261201000004/);
 });
 
-test('checked-in migrations use unique four-digit snake_case names and non-empty SQL', async () => {
+test('checked-in migrations use unique 14-digit snake_case names and non-empty SQL', async () => {
   const dir = fileURLToPath(new URL('../migrations/', import.meta.url));
   const files = await listMigrationFiles(dir);
   assert.ok(files.length > 0);
   for (const file of files) {
-    assert.match(file, /^\d{4}_[a-z0-9][a-z0-9_]*\.sql$/);
+    assert.match(file, /^\d{14}_[a-z0-9][a-z0-9_]*\.sql$/);
     const sql = await readFile(join(dir, file), 'utf8');
     assert.ok(sql.trim().length > 0, `expected non-empty migration ${file}`);
   }
@@ -118,7 +100,49 @@ test('archive tickets persist only digests and revoke across PostgreSQL pools',
     }
   });
 
-test('upgrading a Contract A lane preserves prior move and Pilot receipts and still runs archive DDL',
+// Requires CREATEDB to exercise the production URL path without modifying the caller's public schema.
+const adminUrl = process.env.OPENDESIGN_ATLAS_TEST_DATABASE_URL;
+for (const count of [0, 1]) {
+  test(`Atlas retries before the first revision with ${count} legacy receipts`,
+    { skip: !adminUrl }, async () => {
+      const admin = new Client({ connectionString: adminUrl! });
+      const name = 'retry_' + randomUUID().replaceAll('-', '');
+      const url = new URL(adminUrl!);
+      url.pathname = '/' + name;
+      await admin.connect();
+      try {
+        await admin.query('CREATE DATABASE ' + name);
+        const client = new Client({ connectionString: url.href });
+        try {
+          await client.connect();
+          // Atlas creates its real revisions table before rejecting a dirty database.
+          await client.query('CREATE TABLE unrelated (id int)');
+          await assert.rejects(migrate(url.href), /not clean/);
+          await client.query('DROP TABLE unrelated');
+          assert.equal((await client.query('SELECT 1 FROM public.atlas_schema_revisions')).rowCount, 0);
+
+          const dir = new URL('../migrations/', import.meta.url);
+          const files = await listMigrationFiles();
+          await client.query('CREATE TABLE public.opendesign_schema_migrations (version text PRIMARY KEY)');
+          for (const file of files.slice(0, count)) {
+            await client.query(await readFile(new URL(file, dir), 'utf8'));
+            await client.query('INSERT INTO public.opendesign_schema_migrations VALUES ($1)', [file.slice(10)]);
+          }
+          assert.deepEqual(await migrate(url.href), files.slice(count));
+          assert.deepEqual(await migrate(url.href), []);
+          assert.equal((await client.query('SELECT 1 FROM public.atlas_schema_revisions')).rowCount, files.length);
+          assert.equal((await client.query('SELECT 1 FROM public.opendesign_schema_migrations')).rowCount, count);
+        } finally {
+          await client.end();
+          await admin.query('DROP DATABASE ' + name);
+        }
+      } finally {
+        await admin.end();
+      }
+    });
+}
+
+test('upgrading a Contract A lane preserves prior move and Pilot receipts without replaying DDL',
   { skip: !process.env.TEST_DATABASE_URL }, async () => {
     const client = new Client({ connectionString: process.env.TEST_DATABASE_URL! });
     const schema = 'test_' + randomUUID().replaceAll('-', '');
@@ -127,11 +151,10 @@ test('upgrading a Contract A lane preserves prior move and Pilot receipts and st
       await client.query('CREATE SCHEMA ' + schema);
       await client.query('SET search_path TO ' + schema);
       await client.query('CREATE TABLE opendesign_schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
-      for (const [oldName, currentName] of [
-        ['0003_design_core.sql', '0003_design_core.sql'],
-        ['0004_design_project_moves.sql', '0005_design_project_moves.sql'],
-        ['0005_pilot_runs.sql', '0006_pilot_runs.sql'],
-      ] as const) {
+      const receipts = ['0001_init.sql', '0002_auth_sessions.sql', '0002_design_core.sql',
+        '0004_archive_upload_tokens.sql', '0004_design_project_moves.sql', '0005_pilot_runs.sql'];
+      for (const [i, currentName] of (await listMigrationFiles()).slice(0, receipts.length).entries()) {
+        const oldName = receipts[i];
         await client.query(await readFile(new URL('../migrations/' + currentName, import.meta.url), 'utf8'));
         await client.query("INSERT INTO opendesign_schema_migrations VALUES ($1, '2026-01-01T00:00:00Z')", [oldName]);
       }
@@ -143,40 +166,25 @@ test('upgrading a Contract A lane preserves prior move and Pilot receipts and st
       assert.equal((await client.query('SELECT 1 FROM design_archive_upload_tokens')).rowCount, 0);
       const history = await client.query(
         "SELECT version FROM opendesign_schema_migrations WHERE applied_at='2026-01-01T00:00:00Z' ORDER BY version");
-      assert.deepEqual(history.rows.map(r => r.version), [
-        '0003_design_core.sql', '0004_design_project_moves.sql', '0005_design_project_moves.sql',
-        '0005_pilot_runs.sql', '0006_pilot_runs.sql',
-      ]);
+      assert.deepEqual(history.rows.map(r => r.version), receipts);
     } finally {
       await client.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
       await client.end();
     }
   });
 
-test('0009 follows prior migrations and only applies its request ledger once', async () => {
-  const name = '0009_design_mcp_requests.sql';
+test('0009 follows prior migrations and appears once', async () => {
+  const name = '20261201000009_design_mcp_requests.sql';
   const files = await listMigrationFiles();
-  assert.equal(files[files.indexOf(name) - 1], '0008_design_mcp_credentials.sql');
-  const applied = new Set<string>();
-  let count = 0;
-  const query = async (sql: string, values: string[]) => {
-    if (sql.startsWith('INSERT INTO')) {
-      if (values[1] || applied.has(values[0]!)) return { rowCount: 0 };
-      applied.add(values[0]!);
-      return { rowCount: 1 };
-    }
-    if (sql.includes('CREATE TABLE design_mcp_requests')) count++;
-  };
-  await migrate({ query: query as Client['query'] });
-  await migrate({ query: query as Client['query'] });
-  assert.equal(count, 1);
+  assert.equal(files[files.indexOf(name) - 1], '20261201000008_design_mcp_credentials.sql');
+  assert.equal(files.filter(file => file === name).length, 1);
 });
 
 test('0008–0015 preserve 0007 comments, projects, versions and migration receipts on upgrade and rerun',
   { skip: !process.env.TEST_DATABASE_URL }, async t => {
     const previous = await mkdtemp(join(tmpdir(), 'cloud-after-0007-'));
     t.after(() => rm(previous, { recursive: true }));
-    const migration = '0008_design_mcp_credentials.sql';
+    const migration = '20261201000008_design_mcp_credentials.sql';
     for (const file of await listMigrationFiles()) {
       if (file < migration) {
         await writeFile(join(previous, file), await readFile(new URL('../migrations/' + file, import.meta.url)));
@@ -188,6 +196,7 @@ test('0008–0015 preserve 0007 comments, projects, versions and migration recei
     try {
       await client.query('CREATE SCHEMA ' + schema);
       await client.query('SET search_path TO ' + schema);
+      hashMigrations(previous);
       await migrate(client, previous);
       assert.equal((await client.query("SELECT to_regclass('design_mcp_requests') AS ledger")).rows[0].ledger, null);
       await client.query(`INSERT INTO design_projects
@@ -206,10 +215,10 @@ test('0008–0015 preserve 0007 comments, projects, versions and migration recei
         JOIN design_project_comments c USING (project_id) ORDER BY v.shelf_revision`)).rows;
       const before = await snapshot();
       assert.equal(before.length, 2);
-      const history = async () => (await client.query(`SELECT version, applied_at::text AS applied_at
-        FROM opendesign_schema_migrations ORDER BY version`)).rows;
+      const history = async () => (await client.query(`SELECT version, executed_at::text AS executed_at
+        FROM atlas_schema_revisions ORDER BY version`)).rows;
       const original = await history();
-      assert.equal(original.at(-1)?.version, '0007_design_comments_preview_and_review.sql');
+      assert.equal(original.at(-1)?.version, '20261201000007');
       await migrate(client);
       // Check legacy fields, the 0014 SuperAgent defaults and the 0015 share comment backfill.
       const upgraded = before.map(row => ({
@@ -222,13 +231,41 @@ test('0008–0015 preserve 0007 comments, projects, versions and migration recei
       assert.equal((await client.query('SELECT * FROM design_mcp_requests')).rowCount, 0);
       const first = await history();
       assert.deepEqual(first.slice(0, original.length), original);
-      assert.deepEqual(first.map(row => row.version), await listMigrationFiles());
+      assert.deepEqual(first.map(row => row.version), (await listMigrationFiles()).map(file => file.slice(0, 14)));
       for (const table of ['design_mcp_credentials', 'design_mcp_requests', 'design_mcp_usage']) {
         assert.equal((await client.query('SELECT to_regclass($1) AS name', [table])).rows[0].name, table);
       }
       await migrate(client);
       assert.deepEqual(await history(), first);
       assert.deepEqual(await snapshot(), upgraded);
+    } finally {
+      try { await client.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
+      finally { await client.end(); }
+    }
+  });
+
+test('Atlas uses a five-second session lock timeout, rolls back a failed file and resumes',
+  { skip: !process.env.TEST_DATABASE_URL }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'atlas-retry-'));
+    t.after(() => rm(dir, { recursive: true }));
+    const client = new Client({ connectionString: process.env.TEST_DATABASE_URL! });
+    const schema = 'retry_' + randomUUID().replaceAll('-', '');
+    await client.connect();
+    try {
+      await client.query('CREATE SCHEMA ' + schema);
+      await client.query('SET search_path TO ' + schema);
+      await writeFile(join(dir, '20261201000001_first.sql'),
+        "CREATE TABLE sample AS SELECT current_setting('lock_timeout') AS timeout;");
+      const second = join(dir, '20261201000002_second.sql');
+      await writeFile(second, "INSERT INTO sample VALUES ('rollback'); SELECT 1/0;");
+      hashMigrations(dir);
+      await assert.rejects(migrate(client, dir), /division by zero/);
+      assert.deepEqual((await client.query('SELECT * FROM sample')).rows, [{ timeout: '5s' }]);
+      await writeFile(second, "INSERT INTO sample VALUES ('retry');");
+      hashMigrations(dir);
+      assert.deepEqual(await migrate(client, dir), ['20261201000002_second.sql']);
+      assert.deepEqual(await migrate(client, dir), []);
+      assert.equal((await client.query('SELECT * FROM sample')).rowCount, 2);
     } finally {
       try { await client.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
       finally { await client.end(); }

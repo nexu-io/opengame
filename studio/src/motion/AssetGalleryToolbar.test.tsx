@@ -108,7 +108,7 @@ it('exposes the Visibility filter across Design, Motion, Games, and TV tabs but 
   expect(onVisibilityChange).toHaveBeenCalledWith('team');
 });
 
-it('renders the TV primary filter tab and activates TV selection when clicked (OPEND-8412)', async () => {
+it('renders the Short Drama primary filter tab and activates TV selection when clicked (OPEND-8412)', async () => {
   const onTv = vi.fn();
   const onVisibilityChange = vi.fn();
   function TvToolbarHarness({ tv = false }: { tv?: boolean }) {
@@ -126,14 +126,14 @@ it('renders the TV primary filter tab and activates TV selection when clicked (O
   }
 
   await act(async () => { await root.render(<TvToolbarHarness tv={false} />); });
-  const tvButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'TV');
+  const tvButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Short Drama');
   expect(tvButton).toBeDefined();
   expect(tvButton!.getAttribute('aria-current')).toBeNull();
   await act(async () => tvButton!.click());
   expect(onTv).toHaveBeenCalledTimes(1);
 
   await act(async () => { await root.render(<TvToolbarHarness tv />); });
-  const activeTvButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'TV');
+  const activeTvButton = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Short Drama');
   expect(activeTvButton!.getAttribute('aria-current')).toBe('page');
   const visBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === 'Visibility');
   expect(visBtn).toBeDefined();

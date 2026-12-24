@@ -1,3 +1,4 @@
+import { hashMigrations } from './helpers/migrations.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
@@ -260,8 +261,9 @@ test('10-07/12 concurrent PostgreSQL claims serialize and stale holders cannot p
       const prior = await mkdtemp(join(tmpdir(), 'mcp-before-quarantine-'));
       t.after(() => rm(prior, { recursive: true, force: true }));
       for (const file of await listMigrationFiles()) {
-        if (file < '0011_') await copyFile(new URL('../migrations/' + file, import.meta.url), join(prior, file));
+        if (file < '20261201000011_') await copyFile(new URL('../migrations/' + file, import.meta.url), join(prior, file));
       }
+      hashMigrations(prior);
       await migrate(client, prior);
       url.searchParams.set('options', '-c search_path=' + schema);
       const pool = new Pool({ connectionString: url.href, max: 4 });

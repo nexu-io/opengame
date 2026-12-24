@@ -1480,12 +1480,86 @@
   z-index: 28;
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: var(--od-space-4);
   padding: var(--od-space-4) var(--od-space-8);
   border-radius: var(--otv-radius-md);
   background: var(--otv-elevated);
   border: 1px solid var(--otv-border);
   box-shadow: var(--otv-shadow-md);
+}
+
+.otv-multiselect-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.otv-multiselect-bar > * {
+  flex-shrink: 0;
+}
+
+/* ==================== Auto-Layout Revert Floating Bar ==================== */
+.otv-layout-revert-bar {
+  position: absolute;
+  left: var(--od-space-14);
+  bottom: calc(var(--otv-bar-bottom, 16px) + var(--otv-bar-height, 36px) + var(--od-space-10));
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-6);
+  max-width: calc(100% - var(--od-space-28));
+  padding: var(--od-space-6) var(--od-space-8) var(--od-space-6) var(--od-space-12);
+  border-radius: var(--otv-radius-md);
+  background: var(--otv-elevated);
+  box-shadow: var(--otv-shadow-md);
+  color: var(--otv-text-1);
+  font-size: var(--od-text-xs);
+  font-weight: 500;
+}
+
+.otv-layout-revert-label {
+  color: var(--otv-text-2);
+  white-space: nowrap;
+}
+
+.otv-layout-revert-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-4);
+}
+
+/* ==================== Multi-Take Stacked Card Visual & Pill ==================== */
+.otv-node.otv-node-has-takes .otv-node-surface {
+  box-shadow:
+    0 4px 0 -2px var(--otv-surface-2),
+    0 4px 0 -1px var(--otv-border-subtle),
+    0 8px 0 -4px var(--otv-surface-2),
+    0 8px 0 -3px var(--otv-border-subtle),
+    var(--otv-shadow-sm);
+}
+
+.otv-node-take-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-2);
+  height: 20px;
+  padding: 0 var(--od-space-6);
+  border: 0;
+  border-radius: var(--otv-radius-pill);
+  background: color-mix(in srgb, var(--otv-text-1) 8%, transparent);
+  color: var(--otv-text-2);
+  font-size: var(--od-text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.otv-node-take-pill:enabled:hover {
+  background: color-mix(in srgb, var(--otv-text-1) 14%, transparent);
+  color: var(--otv-text-1);
 }
 
 .otv-workflow-errors ~ .otv-multiselect-bar {

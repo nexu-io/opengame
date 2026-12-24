@@ -51,4 +51,8 @@ export const storageText = {
     hint: '로컬 프로젝트 폴더만 집계합니다. 링크와 식별되지 않은 파일은 삭제하지 않습니다.',
     warning: '이 작업은 취소할 수 없습니다.', modelWarning: '로컬 MiniMax H3 및 OpenSkydive 모델 파일을 삭제합니다. 다시 사용하려면 다시 다운로드해야 합니다. 연결된 폴더와 사용자 지정 폴더는 유지됩니다.',
   },
-};
+} as const;
+
+export function getStorageText(locale: string) {
+  return storageText[locale as keyof typeof storageText] ?? storageText['en-US'];
+}

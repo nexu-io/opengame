@@ -130,7 +130,7 @@ export async function fetchTvReferenceProjects(
         kind: 'tv-project',
         id,
         title,
-        subtitle: 'TV Studio',
+        subtitle: 'Short Drama Studio',
         ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? { updatedAt } : {}),
       });
     }

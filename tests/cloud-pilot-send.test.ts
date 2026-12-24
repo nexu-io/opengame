@@ -1173,7 +1173,7 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
 
 test('pilot turn: a session or game failure fails the turn before anything is recorded or sent', async () => {
   for (const [code, message, guidance] of [
-    ['model_unavailable', PILOT_MESSAGES.modelUnavailable],
+    ['model_unavailable', PILOT_MESSAGES.modelUnavailable, 'choose_model'],
     ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
     ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['skills_unavailable', PILOT_MESSAGES.temporarilyUnavailable],
@@ -1213,13 +1213,14 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
     ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['workspace_forbidden', PILOT_MESSAGES.noWorkspaceAccess],
     ['authorization_unavailable', PILOT_MESSAGES.unavailable],
-    ['unknown_model', PILOT_MESSAGES.modelUnavailable],
+    ['unknown_model', PILOT_MESSAGES.modelUnavailable, 'choose_model'],
     ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const refused = setup();
     refused.pilot.steps = [code];
+    const failureCode = code === 'unknown_model' ? 'model_unavailable' : code;
     assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), {
-      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: failureCode, canContinue: false, guidance } }),
     }, code);
     assert.equal(refused.record.remote?.activeInput, undefined, code);
   }
@@ -1529,7 +1530,7 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
 
   // If Pilot rejects a switched model with unknown_model or model_not_entitled, the session record stays on the previous model.
   for (const [code, message, guidance] of [
-    ['unknown_model', PILOT_MESSAGES.modelUnavailable],
+    ['unknown_model', PILOT_MESSAGES.modelUnavailable, 'choose_model'],
     ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const rejected = setup({
@@ -1547,8 +1548,9 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
       }),
     });
     rejected.pilot.steps = [code];
+    const failureCode = code === 'unknown_model' ? 'model_unavailable' : code;
     assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), {
-      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: failureCode, canContinue: false, guidance } }),
     }, code);
     assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
     assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
@@ -2722,6 +2724,60 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     'native-audio (video modality) must trigger canvas bypass guard in ask-mode TV canvas chats',
   );
 
+  // 7c. OPEND-8871: a successful stage_produce(dryRun=true) quote followed in the SAME turn by a
+  //     standalone audio/SFX capability call (including draft phase before args arrive) MUST pass
+  //     without tripping the visual canvas bypass guard or aborting the turn.
+  const dualTrackSfxReasons: string[] = [];
+  const dualTrackSfxTranslator = createPilotEventTranslator(async () => {}, 'turn-dual-track-sfx', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { dualTrackSfxReasons.push(reason); },
+  });
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-1',
+      type: 'assistant',
+      text: 'Quoting canvas transition shot first',
+      calls: [
+        { id: 'dt-sp', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'p1', params: { dryRun: true } } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-2',
+      type: 'tool',
+      callId: 'dt-sp',
+      name: 'opendesign_studio_action',
+      outcome: 'ok',
+      text: JSON.stringify({ studio: 'tv', action: 'stage_produce', dryRun: true, quote: { quoteId: 'q1' } }),
+    },
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'dt-sfx', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating 5s bell sfx' }],
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-3',
+      type: 'assistant',
+      text: 'Generating standalone 5s bell SFX',
+      calls: [
+        { id: 'dt-sfx', name: 'opendesign_capability_run', arguments: { capabilityId: 'sound-effects', modality: 'audio', prompt: 'ancient bronze temple bell', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(dualTrackSfxReasons, [], 'OPEND-8871: standalone SFX after successful stage_produce(dryRun=true) must not trip bypass guard');
+
+  // 7d. Visual fallback AFTER a failed stage_produce MUST still trigger standalone_media_fallback_after_stage_produce.
   const postQuoteReasons: string[] = [];
   const postQuoteTranslator = createPilotEventTranslator(async () => {}, 'turn-post-quote', undefined, {
     isTvConversation: () => true,
@@ -2742,10 +2798,27 @@ test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested de
     },
   } as unknown as StreamUpdate);
   await postQuoteTranslator.apply({
-    kind: 'draft',
-    text: '',
-    reset: false,
-    tools: [{ callId: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', text: 'Fallback media' }],
+    kind: 'settled',
+    event: {
+      cursor: 'pq-2',
+      type: 'tool',
+      callId: 'pq-sp',
+      name: 'opendesign_studio_action',
+      outcome: 'error',
+      text: JSON.stringify({ studio: 'tv', action: 'stage_produce', ok: false, error: 'QUOTE_FAILED' }),
+    },
+  } as unknown as StreamUpdate);
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-3',
+      type: 'assistant',
+      text: 'Falling back to direct image generation outside canvas',
+      calls: [
+        { id: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', arguments: { capabilityId: 'text-to-image', prompt: 'fallback keyframe', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
   } as unknown as StreamUpdate);
   assert.deepEqual(postQuoteReasons, ['standalone_media_fallback_after_stage_produce']);
 });
