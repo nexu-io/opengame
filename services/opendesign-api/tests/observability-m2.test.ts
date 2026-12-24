@@ -554,6 +554,11 @@ test('readCloudAnalyticsConfig allowlists phc_ keys, rejects legacy Sentry passw
     promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, `${tid}-${sid}-0`, 'sentry-sample_rate=0', 1),
     `00-${tid}-${sid}-01`,
   );
+  // Same traceId but different spanId (intermediate service -00) must stay unsampled.
+  assert.equal(
+    promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, `${tid}-1111111111111111`, undefined, 1),
+    undefined,
+  );
   assert.equal(
     promoteSentryDisabledTraceparent(`00-${tid}-${sid}-00`, undefined, undefined, 1),
     undefined,

@@ -47,12 +47,19 @@ const SENTRY_TRACE_RE = /^([0-9a-f]{32})-([0-9a-f]{16})(?:-([01]))?$/i;
  */
 export function isSentryPerformanceDisabledBrowserTrace(
   traceId: string,
+  parentSpanId: string,
   sentryTrace: string | null | undefined,
   baggage: string | null | undefined,
 ): boolean {
   if (!sentryTrace) return false;
   const match = SENTRY_TRACE_RE.exec(sentryTrace.trim());
-  if (!match || match[1].toLowerCase() !== traceId.toLowerCase()) return false;
+  if (
+    !match ||
+    match[1].toLowerCase() !== traceId.toLowerCase() ||
+    match[2].toLowerCase() !== parentSpanId.toLowerCase()
+  ) {
+    return false;
+  }
   const sampledFlag = match[3];
   if (sampledFlag === undefined) return true;
   if (sampledFlag === '0' && baggage) {
@@ -84,7 +91,7 @@ export function promoteSentryDisabledTraceparent(
   if (!match) return undefined;
   const [, traceId, spanId, flags] = match;
   if (flags.toLowerCase() !== '00') return undefined;
-  if (!isSentryPerformanceDisabledBrowserTrace(traceId, sentryTrace, baggage)) return undefined;
+  if (!isSentryPerformanceDisabledBrowserTrace(traceId, spanId, sentryTrace, baggage)) return undefined;
   if (!(Number.isFinite(otlpSampleRate) && otlpSampleRate > 0)) return undefined;
   if (otlpSampleRate < 1 && randomFn() >= otlpSampleRate) return undefined;
   return `00-${traceId.toLowerCase()}-${spanId.toLowerCase()}-01`;

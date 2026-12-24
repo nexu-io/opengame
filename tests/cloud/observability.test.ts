@@ -1302,10 +1302,24 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     const sid = '1111111111111111';
     const tpUnsampled = `00-${tid}-${sid}-00`;
 
-    // 1. Browser NO_SPAN deferred sentry-trace (no -0/-1 flag) -> promoted to -01
+    // 1. Browser NO_SPAN deferred sentry-trace (same traceId + spanId, no -0/-1 flag) -> promoted to -01
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-${sid}`, undefined, 1),
+      `00-${tid}-${sid}-01`,
+    );
+    // 1b. Intermediate service keeping browser traceId + deferred sentry-trace with its own spanId -> stays unsampled
     assert.equal(
       promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-2222222222222222`, undefined, 1),
-      `00-${tid}-${sid}-01`,
+      undefined,
+    );
+    assert.equal(
+      promoteSentryDisabledTraceparent(
+        tpUnsampled,
+        `${tid}-2222222222222222-0`,
+        'sentry-environment=production,sentry-sampled=false,sentry-sample_rate=0',
+        1,
+      ),
+      undefined,
     );
     // 2. Browser IN_SPAN with tracesSampleRate=0 (`-0` + baggage `sentry-sample_rate=0`) -> promoted to -01
     assert.equal(

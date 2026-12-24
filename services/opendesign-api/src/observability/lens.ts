@@ -52,7 +52,13 @@ export function promoteSentryDisabledTraceparent(
   if (!tpMatch || tpMatch[3].toLowerCase() !== '00') return undefined;
   const [, traceId, spanId] = tpMatch;
   const stMatch = SENTRY_TRACE_RE.exec(sentryTrace.trim());
-  if (!stMatch || stMatch[1].toLowerCase() !== traceId.toLowerCase()) return undefined;
+  if (
+    !stMatch ||
+    stMatch[1].toLowerCase() !== traceId.toLowerCase() ||
+    stMatch[2].toLowerCase() !== spanId.toLowerCase()
+  ) {
+    return undefined;
+  }
   const sampledFlag = stMatch[3];
   const isDisabledBrowserTrace =
     sampledFlag === undefined ||

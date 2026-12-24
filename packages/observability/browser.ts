@@ -637,16 +637,18 @@ export function captureStudioRenderCrash(
 }
 
 /**
- * Intentionally reports through `sdk.captureReactException` with SDK-level
- * `options.sampleRate` (`config.errorSampleRate`) rather than bypassing sampling
- * like `captureStudioRenderCrash`: all Studio routes and sections are already
+ * Intentionally reports through `sdk.captureReactException` so non-fatal
+ * `config.errorSampleRate` sampling runs in `beforeSend` ahead of Lens's
+ * per-session error quota rather than bypassing sampling like
+ * `captureStudioRenderCrash`: all Studio routes and sections are already
  * covered by privacy-isolated `captureStudioRenderCrash`
  * (`RouteErrorBoundary` / `SettingsSurfaceBoundary` / `SectionErrorBoundary`),
  * which reports at 100% whenever `errorSampleRate > 0`. Keeping this boundary on
  * `captureReactException` preserves the full React `componentStack`, scope and
- * breadcrumbs, and SDK-level `sampleRate` quota protection (notably for noisy
- * `ReactRootRecoverable` hydration/transition loops), while preserving the
- * existing `sdk.init({ sampleRate: config.errorSampleRate })` contract.
+ * breadcrumbs, and pre-quota error sampling protection (notably for noisy
+ * `ReactRootRecoverable` hydration/transition loops) while keeping SDK
+ * `sampleRate: 1` when enabled (`0` when kill-switched) so Sentry v11 does not
+ * burn session quota on sampled-out events.
  */
 export function captureReactBoundaryError(
   error: Error,
