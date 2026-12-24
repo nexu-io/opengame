@@ -80,24 +80,24 @@ export function useDocumentMeta(): void {
         : `Configure OpenDesign Cloud sign-in, BYOK multimodal providers (AtlasCloud, Fal, WaveSpeed), local Agents (Codex, Antigravity, Claude Code), and MCP tools in ${BRAND.displayName}.`;
     } else {
       const tabTitlesZh: Record<string, string> = {
-        home: `${BRAND.displayName} — 开源 AI 短剧、漫剧与无限画布视频工作站 | Open-Source Alternative to Higgsfield & LibTV`,
-        projects: `全部本地项目 · ${BRAND.displayName} 无限画布视频工作站`,
-        assets: `生成历史与素材库 · ${BRAND.displayName} 无限画布视频工作站`,
+        home: `${BRAND.displayName} — 无限画布 AI 短剧、漫剧与视频创作工作室`,
+        projects: `全部项目 · ${BRAND.displayName}`,
+        assets: `生成历史与素材库 · ${BRAND.displayName}`,
         mcp: `Headless MCP 工具与外部 Agent 接入 · ${BRAND.displayName}`,
         plugins: `插件扩展与内置创作技能 · ${BRAND.displayName}`,
-        usage: `积分、消耗与 1/10 成本对比统计 · ${BRAND.displayName}`,
+        usage: `积分与消耗统计 · ${BRAND.displayName}`,
         academy: `短剧与漫剧实战学院 · ${BRAND.displayName}`,
         featured: `全部模板 · ${BRAND.displayName}`,
         challenge: `创作者挑战赛与榜单 · ${BRAND.displayName}`,
         skills: `技能广场 · ${BRAND.displayName}`,
       };
       const tabTitlesEn: Record<string, string> = {
-        home: `${BRAND.displayName} — Open-Source Alternative to Higgsfield & LibTV · Code-to-Everything AI Video Studio`,
-        projects: `All Local Projects · ${BRAND.displayName} AI Video Studio`,
-        assets: `Assets & Generation History · ${BRAND.displayName} AI Video Studio`,
+        home: `${BRAND.displayName} — Infinite-Canvas AI Short Drama & Video Studio`,
+        projects: `All Projects · ${BRAND.displayName}`,
+        assets: `Assets & Generation History · ${BRAND.displayName}`,
         mcp: `Headless MCP Tools & Local Agent Hub · ${BRAND.displayName}`,
         plugins: `Plugins, Importers & Built-In Director Skills · ${BRAND.displayName}`,
-        usage: `Usage, Cost & 1/10-Cost Savings Analytics · ${BRAND.displayName}`,
+        usage: `Usage & Credits Analytics · ${BRAND.displayName}`,
         academy: `Short Drama & Motion Comic Academy · ${BRAND.displayName}`,
         featured: `All templates · ${BRAND.displayName}`,
         challenge: `Creator Arena & Challenges · ${BRAND.displayName}`,
@@ -106,13 +106,13 @@ export function useDocumentMeta(): void {
       const titles = isZh ? tabTitlesZh : tabTitlesEn;
       title = homeTab === 'pricing' ? `${pricingLabels[locale]} · ${BRAND.displayName}` : titles[homeTab] ?? titles.home;
       description = isZh
-        ? `${BRAND.displayName}（${BRAND_HOST}）是 Higgsfield 与 LibTV 的开源替代方案与无限画布 AI 视频工作站。结合 GPT 6.3 Astra、Codex、Antigravity 与 MiniMax H3、HappyWan、MAGI-2 等 1/10 成本多模态模型，一站式打造 AI 短剧与漫剧。`
-        : `${BRAND.displayName} (${BRAND_HOST}) is an open-source alternative to Higgsfield & LibTV — an infinite-canvas AI video studio pairing GPT 6.3 Astra, Codex & Antigravity with 1/10-cost video models (MiniMax H3, HappyWan, MAGI-2) for short dramas & motion comics.`;
+        ? `${BRAND.displayName}（${BRAND_HOST}）是 OpenDesign 旗下的无限画布 AI 短剧、漫剧与视频创作工作室，一站式完成剧本分镜、角色锁定、配音配乐与多轨成片。`
+        : `${BRAND.displayName} (${BRAND_HOST}) is an infinite-canvas AI video studio by OpenDesign for short dramas, motion comics, storyboarding, and multi-track video production.`;
     }
 
     const keywords = isZh
-      ? `${BRAND_KEYWORDS}, AI视频创作, AI短剧, AI漫剧, 无限画布, Higgsfield替代, LibTV替代, Higgsfield alternative, LibTV alternative, OpenDesign, GPT 6.3 Astra, MiniMax H3, HappyWan, MAGI-2, Nano Banana 3, MCP, Codex, Antigravity, Claude Code`
-      : `${BRAND_KEYWORDS}, AI video studio, AI short drama, motion comic, infinite canvas, open-source Higgsfield alternative, open-source LibTV alternative, OpenDesign, GPT 6.3 Astra, MiniMax H3, HappyWan, MAGI-2, Nano Banana 3, MCP, Codex, Antigravity`;
+      ? `${BRAND_KEYWORDS}, AI视频创作, AI短剧, AI漫剧, 无限画布, OpenDesign, 互动短剧, 角色一致性, AI分镜故事板, MCP`
+      : `${BRAND_KEYWORDS}, AI video studio, AI short drama, motion comic, infinite canvas, OpenDesign, interactive drama, storyboarding, MCP`;
 
     const origin =
       typeof window !== 'undefined' && /^https?:\/\//i.test(window.location.origin) && !window.location.hostname.startsWith('127.') && window.location.hostname !== 'localhost'

@@ -8,7 +8,13 @@ import { normalizeImageMode } from '@shared/node-validation';
 import type { CanvasNodeData } from '@shared/types';
 import { GenerationModeIcon } from '../GenerationModeIcon';
 import { resolveNodeModeSwitchPatch } from '@/components/canvas/nodeModeSelection';
+import {
+  detectAspectRatioMismatch,
+  resolveCanvasTargetAspectRatio,
+  resolveEffectiveNodeAspectRatio,
+} from '@/components/canvas/canvasGuardrails';
 import { useAppStore } from '@/store/useAppStore';
+import { useI18n } from '@/store/useI18n';
 import {
   formatShortModelName,
   getEmptyMediaNodeLayout,
@@ -23,7 +29,10 @@ import { activeVisualTake, measuredSpecs } from '@/utils/takeSpecs';
 export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const nodeData = data as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
+  const { canvasAudit } = useI18n();
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const activeCanvas = useAppStore((s) => s.getActiveCanvas());
+  const projectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const models = useAppStore((s) => s.models);
   const providers = useAppStore((s) => s.providers);
   const accountStatus = useAppStore((s) => s.accountStatus);
@@ -69,6 +78,33 @@ export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   }, [imgUrl, syncNaturalDimensions]);
 
   const activeNatural = naturalDims?.url === imgUrl ? naturalDims : getCachedImageDimensions(imgUrl);
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(activeCanvas, projectAspectRatio);
+  const effectiveAspect = resolveEffectiveNodeAspectRatio(
+    nodeData,
+    canvasTargetAspect,
+    projectAspectRatio,
+  );
+  const actualWidth = output?.width ?? activeNatural?.width;
+  const actualHeight = output?.height ?? activeNatural?.height;
+  const aspectMismatch = imgUrl
+    ? detectAspectRatioMismatch({
+        targetRatio: effectiveAspect.targetRatio,
+        width: actualWidth,
+        height: actualHeight,
+      })
+    : null;
+  const eyebrowAlert = aspectMismatch
+    ? {
+        label: canvasAudit.aspectMismatchShort(aspectMismatch.actual, aspectMismatch.expected),
+        title: canvasAudit.aspectMismatchTooltip(
+          aspectMismatch.actual,
+          aspectMismatch.expected,
+          aspectMismatch.width,
+          aspectMismatch.height,
+        ),
+        testId: 'node-aspect-mismatch-badge',
+      }
+    : undefined;
   const { width, cssAspect, mediaWidth, mediaHeight } = imgUrl
     ? resolveMediaStageLayout({
         aspectRatio: take?.aspectRatio ?? nodeData.aspectRatio,
@@ -126,7 +162,8 @@ export const ImageNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       onPreview={imgUrl ? preview : undefined}
       mediaFrameless
       widthOverride={width}
-      eyebrowRight={eyebrowRight}
+      eyebrowRight={aspectMismatch ? undefined : eyebrowRight}
+      eyebrowAlert={eyebrowAlert}
       layoutSignature={`${width}:${cssAspect}`}
     >
       {imgUrl ? (

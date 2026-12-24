@@ -447,12 +447,32 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--od-space-8);
+  gap: var(--od-space-10);
   padding: var(--od-space-24);
   color: var(--otv-preview-dark-ink);
-  opacity: 0.72;
   text-align: center;
   font-size: var(--od-text-sm);
+}
+
+.otv-ve-stage-empty > span,
+.otv-ve-stage-empty > svg {
+  opacity: 0.72;
+}
+
+.otv-ve-stage-sync-btn {
+  height: var(--od-space-32);
+  padding: 0 var(--od-space-14);
+  gap: var(--od-space-6);
+  border: 0;
+  border-radius: var(--otv-radius-pill);
+  background: var(--otv-preview-dark-ink);
+  color: var(--otv-preview-dark-bg);
+  font-size: var(--od-text-sm);
+  font-weight: 600;
+}
+
+.otv-ve-stage-sync-btn:hover {
+  background: color-mix(in srgb, var(--otv-preview-dark-bg) 12%, var(--otv-preview-dark-ink));
 }
 
 .otv-ve-stage-loading {
@@ -1526,4 +1546,42 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+/* Authored media colors and geometry mirror cloud ASS cards across both UI themes. */
+.otv-ve-card {
+  position: absolute;
+  inset: 0 6%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  pointer-events: none;
+  z-index: 5;
+  font-size: 6.1cqh;
+  line-height: 1.2;
+  font-weight: 700;
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--card-white);
+  text-shadow: 0 0 0.08em var(--card-outline), 0.04em 0.04em 0.05em var(--card-black);
+}
+
+.otv-ve-card[data-style='guofeng'] { color: var(--card-guofeng); }
+.otv-ve-card.is-ending { font-size: 5.2cqh; }
+.otv-ve-card small { font-size: 3.33cqh; color: var(--card-subtitle); }
+.otv-ve-episode {
+  position: absolute;
+  top: 14%;
+  font-size: 3.1cqh;
+  color: var(--card-episode);
+  background: var(--card-badge);
+  padding: var(--od-space-2) var(--od-space-6);
+}
+
+@container (aspect-ratio < 1) {
+  .otv-ve-card { font-size: 4.6cqh; }
+  .otv-ve-card.is-ending { font-size: 3.9cqh; }
+  .otv-ve-card small { font-size: 2.5cqh; }
+  .otv-ve-episode { font-size: 2.3cqh; }
 }

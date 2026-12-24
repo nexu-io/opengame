@@ -36,18 +36,35 @@ export function ProjectAgentAction() {
     };
   }, []);
   const canCopy = Boolean(currentProject && !workspace.busy && !history.busy && !writeBlockedReason);
+  const attachDisabled = !canCopy || switchingDisabled || settingsOpen;
+  const askAgentDisabled = attachDisabled || openingAgent;
+  const disabledReason = openingAgent
+    ? t('Opening Agent…')
+    : writeBlockedReason
+      ? t(writeBlockedReason)
+      : history.busy
+        ? t('Updating version…')
+        : workspace.busy
+          ? t('Loading project…')
+          : settingsOpen
+            ? t('Close Settings to continue')
+            : !currentProject
+              ? t('Waiting for project to finish loading')
+              : switchingDisabled
+                ? t('Busy with an active operation')
+                : undefined;
   const project = workspace.projects.find(item => item.id === currentProject);
   const projectTitle = project?.title || workspace.status?.projectTitle || t('Untitled');
   useEffect(() => setOpen(false), [projectId, settingsOpen]);
 
   if (getSuperAgentMotionEmbedConfig()) {
     return (
-      <Tooltip label={t('Attach selection to Super Agent')}>
+      <Tooltip label={attachDisabled && disabledReason ? disabledReason : t('Attach selection to Super Agent')} wrap={Boolean(attachDisabled && disabledReason)}>
         <Button
           variant="plain"
           size="sm"
           className="om-sa-motion-header-attach-btn"
-          disabled={!canCopy || switchingDisabled || settingsOpen}
+          disabled={attachDisabled}
           aria-label={t('Attach to chat')}
           onClick={() => requestMotionAttachToSuperAgent({ mode: 'selection', sendImmediately: false })}
         >
@@ -93,12 +110,12 @@ export function ProjectAgentAction() {
   };
 
   const askAgentButton = openInSuperAgent ? (
-    <Tooltip label={t('Ask Agent')}>
+    <Tooltip label={askAgentDisabled && disabledReason ? disabledReason : t('Ask Agent')} wrap={Boolean(askAgentDisabled && disabledReason)}>
       <Button
         variant="plain"
         size="sm"
         className="inline-flex items-center gap-1.5"
-        disabled={!canCopy || switchingDisabled || settingsOpen || openingAgent}
+        disabled={askAgentDisabled}
         loading={openingAgent}
         aria-label={t('Ask Agent')}
         onClick={() => void handleOpenInAgent()}

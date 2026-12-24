@@ -13,6 +13,8 @@ export type CloudEnv = {
     publicPagePrefix?: string;
     projectId?: string;
     sessionSecret?: string;
+    /** Set only inside the service-authenticated Pilot → Adapt dispatcher. */
+    adaptPilot?: { authUserId: string; turnId: string };
     monitor?: CloudMonitor;
     callerSource?: OpenTvCallerSource;
     failureCode?: OpenTvFailureCode;

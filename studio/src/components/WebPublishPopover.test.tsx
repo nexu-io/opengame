@@ -1757,3 +1757,35 @@ it('hides play stats strip, trigger count pill, and background refresh in cloud 
 
   expect(onNotify).toHaveBeenCalledWith('Could not check share status', 'error');
 });
+
+it('renders localized Chinese error instead of raw English when share status returns 403 FORBIDDEN (OPEND-8964)', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('/motion-api/web-publish/motion/team-reel')) {
+      return Response.json(
+        { error: { code: 'FORBIDDEN', message: 'Only the project owner can manage this preview.' } },
+        { status: 403 },
+      );
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  });
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <WebPublishPopover
+          targetKind="motion"
+          targetId="team-reel"
+          title="Team Motion Reel"
+          autoOpen
+        />
+      </I18nProvider>,
+    );
+  });
+  await flushUi(6);
+
+  const popover = document.body.querySelector('.om-web-publish-popover') as HTMLElement;
+  expect(popover).toBeTruthy();
+  expect(popover.textContent).toContain('仅项目创建者或团队管理员可管理此作品的分享。');
+  expect(popover.textContent).not.toContain('Only the project owner can manage this preview.');
+});

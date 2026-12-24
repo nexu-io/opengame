@@ -110,8 +110,10 @@ import { safeRechargeUrl, type LinkBilling } from '@shared/link-billing';
 import { pricingPageAreas, type OpenPricingPage } from '../tracking/pricing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
 import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
+import { getTranslations } from '../i18n';
+import { getScriptToAnchorViolation } from '../components/canvas/canvasGuardrails';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
-import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
+import { buildSettingsPath, buildWorkspacePath, homeTabToPath, parseWorkspacePath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
 import { parseOpenTvHookId, parseTrackingUuid, type OpenTvHookId } from '@shared/tracking-config';
 import {
@@ -129,6 +131,10 @@ import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors, RunInputFocus } from './runPreflight';
+import type { CloudJob } from '../api/cloudJobs';
+import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
+import { cloudEn, cloudZh, unconfirmedResult } from '../i18n/cloud';
+import { mergeJobSnapshot, mergeJobUpdate } from './taskQueueEngine';
 import type { WorkflowActionContext } from './workflowActions';
 
 export type { ThemeMode };
@@ -199,6 +205,7 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   message: string;
   billing?: LinkBilling;
+  canvasFailure?: { runId: string; keys: string[] };
 }
 
 function parseLinkBilling(raw: unknown): LinkBilling | undefined {
@@ -800,6 +807,7 @@ export interface AppState extends ConfirmationState {
   pendingAgentMention: MentionItem | null;
   filePreview: { projectId: string; path: string; line?: number } | null;
   jobs: WorkflowJob[];
+  cloudOutcomes: Map<string, CloudJob>;
   mcpConfig: McpConfigResponse | null;
   templates: WorkflowTemplate[];
   usageAnalytics: UsageAnalyticsSummary | null;
@@ -940,6 +948,8 @@ export interface AppState extends ConfirmationState {
 
   runNode: (nodeId: string, overrides?: Record<string, unknown>, supersedeOrderId?: string) => Promise<void>;
   runWorkflow: (scope: WorkflowScope) => Promise<void>;
+  retryFailedNodes: (nodeIds?: readonly string[]) => Promise<void>;
+  refreshProjectJobs: (projectId: string) => Promise<void>;
   runStaleNodes: () => Promise<void>;
   runFromNode: (nodeId: string) => Promise<void>;
   recoverVideoOrder: (orderId: string) => Promise<void>;
@@ -1117,6 +1127,7 @@ export interface AppState extends ConfirmationState {
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
   dismissToast: (id: string) => void;
   clearToasts: () => void;
+  syncToastRoute: (pathname: string) => void;
   markCheckoutOutbound: (plan?: typeof planCheckout) => void;
   clearSessionExpired: () => void;
   syncAccountOnReturn: (fromOtherTab?: boolean) => Promise<void>;
@@ -1666,47 +1677,81 @@ function createAppStore(
   }
 
   // Polling also drives the jobs menu when SSE is disconnected. A delayed
-  // submission or progress response must never regress a terminal event or a
-  // newer monotonic executor sequence (including running -> queued re-queues).
+  // submission or progress response must never regress a terminal event, a
+  // forward status transition (queued -> running), or a newer executor sequence.
+  const jobRefreshSeqByProject = new Map<string, number>();
+
   function updateJob(job: WorkflowJob, expired = false) {
     if (!job || typeof job.id !== 'string') return;
-    store.setState(state => {
-      if (expired) return { jobs: state.jobs.filter(j => j.id !== job.id) };
-      const previous = state.jobs.find(j => j.id === job.id);
-      const terminal =
-        job.status === 'completed'
-        || job.status === 'error'
-        || job.status === 'cancelled'
-        || job.status === 'waiting';
-      const nowIso = new Date().toISOString();
-      const normalized: WorkflowJob = {
-        ...job,
-        startedAt: typeof job.startedAt === 'string' && job.startedAt
-          ? job.startedAt
-          : (previous?.startedAt || nowIso),
-        ...(job.finishedAt || terminal
-          ? { finishedAt: job.finishedAt || previous?.finishedAt || nowIso }
-          : {}),
-      };
-      if (previous) {
-        const hasSeq = typeof normalized.seq === 'number' && typeof previous.seq === 'number';
-        if (hasSeq) {
-          if (normalized.seq! < previous.seq!) return state;
-          if (previous.finishedAt && !normalized.finishedAt) return state;
-        } else {
-          if (previous.finishedAt || (previous.progress > normalized.progress && !normalized.finishedAt)) return state;
-        }
-      }
-      const combined = [normalized, ...state.jobs.filter(j => j.id !== normalized.id)];
-      const active = combined.filter(j => !j.finishedAt);
-      const finished = combined.filter(j => Boolean(j.finishedAt)).slice(0, 30);
-      return { jobs: [...active, ...finished] };
+    store.setState(state => ({
+      jobs: mergeJobUpdate(state.jobs, job, expired),
+    }));
+  }
+
+  function mergeJobsSnapshot(projectId: string, incomingJobs: WorkflowJob[]) {
+    applyCloudJobs(incomingJobs);
+    store.setState(state => ({
+      jobs: mergeJobSnapshot(state.jobs, projectId, incomingJobs),
+    }));
+  }
+
+  // Closing a tab activates the next project before React Router commits its URL.
+  // Wait for both the active canvas and the mounted route before consuming a notice.
+  let toastRoute: ReturnType<typeof parseWorkspacePath> | undefined;
+  const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, (current, unconfirmed) => {
+    const state = store.getState();
+    if (state.route !== 'workspace' || state.viewMode !== 'canvas') return;
+    if (toastRoute !== undefined && (toastRoute?.viewMode !== 'canvas' ||
+        toastRoute.projectId !== state.activeProjectId ||
+        toastRoute.canvasId !== state.activeCanvasId)) return;
+    const { projectId, canvasId, runId } = current[0];
+    if (state.activeProjectId !== projectId || state.activeCanvasId !== canvasId) return;
+    const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
+    const message = unconfirmed ? unconfirmedResult[state.locale]
+      : current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale);
+    for (const toast of state.toasts) {
+      if (toast.canvasFailure?.runId === runId) state.dismissToast(toast.id);
+    }
+    showToast(message, unconfirmed ? 'warning' : 'error', undefined, {
+      runId: runId!, keys: current.map(job => nodeKey(projectId, canvasId, job.nodeId!)),
     });
+    return true;
+  }, job => store.getState().cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
+
+  function applyCloudJobs(jobs: WorkflowJob[], live = false) {
+    if (!receive || signal.aborted) return;
+    const state = store.getState();
+    const outcomes = new Map(state.cloudOutcomes);
+    let changed = false;
+    for (const [key, job] of latestNodeJobs(jobs)) {
+      if (job.projectId !== state.activeProjectId) continue;
+      if (receive(outcomes.get(key), job, live)) {
+        outcomes.set(key, job);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    store.setState({ cloudOutcomes: outcomes });
+    // A batch notice remains relevant until every failed node has a newer job.
+    for (const toast of state.toasts) {
+      const notice = toast.canvasFailure;
+      if (notice && notice.keys.every(key => outcomes.get(key)?.runId !== notice.runId)) state.dismissToast(toast.id);
+    }
   }
 
   observeJobs(updateJob);
 
   const toastTimers = new Map<string, number>();
+  function showToast(displayMessage: string, kind: ToastItem['kind'], billing?: LinkBilling, canvasFailure?: ToastItem['canvasFailure']) {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const previous = store.getState().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
+    if (previous) store.getState().dismissToast(previous.id);
+    store.setState((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing, canvasFailure }] }));
+    if (billing) return;
+    const duration = kind === 'error' || (kind === 'warning' && canvasFailure) ? 6000 : kind === 'success' ? 2600 : 4200;
+    toastTimers.set(id, window.setTimeout(() => store.getState().dismissToast(id), duration));
+  }
+
   signal.addEventListener('abort', () => {
     accountLifetime.abort();
     setupLifetime.abort();
@@ -1813,6 +1858,7 @@ function createAppStore(
   pendingAgentMention: null,
   filePreview: null,
   jobs: [],
+  cloudOutcomes: new Map(),
   mcpConfig: null,
   templates: [],
   usageAnalytics: null,
@@ -2180,6 +2226,7 @@ function createAppStore(
       void get().refreshCanvasMediaHealth(projectId, targetCanvasId);
 
       if (isCloud()) get().handleAppEvent({ type: 'connected', timestamp: new Date().toISOString() });
+      else void get().refreshProjectJobs(projectId);
       void get().refreshProjectAssets(projectId);
       void get().loadSessions(projectId, targetCanvasId);
       return { ok: true, project, canvasId: targetCanvasId };
@@ -2232,6 +2279,7 @@ function createAppStore(
       canRedo: nextKey ? (state.historyFuture[nextKey]?.length ?? 0) > 0 : false,
       viewMode: 'canvas',
     });
+    if (isCloud()) void get().refreshProjectJobs(nextActive);
     return { wasActive, nextProjectId: nextActive, nextCanvasId };
   },
 
@@ -2762,65 +2810,91 @@ function createAppStore(
     const nextEdges = [...current.edges];
     if (opts?.connectFromId) {
       const sourceNode = current.nodes.find((n) => n.id === opts.connectFromId);
-      const check = sourceNode
-        ? canConnectPorts(
-            sourceNode.type,
-            opts.sourceHandle,
-            newNode.type,
-            opts.targetHandle,
-            canvasPortMode(newNode),
-          )
-        : null;
-      nextEdges.push({
-        id: `edge-${opts.connectFromId}-${id}-${Date.now().toString(36)}`,
-        source: opts.connectFromId,
-        target: id,
-        sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
-        targetHandle: check?.resolvedTargetHandle ?? opts.targetHandle ?? null,
-      });
+      const anchorViolation = getScriptToAnchorViolation(
+        sourceNode,
+        newNode,
+        current,
+        project?.entities,
+      );
+      if (anchorViolation) {
+        const auditCopy = getTranslations(locale).canvasAudit;
+        const roleLabel =
+          anchorViolation.targetRole === 'scene' ? auditCopy.roleScene : auditCopy.roleCharacter;
+        get().pushToast(auditCopy.scriptAnchorBlocked(roleLabel), 'warning');
+      } else {
+        const check = sourceNode
+          ? canConnectPorts(
+              sourceNode.type,
+              opts.sourceHandle,
+              newNode.type,
+              opts.targetHandle,
+              canvasPortMode(newNode),
+            )
+          : null;
+        nextEdges.push({
+          id: `edge-${opts.connectFromId}-${id}-${Date.now().toString(36)}`,
+          source: opts.connectFromId,
+          target: id,
+          sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
+          targetHandle: check?.resolvedTargetHandle ?? opts.targetHandle ?? null,
+        });
+      }
     }
     if (opts?.connectToId) {
       const targetNode = current.nodes.find((n) => n.id === opts.connectToId);
-      const targetMode = targetNode && canvasPortMode(targetNode);
-      const check = targetNode
-        ? canConnectPorts(
-            newNode.type,
-            opts.sourceHandle,
-            targetNode.type,
-            opts.targetHandle,
-            targetMode,
-          )
-        : null;
-      const resolvedTargetHandle = check?.resolvedTargetHandle ?? opts.targetHandle ?? null;
-      if (targetNode && resolvedTargetHandle) {
-        const tgtPort = getNodeInputPorts(targetNode.type, targetMode).find(
-          (p) => p.id === resolvedTargetHandle,
-        );
-        if (tgtPort && !tgtPort.multiple) {
-          const plan = targetMode === 'lipsync'
-            ? resolveConnectionPlan(nextEdges, newNode, targetNode, opts.sourceHandle, resolvedTargetHandle,
-                new Map(nextNodes.map(node => [node.id, node])))
-            : undefined;
-          for (let index = nextEdges.length - 1; index >= 0; index--) {
-            const edge = nextEdges[index];
-            if (plan?.status === 'connect'
-              ? plan.replaceEdgeIds.includes(edge.id)
-              : edge.target === opts.connectToId && edge.targetHandle === resolvedTargetHandle) {
-              nextEdges.splice(index, 1);
+      const anchorViolation = getScriptToAnchorViolation(
+        newNode,
+        targetNode,
+        current,
+        project?.entities,
+      );
+      if (anchorViolation) {
+        const auditCopy = getTranslations(locale).canvasAudit;
+        const roleLabel =
+          anchorViolation.targetRole === 'scene' ? auditCopy.roleScene : auditCopy.roleCharacter;
+        get().pushToast(auditCopy.scriptAnchorBlocked(roleLabel), 'warning');
+      } else {
+        const targetMode = targetNode && canvasPortMode(targetNode);
+        const check = targetNode
+          ? canConnectPorts(
+              newNode.type,
+              opts.sourceHandle,
+              targetNode.type,
+              opts.targetHandle,
+              targetMode,
+            )
+          : null;
+        const resolvedTargetHandle = check?.resolvedTargetHandle ?? opts.targetHandle ?? null;
+        if (targetNode && resolvedTargetHandle) {
+          const tgtPort = getNodeInputPorts(targetNode.type, targetMode).find(
+            (p) => p.id === resolvedTargetHandle,
+          );
+          if (tgtPort && !tgtPort.multiple) {
+            const plan = targetMode === 'lipsync'
+              ? resolveConnectionPlan(nextEdges, newNode, targetNode, opts.sourceHandle, resolvedTargetHandle,
+                  new Map(nextNodes.map(node => [node.id, node])))
+              : undefined;
+            for (let index = nextEdges.length - 1; index >= 0; index--) {
+              const edge = nextEdges[index];
+              if (plan?.status === 'connect'
+                ? plan.replaceEdgeIds.includes(edge.id)
+                : edge.target === opts.connectToId && edge.targetHandle === resolvedTargetHandle) {
+                nextEdges.splice(index, 1);
+              }
             }
           }
         }
+        nextEdges.push({
+          id: `edge-${id}-${opts.connectToId}-${Date.now().toString(36)}`,
+          source: id,
+          target: opts.connectToId,
+          sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
+          targetHandle: resolvedTargetHandle,
+        });
+        const reason = locale === 'zh-CN' ? '新增上游参考输入' : 'Upstream input connected';
+        const nowIso = new Date().toISOString();
+        nextNodes = markConnectionChanges(current, nextNodes, nextEdges, reason, nowIso);
       }
-      nextEdges.push({
-        id: `edge-${id}-${opts.connectToId}-${Date.now().toString(36)}`,
-        source: id,
-        target: opts.connectToId,
-        sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
-        targetHandle: resolvedTargetHandle,
-      });
-      const reason = locale === 'zh-CN' ? '新增上游参考输入' : 'Upstream input connected';
-      const nowIso = new Date().toISOString();
-      nextNodes = markConnectionChanges(current, nextNodes, nextEdges, reason, nowIso);
     }
 
     const nextCanvasDoc: CanvasDocument = {
@@ -3242,6 +3316,21 @@ function createAppStore(
       return false;
     }
 
+    const activeProject = get().getActiveProject();
+    const anchorViolation = getScriptToAnchorViolation(
+      srcNode,
+      tgtNode,
+      current,
+      activeProject?.entities,
+    );
+    if (anchorViolation) {
+      const auditCopy = getTranslations(locale).canvasAudit;
+      const roleLabel =
+        anchorViolation.targetRole === 'scene' ? auditCopy.roleScene : auditCopy.roleCharacter;
+      get().pushToast(auditCopy.scriptAnchorBlocked(roleLabel), 'warning');
+      return false;
+    }
+
     const normalizedSourceHandle =
       sourceHandle && sourceHandle.trim() && sourceHandle.trim() !== 'out'
         ? sourceHandle.trim()
@@ -3502,6 +3591,29 @@ function createAppStore(
     const { runWorkflow } = await import('./workflowActions');
     if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
     return runWorkflow(workflowContext, target);
+  },
+
+  retryFailedNodes: async (nodeIds) => {
+    const { activeProjectId, activeCanvasId } = get();
+    if (!activeProjectId || !activeCanvasId) return;
+    const { retryFailedNodes } = await import('./workflowActions');
+    if (get().activeProjectId !== activeProjectId || get().activeCanvasId !== activeCanvasId) return;
+    return retryFailedNodes(workflowContext, nodeIds);
+  },
+
+  refreshProjectJobs: async (projectId) => {
+    if (!projectId || signal.aborted) return;
+    const seq = (jobRefreshSeqByProject.get(projectId) ?? 0) + 1;
+    jobRefreshSeqByProject.set(projectId, seq);
+    try {
+      const jobs = await api.listJobs(projectId);
+      if (signal.aborted || get().activeProjectId !== projectId || jobRefreshSeqByProject.get(projectId) !== seq) {
+        return;
+      }
+      mergeJobsSnapshot(projectId, jobs);
+    } catch {
+      // fail-open: SSE continues streaming live job progress updates
+    }
   },
 
   runStaleNodes: () => runExpandedWorkflow(),
@@ -5147,19 +5259,19 @@ function createAppStore(
     if (shouldFormat && displayMessage !== message) {
       console.warn('[OpenTV error]', message);
     }
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
-    if (previous) get().dismissToast(previous.id);
-    set((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing }] }));
-    if (billing) return;
-    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
-    toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), duration));
+    showToast(displayMessage, kind, billing);
   },
 
   dismissToast: (id) => {
     window.clearTimeout(toastTimers.get(id));
     toastTimers.delete(id);
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  },
+
+  syncToastRoute: pathname => {
+    toastRoute = parseWorkspacePath(pathname);
+    get().clearToasts();
+    if (receive) receive.revisit();
   },
 
   clearToasts: () => {
@@ -5186,18 +5298,7 @@ function createAppStore(
       const graceful = event.payload?.graceful === true;
       if (graceful) {
         if (!state.activeProjectId) return;
-        const projectId = state.activeProjectId;
-        const hasActiveJobs = state.jobs.some(job => job.projectId === projectId && !job.finishedAt);
-        if (!hasActiveJobs) return;
-        const previous = new Set(state.jobs.filter(job => job.projectId === projectId));
-        void api.listJobs(projectId).then(jobs => {
-          if (get().activeProjectId !== projectId) return;
-          const ids = new Set(jobs.map(job => job.id));
-          set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
-          for (const job of jobs.reverse()) updateJob(job);
-        }).catch(() => {
-          // fail-open: SSE continues streaming live job progress updates
-        });
+        void state.refreshProjectJobs(state.activeProjectId);
         return;
       }
       void state.loadAgentTasks();
@@ -5205,13 +5306,7 @@ function createAppStore(
       void state.loadSessions(state.activeProjectId);
       const projectId = state.activeProjectId;
       if (isCloud() && state.activeCanvasId) refreshRemoteCanvas(projectId, state.activeCanvasId);
-      const previous = new Set(state.jobs.filter(job => job.projectId === projectId));
-      void api.listJobs(projectId).then(jobs => {
-        if (get().activeProjectId !== projectId) return;
-        const ids = new Set(jobs.map(job => job.id));
-        set(current => ({ jobs: current.jobs.filter(job => !previous.has(job) || ids.has(job.id)) }));
-        for (const job of jobs.reverse()) updateJob(job);
-      }).catch(() => {});
+      void state.refreshProjectJobs(projectId);
       return;
     }
     if (event.type === 'project:updated') {
@@ -5264,6 +5359,7 @@ function createAppStore(
 
     if (event.type === 'job:progress' && event.payload?.job) {
       const job = event.payload.job as WorkflowJob;
+      applyCloudJobs([job], true);
       updateJob(job);
       if (job.status === 'completed' || job.status === 'error' || job.status === 'waiting') {
         if (!isCloud() && job.status === 'completed' && get().accountStatus?.signedIn) {
@@ -5432,6 +5528,11 @@ function createAppStore(
 }));
 
   store.subscribe((state, previous) => {
+    if (receive && (state.activeCanvasId !== previous.activeCanvasId || state.activeProjectId !== previous.activeProjectId ||
+        state.route !== previous.route || state.viewMode !== previous.viewMode)) {
+      for (const toast of state.toasts) if (toast.canvasFailure) state.dismissToast(toast.id);
+      receive.revisit();
+    }
     if (state.workflowErrors) {
       const { canvas } = state.workflowErrors;
       const key = canvasKey(canvas.projectId, canvas.id);
@@ -5495,6 +5596,8 @@ function createAppStore(
     hasUnsavedChanges,
     flushBeforeMutation,
     updateJob,
+    confirmCloudRun: runId => { if (receive) receive.confirmed(runId); },
+    mergeJobsSnapshot,
     workspaceFailure,
   };
   const agentContext: AgentContext = {

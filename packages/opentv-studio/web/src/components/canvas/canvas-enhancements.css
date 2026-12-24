@@ -837,6 +837,16 @@
   stroke: var(--otv-gold);
 }
 
+.otv-flow-wrap .react-flow__edge-path.otv-semantic-edge-path.otv-edge-danger,
+.otv-flow-wrap .react-flow__edge:hover .react-flow__edge-path.otv-semantic-edge-path.otv-edge-danger,
+.otv-flow-wrap .react-flow__edge.selected .react-flow__edge-path.otv-semantic-edge-path.otv-edge-danger,
+.otv-flow-wrap .react-flow__edge.animated .react-flow__edge-path.otv-semantic-edge-path.otv-edge-danger {
+  stroke: var(--otv-danger);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  opacity: 1;
+}
+
 .otv-flow-wrap .react-flow__connection-path {
   fill: none;
   stroke: var(--otv-edge-stroke);
@@ -1061,6 +1071,223 @@
 .otv-edge-label-pill.hovered .otv-edge-delete-btn,
 .otv-edge-label-pill.selected .otv-edge-delete-btn {
   display: inline-flex;
+}
+
+/* Polluted script -> anchor edge pill: borderless tonal danger surface, always visible with disconnect button */
+.otv-edge-label-pill.otv-edge-pill-danger,
+.otv-edge-label-pill.otv-edge-pill-danger:hover,
+.otv-edge-label-pill.otv-edge-pill-danger.hovered,
+.otv-edge-label-pill.otv-edge-pill-danger.selected,
+.react-flow__edge:hover .otv-edge-label-pill.otv-edge-pill-danger {
+  opacity: 1;
+  pointer-events: all;
+  background: var(--otv-danger-soft);
+  border: 0;
+  color: var(--otv-danger);
+  box-shadow: var(--otv-shadow-sm);
+  z-index: 9;
+}
+
+.otv-edge-label-pill.otv-edge-pill-danger .otv-edge-delete-btn {
+  display: inline-flex;
+  color: var(--otv-danger);
+}
+
+.otv-edge-label-pill.otv-edge-pill-danger .otv-edge-delete-btn:hover {
+  background: var(--otv-danger-soft-hover);
+  color: var(--otv-danger);
+}
+
+/* ==================== Node Eyebrow Mismatch Badge & Canvas Audit Popover ==================== */
+.otv-node-eyebrow-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-4);
+  height: 18px;
+  padding: 0 var(--od-space-6);
+  border: 0;
+  border-radius: var(--otv-radius-pill);
+  background: var(--otv-warning-soft);
+  color: var(--otv-warning);
+  font-size: var(--od-text-step-10);
+  font-weight: 600;
+  font-family: var(--otv-font-mono);
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.otv-audit-trigger {
+  height: 26px;
+  padding: 0 var(--od-space-8);
+  border: 0;
+  border-radius: var(--otv-radius-pill);
+  font-size: var(--od-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.otv-audit-trigger.is-danger {
+  background: var(--otv-danger-soft);
+  color: var(--otv-danger);
+}
+
+.otv-audit-trigger.is-danger:hover {
+  background: var(--otv-danger-soft-hover);
+}
+
+.otv-audit-trigger.is-warning {
+  background: var(--otv-warning-soft);
+  color: var(--otv-warning);
+}
+
+.otv-audit-trigger.is-warning:hover {
+  background: color-mix(in srgb, var(--otv-warning) 20%, var(--otv-surface-1));
+}
+
+.otv-audit-popover {
+  width: min(360px, calc(100vw - var(--od-space-32)));
+  padding: var(--od-space-10);
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-8);
+  background: var(--otv-surface-1);
+}
+
+.otv-audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--od-space-8);
+  padding: 0 var(--od-space-2);
+}
+
+.otv-audit-title {
+  font-size: var(--od-text-sm);
+  font-weight: 600;
+  color: var(--otv-text-1);
+}
+
+.otv-audit-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-4);
+  flex-shrink: 0;
+}
+
+.otv-audit-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--od-space-6);
+  border: 0;
+  border-radius: var(--otv-radius-pill);
+  font-size: var(--od-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.otv-audit-count-pill.is-danger {
+  background: var(--otv-danger-soft);
+  color: var(--otv-danger);
+}
+
+.otv-audit-count-pill.is-warning {
+  background: var(--otv-warning-soft);
+  color: var(--otv-warning);
+}
+
+.otv-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-6);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.otv-audit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--od-space-8);
+  padding: var(--od-space-8) var(--od-space-10);
+  border: 0;
+  border-radius: var(--otv-radius-md);
+  background: var(--otv-inset);
+  transition: background 120ms ease;
+}
+
+.otv-audit-row:hover {
+  background: var(--otv-nav-hover);
+}
+
+.otv-audit-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.otv-audit-row.is-danger .otv-audit-row-icon {
+  color: var(--otv-danger);
+}
+
+.otv-audit-row.is-warning .otv-audit-row-icon {
+  color: var(--otv-warning);
+}
+
+.otv-audit-row-body {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-2);
+}
+
+.otv-audit-row-node {
+  font-size: var(--od-text-sm);
+  font-weight: 600;
+  color: var(--otv-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otv-audit-row-msg {
+  font-size: var(--od-text-xs);
+  color: var(--otv-text-2);
+  line-height: 1.35;
+}
+
+.otv-audit-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-4);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.otv-audit-disconnect-btn {
+  height: 24px;
+  padding: 0 var(--od-space-8);
+  border: 0;
+  border-radius: var(--otv-radius-sm);
+  background: var(--otv-danger-soft);
+  color: var(--otv-danger);
+  font-size: var(--od-text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.otv-audit-disconnect-btn:hover {
+  background: var(--otv-danger-soft-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .otv-audit-row {
+    transition: none;
+  }
 }
 
 /* ==================== QuickConnectMenu & SpawnPicker ==================== */

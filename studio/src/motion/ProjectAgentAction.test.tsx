@@ -237,3 +237,21 @@ it('aborts Ask Agent handoff when the active project changes while pending saves
 
   expect(state.openInSuperAgent).not.toHaveBeenCalled();
 });
+
+it('explains why Ask Agent is disabled via tooltip when project writes are blocked', async () => {
+  state.externalAgentSetup = false;
+  state.writeBlockedReason = 'Super Agent is updating this project. Editing is locked until the run finishes.';
+  await render();
+  const askButton = button('Ask Agent');
+  expect(askButton.disabled).toBe(true);
+  const triggerWrap = askButton.parentElement!;
+  await act(async () => {
+    triggerWrap.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, composed: true }));
+    triggerWrap.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, composed: true }));
+    triggerWrap.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
+    await new Promise(resolve => setTimeout(resolve, 220));
+  });
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+    'Super Agent is updating this project. Editing is locked until the run finishes.',
+  );
+});

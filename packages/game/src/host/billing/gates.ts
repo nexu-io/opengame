@@ -1,5 +1,8 @@
 import type { UpgradeAttribution } from '@opendesignai/contracts';
 import { classifyMonetizationGateError } from '../../../../../shared/monetization-gate.ts';
+import { directAttributedBillingUrl } from '../../../../../shared/product-identity.ts';
+import type { HostedSubscriptionAccount } from '../../../../../studio/src/motion/accountOffer.ts';
+import type { EntryAttribution } from '../../../../../studio/src/motion/entitlementAttribution.ts';
 import type { MonetizationGateContext, MonetizationGateRequest } from '../../../../../studio/src/motion/monetization/monetizationGateBus.ts';
 import { currentReturnToPath, gameAccount } from '../account/index.ts';
 
@@ -59,14 +62,40 @@ function openGate(gate: MonetizationGateRequest) {
   void account.billing.open(checkout ? request : { ...request, mode: 'upgrade', returnTo }, resume).catch(failed);
 }
 
+export function notifyEntitlementStateChanged() {
+  const account = gameAccount();
+  if (account.owner()) {
+    void account.billing.refresh();
+    account.notify();
+  }
+}
+
+export function closeMonetizationGate() {
+  // Mounted Game delegates billing dialogs to the host shell instead of an in-DOM modal.
+}
+
+export function getHostedSubscriptionAccount(): HostedSubscriptionAccount | null {
+  return null;
+}
+
+export function buildCloudSubscriptionUrl(
+  attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
+  _account?: HostedSubscriptionAccount | null,
+  options?: { requireAuth?: boolean; persistAuthContext?: boolean; billing?: 'plan' | 'recharge' },
+): string {
+  return directAttributedBillingUrl({
+    target: options?.billing === 'recharge' ? 'r' : 'd',
+    entryId: attribution.entryId,
+    touchpoint: attribution.hookId,
+    studioId: attribution.studioId,
+    modality: attribution.modality,
+  });
+}
+
 export function handleMonetizationGateError(error: unknown, context?: MonetizationGateContext, options?: { openModal?: boolean }) {
   const gate = detectMonetizationGateFromError(error, context);
   if (gate && (gate.kind === 'plan' || gate.kind === 'balance')) {
-    const account = gameAccount();
-    if (account.owner()) {
-      void account.billing.refresh();
-      account.notify();
-    }
+    notifyEntitlementStateChanged();
   }
   if (gate && options?.openModal !== false) openGate(gate);
   return gate;

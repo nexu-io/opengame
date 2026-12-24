@@ -27,7 +27,7 @@ import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '../entitlementModalBus';
 import { currentReturnToPath } from '../authRecoveryStore';
-import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn } from '../AccountSettings';
+import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn, useAccountSummary } from '../AccountSettings';
 import { ProjectPresenceBar, ProjectVisibilityControl } from '../ProjectCollabControls';
 import {
   YEAR_END_CAMPAIGN,
@@ -1388,6 +1388,15 @@ function GameProject({
   } | null>(null);
   const gameTitle = useGameTitle();
   const mine = game.source === 'mine';
+  const { account: workspaceAccount } = useAccountSummary({ eager: false, enabled: false });
+  const isTeamWorkspace = workspaceAccount?.activeWorkspace?.workspaceType === 'team';
+  const isTeamWorkspaceAdmin =
+    isTeamWorkspace &&
+    (workspaceAccount?.activeWorkspace?.role === 'owner' || workspaceAccount?.activeWorkspace?.role === 'admin');
+  const canManageGameShare =
+    !mine
+    || isTeamWorkspaceAdmin
+    || (isTeamWorkspace ? game.isOwner === true : game.isOwner !== false);
   const playable = !pending(game) && game.status !== 'failed';
   const hasCode = playable && !game.external;
   const settleV2Load = useCallback(
@@ -1829,7 +1838,7 @@ function GameProject({
       </footer>}
       {playable && !game.external && mine && <footer className="om-game-actions" role="toolbar" aria-label={t('Game actions')}>
         {!game.multiplayer && onEditInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onEditInSuperAgent}><RiGamepadLine size={16} />{t('Edit in Agent')}</Button>}
-        {!cloud && (!offline ? (
+        {!cloud && canManageGameShare && (!offline ? (
           <WebPublishPopover
             targetKind="game"
             targetId={game.id}
@@ -1887,7 +1896,7 @@ function GameProject({
               />
             </>
           )}
-          {playable && !game.external && !offline && !cloud && (
+          {playable && !game.external && !offline && !cloud && canManageGameShare && (
             <WebPublishPopover
               targetKind="game"
               targetId={game.id}

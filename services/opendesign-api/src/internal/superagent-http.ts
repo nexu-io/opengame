@@ -1430,6 +1430,30 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           return true;
         }
 
+        case 'share-auth/revoke-user': {
+          const appUserId = typeof body.appUserId === 'string' && body.appUserId.trim() ? body.appUserId.trim() : null;
+          const authUserId = typeof body.authUserId === 'string' && body.authUserId.trim() ? body.authUserId.trim() : null;
+          if (!appUserId && !authUserId) {
+            throw new CloudError('INVALID_ARGUMENT', 'appUserId or authUserId is required');
+          }
+          const clauses: string[] = [];
+          const params: string[] = [];
+          if (appUserId) {
+            params.push(appUserId);
+            clauses.push(`app_user_id = $${params.length}`);
+          }
+          if (authUserId) {
+            params.push(authUserId);
+            clauses.push(`auth_user_id = $${params.length}`);
+          }
+          const result = await deps.db.query(
+            `DELETE FROM share_auth_sessions WHERE ${clauses.join(' OR ')}`,
+            params,
+          );
+          sendJson(res, 200, { ok: true, revokedCount: result.rowCount ?? 0 });
+          return true;
+        }
+
         default:
           sendJson(res, 404, { code: 'NOT_FOUND', error: 'Unknown internal design route' });
           return true;

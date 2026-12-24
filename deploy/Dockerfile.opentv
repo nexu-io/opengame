@@ -27,6 +27,8 @@ RUN --mount=type=secret,id=npm_registry,required=false \
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
+COPY tracking/package.json tracking/
+COPY tracking/v2/policy-rejection.ts tracking/v2/
 COPY services/opentv-api/tsconfig.server.json services/opentv-api/
 COPY services/opentv-api/deploy/tsconfig.json services/opentv-api/deploy/
 COPY services/opentv-api/server services/opentv-api/server
@@ -80,14 +82,19 @@ ENV OPENTV_ADAPT_PLATFORM_IMPORT=1
 COPY --from=build --chown=node:node /workspace/services/opentv-api/dist services/opentv-api/dist
 USER 1000:1000
 RUN atlas version && test -s services/opentv-api/dist/services/opentv-api/server/db/migrations/atlas.sum
-RUN node -e "import('node:fs').then(({ existsSync }) => { \
+RUN node --input-type=module -e " \
+  import { existsSync } from 'node:fs'; \
   for (const p of [ \
     'services/opentv-api/dist/db/migrate.js', \
     'services/opentv-api/dist/services/opentv-api/server/cloud/index.js', \
     'services/opentv-api/dist/services/opentv-api/server/cloud/workers/gen/index.js', \
     'services/opentv-api/dist/services/opentv-api/server/db/migrations/20261201000001_core.sql', \
   ]) if (!existsSync(p)) throw new Error('Missing artifact: ' + p); \
-});"
+  for (const mod of [ \
+    './services/opentv-api/dist/services/opentv-api/server/cloud/routes/index.js', \
+    './services/opentv-api/dist/services/opentv-api/server/cloud/workers/gen/orders.js', \
+    './services/opentv-api/dist/services/opentv-api/server/db/migrate.js', \
+  ]) await import(mod);"
 EXPOSE 4173 9090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||'4173')+'/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
@@ -108,7 +115,9 @@ COPY --from=build --chown=node:node /workspace/services/opentv-api/dist services
 USER 1000:1000
 RUN --network=none node --input-type=module -e " \
   import { resolver } from './services/opentv-api/dist/services/opentv-api/server/remake/resolver.js'; \
-  if (await resolver.find() !== '/usr/local/bin/yt-dlp') throw new Error('Missing or invalid video resolver');" \
+  if (await resolver.find() !== '/usr/local/bin/yt-dlp') throw new Error('Missing or invalid video resolver'); \
+  await import('./services/opentv-api/dist/services/opentv-api/server/cloud/workers/media/jobs.js'); \
+  await import('./services/opentv-api/dist/services/opentv-api/server/cloud/metrics.js');" \
   && yt-dlp --version
 ENTRYPOINT ["tini", "--"]
 CMD ["node", "services/opentv-api/dist/services/opentv-api/server/cloud/workers/media/index.js"]

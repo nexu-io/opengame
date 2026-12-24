@@ -111,3 +111,32 @@ it('uses named portraits only for visible cast and opt-in multi-reference profil
   assert.equal(body.ratio, '9:16');
   assert.equal(body.generate_audio, true);
 });
+
+it('only keeps the selected video after a failed replacement and never buys it as a missing shot', () => {
+  const outputAssets = [{ id: 'old', kind: 'video' }];
+  const retained = { status: 'error', lastJobId: 'failed', outputAssets, activeTakeIndex: 0,
+    takeHistory: [{ id: 'old', outputAssets }] };
+  const read = (patch = {}) => orderedShots(script, {
+    nodes: nodes.map(n => n.id === 'shot-1' ? { ...n, data: { ...n.data, ...retained, ...patch } } : n),
+  });
+  assert.equal(read()[0].asset, 'old');
+  assert.deepEqual(planMissing(read(), option, false).map(s => s.nodeId), ['shot-2', 'shot-3']);
+  assert.deepEqual(planMissing(read(), option, false, { nodeId: 'shot-1', asset: 'old' }).map(s => s.nodeId), ['shot-1']);
+  for (const patch of [{ stale: true }, { activeTakeIndex: 1 }, { lastJobId: 'old' },
+    { outputAssets: [{ id: 'wrong', kind: 'video' }] }, { takeHistory: [{ id: 'old', outputAssets: [] }] }]) {
+    assert.throws(() => read(patch), /CANVAS_CHANGED/);
+  }
+});
+
+it('retains a dropped video after a failed retake but rejects asset drift and the failed job itself', () => {
+  const outputAssets = [{ id: 'clip', kind: 'video' }];
+  const take = { id: 'drop-clip-1', outputAssets };
+  const read = (patch = {}) => orderedShots(script, {
+    nodes: nodes.map(n => n.id === 'shot-1' ? { ...n, data: { ...n.data, status: 'error', lastJobId: 'failed',
+      outputAssets, activeTakeIndex: 0, takeHistory: [take], ...patch } } : n),
+  });
+  assert.equal(read()[0].asset, 'clip');
+  assert.deepEqual(planMissing(read(), option, false).map(s => s.nodeId), ['shot-2', 'shot-3']);
+  assert.throws(() => read({ outputAssets: [{ id: 'changed', kind: 'video' }] }), /CANVAS_CHANGED/);
+  assert.throws(() => read({ lastJobId: take.id }), /CANVAS_CHANGED/);
+});

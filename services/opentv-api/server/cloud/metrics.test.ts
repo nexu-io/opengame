@@ -1054,6 +1054,43 @@ test('content_policy_violation maps to dedicated content_policy failure_code acr
   );
 });
 
+for (const code of [
+  'moderation_network_error', 'invalid_safety_config', 'moderation_service_down',
+  'moderation_service_failure', 'safety_system_offline', 'output_moderation_service_failed',
+  'content_moderation_error', 'safety_outage', 'missing_moderation_config', 'MODERATION-SYSTEM-DOWN',
+]) {
+  test(`excludes ${code} from server policy metrics and HTTP rejections`, () => {
+    assert.equal(isContentPolicyCode(code), false);
+    assert.notEqual(normalizeFailureCode(code), 'content_policy');
+    assert.equal(mapStatusToFailureCode(400, code), 'invalid_input');
+    assert.equal(mapStatusToFailureCode(422, code), 'invalid_input');
+    assert.equal(mapStatusToFailureCode(403, code), 'forbidden');
+    assert.equal(mapStatusToFailureCode(503, code), 'service_unavailable');
+  });
+}
+
+test('AMR inline failures and media error fallbacks distinguish outages from real policy denials', async t => {
+  const monitor = metrics(baseEnv, { role: 'api', listen: false, collectDefaultMetrics: false });
+  t.after(() => monitor.close());
+  const actor = { appUserId: 'u1', workspaceId: 'ws1', memberId: 'm1', role: 'owner', writable: true };
+  for (const code of ['output_moderation_service_failed', 'output_moderation_blocked']) {
+    const api = amr(baseEnv, async () => Response.json({ status: 'failed', error: { code } }), monitor);
+    await api.submit(actor, 'test-' + code, JSON.stringify({ model: 'nano-banana-2' }), 'image');
+  }
+  const prom = await monitor.renderMetrics();
+  for (const category of ['upstream_error', 'content_policy']) {
+    assert.match(prom, new RegExp('opentv_multimodal_requests_total\\{[^}]*failure_code="' + category + '"\\} 1\\b'));
+  }
+  // Long codes use a fallback instead of being forwarded verbatim.
+  for (const [prefix, expected] of [
+    ['moderation_network_error', 'MEDIA_REQUEST_INVALID'],
+    ['output_moderation_blocked', 'CONTENT_POLICY_VIOLATION'],
+  ]) {
+    const api = media(baseEnv, async () => Response.json({ error: { code: prefix + '_' + 'x'.repeat(64) } }, { status: 400 }));
+    await assert.rejects(() => api.models(actor), { message: expected });
+  }
+});
+
 test('isContentPolicyCode covers underscore-prefixed and declared content-policy codes while rejecting availability/billing codes', () => {
   for (const code of [
     'content_policy_violation',
@@ -1089,6 +1126,7 @@ test('isContentPolicyCode covers underscore-prefixed and declared content-policy
     'output_nsfw',
     'DataInspectionFailed',
     'DataInspectionFailed.InputText',
+    'InvalidParameter.InputAudioSensitiveContentDetected',
     'InputImageSensitiveContentDetected',
     'OutputImageSensitiveContentDetected.PrivacyInformation',
     'cyber_policy',
@@ -1104,6 +1142,9 @@ test('isContentPolicyCode covers underscore-prefixed and declared content-policy
     'content_filter_timeout',
     'policy_unavailable',
     'moderation_service_error',
+    'moderation_too_many_requests',
+    'moderation_concurrency_limit_exceeded',
+    'moderation_throttled',
     'moderation_timeout',
     'risk_policy_rejected',
     'billing_policy_violation',

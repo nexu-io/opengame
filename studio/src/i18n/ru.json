@@ -1893,7 +1893,7 @@
   "Invite teammates (publish popover)": "Пригласить коллег",
   "Sharing with teammates? Invite them to collaborate": "Делитесь с коллегами? Пригласите их к совместной работе",
   "Invite teammates to review": "Пригласить коллег на проверку",
-  "Enterprise API": "Корпоративный API",
+  "Router": "Корпоративный токен",
   "Get API": "Получить API",
   "Console": "Консоль",
   "Affiliate Program": "Партнёрская программа",
@@ -1915,5 +1915,10 @@
   "Join Feishu group": "Войти в группу Feishu",
   "Join Discord": "Присоединиться к Discord",
   "Contact Support": "Связаться с поддержкой",
-  "Send feedback": "Отправить отзыв"
+  "Send feedback": "Отправить отзыв",
+  "Opening Agent…": "Открытие Agent…",
+  "Loading project…": "Загрузка проекта…",
+  "Close Settings to continue": "Закройте настройки, чтобы продолжить",
+  "Waiting for project to finish loading": "Ожидание завершения загрузки проекта",
+  "Busy with an active operation": "Выполняется другая операция"
 }

@@ -6,6 +6,7 @@ import {
 } from '../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasDocument, CanvasNode, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import type { WorkflowScope } from '../../../../../packages/opentv-shared/workflow-scope.ts';
+import { canvasBase } from './canvasBase.ts';
 import { ApiError } from '../api/job-poll.ts';
 import type { CloudQuoteBatch, CloudQuoteCard } from '../api/cloudJobs.ts';
 
@@ -17,6 +18,54 @@ const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text'
 export function hasCloudPricedModel(node: Pick<CanvasNode, 'type' | 'data'>): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
   return GENERATABLE_QUOTED_NODE_TYPES.has(node.type);
+}
+
+// Mirror the inputs consumed by prepareMediaEstimateSpec and resolveAudioEstimateTextForGraph.
+// Positions, signed URLs and unrelated nodes are not part of a node's quote.
+export function dockPricingKey(canvas: CanvasDocument, node: CanvasNode) {
+  const d = node.data;
+  const speech = node.type === 'audio';
+  const ownText = speech && [d.dialogueText, d.prompt, d.text].some(v => typeof v === 'string' && v.trim());
+  const refs = (assets: typeof d.inputAssets) => assets?.map(a => [a.id, a.kind, a.role, a.durationSec]);
+  const parents = new Map(canvas.nodes.map(n => [n.id, n]));
+  const inputs = canvas.edges.flatMap<unknown[]>(edge => {
+    if (edge.target !== node.id) return [];
+    const source = parents.get(edge.source);
+    if (!source) return [];
+    const data = source.data;
+    if (speech) {
+      if (ownText || !['text', 'script', 'director'].includes(source.type)) return [];
+      return [[source.id, source.type, data.outputText, data.prompt, data.scriptShots]];
+    }
+    if (!['image', 'stage3d', 'video', 'editor'].includes(source.type)) return [];
+    return [[source.id, source.type, edge.sourceHandle, edge.targetHandle,
+      refs(data.outputAssets), refs(data.inputAssets), data.durationSec]];
+  });
+  return JSON.stringify([
+    node.type, d.model, d.mode, d.resolution, d.aspectRatio, d.durationSec ?? d.duration,
+    d.generateAudio, d.batchCount, d.inputImages, d.inputVideoSeconds, refs(d.inputAssets),
+    speech && [d.dialogueText, d.prompt, d.text], inputs,
+  ]);
+}
+
+export function savedDockQuote(canvas: CanvasDocument, node: CanvasNode, key = dockPricingKey(canvas, node)) {
+  const base = canvasBase(canvas);
+  if (!canvas.revision || !base || !hasCloudPricedModel(node) || !canvas.nodes.includes(node)) return;
+  if (base !== canvas) {
+    const original = base.nodes.find(n => n.id === node.id);
+    if (!original || dockPricingKey(base, original) !== key) return;
+  }
+  return { canvasId: canvas.id, expectedRevision: canvas.revision, nodeId: node.id };
+}
+
+export function cloudDockLabel(
+  total: { saved: boolean; credits?: string },
+  unitCredits: number | undefined,
+  count: number,
+  estimate: string,
+): string {
+  if (total.saved) return total.credits === undefined ? '' : `⚡${total.credits}`;
+  return unitCredits === undefined ? '' : `${estimate} ⚡${unitCredits * count}`;
 }
 
 function isCompletedAndFresh(node: CanvasNode, staleIds: ReadonlySet<string>): boolean {
@@ -349,7 +398,6 @@ export function formatCloudQuoteError(
           ? `云端单节点生成数量仅支持 1–${TV_MAX_BATCH_COUNT}，请调整后重试。`
           : `Cloud quoting supports a batch count of 1–${TV_MAX_BATCH_COUNT} per node. Adjust and retry.`;
       }
-      return rawDetail.replace(/^INVALID_BATCH:\s*/i, '');
     }
   }
   if (error instanceof Error && error.name === 'TimeoutError') {
@@ -402,7 +450,9 @@ export interface ExecuteCloudQuoteRunDeps {
     approve: (card: CloudQuoteCard) => Promise<boolean>,
   ) => Promise<{ executedRunId: string } | undefined>;
   listJobs: (projectId: string) => Promise<WorkflowJob[]>;
+  confirmCloudRun?: (runId: string) => void;
   updateJob: (job: WorkflowJob) => void;
+  replaceJobsSnapshot?: (projectId: string, jobs: WorkflowJob[]) => void;
   createBatchId?: () => string;
 }
 
@@ -435,14 +485,17 @@ export async function executeCloudQuoteRun(
 
   const { projectId, id: canvasId } = canvas;
   const targetSet = new Set(plan.targetIds);
+  const targetEditorIds = new Set(
+    canvas.nodes.filter((n) => n.type === 'editor' && targetSet.has(n.id)).map((n) => n.id),
+  );
   const active = () =>
-    deps.getJobs().some(
-      (j) =>
-        j.projectId === projectId &&
-        j.canvasId === canvasId &&
-        (!targetSet.size || (j.nodeId ? targetSet.has(j.nodeId) : true)) &&
-        !j.finishedAt,
-    );
+    deps.getJobs().some((j) => {
+      if (j.projectId !== projectId || j.canvasId !== canvasId || j.finishedAt) return false;
+      if (!targetSet.size) return true;
+      if (j.nodeId) return targetSet.has(j.nodeId);
+      // Canvas-level jobs (no nodeId, e.g. stitch) only block targeted runs if this batch includes an editor node.
+      return j.kind === 'stitch' && targetEditorIds.size > 0;
+    });
   if (active()) return;
 
   let confirmDispatched = false;
@@ -489,8 +542,13 @@ export async function executeCloudQuoteRun(
     if (deps.signal.aborted) return;
     if (confirmDispatched && !isDefinitePreChargeConfirmRejection(error)) {
       try {
-        for (const job of await deps.listJobs(projectId)) {
-          deps.updateJob(job);
+        const refreshed = await deps.listJobs(projectId);
+        if (deps.replaceJobsSnapshot) {
+          deps.replaceJobsSnapshot(projectId, refreshed);
+        } else {
+          for (const job of refreshed) {
+            deps.updateJob(job);
+          }
         }
       } catch {
         // fail-open: SSE or manual refresh can still reconcile job state
@@ -524,8 +582,14 @@ export async function executeCloudQuoteRun(
 
   if (run && !deps.signal.aborted) {
     try {
-      for (const job of await deps.listJobs(projectId)) {
-        deps.updateJob(job);
+      deps.confirmCloudRun?.(run.executedRunId);
+      const refreshed = await deps.listJobs(projectId);
+      if (deps.replaceJobsSnapshot) {
+        deps.replaceJobsSnapshot(projectId, refreshed);
+      } else {
+        for (const job of refreshed) {
+          deps.updateJob(job);
+        }
       }
     } catch {
       // fail-open: run was already confirmed; surface check-Jobs guidance instead of a retryable quote failure

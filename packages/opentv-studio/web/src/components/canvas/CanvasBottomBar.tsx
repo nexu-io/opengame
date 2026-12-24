@@ -30,6 +30,7 @@ import { useI18n } from '@/store/useI18n';
 import type { CanvasInputMode } from '@/utils/canvasInput';
 import { isCanvasWorkflowRunning } from './canvasRunState';
 import { useCanvasInteraction } from './CanvasInteractionContext';
+import { CanvasAuditPopover } from './CanvasAuditPopover';
 
 interface CanvasBottomBarProps {
   workflowDisabledReasonFor: (nodeIds?: string[]) => string | undefined;
@@ -70,6 +71,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [zoomMenuOpen, setZoomMenuOpen] = useState(false);
   const [inputMenuOpen, setInputMenuOpen] = useState(false);
+  const [auditMenuOpen, setAuditMenuOpen] = useState(false);
 
   const handleSwitchViewMode = (mode: ViewMode) => {
     setViewMenuOpen(false);
@@ -112,7 +114,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
     { id: 'mouse', label: copy.mouse, icon: <RiMouseLine size={13} /> },
   ];
 
-  const anyMenuOpen = inputMenuOpen || viewMenuOpen || zoomMenuOpen || runMenuOpen;
+  const anyMenuOpen = inputMenuOpen || viewMenuOpen || zoomMenuOpen || runMenuOpen || auditMenuOpen;
 
   return (
     <div
@@ -165,6 +167,8 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           if (open) {
             setViewMenuOpen(false);
             setZoomMenuOpen(false);
+            setRunMenuOpen(false);
+            setAuditMenuOpen(false);
           }
         }}
       >
@@ -236,6 +240,8 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           if (open) {
             setZoomMenuOpen(false);
             setInputMenuOpen(false);
+            setRunMenuOpen(false);
+            setAuditMenuOpen(false);
           }
         }}
       >
@@ -342,6 +348,8 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           if (open) {
             setViewMenuOpen(false);
             setInputMenuOpen(false);
+            setRunMenuOpen(false);
+            setAuditMenuOpen(false);
           }
         }}
       >
@@ -446,6 +454,20 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
         </PopoverContent>
       </Popover>
 
+      <CanvasAuditPopover
+        open={auditMenuOpen}
+        onOpenChange={(open) => {
+          setAuditMenuOpen(open);
+          if (open) {
+            setInputMenuOpen(false);
+            setViewMenuOpen(false);
+            setZoomMenuOpen(false);
+            setRunMenuOpen(false);
+          }
+        }}
+        container={barEl}
+      />
+
       {nodeCount > 0 && (
         <>
           <span className="otv-canvas-bottom-bar-sep" aria-hidden="true" />
@@ -475,7 +497,18 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
             </span>
           </Button>
           {hasOtherBranches && (
-            <Popover open={runMenuOpen} onOpenChange={setRunMenuOpen}>
+            <Popover
+              open={runMenuOpen}
+              onOpenChange={(open) => {
+                setRunMenuOpen(open);
+                if (open) {
+                  setInputMenuOpen(false);
+                  setViewMenuOpen(false);
+                  setZoomMenuOpen(false);
+                  setAuditMenuOpen(false);
+                }
+              }}
+            >
               <PopoverTrigger
                 render={
                   <Button

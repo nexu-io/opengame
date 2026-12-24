@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Pool } from 'pg';
 import { Hono } from 'hono';
+import JSZip from 'jszip';
+import { INTERNAL_SERVICE_TOKEN_HEADER } from '../../../../../../packages/opentv-contracts/index.ts';
+import { internalSuperAgentRoutes } from '../internal.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { projects } from './index.ts';
@@ -288,4 +291,81 @@ test('OpenTV: personal workspace projects default to private and reject team vis
     body: JSON.stringify({ visibility: 'team' }),
   });
   assert.equal(badToggle.status, 400);
+});
+
+function failedCanvas() {
+  const actor: WorkspaceActor = {
+    appUserId: 'u', workspaceId: 'ws', workspaceType: 'personal', memberId: 'm', role: 'member', writable: true,
+  };
+  const data = { status: 'error', errorCode: 'RATE_LIMITED', lastJobId: 'j',
+    errorMessage: 'private provider diagnostic', takeHistory: [{ id: 'old' }] };
+  let graph = { nodes: [{ id: 'n', type: 'image', data }] };
+  const query = async (sql: string, params: unknown[] = []) => {
+    if (sql.includes('FROM tv_video_orders')) return { rows: [{ canvasId: 'c', jobStatus: 'failed', orderStatus: 'failed' }] };
+    if (sql.includes('FROM tv_jobs')) return { rows: [{ status: 'failed', nodeId: 'editor', errorMessage: data.errorMessage }] };
+    if (sql.includes('tv_canvases')) {
+      if (sql.includes('UPDATE tv_canvases')) graph = params.at(-1) as typeof graph;
+      return { rowCount: 1, rows: [{ id: 'c', canvas_id: 'c', revision: '1', graph: structuredClone(graph) }] };
+    }
+    if (sql.includes('FROM tv_projects')) return { rowCount: 1, rows: [{ id: 'p', title: 'Test', owner_member_id: 'm' }] };
+    return { rows: [] };
+  };
+  const pool = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+  return { app: mountApp(pool, () => actor), pool, data };
+}
+
+for (const [path, method] of [
+  ['canvases', 'GET'], ['canvases/c', 'GET'], ['canvases/c/duplicate', 'POST'],
+  ['canvases/c/nodes/n/takes/0', 'POST'], ['video-orders/j/recover', 'POST'],
+  ['export?mode=full', 'GET'], ['export?mode=lightweight', 'GET'],
+]) {
+  test('browser canvas hides diagnostics on ' + path, async () => {
+    const { app } = failedCanvas();
+    const response = await app.request('/projects/p/' + path, { method });
+    assert.ok(response.ok, String(response.status));
+    const text = path.startsWith('export')
+      ? await (await JSZip.loadAsync(await response.arrayBuffer())).file('canvases/c.canvas.json')!.async('string')
+      : await response.text();
+    assert.match(text, /RATE_LIMITED/);
+    assert.doesNotMatch(text, /errorMessage|private provider/);
+  });
+}
+
+test('saving a redacted graph preserves only the matching failure for internal canvas outputs', async () => {
+  const { app, pool, data } = failedCanvas();
+  const token = 't'.repeat(32);
+  const internal = internalSuperAgentRoutes(pool, token);
+  const outputs = async () => {
+    const res = await internal.request('/projects/p/canvas/outputs?workspaceId=ws&canvasId=c', {
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+    });
+    assert.equal(res.status, 200);
+    return res.text();
+  };
+  for (const lastJobId of ['j', 'another-job']) {
+    const graph = { nodes: [{ id: 'n', type: 'image', data: { ...data, label: 'edited', lastJobId, errorMessage: undefined } }] };
+    const res = await app.request('/projects/p/canvases/c', {
+      method: 'PUT', body: JSON.stringify({ graph, revision: '1' }), headers: { 'content-type': 'application/json' },
+    });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.match(text, /edited/);
+    assert.doesNotMatch(text, /private provider/);
+    assert.equal((await outputs()).includes(data.errorMessage), lastJobId === 'j');
+  }
+});
+
+test('browser stitch status never passes the stored media failure through as job.error', async () => {
+  const { app } = failedCanvas();
+  const res = await app.request('/projects/p/canvases/c/stitch/j');
+  assert.equal(res.status, 200);
+  assert.doesNotMatch(await res.text(), /private provider/);
+});
+
+test('browser canvas discards prose in legacy error codes', async () => {
+  const { app, data } = failedCanvas();
+  data.errorCode = 'private provider trace';
+  const response = await app.request('/projects/p/canvases/c');
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /GENERATION_FAILED/);
 });

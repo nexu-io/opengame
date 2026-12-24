@@ -67,6 +67,8 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
+import { TvAdaptationCard } from './TvAdaptationCard';
+import { extractTurnTvAdaptations, latestBackgroundAdaptation, type TvAdaptation } from './tvAdaptation';
 import { TvStageQuoteCard, type TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import {
   collectExecutedTvQuoteIds,
@@ -91,6 +93,7 @@ type TurnGroup = {
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
   tvQuoteCards: TvStageQuoteCardData[];
+  tvAdaptations: TvAdaptation[];
   hasRunning: boolean;
   hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
@@ -390,7 +393,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       }
     }
     const tuningCards = [...tuningCardsByGame.values()];
-    const tvQuoteCards = extractTurnTvStageQuotes(workItems, chat.artifacts, executedTvQuoteIds);
+    const tvQuoteCards = extractTurnTvStageQuotes(workItems, chat.artifacts, executedTvQuoteIds, group.user);
     const rawActionCards = [...actionCardsByKey.values()];
     // When a turn already surfaces an in-place publish sign-in card, suppress redundant generic sign_in cards from the same turn.
     const hasWebPublishSignIn = rawActionCards.some(card => card.kind === 'web_publish_sign_in');
@@ -455,6 +458,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       actionCards,
       tuningCards,
       tvQuoteCards,
+      tvAdaptations: extractTurnTvAdaptations(workItems),
       hasRunning,
       hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
@@ -2506,7 +2510,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId?: string | null;
   onOpenArtifactId: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
-  onContinueTvWorkflow?: (prompt: string) => void;
+  onContinueTvWorkflow?: (prompt: string, hiddenInstructions?: string) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -2523,7 +2527,7 @@ export function ExecutionTimeline({
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
-  onContinue?: () => void;
+  onContinue?: () => void | boolean | Promise<unknown>;
   onChooseModel?: () => void;
   fallbackCloudModel?: { id: string; label: string };
   onSwitchModelAndRetry?: (modelId: string, mode: 'retry' | 'continue') => void;
@@ -2533,7 +2537,7 @@ export function ExecutionTimeline({
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
   onSwitchAgent?: (engineId: string) => void;
-  onRetryTurn?: () => void;
+  onRetryTurn?: () => void | boolean | Promise<unknown>;
   renderTurnFooter?: (turnIndex: number, isLastTurn: boolean) => ReactNode;
 }) {
   const { t, locale } = useI18n();
@@ -2661,6 +2665,7 @@ export function ExecutionTimeline({
   };
   const isChatActive = busy || sending;
   const turns = useMemo(() => groupMessagesIntoTurns(chat, isChatActive), [chat, isChatActive]);
+  const pendingAdaptation = useMemo(() => latestBackgroundAdaptation(turns), [turns]);
   const latestTuningCardId = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i--) {
       const cards = turns[i]!.tuningCards;
@@ -2944,6 +2949,20 @@ export function ExecutionTimeline({
                           )}
                         </div>
                       </article>
+                    );
+                  })}
+
+                  {turn.tvAdaptations.map((card, index) => {
+                    const current = card === pendingAdaptation || (isLastTurn && index === turn.tvAdaptations.length - 1);
+                    const hasChoice = turn.hasStreamingChoiceCard || turn.assistantItems.some(item => item.choiceCard);
+                    return (
+                      <TvAdaptationCard
+                        key={card.analysisId + '/' + card.runId + '/' + card.phase}
+                        card={card} sourceSelection={turn.user?.hiddenInstructions}
+                        poll={current && (card.background === true || (!busy && !sending))}
+                        disabled={busy || sending || continueDisabled || Boolean(chat.approvals?.length)}
+                        onContinue={current && !hasChoice ? onContinueTvWorkflow : undefined}
+                      />
                     );
                   })}
 
@@ -3266,6 +3285,8 @@ export function ExecutionTimeline({
           message={chat.error}
           studioId={resolvedChatStudio}
           onChooseModel={onChooseModel}
+          onResume={onRetryTurn ?? onContinue}
+          resumeDisabled={continueDisabled || busy || sending}
           fallbackModelLabel={canSwitchToFallbackModel ? fallbackCloudModel?.label : undefined}
           onSwitchToFallbackModel={canSwitchToFallbackModel && fallbackCloudModel && onSwitchModelAndRetry
             ? () => onSwitchModelAndRetry(fallbackCloudModel.id, switchToFallbackMode)

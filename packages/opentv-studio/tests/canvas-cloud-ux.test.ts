@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { CanvasDocument, CanvasEdge, CanvasNode, WorkflowJob } from '../../opentv-shared/types.ts';
-import { quoteBatch, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
+import { quoteBatch, workflowJob, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
 import { ApiError } from '../web/src/api/job-poll.ts';
 import { buildTvCanvasAttachNodesMessage } from '../web/src/components/home/superAgentHandoff.ts';
+import { cloudErrorCode, failureMessage, latestNodeJobs } from '../web/src/store/cloudFailures.ts';
+import { getTranslations } from '../web/src/i18n/index.ts';
 import { cloudEn } from '../web/src/i18n/cloud.ts';
 import {
   executeCloudQuoteRun,
@@ -305,6 +307,10 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.match(summaryZh, /其余 2 个节点/);
 
     const fallback = { changed: 'changed', failed: 'failed' };
+    assert.equal(
+      formatCloudQuoteError(new ApiError('HTTP 400', 400, { detail: 'Private provider detail' }), 'en-US', fallback),
+      fallback.failed,
+    );
     assert.match(
       formatCloudQuoteError(new ApiError('HTTP 402', 402), 'zh-CN', fallback),
       /积分不足/,
@@ -425,6 +431,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           listJobsCalls1 += 1;
           throw new ApiError('HTTP 503', 503);
         },
+        confirmCloudRun: (runId) => requests1.push(runId),
         updateJob: () => {},
         createBatchId: () => 'batch-1',
       },
@@ -434,6 +441,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.deepEqual(requests1, [
       '/projects/proj-1/quote-confirmations',
       '/projects/proj-1/quote-confirmations/q-ok/confirm',
+      'run-confirmed-1',
     ]);
     assert.equal(listJobsCalls1, 1);
     assert.equal(toasts1.length, 1);
@@ -492,9 +500,8 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
             startedAt: '2026-12-22T00:00:00Z',
           },
         ],
-        updateJob: (job) => {
-          reconciledJobs.push(job);
-        },
+        confirmCloudRun: (runId) => requests2.push(runId),
+        updateJob: (job) => reconciledJobs.push(job),
         createBatchId: () => 'batch-2',
       },
       { nodeIds: ['vid-1'] },
@@ -508,7 +515,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.equal(reconciledJobs[0].id, 'job-reconciled-1');
     assert.equal(toasts2.length, 1);
     assert.equal(toasts2[0].tone, 'warning');
-    assert.equal(toasts2[0].message, cloudEn.confirmUncertain);
+    assert.equal(toasts2[0].message, 'Result not confirmed. Refresh to check before trying again.');
     assert.doesNotMatch(toasts2[0].message, /try again|fewer nodes/i);
 
     // 3. Definite pre-charge rejection on confirm (402 insufficient credits) -> 0 jobs created, surfaces 402 error
@@ -551,6 +558,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
         listJobs: async () => {
           assert.fail('listJobs must not run on definite 402 rejection');
         },
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
         createBatchId: () => 'batch-3',
       },
@@ -588,6 +596,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           return undefined;
         },
         listJobs: async () => [],
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
       },
       { nodeIds: ['ed-orphan'] },
@@ -621,6 +630,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           throw new ApiError('HTTP 409', 409, { error: 'REVISION_CONFLICT' });
         },
         listJobs: async () => [],
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
       },
       { nodeIds: ['vid-1'] },
@@ -705,4 +715,110 @@ describe('OPEND-8406: Artifact pane embed detection and attach message builder',
       }
     }
   });
+});
+
+describe('Cloud generation dock', () => {
+  it('reads the same saved node revision and total as Generate without confirming', async () => {
+    const { savedDockQuote } = await import('../web/src/store/cloudQuotePlan.ts');
+    const { previewQuote } = await import('../web/src/api/cloudJobs.ts');
+    const { rememberCanvasBase } = await import('../web/src/store/canvasBase.ts');
+    for (const [type, data, total] of [
+      ['image', { resolution: '2K', batchCount: 4 }, '40'],
+      ['image', { mode: 'image-to-image' }, '15'],
+      ['audio', { mode: 'text-to-speech' }, '7'],
+      ['video', { batchCount: 4 }, '0'],
+    ] as const) {
+      const node = makeNode('n', type, { model: 'opendesign:demo', ...data });
+      const canvas = { ...makeCanvas([node]), revision: '9' };
+      rememberCanvasBase(undefined, canvas);
+      const saved = savedDockQuote(canvas, node);
+      assert.deepEqual(saved, { canvasId: 'canvas-1', expectedRevision: '9', nodeId: 'n' });
+      const paths: string[] = [];
+      const card = await previewQuote(async <T>(path: string, init?: RequestInit) => {
+        paths.push(path);
+        assert.deepEqual(JSON.parse(String(init?.body)), { ...saved, batchId: 'preview' });
+        return { quoteId: 'q', baselineCost: total, retakeCap: '0' } as T;
+      }, canvas.projectId, { ...saved, batchId: 'preview' }, new AbortController().signal);
+      assert.deepEqual(paths, ['/projects/proj-1/quote-confirmations']);
+      assert.equal(card.baselineCost, total);
+      const draft = { ...canvas, nodes: [{ ...node, data: { ...node.data, batchCount: 3 } }] };
+      rememberCanvasBase(canvas, draft);
+      assert.equal(savedDockQuote(draft, draft.nodes[0]), undefined);
+    }
+  });
+});
+
+it('counts unique draft references without treating text edges or audio assets as images', async () => {
+  const { draftImageCount } = await import('../../opentv-shared/media-estimate.ts');
+  const ref = { id: 'a', relativePath: 'a.png', kind: 'image' as const, name: 'a', createdAt: '' };
+  const target = makeNode('target', 'image', { inputAssets: [ref, { ...ref, id: 'b', kind: 'audio' }] });
+  const source = makeNode('ref', 'image', { outputAssets: [ref, { ...ref, id: 'c', relativePath: 'c.png' }] });
+  const canvas = makeCanvas([source, target, makeNode('caption', 'text')], [
+    { id: 'a', source: 'ref', target: 'target' },
+    { id: 'b', source: 'caption', target: 'target' },
+  ]);
+  assert.equal(draftImageCount(target, canvas), 2);
+});
+
+it('uses saved batch totals verbatim and multiplies draft unit prices only once', async () => {
+  const { cloudDockLabel } = await import('../web/src/store/cloudQuotePlan.ts');
+  assert.equal(cloudDockLabel({ saved: true, credits: '40' }, 12, 4, 'Est.'), '⚡40');
+  assert.equal(cloudDockLabel({ saved: true, credits: '0' }, 12, 4, 'Est.'), '⚡0');
+  assert.equal(cloudDockLabel({ saved: true }, 12, 4, 'Est.'), '');
+  assert.equal(cloudDockLabel({ saved: false }, 12, 4, 'Est.'), 'Est. ⚡48');
+  assert.equal(cloudDockLabel({ saved: false }, 0, 4, '预估'), '预估 ⚡0');
+});
+
+it('keeps reference assets for image targets even on a frame handle', async () => {
+  const { draftImageCount } = await import('../../opentv-shared/media-estimate.ts');
+  const source = makeNode('source', 'image', {
+    inputAssets: ['a', 'b'].map(id => ({
+      id, relativePath: id + '.png', kind: 'image', role: 'reference', name: id, createdAt: '',
+    })),
+  });
+  const target = makeNode('target', 'image');
+  const canvas = makeCanvas([source, target], [
+    { id: 'e', source: source.id, target: target.id, targetHandle: 'first_frame' },
+  ]);
+  assert.equal(draftImageCount(target, canvas), 2);
+});
+
+it('unknown outcomes use refresh guidance, including persisted jobs from earlier workers', () => {
+  for (const errorCode of [
+    'GENERATION_RESULT_UNCONFIRMED', 'UPSTREAM_TASK_TIMEOUT', 'UPSTREAM_TIMEOUT', 'UPSTREAM_REQUEST_FAILED',
+    'TEXT_COMPLETION_TIMEOUT', 'GENERATION_PERSIST_FAILED', 'request_state_unknown', 'INVALID_UPSTREAM_RESPONSE',
+    'INVALID_UPSTREAM_TASK', 'INVALID_UPSTREAM_STATUS', 'UPSTREAM_HTTP_502', 'UPSTREAM_HTTP_599',
+    'UPSTREAM_HTTP_404', 'UPSTREAM_HTTP_408', 'UPSTREAM_HTTP_409', 'ORDER_NOT_FOUND_UPSTREAM',
+  ]) {
+    const failed = { errorCode, errorMessage: 'private diagnostics' };
+    assert.equal(cloudErrorCode(failed), 'generation_result_unconfirmed', errorCode);
+    assert.equal(failureMessage(failed, 'zh-CN'), '结果未确认，请先刷新查看，再决定要不要重试');
+    assert.equal(failureMessage(failed, 'en-US'), 'Result not confirmed. Refresh to check before trying again.');
+  }
+  for (const errorCode of ['video_submission_not_found', 'order_not_found', 'UPSTREAM_HTTP_422',
+    'UPSTREAM_TASK_FAILED', 'UPSTREAM_TASK_EXPIRED', 'invalid_request', 'server_busy']) {
+    assert.equal(failureMessage({ errorCode }, 'zh-CN'), '生成失败，请重试', errorCode);
+  }
+});
+
+it('an unconfirmed take outranks a definite failure from the same batch in either order', () => {
+  const row = { projectId: 'p', canvasId: 'c', nodeId: 'image', runId: 'run', status: 'failed' as const };
+  const rejected = workflowJob({ ...row, id: 'a', errorCode: 'invalid_request' });
+  const unconfirmed = workflowJob({ ...row, id: 'z', errorCode: 'UPSTREAM_TASK_TIMEOUT' });
+  for (const jobs of [[unconfirmed, rejected], [rejected, unconfirmed]]) {
+    assert.equal([...latestNodeJobs(jobs).values()][0].id, 'z');
+  }
+});
+
+it('asks users to check before retrying in all other supported locales', () => {
+  const guidance = {
+    'ja-JP': '再試行する前に', 'ko-KR': '다시 시도하기 전에', 'de-DE': 'bevor du es erneut versuchst',
+    'es-ES': 'antes de volver a intentarlo', 'fr-FR': 'avant de réessayer', 'it-IT': 'prima di riprovare',
+    'pt-BR': 'antes de tentar novamente', 'ru-RU': 'перед повторной попыткой', 'tr-TR': 'tekrar denemeden önce',
+  };
+  for (const locale of Object.keys(guidance) as (keyof typeof guidance)[]) {
+    const message = failureMessage({ errorCode: 'UPSTREAM_TIMEOUT' }, locale);
+    assert.equal(message, getTranslations(locale).cloud.confirmUncertain);
+    assert.ok(message.toLowerCase().includes(guidance[locale]), locale);
+  }
 });

@@ -473,6 +473,8 @@ export type SuperAgentArtifact = {
   catalogDimension?: CatalogDimension;
   subtitle?: string;
   playableAd?: boolean;
+  /** False when viewing another teammate's team-visible project inside a team workspace. */
+  isOwner?: boolean;
   projectId?: string;
   sessionId?: string;
   scenario?: string;
@@ -1424,7 +1426,7 @@ export function resolveStructuredToolEventMeta(
           || (effectiveAction === 'comments' && sub === 'list')
           || (effectiveAction === 'captions' && ['get', 'list', 'caption_tracks', 'caption_export'].includes(sub))
           || (effectiveAction === 'stage_produce' && (params.dryRun === true || ['quote', 'preview_quote', 'status'].includes(sub)))
-          || (effectiveAction === 'adapt_drama' && ['get', 'list'].includes(sub))
+          || (effectiveAction === 'adapt_drama' && ['get', 'list', 'status'].includes(sub))
           || (effectiveAction === 'interactive_story' && ['get', 'list'].includes(sub))
           || (effectiveAction === 'sculta_3d' && sub === 'health');
         const op = sub ? `${effectiveAction}:${sub}` : effectiveAction || 'action';
@@ -2878,7 +2880,7 @@ export function resolveProjectMutationIntentFromTool(
         || (baseOp === 'comments' && operation === 'comments:list')
         || (baseOp === 'captions' && ['captions:get', 'captions:list', 'captions:caption_tracks', 'captions:caption_export'].includes(operation))
         || (baseOp === 'stage_produce' && ['stage_produce:quote', 'stage_produce:preview_quote', 'stage_produce:status'].includes(operation))
-        || (baseOp === 'adapt_drama' && ['adapt_drama:get', 'adapt_drama:list'].includes(operation))
+        || (baseOp === 'adapt_drama' && ['adapt_drama:get', 'adapt_drama:list', 'adapt_drama:status'].includes(operation))
         || (baseOp === 'interactive_story' && ['interactive_story:get', 'interactive_story:list'].includes(operation))
         || (baseOp === 'sculta_3d' && operation === 'sculta_3d:health')
       ) {

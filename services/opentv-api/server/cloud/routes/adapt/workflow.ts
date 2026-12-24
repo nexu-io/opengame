@@ -5,7 +5,9 @@ import type { PoolClient } from 'pg';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { planSteps } from '../../workers/gen/plan.ts';
 import { createProject } from '../projects/templates.ts';
-import { motionAtCut } from './direction/continuity.ts';
+import { durationMismatch, durationUnsupported, fitsDuration } from './direction/duration.ts';
+import { motionAtCut, sameMoment } from './direction/continuity.ts';
+import { stageTake, staging } from './shots.ts';
 import { mediaUrl, save, type Document, type Draft } from './store.ts';
 
 // Model profiles quote whole seconds. Keep the draft intact and never shorten an action at a half-second cut.
@@ -58,23 +60,46 @@ export function bindCast(doc: Document, characters: Draft['characters']) {
   });
 }
 
+export function stagedPrompt(draft: Draft, shots: NonNullable<Draft['shots']>, index: number,
+  stage = staging.safeParse(draft).data) {
+  const prompt = takePrompt(shots, index, draft.characters);
+  return stage ? stageTake(stage, shots[index], prompt, sameMoment(shots[index - 1], shots[index])).prompt : prompt;
+}
+
+export function shootingGraph(draft: Draft, shots: NonNullable<Draft['shots']>, model: string, aspectRatio: Document['analysis']['aspectRatio']) {
+  const stage = staging.safeParse(draft).data;
+  const nodes = shots.map((shot, i) => ({
+    id: 'shot-' + (i + 1), type: 'video' as const, position: { x: 360 * i, y: 0 },
+    data: {
+      nodeType: 'video' as const, label: shot.title ?? String(shot.index), status: 'idle' as const,
+      model, prompt: stagedPrompt(draft, shots, i, stage),
+      durationSec: shot.durationSec, aspectRatio,
+    },
+  }));
+  const edges = nodes.slice(1).map((node, i) => {
+    const next = shots[i + 1];
+    // Reverse angles share the action state in the prompt, not the camera.
+    const continues = next.handoff === 'continue' && sameMoment(shots[i], next);
+    return { id: 'cut-' + i, source: nodes[i].id, target: node.id,
+      targetHandle: continues ? 'adapt_continue' : 'adapt_sequence' };
+  });
+  return { nodes, edges, aspectRatio };
+}
+
 export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document, run: string,
   draft: Draft, videoModel?: string) {
   const { workspaceId: ws, memberId } = actor;
   const adaptedTitle = draft.adaptedTitle ?? doc.analysis.sourceTitle;
   const model = draft.videoModelMode === 'auto' && draft.recommendedVideoModel
     ? draft.recommendedVideoModel : videoModel || draft.recommendedVideoModel || 'auto';
+  const target = doc.runs[run]?.draft?.targetDurationSec ?? doc.runs[run]?.targetDurationSec ?? draft.targetDurationSec;
+  const profile = doc.runs[run]?.draft;
+  if (target && profile?.allowedTakeSeconds && model !== profile.recommendedVideoModel) throw new Denied(409, durationUnsupported);
   const shots = shootingShots(draft.shots ?? []);
-  const nodes = shots.map((shot, i) => ({
-    id: 'shot-' + (i + 1), type: 'video' as const, position: { x: 360 * i, y: 0 },
-    data: {
-      nodeType: 'video' as const, label: shot.title ?? String(shot.index), status: 'idle' as const,
-      model, prompt: takePrompt(shots, i, draft.characters),
-      durationSec: shot.durationSec, aspectRatio: draft.aspectRatio ?? doc.analysis.aspectRatio,
-    },
-  }));
-  const edges = nodes.slice(1).map((node, i) => ({ id: 'cut-' + i, source: nodes[i].id, target: node.id }));
-  const graph = { nodes, edges };
+  if (!fitsDuration(shots, target, profile?.allowedTakeSeconds)) throw new Denied(409, durationMismatch);
+  const aspectRatio = draft.aspectRatio ?? doc.analysis.aspectRatio;
+  const graph = shootingGraph(draft, shots, model, aspectRatio);
+  const { nodes, edges } = graph;
   planSteps(graph);
   const project = await createProject(tx, ws, memberId, adaptedTitle, actor.workspaceType);
   const canvasId = randomUUID();
@@ -91,7 +116,7 @@ export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document
       WHERE workspace_id=$1 AND material_id=ANY($4) AND material_id LIKE 'cast-%'`, [ws, project.id, doc.analysis.id, cast]);
   await tx.query(`UPDATE tv_adapt_runs SET project_id=$4,status='ready'
     WHERE workspace_id=$1 AND source_id=$2 AND run_id=$3`, [ws, doc.analysis.id, run, project.id]);
-  const workflow = { ...draft, characters, shots, runId: run, projectId: project.id, canvasId, adaptedTitle,
+  const workflow = { ...draft, characters, shots, aspectRatio, runId: run, projectId: project.id, canvasId, adaptedTitle,
     videoModel: model, nodeCount: nodes.length, edgeCount: edges.length };
   doc.runs[run] = { draft, workflow };
   await save(tx, ws, doc);

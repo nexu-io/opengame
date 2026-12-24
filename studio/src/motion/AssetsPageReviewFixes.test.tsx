@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react';
+import { act, useRef, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GameCard } from '../../../shared/game-contract';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import { apiUrl } from '../../../shared/api-paths';
 import { AssetDetailWorkspace } from './AssetDetailWorkspace';
 import { SoundStudioWorkspace } from './SoundStudioWorkspace';
 import { deleteLibraryAssetVersion, importLibraryAssetFromUrl } from './assetClient';
 import { canInviteWorkspaceMembers, openWorkspaceInvite } from './workspaceInvite';
-import { AssetsBulkActionBar, AssetsLibraryHeader } from './AssetsLibraryOverlays';
+import { AssetsBulkActionBar, AssetsLibraryDialogs, AssetsLibraryHeader } from './AssetsLibraryOverlays';
 import { ensureLocaleNamespaces, translate } from '../i18n/messages';
 import { mediaEditorDestination } from './creativeStudios';
-import type { useAssetsLibraryActions } from './useAssetsLibraryActions';
+import { GameAssetsRow } from './game/GameAssetsSection';
+import { summarizeBulkRemovalSelection, useAssetsLibraryActions, type BulkStudioProjectKind } from './useAssetsLibraryActions';
 
 vi.mock('../i18n/I18n', () => ({
   useI18n: () => ({
@@ -293,5 +295,175 @@ describe('viewer read-only protection in detail, header, and Trash bulk bar', ()
     await ensureLocaleNamespaces('ja', ['core', 'assets']);
     expect(translate('ja', 'Invite teammates')).not.toBe('Invite teammates');
     expect(translate('ja', 'Delete version')).not.toBe('Delete version');
+  });
+
+  it('requires irreversible-delete confirmation for Game/TV bulk selections and updates copy for mixed selections', async () => {
+    expect(summarizeBulkRemovalSelection(['asset-1', 'design:d1', 'motion:m1'])).toEqual({
+      trashCount: 3,
+      permanentCount: 0,
+      totalCount: 3,
+    });
+    expect(summarizeBulkRemovalSelection(['game:g1', 'tv:t1'])).toEqual({
+      trashCount: 0,
+      permanentCount: 2,
+      totalCount: 2,
+    });
+    expect(summarizeBulkRemovalSelection(['asset-1', 'game:g1', 'tv:t1'])).toEqual({
+      trashCount: 1,
+      permanentCount: 2,
+      totalCount: 3,
+    });
+
+    const runBulkTrashOrRestore = vi.fn(async () => {});
+    const setTrashingBulk = vi.fn();
+    const mixedActions = {
+      bulkSelecting: true,
+      bulkSelectedIds: ['asset-1', 'game:g1', 'tv:t1'],
+      bulkActionBusy: false,
+      trashingBulk: true,
+      renamingAsset: null,
+      renameDraft: '',
+      trashingAsset: null,
+      trashingBusy: false,
+      deletingAsset: null,
+      deletingBusy: false,
+      importUrlOpen: false,
+      importUrlValue: '',
+      importUrlName: '',
+      importUrlBusy: false,
+      importUrlError: null,
+      bulkDeleteMode: null,
+      bulkDeleting: false,
+      trashAssets: [],
+      setBulkSelecting: vi.fn(),
+      setBulkSelectedIds: vi.fn(),
+      setTrashingBulk,
+      runBulkTrashOrRestore,
+      setBulkDeleteMode: vi.fn(),
+    } as unknown as ReturnType<typeof useAssetsLibraryActions>;
+
+    await act(async () => {
+      root.render(
+        <>
+          <AssetsBulkActionBar
+            kind="all"
+            workspaceReadOnly={false}
+            visibleAssets={[makeAsset()]}
+            selectableIds={['asset-1', 'game:g1', 'tv:t1']}
+            actions={mixedActions}
+            onExitTrash={vi.fn()}
+          />
+          <AssetsLibraryDialogs workspaceReadOnly={false} actions={mixedActions} />
+        </>,
+      );
+    });
+
+    expect(container.textContent).toContain('Remove (3)');
+    expect(document.body.textContent).toContain('Move to trash and delete permanently?');
+    expect(document.body.textContent).toContain('Move 1 selected items to trash (restorable) and permanently delete 2 Game/TV projects? Permanent deletions cannot be undone.');
+
+    const confirmBtn = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      b => b.textContent?.trim() === 'Trash & delete permanently',
+    );
+    expect(confirmBtn).toBeDefined();
+    await act(async () => { confirmBtn!.click(); });
+    expect(runBulkTrashOrRestore).toHaveBeenCalledWith(true, { allowPermanentProjectDelete: true });
+  });
+
+  it('blocks Game/TV permanent deletion inside runBulkTrashOrRestore unless allowPermanentProjectDelete is explicit', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    const removeProject = vi.fn(async (_kind: BulkStudioProjectKind, _id: string) => {});
+    const showToast = vi.fn();
+    const stableVisibleAssets = [makeAsset('a1')];
+    const stableSelectableIds = ['design:d1', 'game:g1', 'tv:t1', 'a1'];
+    const noop = vi.fn();
+    const updateMock = vi.fn(async () => true);
+    const translateFn = (text: string, values?: Record<string, string | number>) =>
+      text.replace(/\{(\w+)\}/g, (match, key) => String(values?.[key] ?? match));
+    let captured!: ReturnType<typeof useAssetsLibraryActions>;
+
+    function Harness() {
+      const selectedRef = useRef<LibraryAsset | undefined>(undefined);
+      captured = useAssetsLibraryActions({
+        studio: false,
+        kind: 'all',
+        gamesView: false,
+        designView: false,
+        motionView: false,
+        tvView: false,
+        workspaceReadOnly: false,
+        visibleAssets: stableVisibleAssets,
+        selectableIds: stableSelectableIds,
+        onBulkRemoveProject: removeProject,
+        onAfterBulkRemoveProjects: noop,
+        selected: undefined,
+        selectedAssetRef: selectedRef,
+        versionId: '',
+        setSelected: noop,
+        setVersionId: noop,
+        closePreview: noop,
+        refresh: noop,
+        update: updateMock,
+        startDraft: noop,
+        locale: 'en',
+        t: translateFn,
+        showToast,
+        onError: noop,
+      });
+      return null;
+    }
+
+    await act(async () => { root.render(<Harness />); });
+    await act(async () => {
+      captured.setBulkSelecting(true);
+      captured.setBulkSelectedIds(['design:d1', 'game:g1', 'tv:t1']);
+    });
+
+    // Without allowPermanentProjectDelete, only trashable design project is removed; game/tv stay untouched and selected.
+    await act(async () => { await captured.runBulkTrashOrRestore(true); });
+    expect(removeProject).toHaveBeenCalledTimes(1);
+    expect(removeProject).toHaveBeenCalledWith('design', 'd1');
+    expect(captured.bulkSelectedIds).toEqual(['game:g1', 'tv:t1']);
+
+    // With explicit permanent-delete confirmation, game & tv projects are deleted and toast reports permanent deletion.
+    removeProject.mockClear();
+    showToast.mockClear();
+    await act(async () => { await captured.runBulkTrashOrRestore(true, { allowPermanentProjectDelete: true }); });
+    expect(removeProject).toHaveBeenCalledTimes(2);
+    expect(removeProject).toHaveBeenCalledWith('game', 'g1');
+    expect(removeProject).toHaveBeenCalledWith('tv', 't1');
+    expect(captured.bulkSelectedIds).toEqual([]);
+    expect(showToast).toHaveBeenCalledWith('Permanently deleted 2 projects', 'info');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('reports GameAssetsRow rendered column count through onColumnsChange so Select all matches rendered games', async () => {
+    const games: GameCard[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `game-${index + 1}`,
+      title: `Game ${index + 1}`,
+      description: '',
+      genre: 'shooter',
+      status: 'ready',
+      source: 'mine',
+      createdAt: `2026-12-0${index + 1}T00:00:00Z`,
+      updatedAt: `2026-12-0${index + 1}T00:00:00Z`,
+    }));
+    const reportedColumns: number[] = [];
+
+    await act(async () => {
+      root.render(
+        <GameAssetsRow
+          data={{ games, error: false, retry: vi.fn() }}
+          onColumnsChange={cols => reportedColumns.push(cols)}
+          onViewAll={vi.fn()}
+        />,
+      );
+    });
+
+    expect(reportedColumns.length).toBeGreaterThan(0);
+    const renderedTiles = container.querySelectorAll('[data-project-card]');
+    expect(renderedTiles.length).toBe(reportedColumns.at(-1));
   });
 });

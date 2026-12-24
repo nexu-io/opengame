@@ -1,3 +1,5 @@
+import { PackagingControls, SpeakerControls } from './EditorPackaging';
+import { isCloud } from '@/api/cloud';
 import { useI18n } from '../../../store/useI18n';
 import { useStore, type StoreApi } from 'zustand';
 import React from 'react';
@@ -41,6 +43,8 @@ import {
 
 export interface EditorInspectorProps {
   timeline: EditorTimelineState;
+  title: string;
+  onSeek: (seconds: number) => void;
   selection: EditorSelection;
   playhead: StoreApi<number>;
   isZh: boolean;
@@ -90,13 +94,15 @@ const SUBTITLE_STYLES: ReadonlyArray<{
 export const EditorInspector: React.FC<EditorInspectorProps> = ({
   timeline,
   selection,
+  title,
+  onSeek,
   playhead,
   isZh,
   onChangeTimeline,
   onApplyStyleToAll,
   onSelect,
 }) => {
-  const { editorCaptions } = useI18n();
+  const { editorCaptions, editorGuardrails, editorPackaging } = useI18n();
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const selectedClip =
     selection?.kind === 'clip'
@@ -160,7 +166,12 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
     onSelect(null);
   };
 
-  const renderBackToSettingsButton = () => (
+  const renderBackToSettingsButton = () => isCloud() ? (
+    <Button type="button" size="xs" variant="ghost" onClick={() => onSelect(null)}
+      icon={<RiEqualizerLine size={13} aria-hidden="true" />}>
+      {editorPackaging.settings}
+    </Button>
+  ) : (
     <IconButton
       type="button"
       variant="ghost"
@@ -210,6 +221,8 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
               placeholder={isZh ? '输入台词或旁白字幕…' : 'Enter subtitle text…'}
             />
           </div>
+
+          {isCloud() && <SpeakerControls timeline={timeline} change={onChangeTimeline} cue={selectedSubtitle} />}
 
           <div className="otv-ve-field">
             <span className="otv-ve-label">{isZh ? '字幕样式' : 'Subtitle Style'}</span>
@@ -1181,6 +1194,8 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
           <span className="otv-ve-pill-badge is-neutral">{totalSec.toFixed(1)}s</span>
         </div>
 
+        {isCloud() && <PackagingControls timeline={timeline} change={onChangeTimeline} title={title} onSeek={onSeek} />}
+
         <div className="otv-ve-toggle-list">
           <label
             className="otv-ve-toggle-row"
@@ -1223,6 +1238,38 @@ export const EditorInspector: React.FC<EditorInspectorProps> = ({
             )}
           </label>
         </div>
+
+        {timeline.burnSubtitles !== false && (
+          <div className="otv-ve-field" data-testid="ve-project-subtitle-style">
+            <span className="otv-ve-label">{editorGuardrails.defaultSubtitleStyleLabel}</span>
+            <div className="otv-ve-pill-grid is-cols-3">
+              {(
+                [
+                  { id: 'classic', label: editorGuardrails.subtitleStyleClassic },
+                  { id: 'cinema', label: editorGuardrails.subtitleStyleCinema },
+                  { id: 'vivid', label: editorGuardrails.subtitleStyleVivid },
+                ] as const
+              ).map((style) => {
+                const active = (timeline.defaultSubtitleStyle ?? 'classic') === style.id;
+                return (
+                  <Button
+                    key={style.id}
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="otv-editor-toggle"
+                    aria-pressed={active}
+                    data-active={active}
+                    data-testid={`ve-project-subtitle-style-${style.id}`}
+                    onClick={() => onApplyStyleToAll(style.id)}
+                  >
+                    {style.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <details className="otv-ve-disclosure" data-testid="disclosure-export-params">
           <summary className="otv-ve-disclosure-summary">

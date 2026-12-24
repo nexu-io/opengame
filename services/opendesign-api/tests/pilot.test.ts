@@ -324,3 +324,84 @@ test('legacy grants cannot be restored, retransmitted or revoked by Design', asy
   await denied(pilot.revoke(foreign), 'WORKSPACE_FORBIDDEN');
   assert.deepEqual(state.events, ['issue']);
 });
+
+test('unified opengame sessions resume Pilot and built-in tools via live liveness check and persisted binding, and fail closed on logout/invalidation', async () => {
+  const { options } = fixture();
+  const rawSessionId = 'og-sess-123';
+  const session = {
+    id: `opengame:${rawSessionId}`,
+    authUserId: 'subject',
+    appUserId: 'actor',
+    email: 'a@example.test',
+    name: null,
+    avatarUrl: null,
+    activeWorkspaceId: 'team',
+    credentialRevision: `${rawSessionId}:actor`,
+  };
+  let live = true;
+  let rows: Array<{ id: string; authUserId: string; appUserId: string; credentialRevision: string }> = [{
+    id: session.id,
+    authUserId: session.authUserId,
+    appUserId: session.appUserId,
+    credentialRevision: session.credentialRevision,
+  }];
+  const queriedTables: string[] = [];
+  const fakeDb = {
+    async query<R>(sql: string) {
+      queriedTables.push(sql);
+      assert.ok(!sql.includes('design_auth_sessions'), 'opengame session must never fall through to standalone design_auth_sessions');
+      return { rows: rows as unknown as R[], rowCount: rows.length };
+    },
+  };
+  const checkOpenGameSession = async (sid: string) => {
+    assert.equal(sid, session.id);
+    return live;
+  };
+
+  // Without checkOpenGameSession, opengame: sessions must fail closed without touching design_auth_sessions.
+  const noCheckerPilot = createBrowserPilotResolver(fakeDb);
+  assert.equal(await noCheckerPilot(session.id, 'team', 'session'), null);
+  assert.equal(queriedTables.length, 0);
+
+  const worker = createDesignPilot({
+    ...options,
+    resolveCredential: createBrowserPilotResolver(fakeDb, undefined, checkOpenGameSession),
+  });
+  const binding = await worker.prepare(browserPilotCredential(session, 'team'), operation);
+  assert.deepEqual(await worker.check(structuredClone(binding)), expected);
+
+  const resolveTool = createBuiltinToolResolver(
+    fakeDb,
+    (tool, request) => tool === 'design_pilot_write' && (request.action === 'project.read' || request.action === 'project.write'),
+    undefined,
+    checkOpenGameSession,
+  );
+  assert.equal(await resolveTool(session.id, 'team', 'mcp'), null);
+  const edit = bindDesignTool({ ...options, resolveCredential: resolveTool }, {
+    source: 'builtin', tool: 'design_pilot_write', action: 'project.write', projectId: 'project',
+    credentialKind: 'session', credentialId: session.id, credentialRevision: session.credentialRevision,
+    authUserId: session.authUserId, appUserId: session.appUserId, workspaceId: 'team', workspaceMemberId: 'member',
+  });
+  assert.equal(await edit.visible(), true);
+  assert.equal(await edit.mount('rw', async grant => grant.context.workspaceId), 'team');
+
+  // Revoked / logged out opengame session fails closed with UNAUTHORIZED.
+  live = false;
+  await denied(worker.check(structuredClone(binding)), 'UNAUTHORIZED');
+  assert.equal(await edit.visible(), false);
+  await denied(edit.run(async () => assert.fail('Revoked opengame session')), 'UNAUTHORIZED');
+
+  // Invalidated / missing persisted run row fails closed.
+  live = true;
+  rows = [];
+  await denied(worker.check(structuredClone(binding)), 'UNAUTHORIZED');
+
+  // Mismatched canonical credentialRevision fails closed.
+  rows = [{
+    id: session.id,
+    authUserId: session.authUserId,
+    appUserId: session.appUserId,
+    credentialRevision: 'wrong-rev',
+  }];
+  await denied(worker.check(structuredClone(binding)), 'UNAUTHORIZED');
+});

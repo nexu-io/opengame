@@ -3701,3 +3701,50 @@ describe('failed turn recovery cards', () => {
     }
   });
 });
+
+it('renders TV adaptation results in chat and defers to a native choice card when present', async () => {
+  const chat = chatWithCards([]);
+  chat.messages[1] = { ...chat.messages[1], text: 'Choose a direction for the sisters.' };
+  chat.messages.splice(1, 0, {
+    role: 'tool', text: 'Analysis', id: 'adapt', createdAt: Date.now(),
+    toolEvent: {
+      tool: 'opendesign_studio_action', label: 'Analyze', callId: 'adapt', status: 'completed', startedAt: Date.now(),
+      outputPreview: JSON.stringify({
+        studio: 'tv', action: 'adapt_drama', subAction: 'get', phase: 'analysis', status: 'succeeded',
+        analysisId: 'a123', runId: 'r123',
+        analysis: { id: 'a123', logline: 'One letter changes everything.', suggestions: [{ id: 's1', title: 'Mystery' }] },
+      }),
+    },
+  });
+  const onContinueTvWorkflow = vi.fn();
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  async function render() {
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ExecutionTimeline {...timelineCallbacks} chat={{ ...chat, messages: [...chat.messages] }}
+          busy={false} sending={false} onContinueTvWorkflow={onContinueTvWorkflow} />
+      </I18nProvider>,
+    ));
+  }
+  await render();
+  expect(container.querySelector('.om-sa-tv-adaptation')?.textContent).toContain('One letter changes everything.');
+  const assistantReply = container.querySelector('.om-sa-assistant-content')!;
+  const adaptationCard = container.querySelector('.om-sa-tv-adaptation')!;
+  expect(assistantReply.textContent).toContain('Choose a direction for the sisters.');
+  expect(assistantReply.compareDocumentPosition(adaptationCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  container.querySelector<HTMLButtonElement>('.om-sa-tv-adaptation button')!.click();
+  expect(onContinueTvWorkflow).toHaveBeenCalledWith('Draft a script using direction 1.', expect.stringContaining('"suggestionId":"s1"'));
+  chat.messages[2] = {
+    ...chat.messages[2],
+    choiceCard: {
+      id: 'c1', title: 'Which genre?', defaultActionLabel: 'Continue',
+      groups: [{ id: 'genre', label: 'Genre', selectionMode: 'single', defaultOptionIds: ['s1'],
+        options: [{ id: 's1', label: 'Mystery' }, { id: 's2', label: 'Comedy' }] }],
+    },
+  };
+  await render();
+  expect(container.textContent).toContain('Which genre?');
+  expect(container.querySelector('.om-sa-tv-adaptation')?.textContent).toContain('One letter changes everything.');
+  expect(container.querySelector('.om-sa-tv-adaptation button')).toBeNull();
+});

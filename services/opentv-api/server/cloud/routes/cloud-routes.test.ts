@@ -5,16 +5,18 @@ import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { cloudPrefix, type WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
 import type { InteractiveStoryDocument } from '../../../../../packages/opentv-shared/interactive-types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia } from '../pilot/media.ts';
-import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
+import { canonicalQuoteNodeScope, fingerprint, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
-import type { Transport } from '../workers/gen/queue.ts';
+import type { StoredPlan, Transport } from '../workers/gen/queue.ts';
 import { stores } from './assets/media.ts';
 import { generation } from './generation/index.ts';
+import { jobs as interactiveJobs } from './interactive/jobs.ts';
 import { interactive, projectInteractive } from './interactive/index.ts';
 import { projects } from './projects/index.ts';
 
@@ -34,6 +36,347 @@ function withActor(app: Hono<CloudEnv>, sessionSecret = 'session-secret-123456')
   });
   return app;
 }
+
+describe('Confirmed generation scope', () => {
+  function fixture(scope: string | null, staged: string[] = [], withEditors = false, copies = 1) {
+    const graph = {
+      nodes: [
+        ...['a', 'b', 'c'].map(id => ({ id, type: 'video', data: { model: 'happywan', prompt: id, batchCount: id === 'a' ? copies : 1 } })),
+        ...(withEditors ? ['e', 'other'].map(id => ({ id, type: 'editor', data: {} })) : []),
+      ],
+      edges: withEditors ? [{ source: 'a', target: 'e' }, { source: 'c', target: 'other' }] : [],
+    };
+    const canvas = { graph: JSON.stringify(graph, null, 1), revision: '1' };
+    const fp = fingerprint('p1', {
+      canvasId: 'c1', expectedRevision: canvas.revision, batchId: 'batch', nodeId: scope ?? undefined,
+    }, canvas.graph);
+    const quote = {
+      node_id: scope, batch_id: 'batch', execution_id: staged.length ? fp : null, input_fingerprint: fp,
+    };
+    const story = createBlankStory({ projectId: 'p1', storyId: 'story' });
+    story.nodes = graph.nodes.map(({ id }) => ({
+      ...story.nodes[0], id: 'scene-' + id,
+      media: { ...story.nodes[0].media, sourceCanvasId: 'c1', sourceCanvasNodeId: id },
+    }));
+    story.startNodeId = 'scene-a';
+    const job = (id: string, runId: string, nodeId: string) =>
+      ({ id, runId, nodeId, projectId: 'p1', canvasId: 'c1', status: 'queued' });
+    const rows = staged.map((node, i) => job('prior-' + i, fp, node));
+    const writes: string[] = [];
+    const locks: string[] = [];
+    const dispatches: string[] = [];
+    const inserts: string[][] = [];
+    const orders: { job_id: string; node_id: string; modality: string }[] = [];
+    const result = (rows: unknown[]) => ({ rows, rowCount: rows.length });
+    const client = {
+      async query(sql: string, args: string[] = []) {
+        if (sql.includes('FROM tv_projects')) return result([{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }]);
+        if (sql.includes('FROM tv_interactive_stories')) return result([{ project_id: 'p1', story_id: 'story', draft: story }]);
+        if (sql.includes('FOR UPDATE')) {
+          if (sql.includes('FROM tv_quote_confirmations')) locks.push('quote');
+          if (sql.includes('FROM tv_canvases')) locks.push('canvas');
+        }
+        if (sql.includes('FROM tv_quote_confirmations')) {
+          return result([sql.includes('c.graph::text') ? { ...quote, ...canvas } : quote]);
+        }
+        if (sql.includes('FROM tv_canvases')) {
+          return result([{ ...canvas, graph: sql.includes('graph::text') ? canvas.graph : JSON.parse(canvas.graph) }]);
+        }
+        if (sql.includes('FROM tv_video_orders') && !sql.includes('COALESCE')) {
+          return result(orders.filter(o => !sql.includes('node_id=$3') || o.node_id === args[2]));
+        }
+        if (sql.includes('SELECT job_id, node_id, status FROM tv_jobs')) {
+          return result(rows.map(j => ({ job_id: j.id, node_id: j.nodeId, status: j.status })));
+        }
+        if (sql.includes('FROM tv_jobs j')) return result(rows.filter(j => j.runId === args[1]));
+        if (sql.includes('COALESCE(max')) return result([{ seq: '0' }]);
+        if (sql.includes('INSERT INTO tv_jobs')) rows.push(job(args[1], args[2], args[3]));
+        const table = /INSERT INTO (tv_\w+)/.exec(sql)?.[1];
+        if (table) writes.push(table);
+        if (table === 'tv_video_orders' && sql.includes('execution_id')) {
+          inserts.push(args);
+          orders.push({ job_id: args[4], node_id: args[3], modality: args[11] });
+          return { rows: [], rowCount: 1 };
+        }
+        return result([]);
+      },
+      release() {},
+    };
+    const db = { connect: async () => client, query: client.query } as unknown as Pool;
+    const enqueued: string[] = [];
+    let plan: StoredPlan;
+    const bus = {
+      save: async (_ws: string, _run: string, data: StoredPlan) => { plan = data; },
+      load: async () => { dispatches.push('load'); return plan; },
+      enqueue: async (_ws: string, id: string) => { enqueued.push(id); }, client: { publish: async () => {} },
+    } as unknown as Transport;
+    const app = withActor(new Hono<CloudEnv>());
+    app.route('/generation', generation(db, bus));
+    interactiveJobs(app, db, bus);
+    app.onError((error, c) => {
+      const detail = error as Error & { status?: number; code?: string };
+      if (detail.status === 409) return c.json({ error: detail.code }, 409);
+      throw error;
+    });
+    const post = (path: string, body = {}) => app.request(path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q1', ...body }),
+    });
+    return {
+      quote, writes, rows, canvas, locks, dispatches, orders, inserts, enqueued, get steps() { return plan.steps; },
+      run: (node?: string) => post('/generation/projects/p1/canvases/c1' + (node ? '/nodes/' + node : '') + '/run'),
+      story: (...ids: string[]) => ids.length === 1
+        ? post('/story/generate-node', { target: 'video', nodeId: 'scene-' + ids[0] })
+        : post('/story/generate-batch', { target: 'video', nodeIds: ids.map(id => 'scene-' + id) }),
+    };
+  }
+
+  for (const [scope, node, expected] of [
+    ['a', 'a', ['a']], [null, 'b', ['b']], [null, undefined, ['a', 'b', 'c']],
+  ] as const) {
+    it(`runs ${node ?? 'canvas'} within ${scope ?? 'full batch'} once`, async () => {
+      const f = fixture(scope);
+      const first = await f.run(node);
+      assert.equal(first.status, 202);
+      assert.deepEqual(f.rows.map(j => j.nodeId), expected);
+      const repeat = await f.run(node);
+      assert.equal(repeat.status, 202);
+      assert.deepEqual(await repeat.json(), await first.json());
+      assert.deepEqual(f.writes, ['tv_dag_runs', ...expected.flatMap(() => ['tv_jobs', 'tv_video_orders'])]);
+    });
+  }
+
+  it('rejects a different node, a wider canvas or a changed binding before writing', async () => {
+    for (const scope of ['a', 'subset:a,b']) {
+      const f = fixture(scope);
+      for (const node of ['c', undefined]) {
+        const response = await f.run(node);
+        assert.equal(response.status, 409);
+        assert.equal((await response.json() as { error: string }).error, 'QUOTE_FINGERPRINT_MISMATCH');
+      }
+      f.quote.batch_id = 'changed';
+      assert.equal((await f.run('a')).status, 409);
+      assert.deepEqual(f.writes, []);
+    }
+  });
+
+  it('rejects invalid stored scope and stale fingerprints even on replay', async () => {
+    const malformed = fixture('subset:a,');
+    assert.equal((await malformed.run('a')).status, 409);
+    assert.deepEqual(malformed.writes, []);
+    const f = fixture(null, ['a', 'b', 'c']);
+    assert.equal((await f.run()).status, 202);
+    f.quote.input_fingerprint = '0'.repeat(64);
+    assert.equal((await f.run()).status, 409);
+    assert.equal((await f.story('a', 'b', 'c')).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('returns the requested Pilot jobs including multiple outputs without staging another run', async () => {
+    const f = fixture('subset:a,b', ['a', 'b', 'b']);
+    const response = await f.run('b');
+    assert.equal(response.status, 202);
+    const body = await response.json() as { runId: string; jobs: { id: string }[] };
+    assert.equal(body.runId, f.quote.execution_id);
+    assert.deepEqual(body.jobs.map(j => j.id), ['prior-1', 'prior-2']);
+    assert.equal((await f.run('c')).status, 409);
+    assert.equal((await f.run()).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('replays Pilot jobs after edits or output writes but rejects unrelated jobs', async () => {
+    const f = fixture('subset:a,b', ['a', 'b', 'c']);
+    f.canvas.revision = '2';
+    f.canvas.graph = JSON.stringify({ nodes: [{ id: 'a', type: 'video', data: { prompt: 'edited' } }] });
+    const res = await f.run('a');
+    assert.equal(res.status, 202);
+    assert.equal((await res.json() as { jobId: string }).jobId, 'prior-0');
+    assert.equal((await f.run('c')).status, 409);
+    f.rows[0].canvasId = 'other';
+    assert.equal((await f.run('a')).status, 409);
+    f.rows[0].canvasId = 'c1';
+    f.rows[0].projectId = 'other';
+    assert.equal((await f.run('a')).status, 409);
+    assert.deepEqual(f.dispatches, []);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('never advances an existing local run, even before the first output write', async () => {
+    const f = fixture(null);
+    const first = await f.run();
+    assert.equal(first.status, 202);
+    assert.equal((await f.run()).status, 202);
+    assert.equal(f.dispatches.length, 1);
+    f.canvas.revision = '2';
+    assert.deepEqual(await (await f.run()).json(), await first.json());
+    assert.equal(f.dispatches.length, 1);
+  });
+
+  it('requires the current graph before new orders but can read completed runs', async () => {
+    for (const staged of [[], ['a']]) {
+      const f = fixture('a', staged);
+      f.canvas.graph = f.canvas.graph.replace('happywan', 'changed');
+      assert.equal((await f.run('a')).status, staged.length ? 202 : 409);
+      if (staged.length) assert.equal((await f.story('a')).status, 409);
+      assert.deepEqual(f.writes, []);
+    }
+  });
+
+  it('stages an unqueued subset once and returns only the requested job on each call', async () => {
+    const f = fixture('subset:a,b');
+    for (const id of ['b', 'a', 'b']) {
+      const res = await f.run(id);
+      assert.equal(res.status, 202);
+      const body = await res.json() as { jobs: { nodeId: string }[] };
+      assert.deepEqual(body.jobs.map(j => j.nodeId), [id]);
+    }
+    assert.deepEqual(f.rows.map(j => j.nodeId), ['a', 'b']);
+    assert.equal(f.dispatches.length, 1);
+    assert.equal(f.writes.filter(t => t === 'tv_video_orders').length, 2);
+  });
+
+  it('rejects a partial legacy run for a whole canvas request', async () => {
+    const f = fixture(null);
+    assert.equal((await f.run('a')).status, 202);
+    assert.equal((await f.run()).status, 409);
+    assert.deepEqual(f.rows.map(j => j.nodeId), ['a']);
+    assert.equal(f.dispatches.length, 1);
+  });
+
+  it('stages only the ready downstream editor once for a legacy single-node confirmation', async () => {
+    const f = fixture('a', [], true);
+    const first = await f.run('a');
+    assert.equal(first.status, 202);
+    const body = await first.json() as { jobs: { nodeId: string }[] };
+    assert.deepEqual(body.jobs.map(j => j.nodeId), ['a']);
+    assert.deepEqual(f.rows.map(j => j.nodeId), ['a', 'e']);
+    assert.deepEqual(f.steps.map(({ nodeId, modality, parents }) => ({ nodeId, modality, parents })), [
+      { nodeId: 'a', modality: 'video', parents: [] },
+      { nodeId: 'e', modality: 'editor', parents: ['a'] },
+    ]);
+    const repeats = await Promise.all(Array.from({ length: 8 }, () => f.run('a')));
+    for (const response of repeats) {
+      assert.equal(response.status, 202);
+      assert.deepEqual(await response.json(), body);
+    }
+    assert.equal((await f.run('other')).status, 409);
+    assert.deepEqual(f.enqueued, [f.rows[0].id]);
+    assert.deepEqual(f.writes, ['tv_dag_runs', 'tv_jobs', 'tv_video_orders', 'tv_jobs', 'tv_video_orders']);
+  });
+
+  for (const batch of [false, true]) {
+    it(`stages all interactive outputs once via generate-${batch ? 'batch' : 'node'} and waits for the video group`, async () => {
+      const selected = batch ? ['a', 'b'] : ['a'];
+      const staged = batch ? ['a', 'b', 'a', 'a', 'e'] : ['a', 'a', 'a', 'e'];
+      const f = fixture(batch ? 'subset:a,b' : 'a', staged, true, 3);
+      const first = await f.story(...selected);
+      assert.equal(first.status, 202);
+      assert.deepEqual((await first.json() as { jobs: unknown[] }).jobs, f.rows);
+      assert.deepEqual(f.orders.map(o => o.job_id).sort(), f.rows.map(j => j.id).sort());
+      assert.equal(new Set(f.inserts.map(args => args[6])).size, staged.length);
+      assert.deepEqual(f.inserts.filter(args => args[3] === 'a').map(args => args[12]),
+        [null, 'user_confirmed_regenerate', 'user_confirmed_regenerate']);
+      assert.deepEqual(f.steps.map(s => s.nodeId), [...selected, 'e']);
+      assert.deepEqual(f.steps.at(-1)?.parents, ['a']);
+      assert.equal(f.orders.at(-1)?.modality, 'editor');
+      assert.deepEqual(f.enqueued, f.rows.filter(j => j.nodeId !== 'e').map(j => j.id));
+      const replay = await f.story('a');
+      assert.equal(replay.status, 202);
+      assert.deepEqual((await replay.json() as { jobs: unknown[] }).jobs, f.rows);
+      assert.equal(f.inserts.length, staged.length);
+      assert.equal(f.dispatches.length, 1);
+    });
+  }
+
+  it('rejects interactive output counts that differ from the confirmation before staging any orders', async () => {
+    for (const staged of [
+      ['a', 'b', 'e'], ['a', 'a', 'a', 'b', 'e'], ['a', 'b', 'b', 'e'],
+      ['a', 'a', 'e'], ['a', 'a', 'b'], ['a', 'a', 'b', 'e', 'c'], ['a', 'a', 'b', 'e', 'other'],
+    ]) {
+      const f = fixture('subset:a,b', staged, true, 2);
+      const response = await f.story('a', 'b');
+      assert.equal(response.status, 409, staged.join(','));
+      assert.deepEqual(await response.json(), { error: 'batch_mismatch' });
+      assert.deepEqual(f.writes, []);
+      assert.deepEqual(f.dispatches, []);
+    }
+  });
+
+  it('never fills partial interactive orders or stages a group with a non-queued sibling', async () => {
+    for (const partial of [true, false]) {
+      const f = fixture('a', ['a', 'a'], false, 2);
+      if (partial) f.orders.push({ job_id: f.rows[0].id, node_id: 'a', modality: 'video' });
+      else f.rows[1].status = 'running';
+      assert.equal((await f.story('a')).status, 409);
+      assert.deepEqual(f.writes, []);
+      assert.deepEqual(f.dispatches, []);
+    }
+  });
+
+  it('returns the existing interactive run snapshot on a single-scene replay', async () => {
+    const f = fixture('subset:a,b', ['a', 'b']);
+    f.orders.push(...f.rows.map(j => ({ job_id: j.id, node_id: j.nodeId, modality: 'video' })));
+    const response = await f.story('b');
+    assert.equal(response.status, 202);
+    assert.deepEqual((await response.json() as { jobs: unknown[] }).jobs, f.rows);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.dispatches, []);
+  });
+
+  it('allows explicit and automatic editor nodes, never an unrelated editor', async () => {
+    for (const scope of ['e', 'a', 'subset:a,b', null]) {
+      const f = fixture(scope, [], true);
+      assert.equal((await f.run('e')).status, 202);
+      if (scope) assert.equal((await f.run('other')).status, 409);
+    }
+    const f = fixture('a', ['a', 'e', 'other'], true);
+    f.orders.push({ job_id: 'prior-1', node_id: 'e', modality: 'editor' });
+    f.canvas.revision = '2';
+    assert.equal((await f.run('e')).status, 202);
+    assert.equal((await f.run('other')).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('permits interactive singles and batches with an editor but rejects missing or extra paid jobs', async () => {
+    for (const ids of [['a'], ['a', 'b']]) {
+      const scope = ids.length === 1 ? 'a' : 'subset:a,b';
+      const f = fixture(scope, [...ids, 'e'], true);
+      assert.equal((await f.story(...ids)).status, 202);
+      assert.deepEqual(f.writes, [...ids, 'e'].map(() => 'tv_video_orders'));
+      for (const staged of [[...ids, 'e', 'c'], [...ids, 'other'], [...ids.slice(1), 'e']]) {
+        const bad = fixture(scope, staged, true);
+        assert.equal((await bad.story(...ids)).status, 409);
+        assert.deepEqual(bad.writes, []);
+      }
+    }
+  });
+
+  it('locks the canvas before the confirmation and reads existing interactive orders without dispatch', async () => {
+    const f = fixture('a', ['a']);
+    f.orders.push({ job_id: 'prior-0', node_id: 'a', modality: 'video' });
+    assert.equal((await f.story('a')).status, 202);
+    assert.deepEqual(f.locks, ['canvas', 'quote']);
+    f.canvas.revision = '2';
+    assert.equal((await f.story('a')).status, 202);
+    const extra = fixture('a', ['a', 'b']);
+    extra.orders.push(...extra.rows.map(j => ({ job_id: j.id, node_id: j.nodeId, modality: 'video' })));
+    assert.equal((await extra.story('a')).status, 409);
+    assert.deepEqual(f.dispatches, []);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('limits interactive orders to the confirmed single node, subset or full batch', async () => {
+    for (const [scope, nodes] of [['a', ['a']], ['subset:a,b', ['a', 'b']], [null, ['a', 'b', 'c']]] as const) {
+      const f = fixture(scope, [...nodes]);
+      if (scope) {
+        assert.equal((await f.story('c')).status, 409);
+        assert.equal((await f.story('a', 'c')).status, 409);
+        assert.deepEqual(f.writes, []);
+      }
+      assert.equal((await f.story(...nodes)).status, 202);
+      assert.deepEqual(f.writes, nodes.map(() => 'tv_video_orders'));
+    }
+  });
+});
 
 describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', () => {
   it('T1-02 + T1-05 + T1-08: mounts all 15+ project-scoped interactive endpoints without hijacking /projects/:project or /projects/templates, updates project aspectRatio, defaults Canvas N, and serves Sculta presets', async () => {
@@ -1086,4 +1429,76 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(patchMissingCanvas.status, 404);
     assert.equal(projectTitleMutated, false, 'unknown canvasId must abort PATCH atomically before mutating project title');
   });
+});
+
+describe('Generation catalog rejections', () => {
+  const graph = { nodes: [{ id: 'n1', type: 'image', data: { model: 'image-model' } }], edges: [] };
+  const graphText = JSON.stringify(graph);
+  const binding = { canvasId: 'c1', expectedRevision: '1', batchId: 'batch' };
+  const executionId = fingerprint('p1', binding, graphText);
+  const quote = { batch_id: binding.batchId, input_fingerprint: executionId, execution_id: executionId, node_id: null };
+  const client = {
+    async query(sql: string) {
+      if (sql.includes('FROM tv_projects')) return { rows: [{}] };
+      if (sql.includes('FROM tv_quote_confirmations')) return { rows: [quote], rowCount: 1 };
+      if (sql.includes('FROM tv_canvases')) {
+        return { rows: [{ graph: sql.includes('graph::text') ? graphText : graph, revision: binding.expectedRevision }] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  const db = { ...client, connect: async () => client } as unknown as Pool;
+  it('maps an invalid AMR origin to an unavailable service code', async () => {
+    const app = withActor(new Hono<CloudEnv>());
+    const media = pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test/invalid' });
+    app.route('/', generation(db, {} as Transport, { media }));
+    const response = await app.request('/projects/p1/canvases/c1/run', {
+      method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { errorCode: string }).errorCode, 'MEDIA_UNAVAILABLE');
+  });
+
+  it('logs only service failures with safe context and no upstream details', async t => {
+    const log = t.mock.method(console, 'error', () => {});
+    for (const status of [409, 503] as const) {
+      const app = withActor(new Hono<CloudEnv>());
+      const media = { catalog: async () => {
+        throw new Denied(status, 'PRIVATE_CODE', 'private upstream detail');
+      } };
+      app.route('/', generation(db, {} as Transport, { media }));
+      const response = await app.request('/projects/p1/canvases/c1/nodes/n1/run', {
+        method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+      });
+      assert.equal(response.status, status);
+    }
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+      ['[opentv-generation-dispatch-failed]', {
+        workspaceId: TEST_ACTOR.workspaceId, projectId: 'p1', canvasId: 'c1', detail: 'MEDIA_UNAVAILABLE',
+      }],
+    ]);
+  });
+
+  for (const suffix of ['/run', '/nodes/n1/run']) {
+    for (const [status, code, upstreamCode] of [
+      [400, 'MEDIA_REQUEST_INVALID', undefined], [409, 'MEDIA_CONFLICT', undefined],
+      [400, 'GENERATION_REQUEST_REJECTED', 'PRIVATE_UPSTREAM_CODE'],
+      [422, 'MEDIA_REQUEST_INVALID'], [503, 'MEDIA_UNAVAILABLE'],
+    ] as const) {
+      it(`preserves catalog HTTP ${status} (${code}) on ${suffix} without exposing upstream details`, async () => {
+        const media = pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'fixture' },
+          async () => Response.json({ code: upstreamCode, message: 'private upstream detail' }, { status }));
+        const app = withActor(new Hono<CloudEnv>());
+        app.route('/', generation(db, {} as Transport, { media }));
+        const response = await app.request('/projects/p1/canvases/c1' + suffix, {
+          method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+        });
+        assert.equal(response.status, status);
+        const body = await response.json() as { errorCode: string };
+        assert.equal(body.errorCode, code);
+        assert.doesNotMatch(JSON.stringify(body), /private upstream detail|PRIVATE_UPSTREAM_CODE/);
+      });
+    }
+  }
 });

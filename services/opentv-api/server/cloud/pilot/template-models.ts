@@ -1,3 +1,4 @@
+import { reconcileSpeechVoiceForCatalog } from '../../../../../packages/opentv-shared/speech-voices.ts';
 import type { CanvasNode, WorkflowTemplate } from '../../../../../packages/opentv-shared/types.ts';
 import { normalizeCloudMediaModel, resolveCloudModelAliases, type CloudCatalogModelEntry } from './media.ts';
 
@@ -238,13 +239,35 @@ export function adaptCanvasNodesForCloud(
       fallbackUnknownModels,
       env,
     );
-    if (nextModel === rawData.model) return node;
+
+    let voicePatch: Record<string, string> | undefined;
+    const isTtsNode =
+      nodeType.trim().toLowerCase() === 'audio'
+      && (!mode || (!mode.includes('music') && !mode.includes('sfx')));
+    if (isTtsNode && liveByBare.size > 0) {
+      const nextBareLower = nextModel.trim().replace(/^opendesign:/, '').toLowerCase();
+      const liveEntry = liveByBare.get(nextBareLower);
+      if (liveEntry?.voices?.length) {
+        for (const key of ['voiceId', 'speakerVoice', 'voice'] as const) {
+          const current = typeof rawData[key] === 'string' ? rawData[key].trim() : '';
+          if (!current) continue;
+          const reconciled = reconcileSpeechVoiceForCatalog(current, liveEntry.voices, liveEntry.defaultVoice);
+          if (reconciled && reconciled !== current) {
+            voicePatch ??= {};
+            voicePatch[key] = reconciled;
+          }
+        }
+      }
+    }
+
+    if (nextModel === rawData.model && !voicePatch) return node;
     changed = true;
     return {
       ...node,
       data: {
         ...node.data,
-        model: nextModel,
+        ...(nextModel !== rawData.model ? { model: nextModel } : {}),
+        ...(voicePatch ?? {}),
       },
     };
   });

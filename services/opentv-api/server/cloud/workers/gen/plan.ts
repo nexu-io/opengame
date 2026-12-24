@@ -1,5 +1,9 @@
 import type { Pool, PoolClient } from 'pg';
 import { isRenderableEditorNode } from '../../../../../../packages/opentv-shared/canvas-graph.ts';
+import {
+  reconcileSpeechVoiceForCatalog,
+  SEMANTIC_VOICE_KEYWORDS,
+} from '../../../../../../packages/opentv-shared/speech-voices.ts';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
@@ -59,6 +63,8 @@ export interface Step {
   parents: string[];
   body: string;
   modality?: StepModality;
+  // Display-only model snapshot. Never include it in the submission body.
+  quoteCapabilities?: CloudModelCapabilities;
   mode?: string;
   maxInputImages?: number;
   batchCount?: number;
@@ -236,6 +242,8 @@ function classifyMediaRole(
   const handle = normalizeHandle(rawHandle);
   const isTextTarget = targetKind === 'text' || targetKind === 'script';
   if (VIDEO_SOURCE_KINDS.has(sourceKind)) {
+    // Adapt cuts preserve DAG order without importing a different scene.
+    if (targetKind === 'video' && handle === 'adapt_sequence') return null;
     return targetKind === 'video' || isTextTarget ? 'video_ref' : null;
   }
   if (!IMAGE_SOURCE_KINDS.has(sourceKind)) return null;
@@ -458,32 +466,13 @@ export function sanitizeSpokenTtsText(rawText: string): string {
   return text.trim() || rawText.trim();
 }
 
-const SEMANTIC_VOICE_KEYWORDS: Record<string, readonly string[]> = {
-  narrator_elder: ['elder', 'old', 'story', 'narrator', 'shushu', 'laoren', 'male', 'zh_male'],
-  male_deep: ['deep', 'low', 'villain', 'boss', 'bass', 'haishen', 'male', 'zh_male'],
-  male_warm: ['warm', 'calm', 'gentle', 'male', 'zh_male'],
-  female_young: ['girl', 'young', 'vv', 'female', 'zh_female'],
-  female_warm: ['warm', 'soft', 'gentle', 'female', 'zh_female'],
-  narrator_en: ['narrator', 'en', 'adam', 'josh', 'rachel'],
-  male_en: ['en_male', 'adam', 'josh', 'antoni', 'male'],
-  female_en: ['en_female', 'rachel', 'bella', 'elli', 'female'],
-};
-
 function speechVoice(model: string, voiceId: unknown, catalog: readonly CloudCatalogModelEntry[]): string {
   const requested = typeof voiceId === 'string' ? voiceId.trim() : '';
   const entry = catalog.find(item => item.modality === 'audio' && item.id.replace(/^opendesign:/, '') === model);
   const voices = entry?.voices;
   const declaredDefault = entry?.defaultVoice?.trim() || undefined;
   if (voices?.length) {
-    if (voices.includes(requested)) return requested;
-    const semanticHints = SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()];
-    if (semanticHints) {
-      for (const hint of semanticHints) {
-        const matched = voices.find(v => v.toLowerCase().includes(hint));
-        if (matched) return matched;
-      }
-    }
-    return declaredDefault ?? voices[0];
+    return reconcileSpeechVoiceForCatalog(requested, voices, declaredDefault) ?? declaredDefault ?? voices[0];
   }
   if (declaredDefault && (!requested || (/^elevenlabs[-/]/i.test(model) && /_bigtts$/i.test(requested)))) {
     return declaredDefault;
@@ -729,6 +718,7 @@ export function planSteps(
         parents,
         body,
         modality: 'image',
+        ...(catalogEntry?.capabilities && { quoteCapabilities: catalogEntry.capabilities }),
         ...(maxInputImages !== undefined ? { maxInputImages } : {}),
         ...batchMeta,
         ...mediaMeta,
@@ -758,7 +748,7 @@ export function planSteps(
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
           : JSON.stringify({
               model: bareModel,
-              voice: speechVoice(bareModel, data.voiceId ?? data.voice, catalog),
+              voice: speechVoice(bareModel, data.voiceId ?? data.voice ?? data.speakerVoice, catalog),
               parameters: {
                 text: spokenText,
                 ...(rawSpeed !== undefined ? { speed: rawSpeed } : {}),
@@ -845,6 +835,7 @@ export function planSteps(
       parents,
       body,
       modality: 'video',
+      ...(videoCatalogEntry?.capabilities && { quoteCapabilities: videoCatalogEntry.capabilities }),
       ...(mode ? { mode } : {}),
       ...(maxInputImages !== undefined ? { maxInputImages } : {}),
       ...batchMeta,

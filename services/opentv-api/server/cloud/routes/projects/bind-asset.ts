@@ -205,24 +205,29 @@ export type IngestProjectAssetOutcome =
   | { ok: true; status: 201; body: TvInternalIngestProjectAssetResponse }
   | { ok: false; status: 400 | 404 | 413 | 503; error: string; details?: Record<string, unknown> };
 
+type IngestInput = { bytes: Uint8Array; filename?: string; mimeType?: string; expectedSha256?: string };
+type AdaptIngestOutcome = Exclude<IngestProjectAssetOutcome, { ok: true }>
+  | { ok: true; status: 201; body: { blobSha256: string } };
+
 /**
  * Controlled S2S ingestion of an already-authenticated workspace library asset
  * (e.g. OpenGame chat upload or workspace library media) into OpenTV's content-addressed
  * blob store (`tv_workspace_blobs` + `tv_project_assets`) so `bind_node_asset` can bind it
  * seamlessly without exposing external URL fetching (OPEND-8555).
  */
+export function ingestVerifiedWorkspaceBlob(
+  db: Pool, scope: { workspaceId: string; projectId: string }, input: IngestInput, opts?: { storage?: Storage },
+): Promise<IngestProjectAssetOutcome>;
+export function ingestVerifiedWorkspaceBlob(
+  db: Pool, scope: { workspaceId: string; adapt: true }, input: IngestInput, opts?: { storage?: Storage },
+): Promise<AdaptIngestOutcome>;
 export async function ingestVerifiedWorkspaceBlob(
   db: Pool,
-  scope: { workspaceId: string; projectId: string },
-  input: {
-    bytes: Uint8Array;
-    filename?: string;
-    mimeType?: string;
-    expectedSha256?: string;
-  },
+  scope: { workspaceId: string; projectId: string } | { workspaceId: string; adapt: true },
+  input: IngestInput,
   opts?: { storage?: Storage },
-): Promise<IngestProjectAssetOutcome> {
-  if (scope.projectId === INTERNAL_ADAPT_PROJECT_ID) {
+): Promise<IngestProjectAssetOutcome | AdaptIngestOutcome> {
+  if ('projectId' in scope && scope.projectId === INTERNAL_ADAPT_PROJECT_ID) {
     return { ok: false, status: 404, error: 'PROJECT_NOT_FOUND' };
   }
   const { bytes } = input;
@@ -254,7 +259,10 @@ export async function ingestVerifiedWorkspaceBlob(
     };
   }
 
-  const sniffed = sniffMediaKindFromHeader(bytes.subarray(0, 32), input.mimeType);
+  const sniffed = sniffMediaKindFromHeader(bytes.subarray(0, 32), 'adapt' in scope ? undefined : input.mimeType);
+  if ('adapt' in scope && sniffed?.kind !== 'video') {
+    return { ok: false, status: 400, error: 'VIDEO_REQUIRED' };
+  }
   if (!sniffed || sniffed.kind === 'unsupported') {
     return {
       ok: false,
@@ -282,12 +290,14 @@ export async function ingestVerifiedWorkspaceBlob(
     || (mediaKind === 'image' ? 'image/png' : mediaKind === 'audio' ? 'audio/mpeg' : 'video/mp4');
 
   return transaction(db, async client => {
-    const projectRes = await client.query(
-      `SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`,
-      [scope.workspaceId, scope.projectId],
-    );
-    if (!projectRes.rows.length) {
-      return { ok: false as const, status: 404 as const, error: 'PROJECT_NOT_FOUND' };
+    if ('projectId' in scope) {
+      const projectRes = await client.query(
+        `SELECT 1 FROM tv_projects WHERE workspace_id = $1 AND project_id = $2 FOR KEY SHARE`,
+        [scope.workspaceId, scope.projectId],
+      );
+      if (!projectRes.rows.length) {
+        return { ok: false as const, status: 404 as const, error: 'PROJECT_NOT_FOUND' };
+      }
     }
 
     await client.query(
@@ -297,6 +307,16 @@ export async function ingestVerifiedWorkspaceBlob(
        SET unreferenced_at = CASE WHEN tv_workspace_blobs.ref_count = 0 THEN now() END`,
       [scope.workspaceId, sha256, dest, bytes.byteLength],
     );
+
+    const alreadyStored = await activeStorage.exists(dest);
+    if (!alreadyStored) {
+      await activeStorage.put(dest, bytes, canonicalMime);
+    }
+    // Like a browser direct upload, this blob is referenced by the source
+    // when analysis starts. There is no user project until build_workflow.
+    if ('adapt' in scope) {
+      return { ok: true as const, status: 201 as const, body: { blobSha256: sha256 } };
+    }
 
     const existing = await client.query<{ asset_id: string }>(
       `SELECT asset_id FROM tv_project_assets
@@ -314,11 +334,6 @@ export async function ingestVerifiedWorkspaceBlob(
          VALUES ($1, $2, $3, $4)`,
         [scope.workspaceId, scope.projectId, assetId, sha256],
       );
-    }
-
-    const alreadyStored = await activeStorage.exists(dest);
-    if (!alreadyStored) {
-      await activeStorage.put(dest, bytes, canonicalMime);
     }
 
     return {

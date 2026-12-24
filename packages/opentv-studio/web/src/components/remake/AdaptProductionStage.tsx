@@ -31,7 +31,7 @@ import { ElapsedTime, sourceClock } from './ElapsedTime';
 import { currentObservation, directVideoNotice, reviewNotice, revisionFromIssue, seekFilm, supportsRevision } from './film-review';
 import { useI18n } from '../../store/useI18n';
 import { useAppStore } from '../../store/useAppStore';
-import { isContentSafetyError } from '../../utils/errorDisplay';
+import { formatQuoteError, isContentSafetyError } from '../../utils/errorDisplay';
 import { videoOrders } from '../../i18n/video-orders';
 import { ProductionSettings, useProductionModels } from './ProductionSettings';
 import { isNodeDone, nodePrimaryAssetUrl, ShotOrderChoice, shotRecoveries, switchedOrderError, switchedShotOrder, type ShotRecovery } from './ShotOrderChoice';
@@ -58,7 +58,9 @@ function needsRevision(node?: CanvasNode) {
   return node?.data.status === 'error' && isNodeContentSafety(node.data.errorMessage || '');
 }
 
-function humanizeNodeError(raw?: string): string {
+function humanizeNodeError(raw?: string, errorCode?: string): string {
+  const quote = formatQuoteError(raw ?? '', useAppStore.getState().locale, errorCode);
+  if (quote) return quote;
   if (!raw) return '这一镜生成未成功，可直接点下方按钮重试。';
   const sanitized = sanitizeUserErrorMessage(raw, true);
   if (sanitized && sanitized !== raw) return sanitized;
@@ -513,7 +515,7 @@ export function AdaptProductionStage({
       if (mountedRef.current) setRevision(prev => prev === pending ? { ...revision, proposal } : prev);
     } catch (err) {
       if (mountedRef.current) setRevision(prev => prev === pending
-        ? { ...revision, error: remakeErrorMessage(err, '导演暂时无法调整这一镜。') } : prev);
+        ? { ...revision, error: remakeErrorMessage(err, '导演暂时无法调整这一镜。', t.linkErrors) } : prev);
     }
   };
 
@@ -734,9 +736,9 @@ export function AdaptProductionStage({
       }
       return stats.ttsTotal > 0 ? '正在配音并合成最终成片…' : activeBurnSubtitles ? '正在合成最终成片与硬字幕…' : '正在合成最终成片…';
     }
-    if (failedPrep) return failedPrep.data.label + '未完成。' + humanizeNodeError(failedPrep.data.errorMessage);
+    if (failedPrep) return failedPrep.data.label + '未完成。' + humanizeNodeError(failedPrep.data.errorMessage, failedPrep.data.errorCode);
     const failedShot = stats.failedNodes.find(n => !n.data.errorMessage?.includes('上游节点未完成'));
-    if (failedShot) return humanizeNodeError(failedShot.data.errorMessage);
+    if (failedShot) return humanizeNodeError(failedShot.data.errorMessage, failedShot.data.errorCode);
     if (finalVideoUrl && stats.editorDone) return '完整改编短片已成片，可直接播放下载，或点右上角进画布精修。';
     if (stats.vidTotal && stats.vidDone === stats.vidTotal && stats.ttsDone === stats.ttsTotal) return '镜头已齐，合成时会使用每一镜的最新版本。';
     if (stats.vidDone > 0) return `已完成 ${stats.vidDone}/${stats.vidTotal} 镜视频，可继续拍完剩余镜头或直接合成预览。`;
@@ -1227,7 +1229,7 @@ export function AdaptProductionStage({
                   ) : switched ? null : original ? (
                     <p className="adp-note">{original.pending ? '订单待确认，查询后可取回已生成的视频。' : '云端已生成，取回原视频即可继续。'}</p>
                   ) : !redrawn && errNode ? (
-                    <p className="adp-prod-shot-err">{humanizeNodeError(errNode.data.errorMessage)}</p>
+                    <p className="adp-prod-shot-err">{humanizeNodeError(errNode.data.errorMessage, errNode.data.errorCode)}</p>
                   ) : review?.status === 'unavailable' ? (
                     <p className="adp-note">未能自动核对相邻首帧，请预览确认动作衔接。</p>
                   ) : null}

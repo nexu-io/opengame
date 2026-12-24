@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { describe, it } from 'node:test';
-import type { Pool } from 'pg';
+import { createHash, randomUUID } from 'node:crypto';
+import { describe, it, type TestContext } from 'node:test';
+import { Client, Pool } from 'pg';
 import {
   INTERNAL_SERVICE_TOKEN_HEADER,
   type TvCanvasGraphDocument,
@@ -17,8 +17,11 @@ import { media as pilotMedia } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
+import type { Plan } from '../workers/gen/plan.ts';
 import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
+import { writeTake } from '../workers/gen/media.ts';
 import type { Amr } from '../auth/amr.ts';
+import { migrate } from '../../db/migrate.ts';
 
 describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
   it('enforces auth, single-write canvas create, author normalization, quote/retake parity with 0 jobs on failure, honest sculta/adapt, canonical interactive stories, and legacy deprecation', async () => {
@@ -59,6 +62,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     let confirmedBaseline = 100n;
     let reservedCost = 0n;
     const insertedJobs: string[] = [];
+    const progress: Array<{ runCreatedAt: string }> = [];
     const enqueuedBusJobs: string[] = [];
     let canvasInsertCount = 0;
     let canvasUpdateCount = 0;
@@ -149,16 +153,19 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       },
     ];
 
+    let plan: Plan | null = null;
     const mockBus: Transport = {
       client: {
-        async publish() {
+        async publish(_channel: string, body: string) {
+          const event = JSON.parse(body);
+          if (event.type === 'job:progress') progress.push(event.payload.job);
           return 1;
         },
       } as unknown as Transport['client'],
       queue: {} as unknown as Transport['queue'],
-      async save() {},
+      async save(_ws, _run, saved) { plan = saved; },
       async load() {
-        return null;
+        return plan;
       },
       async reserve() {
         return true;
@@ -235,9 +242,15 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) return { rows: [], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_jobs')) {
           insertedJobs.push(String(params[1]));
           return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id')) {
+          assert.match(sql, /r.created_at AS "runCreatedAt"/);
+          const rows = insertedJobs.map(id => ({ id, nodeId: 'shot-2', status: 'queued', runCreatedAt: new Date(0) }));
+          return { rows, rowCount: rows.length };
         }
         if (sql.includes('SELECT j.job_id')) {
           return { rows: [], rowCount: 0 };
@@ -280,6 +293,10 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockPool = {
       async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('j.job_id = ANY')) {
+          assert.match(sql, /r.created_at AS "runCreatedAt"/);
+          return { rows: [{ id: insertedJobs[0], projectId: 'p', runCreatedAt: new Date(0) }] };
+        }
         if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
           return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
@@ -658,6 +675,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(okRetake.status, 202);
     assert.equal(insertedJobs.length, 1);
     assert.equal(enqueuedBusJobs.length, 1);
+    assert.equal(progress[0]?.runCreatedAt, new Date(0).toISOString());
 
     // 7. Honest Sculta 3D endpoints: GET /sculta/health (no projectId, ready: false), non-health -> 501 SCULTA_CLOUD_UNAVAILABLE
     const scultaHealth = await app.request('/sculta/health', {
@@ -1285,6 +1303,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     let confirmedFp = '';
     let confirmedBaseline = 0n;
     let reservedCost = 0n;
+    const orderedNodes: string[] = [];
     const dispatchedJobs: Array<{ jobId: string; nodeId: string }> = [];
     const savedStories = new Map<string, Record<string, unknown>>();
     let lastCreatedCanvasGraph: Record<string, unknown> | undefined;
@@ -1388,10 +1407,12 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) orderedNodes.push(String(params[4]));
         if (sql.includes('INSERT INTO tv_jobs')) {
           dispatchedJobs.push({ jobId: String(params[1]), nodeId: String(params[3]) });
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) return { rows: [], rowCount: 1 };
         return { rows: [], rowCount: 0 };
       },
       release() {},
@@ -1413,6 +1434,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const app = internalSuperAgentRoutes(mockPool, token, {
       estimateNodeCredits: defaultEstimateNodeCredits,
       fetchTemplates: offlineTemplateFetch,
+      bus: { save: async () => {}, load: async () => ({ steps: [] }), client: { publish: async () => 1 } } as unknown as Transport,
     });
 
     // 1. T1-01: Omitted node.type and data.nodeType falls back to canonical 'text' (or 'script' with scriptShots)
@@ -1544,6 +1566,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(tamperedFullRes.status, 409);
     assert.equal(dispatchedJobs.length, 0);
 
+    assert.deepEqual(orderedNodes, []);
+
     // Matching subset produce -> 202, dispatches ONLY shot-1 and shot-2
     const okSubsetProduce = await app.request('/projects/p1/produce', {
       method: 'POST',
@@ -1565,6 +1589,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       dispatchedJobs.map(j => j.nodeId),
       ['shot-1', 'shot-2'],
     );
+
+    assert.deepEqual(orderedNodes, ['shot-1', 'shot-2']);
 
     // Retake outside confirmed subset -> 400 INVALID_RETAKE, 0 new jobs
     const outOfSubsetRetake = await app.request('/projects/p1/produce', {
@@ -1606,6 +1632,27 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(inSubsetRetake.status, 202);
     assert.equal(dispatchedJobs.length, 3);
     assert.equal(dispatchedJobs[2].nodeId, 'shot-2');
+
+    // Single-node confirmation applies even when the caller omits the selection.
+    confirmedScope = 'shot-1';
+    confirmedFp = pilotQuoteFingerprint('p1', {
+      canvasId: 'c1', expectedRevision: '1', batchId: 'b-subset', nodeId: confirmedScope,
+    }, activeGraphText);
+    const produce = (nodeId?: string) => app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-single-' + (nodeId ?? 'default'), workspaceId: 'ws-1', memberId: 'm-1',
+        projectId: 'p1', canvasId: 'c1', expectedRevision: '1', batchId: 'b-subset', quoteId: confirmedFp, nodeId,
+      }),
+    });
+    const priorOrders = orderedNodes.length;
+    assert.equal((await produce('shot-2')).status, 409);
+    assert.equal(dispatchedJobs.length, 3);
+    assert.equal(orderedNodes.length, priorOrders);
+    assert.equal((await produce()).status, 202);
+    assert.deepEqual(dispatchedJobs.slice(3).map(j => j.nodeId), ['shot-1']);
+    assert.deepEqual(orderedNodes.slice(priorOrders), ['shot-1']);
 
     // 3. T1-04: AMR 4xx error passthrough on quotes/preview (e.g. 402 insufficient balance)
     const amr402Pricing = pilotMedia(
@@ -2907,5 +2954,956 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(postListRes.status, 200);
     const listedStories = ((await postListRes.json()) as { stories: Array<{ id: string }> }).stories;
     assert.deepEqual(listedStories.map(s => s.id), ['story-z-newer', 'story-a-older']);
+
+    // 4. OPEND-8872 + OPEND-8874 edge cases:
+    //    - partial nested `choiceTrigger` patch preserves untouched `triggerAtMs`/`timeoutChoiceId`
+    //    - round-tripping `[inline-media-omitted]` on `coverUrl` & `cast[].referenceUrl` restores persisted media cleanly
+    stories.get('story-a-older')!.draft.cast = [
+      { id: 'cast-1', name: 'Lin Ye', referenceUrl: firstNodeSvgUrl },
+    ];
+    const nestedPatchRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'update',
+        params: {
+          storyId: 'story-a-older',
+          story: {
+            coverUrl: '[inline-media-omitted]',
+            cast: [{ id: 'cast-1', name: 'Lin Ye Updated', referenceUrl: '[inline-media-omitted]' }],
+            nodes: [{ id: firstNodeId, choiceTrigger: { countdownMs: 9500 } }],
+          },
+        },
+      }),
+    });
+    assert.equal(nestedPatchRes.status, 200);
+    const persistedAfterNested = stories.get('story-a-older')!.draft as {
+      coverUrl?: string;
+      cast?: Array<{ id: string; name: string; referenceUrl?: string }>;
+      nodes: Array<{ choiceTrigger?: Record<string, unknown> }>;
+    };
+    assert.ok(persistedAfterNested.coverUrl?.startsWith('data:image/svg+xml'));
+    assert.equal(persistedAfterNested.cast?.[0]?.name, 'Lin Ye Updated');
+    assert.equal(persistedAfterNested.cast?.[0]?.referenceUrl, firstNodeSvgUrl);
+    assert.deepEqual(persistedAfterNested.nodes[0].choiceTrigger, {
+      mode: 'at_time',
+      triggerAtMs: 2500,
+      countdownMs: 9500,
+      timeoutChoiceId: 'c-timeout',
+      timeoutTargetNodeId: persistedNodesBefore[1].id,
+      pauseOnPrompt: true,
+    });
+  });
+
+  it('OPEND-8875: POST /canvases instantiating built-in workflow templates adapts models & TTS voices against live catalog', async () => {
+    const token = 'test-internal-token-tpl-live';
+    let persistedGraph: { nodes: Array<{ id: string; type: string; data: Record<string, unknown> }> } | undefined;
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.includes('pg_advisory_xact_lock')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('FROM tv_internal_canvas_requests')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('INSERT INTO tv_projects')) {
+          return { rows: [{ id: 'p-tpl-live', title: 'Neon Rain' }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_canvases')) {
+          persistedGraph = JSON.parse(String(params[3]));
+          return { rows: [{ id: 'c-tpl-live', revision: '1' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      release() {},
+    };
+    const mockPool = {
+      query: mockClient.query,
+      async connect() {
+        return mockClient;
+      },
+    } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      fetchTemplates: async () => new Response('offline', { status: 503 }),
+      listCloudModels: async () => [
+        {
+          id: 'opendesign:nano-banana-3',
+          name: 'Nano Banana 3',
+          displayName: 'Nano Banana 3',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'image',
+          categories: ['Image'],
+          description: '',
+          supportedModes: ['text-to-image', 'image-to-image'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:doubao-seedance-2-0-260128',
+          name: 'Seedance 2.0',
+          displayName: 'Seedance 2.0',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'video',
+          categories: ['Video'],
+          description: '',
+          supportedModes: ['image-to-video'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:byteplus-tts-2',
+          name: 'BytePlus TTS 2',
+          displayName: 'BytePlus TTS 2',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'audio',
+          audioSubKind: 'tts',
+          voices: ['zh_female_vv_uranus_bigtts', 'zh_male_nextgen_uranus_bigtts'],
+          defaultVoice: 'zh_female_vv_uranus_bigtts',
+          categories: ['Audio'],
+          description: '',
+          supportedModes: ['text-to-speech'],
+          source: 'live',
+        },
+      ],
+    });
+
+    const res = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tpl-live-1',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        name: '霓虹雨夜测试',
+        templateId: 'tpl-short-drama-9x16',
+      }),
+    });
+    assert.equal(res.status, 201);
+    assert.ok(persistedGraph);
+    const clip = persistedGraph!.nodes.find(n => n.id === 'n-clip-1');
+    const tts = persistedGraph!.nodes.find(n => n.id === 'n-tts-1');
+    assert.equal(clip?.data.model, 'opendesign:doubao-seedance-2-0-260128');
+    assert.equal(tts?.data.model, 'opendesign:byteplus-tts-2');
+    assert.equal(
+      tts?.data.voiceId,
+      'zh_male_nextgen_uranus_bigtts',
+      'SuperAgent template creation must reconcile TTS voice dynamically against live catalog male voices',
+    );
   });
 });
+
+for (const scenario of ['worker started', 'enqueue failed', 'worker won the race']) {
+  it('editor stitch publishes committed job and run state when ' + scenario, async () => {
+    const token = 't'.repeat(32);
+    let jobStatus = 'queued', runStatus = 'running', inTransaction = false;
+    let jobId = '', runId = '';
+    const events: string[] = [];
+    const runCreatedAt = new Date('2026-01-01T00:00:00Z');
+    const client = {
+      async query(sql: string, args: string[] = []) {
+        if (sql === 'BEGIN') inTransaction = true;
+        if (sql === 'COMMIT' || sql === 'ROLLBACK') inTransaction = false;
+        if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm', visibility: 'team' }], rowCount: 1 };
+        if (sql.includes('FROM tv_canvases')) return { rows: [{ canvas_id: 'c', revision: '1', graph: {
+          nodes: [{ id: 'editor', type: 'editor', data: { editorTimeline: { clips: [{ assetId: 'clip' }] } } }],
+        } }] };
+        if (sql.includes('FROM tv_project_assets')) return { rows: [{ asset_id: 'clip' }] };
+        if (sql.includes('INSERT INTO tv_jobs')) [, jobId, runId] = args;
+        if (sql.includes('UPDATE tv_jobs')) {
+          if (jobStatus !== 'queued') return { rowCount: 0, rows: [] };
+          jobStatus = 'failed';
+          return { rowCount: 1, rows: [{ run_id: runId }] };
+        }
+        if (sql.includes('UPDATE tv_dag_runs')) {
+          assert.ok(inTransaction);
+          assert.deepEqual(args.slice(0, 2), ['ws', runId]);
+          runStatus = 'failed';
+        }
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs')) {
+          assert.equal(inTransaction, false);
+          return { rows: [{ id: jobId, nodeId: 'editor', canvasId: 'c', projectId: 'p', runId,
+            runCreatedAt, status: jobStatus, errorMessage: 'private media diagnostic' }] };
+        }
+        return { rows: [] };
+      },
+      release() {},
+    };
+    const pool = { ...client, connect: async () => client } as unknown as Pool;
+    const bus = {
+      async enqueueMedia() {
+        if (scenario !== 'enqueue failed') jobStatus = 'running';
+        if (scenario !== 'worker started') throw Error('queue unavailable');
+      },
+      client: { async publish(_channel: string, body: string) { events.push(body); } },
+    } as unknown as Transport;
+    const app = internalSuperAgentRoutes(pool, token, { bus });
+    app.onError((_error, c) => c.json({ error: 'unavailable' }, 500));
+    const res = await app.request('/projects/p/canvas/stitch', {
+      method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws', memberId: 'm', canvasId: 'c' }),
+    });
+    assert.equal(res.status, scenario === 'worker started' ? 202 : 503, await res.text());
+    assert.equal(runStatus, scenario === 'enqueue failed' ? 'failed' : 'running');
+    assert.equal(events.length, 1);
+    const { job } = JSON.parse(events[0]).payload;
+    assert.equal(job.status, scenario === 'enqueue failed' ? 'failed' : 'running');
+    assert.equal(job.runCreatedAt, runCreatedAt.toISOString());
+    assert.equal(job.errorMessage, null);
+  });
+}
+
+it('returns the same safe rejected settings from chat job status and list', async () => {
+  const token = 'test-internal-service-token-1234567890';
+  const message = 'Audio unavailable. Available options include On / Off. Adjust the settings and request a new quote.';
+  const row = { job_id: 'job', run_id: 'run', node_id: 'shot-1', project_id: 'p', canvas_id: 'c',
+    status: 'failed', error_code: 'QUOTE_SPEC_UNAVAILABLE', error_message: message };
+  const app = internalSuperAgentRoutes({ query: async (sql: string) => {
+    assert.match(sql, /j\.error_code, j\.error_message/);
+    return { rows: [row] };
+  } } as unknown as Pool, token);
+  const read = async (url: string) => {
+    const response = await app.request(url, { headers: {
+      [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'x-od-workspace-id': 'workspace', 'x-od-member-id': 'member',
+    } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const detail = await read('/jobs/job');
+  assert.deepEqual((await read('/jobs')).jobs, [detail]);
+  assert.equal(detail.errorCode, row.error_code);
+  assert.equal(detail.errorMessage, message);
+  row.error_message = 'private provider diagnostic';
+  assert.doesNotMatch((await read('/jobs/job')).errorMessage, /private/);
+  row.error_code = 'unrelated';
+  assert.equal((await read('/jobs/job')).errorMessage, undefined);
+});
+
+describe('confirmed conversation production', () => {
+  function fixture(scope?: string, revokeDuringEstimate = false) {
+    const graph = {
+      nodes: [
+        { id: 'ref', type: 'image', data: { outputAssets: [{ id: 'portrait.png' }] } },
+        { id: 'shot', type: 'video', data: { model: 'opendesign:clip', prompt: 'Rain', generateAudio: false, outputAssets: [{ id: 'rain.mp4' }] } },
+        { id: 'voice', type: 'audio', data: { model: 'google/gemini-2.5-flash-tts', dialogueText: 'Hello', mode: 'tts', outputAssets: [{ id: 'hello.wav' }] } },
+        { id: 'edit', type: 'editor', data: { subtitles: [{ startSec: 0, endSec: 1, text: 'Hello' }] } },
+      ],
+      edges: [
+        { source: 'ref', target: 'shot' },
+        { source: 'shot', target: 'edit' },
+        { source: 'voice', target: 'edit' },
+      ],
+    };
+    const request = {
+      workspaceId: 'ws', memberId: 'member', projectId: 'project', canvasId: 'canvas',
+      expectedRevision: '1', batchId: 'batch', quoteId: 'a'.repeat(64), requestId: 'request',
+    };
+    const jobs: Array<{
+      job_id: string;
+      node_id: string;
+      has_order: boolean;
+      status: string;
+      pending_hash?: string;
+      modality?: string;
+      prior_attempt?: boolean;
+    }> = [];
+    const faults = { failSave: false, activeOrder: false, voice: 'narrator' };
+    const orders: Array<{ node: string; modality: unknown; hash: unknown }> = [];
+    const plans: Plan[] = [];
+    const tickets: string[] = [];
+    const stitches: unknown[] = [];
+    const estimates: unknown[] = [];
+    const reserved: string[] = [];
+    const calls: string[] = [];
+    let confirmed = true;
+    const result = (rows: unknown[]) => ({ rows, rowCount: rows.length });
+    const client = {
+      async query(sql: string, p: unknown[] = []) {
+        const graphText = JSON.stringify(graph);
+        const fp = pilotQuoteFingerprint('project', { ...request, nodeId: scope }, graphText);
+        if (sql.includes('FROM tv_projects')) return result([{ owner_member_id: 'member', visibility: 'team' }]);
+        if (sql.includes('FROM tv_canvases')) return result([{ graph, graph_text: graphText, revision: '1' }]);
+        if (sql.includes('FROM tv_quote_confirmations')) return result(confirmed ? [{
+          quote_id: request.quoteId, node_id: scope, input_fingerprint: fp, execution_id: fp,
+          baseline_cost: '100', reserved_cost: '0', session_sha256: 'b'.repeat(64),
+        }] : []);
+        if (sql.includes('FROM tv_auth_sessions')) return result([{ session_sha256: 'b'.repeat(64), auth_user_id: 'auth', app_user_id: 'app' }]);
+        if (sql.includes('SELECT j.job_id AS id')) return result(jobs.map(j => ({ id: j.job_id, nodeId: j.node_id, status: j.status })));
+        if (sql.includes('SELECT j.job_id')) {
+          return result(jobs.map(j => ({
+            ...j,
+            pending_hash: j.status === 'queued' || j.status === 'failed' ? j.pending_hash : null,
+          })));
+        }
+        if (sql.includes('UPDATE tv_quote_confirmations')) reserved.push(String(p[4]));
+        if (sql.includes('INSERT INTO tv_jobs')) jobs.push({ job_id: String(p[1]), node_id: String(p[3]), has_order: false, status: 'queued' });
+        if (sql.includes("UPDATE tv_jobs SET status = 'queued'") && sql.includes('GENERATION_PLAN_MISSING')) {
+          jobs.find(job => job.job_id === p[1])!.status = 'queued';
+        }
+        if (sql.includes('INSERT INTO tv_video_orders')) {
+          if (faults.activeOrder && p[12] !== 'user_confirmed_regenerate') return result([]);
+          const job = jobs.find(j => j.job_id === p[1])!;
+          job.has_order = true;
+          job.pending_hash = String(p[7]);
+          job.modality = String(p[10]);
+          orders.push({ node: job.node_id, modality: p[10], hash: p[7] });
+        }
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) {
+          const order = orders.find(o => o.node === 'edit')!;
+          return result([{ ...request, job_id: p[1], node_id: order.node, request_body_sha256: order.hash,
+            project_id: 'project', canvas_id: 'canvas', role: 'editor', status: 'queued' }]);
+        }
+        if (sql.includes('GROUP BY node_id')) {
+          return result(jobs.filter(j => (p[2] as string[]).includes(j.node_id) && j.status === 'succeeded'));
+        }
+        return result([{}]);
+      },
+      release() {},
+    };
+    const pool = { ...client, connect: async () => client } as unknown as Pool;
+    const bus = {
+      save: async (_ws: string, _id: string, plan: Plan) => {
+        if (faults.failSave) throw new Error('Simulated Redis outage');
+        plans.push(plan);
+      },
+      load: async () => plans.at(-1),
+      enqueue: async (_ws: string, id: string) => { tickets.push(id); },
+      enqueueMedia: async (job: unknown) => { stitches.push(job); },
+      reserve: async () => true, release: async () => 1, client: { publish: async () => 1 },
+    } as unknown as Transport;
+    const token = 'local-test-service-only';
+    const app = internalSuperAgentRoutes(pool, token, {
+      bus,
+      listCloudModels: async () => {
+        calls.push('catalog');
+        return [{ id: 'elevenlabs-v3', modality: 'audio', voices: [faults.voice] }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
+      },
+      estimateNodeCredits: async node => {
+        if (revokeDuringEstimate) confirmed = false;
+        estimates.push(node.data.batchCount);
+        return BigInt(Number(node.data.batchCount ?? 1) * 10);
+      },
+    });
+    const produce = (extra = {}) => app.request('/projects/project/produce', {
+      method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...request, ...extra }),
+    });
+    const runEditor = () => dispatchVideoOrder(pool, {
+      membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }),
+      submit: async () => { calls.push('submit'); return Response.json({ id: 'unexpected', status: 'running' }); },
+    } as unknown as Amr, { bus, publish: async () => {} } as unknown as Parameters<typeof dispatchVideoOrder>[2],
+    { workspaceId: 'ws', jobId: jobs.find(j => j.node_id === 'edit')!.job_id });
+    return { graph, jobs, orders, plans, tickets, stitches, estimates, reserved, calls, produce, runEditor, faults,
+      revoke: () => { confirmed = false; } };
+  }
+
+  for (const repair of [false, true]) {
+    it(`${repair ? 'repairs' : 'creates'} a local stitch with its full dependencies and never submits it to AMR`, async () => {
+      const f = fixture();
+      if (repair) {
+        for (const id of ['shot', 'voice', 'edit']) {
+          f.jobs.push({ node_id: id, job_id: id, has_order: id !== 'edit', status: 'running' });
+        }
+        f.jobs[2]!.status = 'queued';
+      }
+      assert.equal((await f.produce()).status, 202);
+      const steps = f.plans[0]!.steps;
+      const edit = steps.find(s => s.nodeId === 'edit')!;
+      assert.equal(f.tickets.includes(f.jobs.find(j => j.node_id === 'edit')!.job_id), false);
+      assert.deepEqual(new Set(edit.parents), new Set(['shot', 'voice']));
+      assert.equal(edit.modality, 'editor');
+      assert.deepEqual(edit.editorInputs, { videoNodeIds: ['shot'], audioNodeIds: ['voice'], subtitles: [{ start: 0, end: 1000, text: 'Hello' }] });
+      const shot = steps.find(s => s.nodeId === 'shot')!;
+      assert.equal(shot.mediaInputs?.[0]?.sourceNodeId, 'ref');
+      assert.equal(JSON.parse(shot.body).generate_audio, false);
+      const voice = steps.find(s => s.nodeId === 'voice')!;
+      assert.deepEqual(JSON.parse(voice.body), { model: 'elevenlabs-v3', voice: 'narrator', parameters: { text: 'Hello' } });
+      for (const order of f.orders) {
+        const step = steps.find(s => s.nodeId === order.node)!;
+        assert.equal(order.modality, step.modality);
+        assert.equal(order.hash, createHash('sha256').update(step.body).digest('hex'));
+      }
+      await f.runEditor();
+      assert.deepEqual(f.stitches, []);
+      for (const job of f.jobs) if (job.node_id !== 'edit') job.status = 'succeeded';
+      await f.runEditor();
+      assert.equal(f.stitches.length, 1);
+      assert.ok(!f.calls.includes('submit'));
+      assert.equal((await f.produce()).status, 202);
+      assert.equal(f.orders.length, repair ? 1 : 3);
+      assert.equal(f.plans.length, 1);
+    });
+  }
+
+  for (const swept of [false, true]) {
+    it(`restores the original retake after a failed plan save ${swept ? 'after' : 'before'} reconciliation`, async () => {
+      const f = fixture();
+      const request = { stage: 'retake', targetNodeId: 'shot' };
+      f.faults.failSave = true;
+      assert.equal((await f.produce(request)).status, 503);
+      assert.equal(f.orders.length, 1);
+      assert.deepEqual(f.tickets, []);
+      const job = f.jobs[0]!;
+      if (swept) job.status = 'failed';
+      f.faults.failSave = false;
+      assert.equal((await f.produce(request)).status, 202);
+      assert.equal((await f.produce(request)).status, 202);
+      assert.deepEqual(f.tickets, [job.job_id]);
+      assert.deepEqual(f.reserved, ['10']);
+      assert.deepEqual(f.estimates, [1]);
+      assert.equal(f.orders.length, 1);
+      assert.equal(f.plans.length, 1);
+      assert.equal(createHash('sha256').update(f.plans[0]!.steps[0]!.body).digest('hex'), job.pending_hash);
+    });
+  }
+
+  it('accepts a queued retry with its original plan but never revives a reconciled attempt', async () => {
+    const f = fixture('shot');
+    f.graph.edges.length = 0;
+    assert.equal((await f.produce()).status, 202);
+    const job = f.jobs[0]!;
+    job.prior_attempt = true;
+    assert.equal((await f.produce()).status, 202);
+    job.status = 'failed';
+    assert.equal((await f.produce()).status, 409);
+    assert.equal(job.status, 'failed');
+    assert.equal(f.orders.length, 1);
+    assert.equal(f.plans.length, 1);
+    assert.deepEqual(f.tickets, [job.job_id]);
+  });
+
+  it('never reconstructs a changed order, a previous attempt, or an already submitted job', async () => {
+    for (const state of ['changed', 'attempted', 'running']) {
+      const f = fixture('shot');
+      f.graph.edges.length = 0;
+      assert.equal((await f.produce()).status, 202);
+      const job = f.jobs[0]!;
+      f.plans.length = 0;
+      f.tickets.length = 0;
+      if (state === 'changed') job.pending_hash = '0'.repeat(64);
+      if (state === 'attempted') job.prior_attempt = true;
+      if (state === 'running') {
+        job.status = 'running';
+        delete job.pending_hash;
+      }
+      assert.equal((await f.produce()).status, state === 'running' ? 202 : 409);
+      assert.equal(f.orders.length, 1);
+      assert.deepEqual([f.plans, f.tickets], [[], []]);
+    }
+  });
+
+  it('gives a new confirmation its own order despite a prior active run and deduplicates replays', async () => {
+    const f = fixture('shot');
+    f.graph.edges.length = 0;
+    f.faults.activeOrder = true;
+    assert.equal((await f.produce()).status, 202);
+    assert.equal((await f.produce()).status, 202);
+    assert.equal(f.orders.length, 1);
+    assert.equal(f.tickets.length, 1);
+  });
+
+  it('accepts an editor-only confirmation with an explicit node ID and skips the catalog', async () => {
+    const f = fixture('edit');
+    assert.equal((await f.produce({ nodeId: 'edit' })).status, 202);
+    assert.deepEqual(f.orders.map(o => o.modality), ['editor']);
+    await f.runEditor();
+    assert.equal(f.stitches.length, 1);
+    assert.deepEqual(f.calls, []);
+  });
+
+  it('retains an explicitly staged editor even if it is not automatically ready', async () => {
+    const f = fixture('shot');
+    Object.assign(f.graph.nodes[2]!.data, { stale: true });
+    for (const id of ['shot', 'edit']) {
+      f.jobs.push({ job_id: id, node_id: id, has_order: false, status: 'queued' });
+    }
+    assert.equal((await f.produce({ nodeIds: ['shot', 'edit'] })).status, 202);
+    assert.deepEqual(f.orders.map(o => o.modality), ['video', 'editor']);
+    assert.deepEqual(f.tickets, ['shot']);
+    assert.deepEqual(f.plans[0]!.steps.find(step => step.nodeId === 'edit')!.parents, ['shot']);
+  });
+
+  it('keeps the pending voice request unchanged when repairing another order after a catalog change', async () => {
+    const f = fixture();
+    assert.equal((await f.produce()).status, 202);
+    const voice = f.plans[0]!.steps.find(s => s.nodeId === 'voice')!;
+    const missing = f.jobs.find(job => job.node_id === 'shot')!;
+    missing.has_order = false;
+    delete missing.pending_hash;
+    f.faults.voice = 'different';
+    assert.equal((await f.produce()).status, 202);
+    assert.equal(f.plans[1]!.steps.find(s => s.nodeId === 'voice')!.body, voice.body);
+    assert.equal(f.orders.at(-1)!.node, 'shot');
+  });
+
+  it('reserves and dispatches only one output on a multi-output retake', async () => {
+    const f = fixture();
+    Object.assign(f.graph.nodes[1]!.data, { batchCount: 4 });
+    assert.equal((await f.produce({ stage: 'retake', targetNodeId: 'shot' })).status, 202);
+    assert.equal((await f.produce({ stage: 'retake', targetNodeId: 'shot' })).status, 202);
+    assert.deepEqual(f.estimates, [1]);
+    assert.deepEqual(f.reserved, ['10']);
+    assert.equal(f.orders.length, 1);
+    assert.equal(f.orders[0]!.modality, 'video');
+    assert.equal(f.plans[0]!.steps.length, 1);
+    const step = f.plans[0]!.steps[0]!;
+    assert.equal(step.batchCount ?? 1, 1);
+    assert.equal(step.mediaInputs?.[0]?.sourceNodeId, 'ref');
+    assert.equal(JSON.parse(step.body).generate_audio, false);
+  });
+
+  it('uses the planned speech model, voice and dialogue for a single retake order', async () => {
+    const f = fixture();
+    const request = { stage: 'retake', targetNodeId: 'voice' };
+    assert.equal((await f.produce(request)).status, 202);
+    f.faults.voice = 'different';
+    assert.equal((await f.produce(request)).status, 202);
+    assert.equal(f.plans.length, 1);
+    assert.equal(f.plans[0]!.steps.length, 1);
+    const step = f.plans[0]!.steps[0]!;
+    assert.equal(step.nodeId, 'voice');
+    assert.equal(step.modality, 'audio');
+    assert.deepEqual(JSON.parse(step.body), {
+      model: 'elevenlabs-v3', voice: 'narrator', parameters: { text: 'Hello' },
+    });
+    assert.deepEqual(f.orders, [{
+      node: step.nodeId, modality: step.modality, hash: createHash('sha256').update(step.body).digest('hex'),
+    }]);
+    assert.deepEqual(f.tickets, [f.jobs[0]!.job_id]);
+    assert.deepEqual(f.reserved, ['10']);
+  });
+
+  it('keeps image output settings and static references on a single-node repair', async () => {
+    const f = fixture('ref');
+    f.graph.edges.length = 0;
+    Object.assign(f.graph.nodes[0]!.data, {
+      model: 'opendesign:picture', prompt: 'Fog', aspectRatio: '9:16',
+      inputAssets: [{ kind: 'image', id: 'source.png' }],
+    });
+    f.jobs.push({ job_id: 'frame', node_id: 'ref', has_order: false, status: 'queued' });
+    assert.equal((await f.produce({ nodeId: 'ref' })).status, 202);
+    assert.deepEqual(f.tickets, ['frame']);
+    assert.deepEqual(f.orders.map(order => order.modality), ['image']);
+    const step = f.plans[0]!.steps[0]!;
+    assert.deepEqual(step.staticAssets, [{ assetId: 'source', role: 'reference' }]);
+    assert.equal(JSON.parse(step.body).model, 'picture');
+    assert.equal(JSON.parse(step.body).output.aspect_ratio, '9:16');
+  });
+
+  it('rechecks confirmation after pricing and before reserving a retake', async () => {
+    const f = fixture('shot', true);
+    const result = await f.produce({ stage: 'retake', targetNodeId: 'shot' });
+    assert.equal(result.status, 409);
+    assert.deepEqual(f.estimates, [1]);
+    assert.deepEqual([f.jobs, f.orders, f.tickets, f.plans, f.reserved], [[], [], [], [], []]);
+  });
+
+  it('repairs only the missing output of a confirmed pair and keeps the shared parent step', async () => {
+    const f = fixture();
+    Object.assign(f.graph.nodes[1]!.data, { batchCount: 2 });
+    for (const id of ['shot', 'shot', 'voice', 'edit']) {
+      const missing = f.jobs.length === 1;
+      f.jobs.push({ node_id: id, job_id: String(f.jobs.length), has_order: !missing, status: missing ? 'queued' : 'running' });
+    }
+    assert.equal((await f.produce()).status, 202);
+    assert.deepEqual(f.orders.map(order => order.modality), ['video']);
+    assert.deepEqual(f.tickets, ['1']);
+    assert.equal(f.plans[0]!.steps.find(step => step.nodeId === 'shot')?.batchCount, 2);
+    assert.ok(f.plans[0]!.steps.find(step => step.nodeId === 'edit')?.parents.includes('shot'));
+  });
+
+  it('rejects unconfirmed, out-of-scope and surplus work before staging or dispatch', async () => {
+    for (const kind of ['missing', 'retake', 'foreign', 'surplus', 'missing-parent', 'invalid-graph']) {
+      const f = fixture('shot');
+      if (kind === 'missing') f.revoke();
+      if (kind === 'invalid-graph') f.graph.edges.push({ source: 'shot', target: 'shot' });
+      if (['foreign', 'surplus', 'missing-parent'].includes(kind)) {
+        if (kind !== 'missing-parent') f.jobs.push({ node_id: 'shot', job_id: 'first', has_order: false, status: 'queued' });
+        f.jobs.push({ node_id: kind === 'foreign' ? 'voice' : kind === 'surplus' ? 'shot' : 'edit', job_id: 'second', has_order: false, status: 'queued' });
+      }
+      const response = await f.produce(kind === 'retake' ? { stage: 'retake', targetNodeId: 'voice' } : {});
+      assert.ok([400, 409].includes(response.status), kind);
+      assert.deepEqual([f.orders, f.tickets, f.plans, f.stitches, f.estimates, f.reserved], [[], [], [], [], [], []], kind);
+      assert.ok(!f.calls.includes('submit'), kind);
+      if (kind !== 'invalid-graph') assert.deepEqual(f.calls, [], kind);
+    }
+  });
+});
+
+const testDatabaseUrl = process.env.OPENTV_TEST_DATABASE_URL;
+async function postgresProduction(t: TestContext, options: {
+  graph?: TvCanvasGraphDocument;
+  scope?: string;
+  catalog?: import('../pilot/media.ts').CloudCatalogModelEntry[];
+  beforeCatalog?: () => Promise<void>;
+  beforeSave?: () => Promise<void>;
+} = {}) {
+  const schema = 'produce_' + randomUUID().replaceAll('-', '');
+  const admin = new Client({ connectionString: testDatabaseUrl });
+  await admin.connect();
+  const pool = new Pool({ connectionString: testDatabaseUrl, options: `-c search_path=${schema}` });
+  t.after(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin.end();
+  });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  await admin.query(`SET search_path TO ${schema}`);
+  await migrate(admin);
+  const request = {
+    workspaceId: 'ws', memberId: 'member', projectId: 'project', canvasId: 'canvas',
+    expectedRevision: '1', batchId: 'batch', quoteId: 'a'.repeat(64), requestId: 'request',
+  };
+  const graph = options.graph ?? {
+    nodes: [{ id: 'shot', type: 'video', data: { model: 'opendesign:clip', prompt: 'Rain', durationSec: 5 } }],
+    edges: [],
+  };
+  await pool.query(`INSERT INTO tv_projects (workspace_id, project_id, owner_member_id, title)
+    VALUES ('ws', 'project', 'member', 'Test')`);
+  const { rows: [canvas] } = await pool.query(`INSERT INTO tv_canvases (workspace_id, project_id, canvas_id, graph)
+    VALUES ('ws', 'project', 'canvas', $1) RETURNING graph::text AS text`, [graph]);
+  const runId = pilotQuoteFingerprint(request.projectId, { ...request, nodeId: options.scope }, canvas.text);
+  const session = 'b'.repeat(64);
+  await pool.query(`INSERT INTO tv_auth_sessions (session_sha256, auth_user_id, app_user_id, workspace_id, expires_at)
+    VALUES ($1, 'auth', 'app', 'ws', now() + interval '1 hour')`, [session]);
+  await pool.query(`INSERT INTO tv_quote_confirmations (workspace_id, project_id, quote_id, member_id,
+    baseline_cost, expires_at, batch_id, input_fingerprint, execution_id, auth_user_id, session_sha256, node_id)
+    VALUES ('ws', 'project', $1, 'member', 100, now() + interval '1 hour', 'batch', $2, $2, 'auth', $3, $4)`,
+    [request.quoteId, runId, session, options.scope]);
+  const tickets: string[] = [];
+  const state: { plan?: Plan } = {};
+  const bus = {
+    save: async (_ws: string, _run: string, value: Plan) => { await options.beforeSave?.(); state.plan = value; },
+    load: async () => state.plan,
+    enqueue: async (_ws: string, id: string) => { tickets.push(id); },
+    reserve: async () => true, release: async () => 1, client: { publish: async () => 1 },
+  } as unknown as Transport;
+  const token = randomUUID();
+  const app = internalSuperAgentRoutes(pool, token, {
+    bus, listCloudModels: async () => { await options.beforeCatalog?.(); return options.catalog ?? []; },
+    estimateNodeCredits: async () => 10n,
+  });
+  const produce = (extra = {}) => app.request('/projects/project/produce', {
+    method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+    body: JSON.stringify({ ...request, ...extra }),
+  });
+  const submit = t.mock.fn(async () => Response.json({ task_id: 'paid-task', status: 'running' }));
+  const dispatch = (jobId: string) => dispatchVideoOrder(pool, {
+    membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }), submit,
+  } as unknown as Amr, { bus } as Parameters<typeof dispatchVideoOrder>[2], { workspaceId: 'ws', jobId });
+  const ledger = async () => (await pool.query(`
+    SELECT job_id, order_seq, idempotency_key, request_body_sha256, reserved_cost
+    FROM tv_video_orders CROSS JOIN tv_quote_confirmations
+    WHERE modality IS DISTINCT FROM 'editor' ORDER BY job_id, order_seq`)).rows;
+  const retake = () => produce({ stage: 'retake', targetNodeId: 'shot' });
+  return { pool, request, bus, tickets, state, produce, retake, dispatch, submit, ledger };
+}
+
+it('replays queued PostgreSQL orders with task_id or uncertain_since only while the original plan exists',
+  { skip: !testDatabaseUrl }, async t => {
+    const { pool, request, bus, tickets, state, produce } = await postgresProduction(t);
+    assert.equal((await produce()).status, 202);
+    assert.equal(tickets.length, 1);
+    const [jobId] = tickets;
+    const original = state.plan;
+    assert.ok(original);
+    const submit = t.mock.fn(async () => Response.json({ error: { code: 'rate_limit_exceeded' } },
+      { status: 429, headers: { 'Retry-After': '30' } }));
+    const api = {
+      membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }), submit,
+    } as unknown as Amr;
+    await dispatchVideoOrder(pool, api, { bus } as Parameters<typeof dispatchVideoOrder>[2],
+      { workspaceId: request.workspaceId, jobId });
+    assert.equal(submit.mock.callCount(), 1);
+    const orders = async () => (await pool.query(`SELECT job_id, status, task_id, uncertain_since, inspect_at,
+      idempotency_key FROM tv_video_orders`)).rows;
+    for (const marker of ['uncertain_since', 'task_id']) {
+      await t.test(marker, async () => {
+        // The 429 leaves only uncertain_since. Exercise a known task ID independently.
+        if (marker === 'task_id') {
+          await pool.query(`UPDATE tv_video_orders SET task_id = 'known', uncertain_since = NULL WHERE job_id = $1`, [jobId]);
+        }
+        const before = await orders();
+        assert.equal(before.length, 1);
+        assert.equal(before[0].status, 'queued');
+        assert.ok(before[0][marker]);
+        assert.equal(before[0][marker === 'task_id' ? 'uncertain_since' : 'task_id'], null);
+        state.plan = original;
+        const replay = await produce();
+        assert.equal(replay.status, 202);
+        assert.deepEqual((await replay.json() as { jobIds: string[] }).jobIds, [jobId]);
+        state.plan = undefined;
+        const missing = await produce();
+        assert.equal(missing.status, 409);
+        assert.equal((await missing.json() as { error: string }).error, 'INVALID_GENERATION_PLAN');
+        assert.equal(state.plan, undefined);
+        assert.deepEqual(await orders(), before);
+        assert.deepEqual(tickets, [jobId]);
+        assert.equal(submit.mock.callCount(), 1);
+      });
+    }
+  });
+
+function subsetGraph(batchCount = 1, completed = true): TvCanvasGraphDocument {
+  return {
+    nodes: [
+      { id: 'shot', type: 'video', data: { model: 'opendesign:clip', prompt: 'Rain', batchCount } },
+      { id: 'other', type: 'video', data: { model: 'opendesign:clip', prompt: 'Sun',
+        ...(completed ? { outputAssets: [{ id: 'sun.mp4' }] } : { status: 'idle' }) } },
+      { id: 'edit', type: 'editor', data: {} },
+    ],
+    edges: [{ id: 'a', source: 'shot', target: 'edit' }, { id: 'b', source: 'other', target: 'edit' }],
+  };
+}
+
+it('adds only the newly ready editor to a paid PostgreSQL subset on replay', { skip: !testDatabaseUrl }, async t => {
+  const f = await postgresProduction(t, { graph: subsetGraph(), scope: 'shot' });
+  assert.equal((await f.produce()).status, 202);
+  const [shot] = f.tickets;
+  const before = await f.ledger();
+  assert.equal(before.length, 1);
+  assert.equal(before[0].reserved_cost, '0');
+  // Model a confirmation that staged the priced subset without the optional editor.
+  await f.pool.query("DELETE FROM tv_video_orders WHERE node_id = 'edit'");
+  await f.pool.query("DELETE FROM tv_jobs WHERE node_id = 'edit'");
+  f.state.plan!.steps = f.state.plan!.steps.filter(step => step.nodeId !== 'edit');
+  const replay = await f.produce();
+  assert.equal(replay.status, 202);
+  const ids = (await replay.json() as { jobIds: string[] }).jobIds;
+  assert.equal(ids.length, 2);
+  assert.ok(ids.includes(shot));
+  assert.deepEqual(f.state.plan!.steps.find(step => step.nodeId === 'edit')?.parents, ['shot']);
+  await f.dispatch(shot);
+  assert.equal((await f.produce()).status, 202);
+  await f.dispatch(shot);
+  assert.equal(f.submit.mock.callCount(), 1);
+  assert.deepEqual(await f.ledger(), before);
+  assert.equal((await f.pool.query("SELECT * FROM tv_video_orders WHERE modality = 'editor'")).rowCount, 1);
+});
+
+it('rejects a missing copy in an existing PostgreSQL subset group', { skip: !testDatabaseUrl }, async t => {
+  const f = await postgresProduction(t, { graph: subsetGraph(2), scope: 'shot' });
+  assert.equal((await f.produce()).status, 202);
+  assert.equal(f.tickets.length, 2);
+  await f.pool.query('DELETE FROM tv_video_orders WHERE job_id = $1', [f.tickets[0]]);
+  await f.pool.query('DELETE FROM tv_jobs WHERE job_id = $1', [f.tickets[0]]);
+  const before = await f.ledger();
+  const replay = await f.produce();
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json() as { error: string }).error, 'BATCH_MISMATCH');
+  assert.deepEqual(await f.ledger(), before);
+  assert.equal(f.submit.mock.callCount(), 0);
+});
+
+it('restores an unsent INVALID_GENERATION_PLAN PostgreSQL retake without reserving twice',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t);
+    assert.equal((await f.retake()).status, 202);
+    const [job] = f.tickets;
+    const before = await f.ledger();
+    assert.equal(before.length, 1);
+    assert.equal(before[0].reserved_cost, '10');
+    f.state.plan = undefined;
+    await f.pool.query("UPDATE tv_jobs SET status = 'failed', error_code = 'INVALID_GENERATION_PLAN'");
+    await f.pool.query("UPDATE tv_video_orders SET status = 'failed'");
+    assert.equal((await f.retake()).status, 202);
+    assert.deepEqual(f.tickets, [job, job]);
+    assert.equal((await f.retake()).status, 202);
+    await f.dispatch(job);
+    await f.dispatch(job);
+    assert.equal(f.submit.mock.callCount(), 1);
+    assert.deepEqual(await f.ledger(), before);
+  });
+
+it('never revives a failed PostgreSQL plan with prior submission evidence or a changed hash',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t);
+    assert.equal((await f.retake()).status, 202);
+    await f.pool.query("UPDATE tv_jobs SET status = 'failed', error_code = 'INVALID_GENERATION_PLAN'");
+    await f.pool.query("UPDATE tv_video_orders SET status = 'failed'");
+    for (const marker of ['task_id', 'uncertain_since', 'changed hash', 'prior order']) {
+      await t.test(marker, async () => {
+        await f.pool.query(`UPDATE tv_video_orders SET task_id = $1, uncertain_since = $2`,
+          [marker === 'task_id' ? 'known' : null, marker === 'uncertain_since' ? new Date() : null]);
+        if (marker === 'prior order') {
+          await f.pool.query(`INSERT INTO tv_video_orders
+            SELECT (jsonb_populate_record(NULL::tv_video_orders, to_jsonb(o) ||
+              '{"order_seq":2,"idempotency_key":"retry"}')).* FROM tv_video_orders o`);
+        }
+        const [order] = await f.ledger();
+        if (marker === 'changed hash') {
+          await f.pool.query("UPDATE tv_video_orders SET request_body_sha256 = repeat('0', 64)");
+        }
+        const before = await f.ledger();
+        const replay = await f.retake();
+        assert.equal(replay.status, 409);
+        assert.equal((await replay.json() as { error: string }).error, 'INVALID_GENERATION_PLAN');
+        assert.deepEqual(await f.ledger(), before);
+        if (marker === 'changed hash') {
+          await f.pool.query('UPDATE tv_video_orders SET request_body_sha256 = $1', [order.request_body_sha256]);
+        }
+        assert.equal((await f.pool.query("SELECT * FROM tv_video_orders WHERE status <> 'failed'")).rowCount, 0);
+        assert.equal(f.tickets.length, 1);
+        assert.equal(f.submit.mock.callCount(), 0);
+      });
+    }
+  });
+
+it('returns a retryable error while the winning PostgreSQL producer fails to publish its paid plan',
+  { skip: !testDatabaseUrl, timeout: 10_000 }, async t => {
+    const reading = Promise.withResolvers<void>();
+    const saving = Promise.withResolvers<void>();
+    const follow = Promise.withResolvers<void>();
+    const fail = Promise.withResolvers<void>();
+    let catalogs = 0;
+    let saves = 0;
+    const f = await postgresProduction(t, {
+      beforeCatalog: async () => {
+        if (++catalogs !== 1) return;
+        reading.resolve();
+        await follow.promise;
+      },
+      beforeSave: async () => {
+        if (++saves !== 1) return;
+        saving.resolve();
+        await fail.promise;
+        throw new Error('Simulated plan store outage');
+      },
+    });
+    const follower = f.retake();
+    await reading.promise;
+    const winner = f.retake();
+    await saving.promise;
+    const before = await f.ledger();
+    follow.resolve();
+    const result = await follower;
+    fail.resolve();
+    assert.equal((await winner).status, 503);
+    assert.equal(result.status, 503);
+    assert.equal((await result.json() as { error: string }).error, 'GENERATION_QUEUE_UNAVAILABLE');
+    assert.equal(f.state.plan, undefined);
+    assert.deepEqual(f.tickets, []);
+    assert.equal(before.length, 1);
+    assert.equal(before[0].reserved_cost, '10');
+    assert.equal((await f.retake()).status, 202);
+    assert.equal((await f.retake()).status, 202);
+    assert.deepEqual(f.tickets, [before[0].job_id]);
+    await f.dispatch(f.tickets[0]);
+    await f.dispatch(f.tickets[0]);
+    assert.equal(f.submit.mock.callCount(), 1);
+    assert.deepEqual(await f.ledger(), before);
+  });
+
+it('replays a PostgreSQL subset after a sibling worker writes its completed take',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t, { graph: subsetGraph(1, false), scope: 'shot' });
+    assert.equal((await f.produce()).status, 202);
+    assert.deepEqual(f.state.plan?.steps.map(step => step.nodeId), ['shot']);
+    const [shot] = f.tickets;
+    await f.dispatch(shot);
+    const before = await f.ledger();
+    assert.equal(before.length, 1);
+    const client = await f.pool.connect();
+    try {
+      await client.query(`INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
+        VALUES ('ws', 'project', 'canvas', 'sibling', 1)`);
+      await client.query(`INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id,
+        amr_workspace_role, status) VALUES ('ws', 'other-job', 'sibling', 'other', 'member', 'editor', 'succeeded')`);
+      await writeTake(client, 'ws', 'other-job', '2');
+    } finally {
+      client.release();
+    }
+    const replay = await f.produce();
+    assert.equal(replay.status, 202);
+    const { jobIds } = await replay.json() as { jobIds: string[] };
+    assert.equal(jobIds.length, 2);
+    assert.ok(jobIds.includes(shot));
+    assert.deepEqual(f.state.plan?.steps.find(step => step.nodeId === 'edit')?.parents, ['shot']);
+    assert.equal((await f.produce()).status, 202);
+    assert.equal((await f.pool.query("SELECT * FROM tv_video_orders WHERE modality = 'editor'")).rowCount, 1);
+    await f.dispatch(shot);
+    assert.equal(f.submit.mock.callCount(), 1);
+    assert.deepEqual(await f.ledger(), before);
+  });
+
+for (const fault of ['lost', 'mismatched']) {
+  it(`repairs a ${fault} PostgreSQL retake plan after dispatch records INVALID_GENERATION_PLAN`,
+    { skip: !testDatabaseUrl }, async t => {
+      const f = await postgresProduction(t);
+      assert.equal((await f.retake()).status, 202);
+      const [job] = f.tickets;
+      const before = await f.ledger();
+      assert.equal(before.length, 1);
+      assert.equal(before[0].reserved_cost, '10');
+      if (fault === 'lost') f.state.plan = undefined;
+      else f.state.plan!.steps[0].body = '{}';
+      await f.dispatch(job);
+      assert.equal(f.submit.mock.callCount(), 0);
+      assert.equal((await f.pool.query('SELECT error_code FROM tv_jobs')).rows[0].error_code, 'INVALID_GENERATION_PLAN');
+      const replay = await f.retake();
+      assert.equal(replay.status, 202);
+      assert.deepEqual((await replay.json() as { jobIds: string[] }).jobIds, [job]);
+      assert.equal((await f.retake()).status, 202);
+      assert.deepEqual(f.tickets, [job, job]);
+      await f.dispatch(job);
+      await f.dispatch(job);
+      assert.equal(f.submit.mock.callCount(), 1);
+      assert.deepEqual(await f.ledger(), before);
+    });
+}
+
+it('rejects edited PostgreSQL inputs even after a worker records a plan failure',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t);
+    assert.equal((await f.retake()).status, 202);
+    const before = await f.ledger();
+    f.state.plan = undefined;
+    await f.dispatch(f.tickets[0]);
+    await f.pool.query(`UPDATE tv_canvases SET graph = jsonb_set(graph, '{nodes,0,data,prompt}', '"Changed"')`);
+    const changed = await f.retake();
+    assert.equal(changed.status, 409);
+    assert.equal((await changed.json() as { error: string }).error, 'REVISION_CONFLICT');
+    assert.deepEqual(await f.ledger(), before);
+    assert.equal(f.submit.mock.callCount(), 0);
+    assert.equal(f.tickets.length, 1);
+  });
+
+it('keeps the confirmed duration and reservation when a repaired produce retake is rejected',
+  { skip: !testDatabaseUrl }, async t => {
+    const f = await postgresProduction(t, { catalog: [{
+      id: 'clip', name: 'clip', displayName: 'Clip', modality: 'video', capabilities: { durations: [5, 8] },
+      providerId: 'opendesign-account', providerKind: 'opendesign-account', source: 'live',
+      categories: [], description: '', supportedModes: [],
+    }] });
+    assert.equal((await f.retake()).status, 202);
+    const [job] = f.tickets;
+    const before = await f.ledger();
+    assert.equal(before.length, 1);
+    assert.equal(before[0].reserved_cost, '10');
+    const original = f.state.plan!.steps[0];
+    assert.equal(JSON.parse(original.body).duration, 5);
+    f.state.plan = undefined;
+    await f.dispatch(job);
+    assert.equal(f.submit.mock.callCount(), 0);
+    assert.equal((await f.retake()).status, 202);
+    assert.deepEqual(f.tickets, [job, job]);
+    assert.deepEqual(f.state.plan!.steps[0], { ...original, batchCount: original.batchCount });
+    f.submit.mock.mockImplementation(async () => Response.json({
+      error: { code: 'invalid_request', message: 'private diagnostic; supported durations: 8, 12' },
+    }, { status: 400 }));
+    await f.dispatch(job);
+    await f.dispatch(job);
+    assert.equal(f.submit.mock.callCount(), 1);
+    assert.deepEqual(await f.ledger(), before);
+    const { rows: [row] } = await f.pool.query(
+      `SELECT j.status, j.error_code, j.error_message, c.graph->'nodes'->0->'data' AS data
+       FROM tv_jobs j CROSS JOIN tv_canvases c WHERE j.job_id = $1`, [job]);
+    assert.equal(row.status, 'failed');
+    assert.equal(row.error_code, 'QUOTE_SPEC_UNAVAILABLE');
+    assert.equal(row.error_message, 'Duration unavailable. Available options include 8s. Adjust the settings and request a new quote.');
+    assert.equal(row.data.errorCode, row.error_code);
+    assert.equal(row.data.errorMessage, row.error_message);
+    assert.equal(row.data.durationSec, 5);
+  });

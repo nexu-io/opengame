@@ -4,11 +4,13 @@ import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
+import type { CloudEnv } from '../../auth/session.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { checkedBeats, selection, type SourceInfo } from './analysis-clock.ts';
-import { draftSchema, mediaUrl, save, session, validDraft, type Reference } from './store.ts';
-import { takePrompt } from './workflow.ts';
+import { draftSchema, mediaUrl, save, session, validDraft, type Document, type Reference } from './store.ts';
+import { stagedPrompt } from './workflow.ts';
+import { durationMismatch, fitsDuration } from './direction/duration.ts';
 
 export type Kind = 'adapt_analyze' | 'adapt_regenerate_suggestions' | 'adapt_draft_script'
   | 'adapt_replan' | 'adapt_revise_shot' | 'adapt_cast_generate';
@@ -17,6 +19,7 @@ export interface Ticket {
   workspaceId: string;
   jobId: string;
   sessionHash: string;
+  pilotGrant?: true;
   analysisId?: string;
   runId?: string;
   revision?: number;
@@ -25,6 +28,7 @@ export interface Ticket {
 }
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
+  publishFailure?: (ticket: Ticket) => Promise<void>;
   recordFailure?: (key: string, code: string) => Promise<unknown>;
   media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & SourceInfo }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
@@ -36,8 +40,9 @@ export interface Services {
 // 0003 requires a canvas FK even for workspace jobs. Share one job container,
 // never bind a user's adaptation to it or run it through the video-order worker.
 const container = 'adapt-studio';
-export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: string,
-  job: Omit<Ticket, 'workspaceId' | 'jobId' | 'sessionHash'>): Promise<Ticket> {
+export async function reserve(tx: PoolClient, actor: WorkspaceActor,
+  auth: string | NonNullable<CloudEnv['Variables']['adaptPilot']>,
+  job: Omit<Ticket, 'workspaceId' | 'jobId' | 'sessionHash' | 'pilotGrant'>): Promise<Ticket> {
   const { workspaceId: ws, memberId, role } = actor;
   const jobId = randomUUID();
   await tx.query(`INSERT INTO tv_projects(workspace_id,project_id,owner_member_id,title)
@@ -49,25 +54,40 @@ export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: str
     VALUES ($1,$2,$2,$3,1)`, [ws, container, jobId]);
   await tx.query(`INSERT INTO tv_jobs(workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
     VALUES ($1,$2,$2,$3,$4,$5)`, [ws, jobId, job.kind, memberId, role]);
-  return { ...job, workspaceId: ws, jobId, sessionHash: digest(cookie) };
+  if (typeof auth === 'string') return { ...job, workspaceId: ws, jobId, sessionHash: digest(auth) };
+  // A verified Pilot turn has no browser cookie. Only the worker gets this
+  // per-job digest. Never issue a usable browser secret or borrow another login.
+  const sessionHash = digest(JSON.stringify(['pilot-adapt', auth.turnId, jobId, randomUUID()]));
+  await tx.query(`INSERT INTO tv_auth_sessions(session_sha256,auth_user_id,app_user_id,workspace_id,expires_at)
+    VALUES ($1,$2,$3,$4,now()+interval '30 minutes')`, [sessionHash, auth.authUserId, actor.appUserId, ws]);
+  return { ...job, workspaceId: ws, jobId, sessionHash, pilotGrant: true };
 }
 
-export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string) {
+async function releasePilotGrant(tx: PoolClient, ticket: Ticket) {
+  if (!ticket.pilotGrant) return;
+  await tx.query('DELETE FROM tv_auth_sessions WHERE workspace_id=$1 AND session_sha256=$2',
+    [ticket.workspaceId, ticket.sessionHash]);
+}
+
+export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string, publish?: Services['publishFailure']) {
   const { workspaceId: ws, jobId, runId, analysisId } = ticket;
   const safeCode = adaptErrorCode(errorCode) ?? null;
   const diagnostic = safeCode && detail && ticket.kind === 'adapt_analyze'
     ? parseMediaFailure(safeCode + '|' + detail).detail : undefined;
-  await transaction(db, async tx => {
+  const committed = await transaction(db, async tx => {
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
       THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code),
       error_message=CASE WHEN status='cancelling' THEN NULL ELSE $4 END
       WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
       RETURNING status`, [ws, jobId, safeCode, diagnostic ?? null]);
+    await releasePilotGrant(tx, ticket);
     if (!row) return;
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
       AND status='queued'`, [ws, runId, analysisId, row.status]);
+    return row.status === 'failed';
   });
+  if (committed && publish) await tryHint(() => publish(ticket));
 }
 
 async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<string, Output>) {
@@ -98,6 +118,14 @@ const staging = z.object({
   visualPrompt: z.string().max(8192).optional(), camera: z.string().max(1024).optional(),
 });
 
+function checkScriptRequest(doc: Document, ticket: Ticket) {
+  if (!ticket.runId || !['adapt_draft_script', 'adapt_replan'].includes(ticket.kind)) return;
+  const pending = doc.runs[ticket.runId]?.pendingScript;
+  if (!pending) return;
+  if (pending.request.targetDurationSec !== ticket.input.targetDurationSec) throw new Error(durationMismatch);
+  if (pending.jobId !== ticket.jobId) throw new Error('Draft changed during generation');
+}
+
 async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, unknown>) {
   const { workspaceId: ws, analysisId, runId, kind, revision } = ticket;
   const state = await session(tx, ws, analysisId!, runId, true);
@@ -122,9 +150,9 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
       const edit = staging.parse(result);
       const shots = detail.draft?.shots ?? [];
       const index = shots.findIndex(s => s.index === ticket.input.index);
-      if (index < 0 || edit.index !== ticket.input.index) throw new Error('Shot mismatch');
+      if (!detail.draft || index < 0 || edit.index !== ticket.input.index) throw new Error('Shot mismatch');
       const takes = shots.map((s, i) => i === index ? { ...s, ...edit } : s);
-      const prompt = takePrompt(takes, index, detail.draft?.characters);
+      const prompt = stagedPrompt(detail.draft, takes, index);
       const run = doc.runs[runId];
       // Keep concurrent previews distinct and bounded. Approval happens on
       // the canvas; completing a preview must not alter draft or run status.
@@ -134,7 +162,11 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
       return;
     }
     if (detail.workflow) throw new Error('Workflow already built');
-    const draft = draftSchema.parse({ ...result, analysisId, runId, revision: (revision ?? 0) + 1 });
+    checkScriptRequest(doc, ticket);
+    const draft = draftSchema.parse({ ...result, analysisId, runId,
+      aspectRatio: ticket.input.aspectRatio ?? doc.analysis.aspectRatio,
+      targetDurationSec: ticket.input.targetDurationSec, revision: (revision ?? 0) + 1 });
+    if (!fitsDuration(draft.shots, draft.targetDurationSec, draft.allowedTakeSeconds)) throw new Error(durationMismatch);
     if (!draft.shots?.length || !await validDraft(tx, ws, doc, runId, draft)) throw new Error('Invalid generated draft');
     doc.runs[runId] = { draft };
   }
@@ -153,14 +185,29 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       WHERE workspace_id=$1 AND source_id=$2 AND run_id=$3 AND status='queued'
       AND EXISTS (SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$4 AND status='cancelled')`,
       [ws, analysisId, runId, jobId]);
+    if (ticket.pilotGrant) {
+      await db.query(`DELETE FROM tv_auth_sessions WHERE workspace_id=$1 AND session_sha256=$2
+        AND EXISTS (SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$3 AND status='cancelled')`,
+        [ws, ticket.sessionHash, jobId]);
+    }
     return;
+  }
+  async function authorize() {
+    const actor = await services.authorize(ticket);
+    if (!actor.writable || actor.workspaceId !== ws || actor.memberId !== claim.rows[0].amr_workspace_member_id ||
+      actor.role !== claim.rows[0].amr_workspace_role) throw new Error('Membership changed');
+    return actor;
   }
   let downloadDetail: string | undefined;
   try {
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
+    if (state) checkScriptRequest(state.doc, ticket);
     let clock: ReturnType<typeof selection> | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
+      // An agent turn can sit in the queue. Recheck before media access as
+      // well as after long downloads, immediately before the model request.
+      if (ticket.pilotGrant) await authorize();
       let outputs: Awaited<ReturnType<Services['media']>>;
       try {
         outputs = await services.media(ticket);
@@ -178,7 +225,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
         const current = await session(tx, ws, analysisId!, runId, true);
         if (!current) throw new Error('Missing source');
         Object.assign(current.doc.media, await attachMedia(tx, ticket, outputs));
-        if (clock?.aspectRatio) {
+        if (clock?.aspectRatio && !ticket.input.aspectRatio) {
           current.doc.analysis.aspectRatio = clock.aspectRatio;
           state!.doc.analysis.aspectRatio = clock.aspectRatio;
         }
@@ -186,9 +233,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
         Object.assign(state!.doc.media, current.doc.media);
       });
     }
-    const actor = await services.authorize(ticket);
-    if (!actor.writable || actor.workspaceId !== ws || actor.memberId !== claim.rows[0].amr_workspace_member_id ||
-      actor.role !== claim.rows[0].amr_workspace_role) throw new Error('Membership changed');
+    const actor = await authorize();
     const active = await db.query("SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 AND status='running'", [ws, jobId]);
     if (!active.rowCount) throw new Error('Job cancelled');
     const cast = kind === 'adapt_cast_generate' ? await services.cast(ticket, actor) : undefined;
@@ -205,7 +250,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       const audioSent = video && hasAudio;
       result.durationSec = durationSec;
       result.evidence = {
-        version: 2, sourceDurationSec, ranges: [{ startSec, endSec }],
+        version: 2, sourceDurationSec, sourceAspectRatio: clock.aspectRatio, ranges: [{ startSec, endSec }],
         coverageMode: result.coverageMode, videoReader: video ? result.modelUsed : undefined,
         audioSent, audioFallback: audioSent ? undefined : hasAudio ? result.audioFallback ?? 'unavailable' : 'no-track',
         reviewCount: 0, captionCount: 0, frameCount: video ? 0 : clock.frameTimes?.length ?? 0,
@@ -220,6 +265,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
         await tx.query(`INSERT INTO tv_materials(workspace_id,material_id,blob_sha256,name) VALUES ($1,$2,$3,$4)`,
           [ws, 'cast-' + jobId, cast.blobSha256, ticket.input.name || 'Cast']);
       } else await complete(tx, ticket, result);
+      await releasePilotGrant(tx, ticket);
       await tx.query("UPDATE tv_dag_runs SET status='succeeded' WHERE workspace_id=$1 AND run_id=$2", [ws, jobId]);
     });
   } catch (error) {
@@ -234,7 +280,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     });
     const record = services.recordFailure;
     if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
-    await failed(db, ticket, code, downloadDetail);
+    await failed(db, ticket, code, downloadDetail, services.publishFailure);
     throw error;
   }
 }

@@ -14,7 +14,7 @@ import type { Locale } from '../i18n/locale';
 import { ApiError, apiRequest, uploadBlobDirect } from './client';
 import { extractApiErrorMessage } from './apiError';
 import { cloudScope, cloudSignal, isCloud } from './cloud';
-import { draftTracker, pollCloudResult, type Submission } from './cloudJobs';
+import { AdaptJobError, draftTracker, pollCloudResult, type Submission } from './cloudJobs';
 import { apiFetch } from './transport';
 import { detectClientSurface, getTrackingRequestHeaders, shouldSuppressServerTracking } from '../tracking/tracert';
 
@@ -396,6 +396,7 @@ export function remakeErrorMessage(
 ): string {
   const code = remakeErrorCode(err);
   if (code && codeMessages && Object.hasOwn(codeMessages, code)) return codeMessages[code];
+  if (err instanceof AdaptJobError) return codeMessages?.GENERATION_FAILED ?? fallback;
   const unreachable = (err instanceof ApiError && err.status === 0) || err instanceof TypeError;
   if (unreachable) return codeMessages?.network ?? fallback;
   if (err instanceof Error && err.message && !GENERIC_JOB_FAILED_RE.test(err.message.trim())) {

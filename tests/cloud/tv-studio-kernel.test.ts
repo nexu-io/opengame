@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { builtAdaptationCanvas } from '../../gateway/cloud/pilot/tv-adaptation.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type {
@@ -16,6 +18,7 @@ import {
   kernelInstructions,
   kernelToolAnnotations,
 } from '../../shared/opendesign-kernel-tools.ts';
+import { requiresPlatformResolver } from '../../packages/opentv-shared/remake-link.ts';
 import { validateInput } from '../../shared/phase1-tools.ts';
 import {
   STUDIO_SPECS,
@@ -31,6 +34,7 @@ import {
   TV_CANVAS_SUMMARY_MAX_BYTES,
   buildCompactTvCanvasSummary,
   inspectTvReferenceUrl,
+  isTvAdaptPlatformHost,
 } from '../../shared/tv-capabilities.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
@@ -83,7 +87,7 @@ function makePilotAuth(overrides: Partial<AuthContext> = {}): AuthContext {
       'exports:write',
       'mcp:tools',
     ],
-    pilotTurn: { chatId: 'chat-tv-1', turnId: 'turn-tv-1' },
+    pilotTurn: { chatId: 'chat-tv-1', turnId: 'og-turn:chat-tv-1:turn-tv-1' },
     ...overrides,
   };
 }
@@ -2587,6 +2591,187 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(nodeIndex[104].id, 'n-shot-104');
   });
 
+  it('OPEND-8749/8750 E2E: canvas_audit inherits project record.aspectRatio when graph omits it, blocks polluted anchors, and passes cleanly after incremental repair before dry-run quoting', async () => {
+    const auth = makePilotAuth();
+    let revisionNum = 1;
+    let liveGraph: TvCanvasGraphDocument = { nodes: [], edges: [] };
+    const projectAspectRatio = '16:9';
+
+    const e2ePort: PilotTvPort = {
+      ...createMockTvPort().port,
+      async getCanvas() {
+        return {
+          projectId: 'tv-proj-e2e',
+          canvasId: 'canvas-e2e',
+          name: 'Widescreen Suspense Ep 1',
+          revision: String(revisionNum),
+          aspectRatio: projectAspectRatio,
+          graph: structuredClone(liveGraph),
+          embedPath: '/opentv-app/projects/tv-proj-e2e/canvas/canvas-e2e?cloud=1&embed=studio',
+        };
+      },
+      async authorCanvas(_actor, input) {
+        if (input.graph) {
+          liveGraph = structuredClone(input.graph);
+        } else if (input.operations?.length) {
+          for (const op of input.operations) {
+            if (op.op === 'disconnect_nodes' && op.edgeId) {
+              liveGraph.edges = liveGraph.edges.filter(e => e.id !== op.edgeId);
+            } else if (op.op === 'connect_nodes' && op.edge) {
+              liveGraph.edges.push(op.edge);
+            } else if (op.op === 'update_node' && op.nodeId && op.data) {
+              const found = liveGraph.nodes.find(n => n.id === op.nodeId);
+              if (found) found.data = { ...found.data, ...op.data };
+            }
+          }
+        }
+        revisionNum += 1;
+        return {
+          requestId: input.requestId,
+          projectId: input.projectId,
+          canvasId: input.canvasId ?? 'canvas-e2e',
+          revision: String(revisionNum),
+          nodeCount: liveGraph.nodes.length,
+          edgeCount: liveGraph.edges.length,
+          graph: structuredClone(liveGraph),
+          embedPath: '/opentv-app/projects/tv-proj-e2e/canvas/canvas-e2e?cloud=1&embed=studio',
+        };
+      },
+      async previewQuote(_actor, input) {
+        return {
+          quoteId: 'q-e2e-anchors',
+          projectId: input.projectId,
+          canvasId: input.canvasId,
+          expectedRevision: input.expectedRevision,
+          batchId: input.batchId,
+          inputFingerprint: 'fp-e2e',
+          baselineCost: '400',
+          retakeCap: '80',
+          maxCost: '480',
+          currency: 'credits',
+          pricedNodeIds: input.nodeIds ?? ['char-lead', 'scene-harbor'],
+          confirmed: false,
+        };
+      },
+    };
+
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: e2ePort });
+
+    // 1. Author flawed widescreen drama graph (omits graph.aspectRatio & node aspectRatio, pollutes anchors with script, mixes TTS stage cue, leaves scene anchor orphan)
+    const authored = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-e2e',
+        canvasId: 'canvas-e2e',
+        requestId: 'req-e2e-1',
+        action: 'canvas_author',
+        params: {
+          expectedRevision: '1',
+          graph: {
+            nodes: [
+              { id: 'scr-1', type: 'script', data: { label: 'Ep 1', prompt: 'Harbor confrontation at dawn.' } },
+              { id: 'char-lead', type: 'image', data: { label: 'Lead Sheet', role: 'character', aspectRatio: '16:9', prompt: 'Neutral turnaround', model: 'nano-banana-3' } },
+              { id: 'scene-harbor', type: 'image', data: { label: 'Harbor Pier', role: 'scene', aspectRatio: '16:9', prompt: 'Misty pier at dawn', model: 'nano-banana-3' } },
+              { id: 'kf-1', type: 'image', data: { label: 'Shot 1 KF', mode: 'image-to-image', prompt: 'Lead poised at pier edge', model: 'nano-banana-3' } },
+              { id: 'vid-1', type: 'video', data: { label: 'Shot 1', mode: 'image-to-video', durationSec: 4, generateAudio: false, prompt: 'Steps forward through mist', model: 'happywan-i2v' } },
+              { id: 'vo-1', type: 'audio', data: { label: 'Shot 1 VO', audioTrackKind: 'voiceover', dialogueText: '（低沉男声，慢速）天亮之前，把证据交出来。', model: 'tts-v2' } },
+              { id: 'ed-1', type: 'editor', data: { label: 'Final Cut', aspectRatio: '16:9', subtitles: [{ startSec: 0.3, endSec: 3.2, text: '天亮之前，把证据交出来。' }] } },
+            ],
+            edges: [
+              { id: 'e-bad-char', source: 'scr-1', target: 'char-lead' },
+              { id: 'e-bad-scene', source: 'scr-1', target: 'scene-harbor' },
+              { id: 'e-char-kf1', source: 'char-lead', target: 'kf-1', targetHandle: 'ref_image' },
+              { id: 'e-kf1-v1', source: 'kf-1', target: 'vid-1', targetHandle: 'first_frame' },
+              { id: 'e-v1-ed', source: 'vid-1', target: 'ed-1' },
+              { id: 'e-vo-ed', source: 'vo-1', target: 'ed-1' },
+            ],
+          },
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(authored.isError, true, JSON.stringify(authored.structuredContent));
+
+    // 2. Run canvas_audit without params.targetAspectRatio -> inherits record.aspectRatio ('16:9') and flags all 4 defect categories
+    const auditBefore = await dispatcher.dispatch(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-proj-e2e', canvasId: 'canvas-e2e', verifier: 'canvas_audit' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(auditBefore.isError, true);
+    const beforeReport = auditBefore.structuredContent as {
+      passed: boolean;
+      stats: { targetAspectRatio?: string; errorCount: number; warningCount: number };
+      issues: Array<{ code: string; nodeId?: string; severity: string }>;
+    };
+    assert.equal(beforeReport.passed, false);
+    assert.equal(beforeReport.stats.targetAspectRatio, '16:9');
+    const beforeCodes = new Set(beforeReport.issues.map(i => i.code));
+    assert.ok(beforeCodes.has('script_anchor_pollution'));
+    assert.ok(beforeCodes.has('missing_node_aspect_ratio'));
+    assert.ok(beforeCodes.has('voiceover_stage_direction'));
+    assert.ok(beforeCodes.has('unlinked_scene_reference'));
+
+    // 3. Apply incremental repair via canvas_author
+    const repaired = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-e2e',
+        canvasId: 'canvas-e2e',
+        requestId: 'req-e2e-2',
+        action: 'canvas_author',
+        params: {
+          expectedRevision: '2',
+          operations: [
+            { op: 'disconnect_nodes', edgeId: 'e-bad-char' },
+            { op: 'disconnect_nodes', edgeId: 'e-bad-scene' },
+            { op: 'connect_nodes', edge: { id: 'e-scene-kf1', source: 'scene-harbor', target: 'kf-1', targetHandle: 'ref_image' } },
+            { op: 'update_node', nodeId: 'kf-1', data: { aspectRatio: '16:9' } },
+            { op: 'update_node', nodeId: 'vid-1', data: { aspectRatio: '16:9' } },
+            { op: 'update_node', nodeId: 'vo-1', data: { dialogueText: '天亮之前，把证据交出来。' } },
+          ],
+        },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(repaired.isError, true, JSON.stringify(repaired.structuredContent));
+
+    // 4. Re-audit -> 0 errors and 0 warnings, then dry-run anchor stage quote succeeds at 0 spend
+    const auditAfter = await dispatcher.dispatch(
+      'opendesign_verify',
+      { studio: 'tv', projectId: 'tv-proj-e2e', canvasId: 'canvas-e2e', verifier: 'canvas_audit' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(auditAfter.isError, true);
+    const afterReport = auditAfter.structuredContent as {
+      passed: boolean;
+      stats: { errorCount: number; warningCount: number };
+      issues: unknown[];
+    };
+    assert.equal(afterReport.passed, true, JSON.stringify(afterReport.issues));
+    assert.equal(afterReport.stats.errorCount, 0);
+    assert.equal(afterReport.stats.warningCount, 0, JSON.stringify(afterReport.issues));
+
+    const dryQuote = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-e2e',
+        canvasId: 'canvas-e2e',
+        action: 'stage_produce',
+        params: { dryRun: true, stage: 'casting', nodeIds: ['char-lead', 'scene-harbor'] },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(dryQuote.isError, true, JSON.stringify(dryQuote.structuredContent));
+    const quoteResult = dryQuote.structuredContent as { dryRun: boolean; queuedJobs: number; confirmationRequired: boolean };
+    assert.equal(quoteResult.dryRun, true);
+    assert.equal(quoteResult.queuedJobs, 0);
+    assert.equal(quoteResult.confirmationRequired, true);
+  });
+
   it('presents interactive branching dramas via explicit storyId, auto-falls back on seed-only canvases, and guards invalid/missing storyIds', async () => {
     const seedOnlyGraph: TvCanvasGraphDocument = {
       aspectRatio: '9:16',
@@ -2743,5 +2928,173 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       { auth, supportsMcpAppsUi: false },
     );
     assert.equal(surfaceWithStory.isError, true);
+  });
+});
+
+describe('Super Agent short-drama conversation', () => {
+  const auth = makePilotAuth({ authUserId: 'auth-1', appUserId: 'app-1', amrWorkspaceMemberId: 'member-1' });
+  const ids = { analysisId: 'source-1', runId: 'run-1' };
+  const videoUrl = 'https://www.bilibili.com/video/BV1vLtj65EvB';
+  const args = (params: Record<string, unknown>) => ({ studio: 'tv', action: 'adapt_drama', params });
+
+  it('routes a source, decision, script and canvas through the same TV tool without production', async () => {
+    const called: string[] = [];
+    const requests: Record<string, unknown>[] = [];
+    const analysis = { id: ids.analysisId, sourceTitle: '演示', logline: '情节'.repeat(1800), suggestions: [{ id: 'q' }, { id: 'r' }] };
+    const draft = { ...ids, revision: 3, shots: [{ index: 1, durationSec: 12 }, { index: 2, durationSec: 18 }] };
+    const port = createHttpPilotTvPort({
+      baseUrl: 'https://tv.internal', serviceToken: 'service',
+      fetchImpl: async (url, init) => {
+        assert.equal(new URL(String(url)).pathname, '/api/internal/opentv/adapt');
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get('x-od-pilot-turn-id'), 'og-turn:chat-tv-1:turn-tv-1');
+        assert.equal(headers.get('x-od-auth-user-id'), 'auth-1');
+        assert.equal(headers.get('x-od-app-user-id'), 'app-1');
+        assert.equal(headers.get('x-od-member-id'), 'member-1');
+        assert.equal(headers.has('cookie'), false);
+        assert.equal(headers.has('authorization'), false);
+        const { subAction, params } = JSON.parse(String(init?.body));
+        called.push(subAction);
+        requests.push(params);
+        if (subAction === 'get') return Response.json({ analysis, activeRunId: ids.runId, runStatus: 'analyzed', status: 'succeeded' });
+        if (subAction === 'build_workflow') return Response.json({
+          ...ids, status: 'succeeded', workflow: {
+            ...draft, projectId: 'proj-1', canvasId: 'canvas-1', adaptedTitle: 'The letter', nodeCount: 2,
+            shots: draft.shots.map(shot => ({ ...shot, dialogue: '一段很长的对白'.repeat(8000) })),
+          },
+        });
+        if (subAction === 'status' && params.jobId === 'job-failed') return Response.json({
+          ...ids, status: 'failed', kind: 'adapt_draft_script', jobId: params.jobId, errorCode: 'ADAPT_DIALOGUE_TIMING_CONFLICT',
+        });
+        if (subAction === 'status') return Response.json({
+          analysis, ...ids, jobId: params.jobId, status: 'succeeded', ...(params.jobId === 'job-b' ? { draft } : {}),
+        });
+        const writing = subAction === 'draft_script';
+        return Response.json({ ...ids, status: 'queued', kind: writing ? 'adapt_draft_script' : 'adapt_analyze', jobId: writing ? 'job-b' : 'job-a' });
+      },
+    });
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: port });
+    const send = async (params: Record<string, unknown>) => {
+      const res = await dispatcher.dispatch('opendesign_studio_action', args(params), { auth, supportsMcpAppsUi: false });
+      assert.notEqual(res.isError, true, JSON.stringify(res.structuredContent));
+      assert.doesNotMatch(JSON.stringify(res.structuredContent), /auth-1|app-1|turn-tv-1/);
+      return res.structuredContent as Record<string, unknown>;
+    };
+    const start = await send({ subAction: 'analyze', videoUrl });
+    assert.equal(start.status, 'queued');
+    assert.equal(start.background, true);
+    assert.match(String(start.nextStep), /Do not poll, resubmit/);
+    assert.equal(requests[0].videoUrl, videoUrl);
+    const done = await send({ subAction: 'status', ...ids, jobId: start.jobId });
+    assert.match(JSON.stringify(done).slice(0, 300), /"phase":"analysis"/);
+    assert.equal(done.runId, ids.runId);
+    assert.equal(done.directionOrder, 'q,r');
+    assert.match(String(done.nextStep), /Honor the current user selection without asking again/);
+    assert.equal(done.background, undefined);
+    const resume = await send({ subAction: 'get', analysisId: ids.analysisId });
+    assert.equal(resume.runId, ids.runId);
+    assert.equal(resume.status, 'succeeded');
+    const writing = await send({ subAction: 'draft_script', ...ids, customDirection: '从妹妹的角度重写', targetDurationSec: 30 });
+    assert.equal(writing.background, true);
+    assert.equal(requests[3].targetDurationSec, 30);
+    assert.equal(requests[3].customDirection, '从妹妹的角度重写');
+    const ready = await send({ subAction: 'status', ...ids, jobId: writing.jobId });
+    assert.match(JSON.stringify(ready).slice(0, 300), /"phase":"draft","revision":3/);
+    assert.match(String(ready.nextStep), /60 seconds per episode/);
+    assert.match(String(ready.nextStep), /expectedDraftRevision/);
+    const canvas = await send({ subAction: 'build_workflow', ...ids, expectedDraftRevision: ready.revision });
+    assert.equal(requests[5].expectedDraftRevision, 3);
+    assert.equal(canvas.nextStep, undefined);
+    assert.equal(canvas.phase, 'workflow');
+    assert.equal(ready.savedDurationSec, 30);
+    assert.equal(canvas.savedDurationSec, ready.savedDurationSec);
+    assert.ok(Buffer.byteLength(JSON.stringify(canvas)) < 2400);
+    assert.equal((canvas.workflow as Record<string, unknown>).shotCount, 2);
+    assert.equal(builtAdaptationCanvas(canvas)?.id, 'tv:proj-1:canvas-1');
+    assert.equal(builtAdaptationCanvas(canvas)?.title, 'The letter');
+    assert.equal(canvas.revision, ready.revision);
+    assert.equal(canvas.canvasId, 'canvas-1');
+    assert.equal(canvas.embedPath, '/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio');
+    const conflict = await send({ subAction: 'status', ...ids, jobId: 'job-failed' });
+    assert.match(String(conflict.nextStep), /dialogue did not fit/);
+    assert.match(String(conflict.nextStep), /explicitly requests a retry.*draft_script once.*without asking again/);
+    assert.match(String(conflict.nextStep), /Do not poll, resubmit/);
+    assert.deepEqual(called, ['analyze', 'status', 'get', 'draft_script', 'status', 'build_workflow', 'status']);
+  });
+
+  it('binds only a verified video in the active chat and verifies the transferred bytes', async () => {
+    const uploadId = 'a-video';
+    const bytes = Buffer.from('chat video bytes');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const seen: string[] = [];
+    const port = createHttpPilotTvPort({
+      baseUrl: 'https://tv.internal', serviceToken: 'service',
+      fetchImpl: async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        seen.push(path);
+        if (path.endsWith('/ingest')) {
+          const headers = new Headers(init?.headers);
+          assert.equal(headers.get('x-od-pilot-turn-id'), 'og-turn:chat-tv-1:turn-tv-1');
+          assert.equal(headers.get('x-od-asset-sha256'), digest);
+          assert.deepEqual(init?.body, bytes);
+          return Response.json({ blobSha256: digest });
+        }
+        assert.deepEqual(JSON.parse(String(init?.body)).params, { subAction: 'analyze', blobSha256: digest });
+        return Response.json({ ...ids, jobId: 'job-1', status: 'queued' });
+      },
+    });
+    const video = { uploadId, filename: 'test.mp4', sizeBytes: bytes.length, mimeType: 'video/mp4', bytes };
+    const invoke = (actor: AuthContext, mimeType = video.mimeType) => dispatchPilotTvTool('opendesign_studio_action',
+      args({ subAction: 'analyze', uploadId }), actor, port, {
+        readChatUploadBytes: async (ctx, input) => {
+          assert.equal(ctx.pilotTurn?.chatId, 'chat-tv-1');
+          assert.equal(input.uploadId, uploadId);
+          return { ...video, mimeType };
+        },
+      });
+    await assert.rejects(invoke(makePilotAuth()), /verified Pilot/);
+    await assert.rejects(invoke(auth, 'image/png'), /Attach a video/);
+    assert.deepEqual(seen, []);
+    const uploaded = await invoke(auth);
+    assert.equal(uploaded.result.status, 'queued');
+    assert.deepEqual(seen, ['/api/internal/opentv/adapt/ingest', '/api/internal/opentv/adapt']);
+  });
+
+  it('restricts Pilot source pages to the TV importer hosts while preserving the generic social URL guard', async () => {
+    const mock = createMockTvPort();
+    const pages = ['www.bilibili.com', 'b23.tv', 'douyin.com', 'youtu.be', 'm.youtube.com', 'xiaohongshu.com', 'xhslink.com', 'tiktok.com'];
+    const blockedOnly = ['bilivideo.com', 'iesdouyin.com', 'douyinvod.com', 'xhscdn.com', 'youtube-nocookie.com', 'tiktokv.com'];
+    const submit = (videoUrl: string) =>
+      dispatchPilotTvTool('opendesign_studio_action', args({ subAction: 'analyze', videoUrl }), auth, mock.port);
+    for (const host of [...pages, ...blockedOnly]) {
+      const url = new URL(`https://${host}/video/123`);
+      assert.equal(inspectTvReferenceUrl(url.href).allowed, false, host);
+      assert.equal(isTvAdaptPlatformHost(host), requiresPlatformResolver(url), host);
+      if (pages.includes(host)) await submit(url.href);
+      else await assert.rejects(submit(url.href), host);
+    }
+    for (const host of ['notbilibili.com', 'youtube.com.example.org', 'b23.tv.']) {
+      assert.equal(isTvAdaptPlatformHost(host), false, host);
+    }
+    await submit('https://x.com/example/status/123');
+    await assert.rejects(submit('https://x.com/example'));
+    assert.equal(mock.calls.adaptDrama, pages.length + 1);
+  });
+
+  it('does not expand platform imports to nested prompts, credentials, unverified sessions or other actions', async () => {
+    const mock = createMockTvPort();
+    for (const [actor, params] of [
+      [makePilotAuth(), { subAction: 'analyze', videoUrl, authUserId: 'auth-1', appUserId: 'app-1' }],
+      [auth, { subAction: 'analyze', videoUrl: videoUrl.replace('www.', 'user:pass@www.') }],
+      [auth, { subAction: 'analyze', videoUrl, title: videoUrl }],
+      [auth, { subAction: 'analyze', storyText: videoUrl }],
+      [auth, { subAction: 'analyze', videoUrl: 'https://127.0.0.1/video.mp4' }],
+      [auth, { subAction: 'analyze', videoUrl, uploadId: 'second' }],
+      [makePilotAuth({ scopes: ['mcp:tools', 'projects:write'] }), { subAction: 'analyze', blobSha256: 'c'.repeat(64) }],
+      [auth, { subAction: 'draft_script', videoUrl }],
+    ] as const) {
+      await assert.rejects(dispatchPilotTvTool('opendesign_studio_action', args(params), actor, mock.port));
+    }
+    assert.equal(mock.calls.adaptDrama, 0);
   });
 });

@@ -8,14 +8,17 @@ import {
   reconcileCloudVideoMediaInputs,
   type CloudVideoImageRole,
 } from '../../pilot/model-capabilities.ts';
-import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { chatTimeoutMs, detectMediaMimeType, digest, isImageEdit, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { confirmedSpecFailure } from './confirmed-spec.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
+  quote_id: string | null;
+  execution_id: string | null;
   job_id: string;
   run_id: string;
   project_id?: string;
@@ -238,12 +241,16 @@ function extractTaskIdFromUnknown409Text(rawText: string): string | null {
 
 async function extractAmrError(response: Response): Promise<JobFailure> {
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-  if (response.status === 401) {
+  return upstreamFailure(response.status, rawCode, rawMessage);
+}
+
+function upstreamFailure(status: number, rawCode: unknown, rawMessage: string): JobFailure {
+  if (status === 401) {
     return { code: 'UPSTREAM_HTTP_401', message: 'The generation service could not authenticate upstream.' };
   }
   return {
-    code: typeof rawCode === 'string' && rawCode.trim() ? rawCode : `UPSTREAM_HTTP_${response.status}`,
-    message: rawMessage.trim() || `Upstream generation request failed (HTTP ${response.status}).`,
+    code: typeof rawCode === 'string' && rawCode.trim() ? rawCode : `UPSTREAM_HTTP_${status}`,
+    message: rawMessage.trim() || `Upstream generation request failed (HTTP ${status}).`,
   };
 }
 
@@ -744,9 +751,7 @@ async function finish(
         updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
       }
     } else if (state === 'failed') {
-      // Always persist concrete errorCode/errorMessage onto the canvas node so failed/timed-out
-      // nodes never silently revert to blank idle state (OPEND-8748).
-      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg);
+      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg, seq);
     }
     return true;
   });
@@ -787,11 +792,12 @@ async function recordUncertainOutcome(
   modality: AmrMediaModality,
   failure: JobFailure,
   phase: 'submit' | 'poll' = 'poll',
+  terminalFailure = failure,
 ) {
   // Only abandon an unacknowledged submission. A known paid task can still be recovered after an outage.
   const expired = !order.task_id && (order.uncertain_ms ?? 0) >= 15 * 60_000;
   if (modality === 'text' || order.task_id === `sync-${order.job_id}` || expired) {
-    await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+    await finish(db, order, 'failed', order.task_id, services, { modality }, terminalFailure);
     return;
   }
   order.pendingReconciliation = true;
@@ -892,11 +898,14 @@ async function persist(
       && Boolean(order.task_id)
       && response.status >= 400 && response.status < 500
       && ![401, 403, 408, 429].includes(response.status);
+    // A failed lookup says nothing about the result of an accepted task. Keep the
+    // original code while reconciling (notably request_state_unknown above).
+    const unconfirmed = { code: 'GENERATION_RESULT_UNCONFIRMED', message: failure.message };
     if (terminalSubmit4xx || terminalPoll4xx) {
-      await finish(db, order, 'failed', order.task_id, services, { modality }, failure, phase);
+      await finish(db, order, 'failed', order.task_id, services, { modality }, terminalSubmit4xx ? failure : unconfirmed, phase);
       return;
     }
-    await recordUncertainOutcome(db, order, services, modality, failure, phase);
+    await recordUncertainOutcome(db, order, services, modality, failure, phase, unconfirmed);
     return;
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -1105,6 +1114,7 @@ async function send(
   services?: Services,
   modality: AmrMediaModality = 'video',
   preserveQuote = false,
+  quoteCapabilities?: Step['quoteCapabilities'],
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
   let response: Response;
@@ -1115,11 +1125,17 @@ async function send(
     if (!services) throw error;
     return;
   }
-  // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
-  // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
-  // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  // A consented cast portrait must not silently become a first frame or be
-  // removed by the fallback. A different input set requires a new quote.
+  // Both queued dispatch and submitVideo load the persisted order. Never change
+  // confirmed inputs or rotate the submission key after a pre-billing rejection.
+  if (response.status === 400 && (order.quote_id || order.execution_id)) {
+    const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
+    const editing = modality === 'image' && isImageEdit(body);
+    const failure = confirmedSpecFailure(rawCode, rawMessage, quoteCapabilities, editing)
+      ?? upstreamFailure(response.status, rawCode, rawMessage);
+    await finish(db, order, 'failed', null, services, { modality }, failure, 'submit');
+    return { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
+  }
+  // Retain one compatibility retry for legacy orders without a quote or protected portraits.
   if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
     let rawMessage = '';
     try {
@@ -1538,7 +1554,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
   }
 
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
-    hasQuotedPortraits(step));
+    hasQuotedPortraits(step), step.quoteCapabilities);
   return typeof delay === 'number' ? delay : undefined;
 }
 

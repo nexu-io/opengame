@@ -3752,7 +3752,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     tokenTtlSec: config.PREVIEW_TOKEN_TTL_SEC,
     ...gamePlayOrigins(config),
     projects: deps.gameProjectReadPort ?? shelfGames ?? undefined,
-    draftPolicy: shelfGames && gameContentSources.includes(shelfGames) ? 'owner-only' : undefined,
+    draftPolicy: shelfGames && gameContentSources.includes(shelfGames) ? 'resource-visibility' : undefined,
     shares: deps.gameShareSnapshotPort ?? publication,
   });
   const gameSearchTemplates: GameTemplateCatalogPort =
@@ -3777,7 +3777,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const gameSearch = new GameSearchService({
     templates: gameSearchTemplates,
     projects: gameSearchProjects,
-    draftPolicy: 'owner-only',
+    draftPolicy: 'resource-visibility',
   });
 
   const externalDesignHandler = externalOpenDesignClient
@@ -4563,6 +4563,16 @@ export function createApiApp(deps: CreateApiAppDeps): {
     authRateLimiter: requestRateLimiter,
     cloudTracking,
     onBrowserLogout: stopPilotSessionsOnLogout(() => (config.OPENGAME_INTERNAL_API_TOKEN ? cloudBridge : null), config.APP_MERGED_SITE_ORIGIN ? authStore : undefined),
+    ...(externalOpenDesignClient
+      ? {
+          onUserLogout: async (identity: { userId: string; appUserId?: string | null; authUserId?: string | null }) => {
+            await externalOpenDesignClient.revokeShareAuthUserSessions({
+              appUserId: identity.appUserId ?? identity.userId,
+              authUserId: identity.authUserId ?? null,
+            });
+          },
+        }
+      : {}),
     onPatRevoked: async tokenId => {
       await authCache.del(amrPilotPatCacheKey(tokenId)).catch(() => {});
       if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
@@ -4646,6 +4656,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     mergedSite: config,
     runtimeRoot,
     documentHeaders: studioEmbeddedDocumentSecurityHeaders,
+    allowSourcemaps,
     // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
     observabilityConfig: config.SENTRY_WEB_DSN?.trim() ? browserObservabilityConfig : null,
     getTrackingConfig: () => cloudTracking.browserConfig(),

@@ -55,7 +55,6 @@ export function downloadCode(error: unknown, signal: AbortSignal) {
 
 const ADAPT_FAILURE_MESSAGES = new Set([
   'Adapt generation rejected',
-  'Adapt output truncated',
   'Invalid adaptation completion stream',
   'Incomplete adaptation completion stream',
   'Adapt completion stream too large',
@@ -65,7 +64,9 @@ const ADAPT_FAILURE_MESSAGES = new Set([
 
 export function adaptErrorCode(value: unknown) {
   if (typeof value !== 'string') return undefined;
+  if (value === 'Adapt output truncated' || value === 'ADAPT_OUTPUT_TRUNCATED') return 'ADAPT_OUTPUT_TRUNCATED';
   if (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || value === 'ADAPT_ANALYSIS_FAILED' ||
+      value === 'ADAPT_DIALOGUE_TIMING_CONFLICT' || value === 'ADAPT_TARGET_DURATION_UNSUPPORTED' || value === 'ADAPT_TARGET_DURATION_MISMATCH' ||
       downloads.has(value) || mediaFailures.has(value)) {
     return value;
   }
@@ -80,7 +81,8 @@ export const adaptErrorKey = (workspace: string, job: string) => 'tv:adapt:error
 export async function tryHint<T>(request: () => Promise<T>) {
   let timer: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([request(), new Promise<undefined>(resolve => {
+    const hint = request().catch(() => undefined);
+    return await Promise.race([hint, new Promise<undefined>(resolve => {
       timer = setTimeout(() => resolve(undefined), 250);
     })]);
   } catch { return undefined; }

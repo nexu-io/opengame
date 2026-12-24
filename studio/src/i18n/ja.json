@@ -1833,7 +1833,7 @@
   "Invite teammates (publish popover)": "チームメンバーを招待",
   "Sharing with teammates? Invite them to collaborate": "チームに共有しますか？招待して共同編集",
   "Invite teammates to review": "チームメンバーをレビューに招待",
-  "Enterprise API": "法人向けAPI",
+  "Router": "法人向けトークン",
   "Get API": "API を取得",
   "Console": "コンソール",
   "Affiliate Program": "アフィリエイト",
@@ -1855,5 +1855,10 @@
   "Join Feishu group": "Feishu グループに参加",
   "Join Discord": "Discord に参加",
   "Contact Support": "サポートに連絡",
-  "Send feedback": "フィードバックを送信"
+  "Send feedback": "フィードバックを送信",
+  "Opening Agent…": "Agent を開いています…",
+  "Loading project…": "プロジェクトを読み込んでいます…",
+  "Close Settings to continue": "続けるには設定を閉じてください",
+  "Waiting for project to finish loading": "プロジェクトの読み込み完了を待っています",
+  "Busy with an active operation": "他の処理が進行中です"
 }

@@ -99,7 +99,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
     retry: vi.fn(),
   };
 
-  it('renders both TV projects and TV media assets and filters by sub-tab, visibility, and search query', async () => {
+  it('renders flat TV projects grid/list without nested media sub-tabs and filters by visibility and search query', async () => {
     await act(async () => {
       root.render(
         <TvAssetsGrid
@@ -113,33 +113,17 @@ describe('TvAssetsSection (OPEND-8412)', () => {
       );
     });
 
+    expect(container.querySelector('.om-tv-asset-subtabs')).toBeNull();
     expect(container.textContent).toContain('Cyber Neon Drama');
     expect(container.textContent).toContain('Private Comic Draft');
-    expect(container.textContent).toContain('hero-shot.png');
-    expect(container.textContent).toContain('opening-cut.mp4');
-    expect(container.textContent).toContain('voiceover.mp3');
-
-    expect(container.textContent).toContain('pilot.fountain');
-    const scriptsBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
-      btn.textContent?.startsWith('Short Drama script'),
-    )!;
-    await act(async () => scriptsBtn.click());
-    expect(container.textContent).toContain('pilot.fountain');
+    expect(container.textContent).not.toContain('hero-shot.png');
     expect(container.textContent).not.toContain('opening-cut.mp4');
-    expect(container.textContent).not.toContain('hero-shot.png');
-    expect(container.textContent).not.toContain('voiceover.mp3');
-
-    // Sub-filter: Videos only
-    const videosBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn =>
-      btn.textContent?.startsWith('Videos'),
-    )!;
-    await act(async () => videosBtn.click());
     expect(container.textContent).not.toContain('pilot.fountain');
-    expect(container.textContent).toContain('opening-cut.mp4');
-    expect(container.textContent).not.toContain('hero-shot.png');
     expect(container.textContent).not.toContain('voiceover.mp3');
+    const coverImg = container.querySelector<HTMLImageElement>('img.om-asset-tv-thumb');
+    expect(coverImg?.getAttribute('src')).toBe('https://cdn.example.test/hero-shot.png');
 
-    // Visibility filter: team only hides private project and its assets
+    // Visibility filter: team only hides private project
     await act(async () => {
       root.render(
         <TvAssetsGrid
@@ -152,11 +136,68 @@ describe('TvAssetsSection (OPEND-8412)', () => {
         />,
       );
     });
-    const allBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find(btn => btn.textContent === 'All')!;
-    await act(async () => allBtn.click());
     expect(container.textContent).toContain('Cyber Neon Drama');
     expect(container.textContent).not.toContain('Private Comic Draft');
-    expect(container.textContent).not.toContain('voiceover.mp3');
+
+    // Search query filters projects
+    await act(async () => {
+      root.render(
+        <TvAssetsGrid
+          data={sampleData}
+          query="Private"
+          visibilityFilter="all"
+          isTeamWorkspace
+          sort="newest"
+          viewMode="grid"
+        />,
+      );
+    });
+    expect(container.textContent).toContain('Private Comic Draft');
+    expect(container.textContent).not.toContain('Cyber Neon Drama');
+  });
+
+  it('supports bulk selection in TvProjectsRow without navigating away and disables non-owner team cards', async () => {
+    const toggled: string[] = [];
+    const selected = new Set<string>(['proj-drama-1']);
+    const dataWithNonOwner: MyTvWorkspace = {
+      ...sampleData,
+      projects: [
+        sampleData.projects![0],
+        { ...sampleData.projects![1], isOwner: false },
+      ],
+    };
+
+    await act(async () => {
+      root.render(
+        <TvProjectsRow
+          data={dataWithNonOwner}
+          isTeamWorkspace
+          selection={{
+            active: true,
+            isSelected: id => selected.has(id),
+            onToggle: id => toggled.push(id),
+          }}
+          onViewAll={vi.fn()}
+        />,
+      );
+    });
+
+    const tiles = [...container.querySelectorAll<HTMLElement>('.om-asset-tile[data-project-card]')];
+    expect(tiles).toHaveLength(2);
+    const ownedTile = tiles.find(tile => tile.textContent?.includes('Cyber Neon Drama'))!;
+    const nonOwnerTile = tiles.find(tile => tile.textContent?.includes('Private Comic Draft'))!;
+    expect(ownedTile.getAttribute('data-selectable')).toBe('true');
+    expect(ownedTile.getAttribute('data-selected')).toBe('true');
+    expect(ownedTile.querySelector('.om-asset-select-check[data-checked]')).not.toBeNull();
+
+    expect(nonOwnerTile.getAttribute('data-select-disabled')).toBe('true');
+    expect(nonOwnerTile.querySelector<HTMLButtonElement>('button.om-asset-open')?.disabled).toBe(true);
+    expect(nonOwnerTile.querySelector('.om-asset-select-check')).toBeNull();
+
+    await act(async () => {
+      ownedTile.querySelector<HTMLButtonElement>('button.om-asset-open')?.click();
+    });
+    expect(toggled).toEqual(['proj-drama-1']);
   });
 
   it('renders TvProjectsRow shelf with cover thumbnails and triggers onViewAll', async () => {

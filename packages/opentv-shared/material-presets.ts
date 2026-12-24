@@ -10,7 +10,7 @@ export const MATERIAL_CATEGORY_TABS: Array<{
   { id: 'palette', label: '配色', labelEn: 'Palettes' },
   { id: 'composition', label: '构图', labelEn: 'Composition' },
   { id: 'rhythm', label: '节奏', labelEn: 'Rhythm' },
-  { id: 'camera', label: '相机', labelEn: 'Camera' },
+  { id: 'camera', label: '运镜', labelEn: 'Camera' },
 ];
 
 export const OFFICIAL_MATERIAL_PRESETS: MaterialPreset[] = [

@@ -1,11 +1,10 @@
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
-import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { metrics } from '../../metrics.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { storage, temporaryKey } from '../../storage/index.ts';
-import { channel } from '../gen/queue.ts';
+import { channel, publishJobSnapshots } from '../gen/queue.ts';
 import { processMedia, stitchProgressKey, type MediaJob } from './jobs.ts';
 import { objects } from './objects.ts';
 import { mediaConfig } from './runtime.ts';
@@ -62,64 +61,16 @@ const worker = new Worker<MediaJob | { workspaceId: string; uploadId: string }>(
           }),
         ).catch(() => {});
       }
-      if (progressJob && !retry) {
-        await events.del(stitchProgressKey(progressJob.workspaceId, progressJob.jobId)).catch(() => {});
-      }
-      if (stitchJob && stitchJob.projectId && stitchJob.jobId) {
-        const canvasId = stitchJob.canvasId ?? result.updatedCanvas?.canvasId ?? '';
-        await events.publish(
-          channel(stitchJob.workspaceId) + 'proj:' + stitchJob.projectId,
-          JSON.stringify({
-            type: 'job:progress',
-            projectId: stitchJob.projectId,
-            canvasId,
-            nodeId: stitchJob.nodeId ?? '',
-            jobId: stitchJob.jobId,
-            payload: {
-              job: {
-                id: stitchJob.jobId,
-                runId: stitchJob.runId ?? '',
-                projectId: stitchJob.projectId,
-                canvasId,
-                nodeId: stitchJob.nodeId ?? '',
-                status: 'succeeded',
-              },
-            },
-            timestamp: new Date().toISOString(),
-          }),
-        ).catch(() => {});
-      }
       return result;
-    } catch (error) {
+    } finally {
       if (progressJob && !retry) {
         await events.del(stitchProgressKey(progressJob.workspaceId, progressJob.jobId)).catch(() => {});
       }
-      if (stitchJob && stitchJob.projectId && stitchJob.jobId) {
-        const errorMessage = error instanceof Error ? sanitizeSafeText(error.message).slice(0, 500) : 'Media processing failed';
-        await events.publish(
-          channel(stitchJob.workspaceId) + 'proj:' + stitchJob.projectId,
-          JSON.stringify({
-            type: 'job:progress',
-            projectId: stitchJob.projectId,
-            canvasId: stitchJob.canvasId ?? '',
-            nodeId: stitchJob.nodeId ?? '',
-            jobId: stitchJob.jobId,
-            payload: {
-              job: {
-                id: stitchJob.jobId,
-                runId: stitchJob.runId ?? '',
-                projectId: stitchJob.projectId,
-                canvasId: stitchJob.canvasId ?? '',
-                nodeId: stitchJob.nodeId ?? '',
-                status: retry ? 'queued' : 'failed',
-                ...(retry ? {} : { errorCode: 'MEDIA_STITCH_FAILED', errorMessage }),
-              },
-            },
-            timestamp: new Date().toISOString(),
-          }),
-        ).catch(() => {});
+      if (stitchJob?.jobId) {
+        await publishJobSnapshots(db, events, stitchJob.workspaceId, [stitchJob.jobId]).catch(() => {
+          // fail-open: preserve the media result or original processing error.
+        });
       }
-      throw error;
     }
   }
   const { workspaceId, uploadId } = job.data;

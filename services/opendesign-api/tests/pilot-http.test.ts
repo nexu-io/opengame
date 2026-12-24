@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/app.js';
 import { randomToken } from '../src/auth/common.js';
+import { createOpenGameIdentityResolver } from '../src/auth/opengame-resolver.js';
 import { authRoutes } from '../src/auth/routes.js';
 import type { Sessions } from '../src/auth/session.js';
 import type { PilotHttpService, PilotRunInput, PilotRunView } from '../src/pilot/http.js';
@@ -13,7 +14,7 @@ const origin = 'https://design.test';
 const start = { requestId: 'req', text: 'Save this layout' };
 const scope = { 'x-od-workspace-id': 'team', 'x-od-workspace-member-id': 'member' };
 
-async function fixture(t: TestContext, enabled = true) {
+async function fixture(t: TestContext, enabled = true, unified = false) {
   const env = {
     NODE_ENV: 'test', APP_PUBLIC_ORIGIN: origin, OIDC_ISSUER: 'https://issuer.test',
     OIDC_CLIENT_ID: 'design', OIDC_CLIENT_SECRET: randomToken(), OIDC_CALLBACK_URL: origin + '/auth/callback',
@@ -64,8 +65,19 @@ async function fixture(t: TestContext, enabled = true) {
   const server = createApp('https://preview.test', { postgres: undefined, redis: undefined, storage: undefined }, {
     db: { async query() { throw Error('unexpected query'); }, async withTransaction() { throw Error('unexpected transaction'); } },
     shelf: createMemoryShelf(), appPublicOrigin: origin, ...(enabled && { pilotRuns }),
+    ...(unified && { identityResolver: createOpenGameIdentityResolver({
+      baseUrl: 'https://host.test', serviceToken: randomToken(), appPublicOrigin: origin,
+      async fetcher(_, init) {
+        const { cookie } = JSON.parse(String(init?.body));
+        if (cookie !== 'om_session=' + token) return Response.json({ authenticated: false }, { status: 401 });
+        return Response.json({
+          authenticated: true, sessionId: 'session', credentialRevision: 'v1',
+          user: { authUserId: 'sub', appUserId: 'actor' }, activeWorkspaceId: 'team', workspaces: [workspace],
+        });
+      },
+    }) }),
     bindAuthorize() { throw Error('Pilot requires the browser credential'); },
-  }, authRoutes(env, sessions));
+  }, unified ? undefined : authRoutes(env, sessions));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
@@ -75,15 +87,20 @@ async function fixture(t: TestContext, enabled = true) {
   function request(path: string, body?: unknown, extra: Record<string, string> = {}) {
     return client('http://127.0.0.1:' + port + path, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { origin, cookie: 'od_session=' + token, ...scope, 'content-type': 'application/json', ...extra },
+      headers: { origin, cookie: (unified ? 'om_session=' : 'od_session=') + token, ...scope, 'content-type': 'application/json', ...extra },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
   }
   return { request, calls, state };
 }
 
-test('Pilot binds the selected workspace to the authenticated browser and returns public fields only', async t => {
-  const { request, calls } = await fixture(t);
+function testBothModes(name: string, run: (t: TestContext, unified: boolean) => Promise<void>) {
+  test('standalone: ' + name, t => run(t, false));
+  test('unified: ' + name, t => run(t, true));
+}
+
+testBothModes('Pilot binds the selected workspace to the authenticated browser and returns public fields only', async (t, unified) => {
+  const { request, calls } = await fixture(t, true, unified);
   const submitted = await request(base, start, { 'x-dev-user-id': 'other', 'x-od-workspace-role': 'owner' });
   assert.equal(submitted.status, 200);
   assert.equal(submitted.headers.get('cache-control'), 'no-store');
@@ -97,13 +114,13 @@ test('Pilot binds the selected workspace to the authenticated browser and return
   for (const { actor, workspaceId, expectedMemberId, projectId, requestId } of calls) {
     assert.deepEqual([workspaceId, expectedMemberId, projectId, requestId], ['team', 'member', 'project', 'req']);
     assert.deepEqual([actor.credentialKind, actor.credentialId, actor.credentialRevision, actor.authUserId, actor.appUserId],
-      ['session', 'session', 'v1', 'sub', 'actor']);
+      ['session', unified ? 'opengame:session' : 'session', 'v1', 'sub', 'actor']);
     assert.equal(actor.allows({ workspaceId: 'personal', action: 'pilot.start', projectId, requestId }), false);
   }
 });
 
-test('writes require a browser session and same origin even if other credentials are presented', async t => {
-  const { request, calls } = await fixture(t);
+testBothModes('writes require a browser session and same origin even if other credentials are presented', async (t, unified) => {
+  const { request, calls } = await fixture(t, true, unified);
   for (const path of [base, base + '/req/cancel']) {
     for (const source of ['', 'null', 'https://other.test']) {
       assert.equal((await request(path, {}, { origin: source })).status, 403);

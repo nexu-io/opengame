@@ -1850,10 +1850,15 @@
   "Priority queue on Pro+": "Pro 以上享高速队列",
   "Faster generation & builds": "更快出图与构建",
   "Contact Support": "联系客服",
-  "Enterprise API": "企业API",
+  "Router": "企业Token",
   "Year-End Sale": "年终特惠",
   "Upgrade your plan": "升级套餐",
   "View plans": "查看套餐",
   "Save up to 60% on annual plans": "年付套餐享低至 4 折优惠",
-  "Send feedback": "问题反馈"
+  "Send feedback": "问题反馈",
+  "Opening Agent…": "正在打开 Agent…",
+  "Loading project…": "正在加载项目…",
+  "Close Settings to continue": "请先关闭设置面板",
+  "Waiting for project to finish loading": "等待项目加载完成",
+  "Busy with an active operation": "当前有进行中的操作，请稍候"
 }

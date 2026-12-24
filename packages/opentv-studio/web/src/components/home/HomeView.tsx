@@ -34,7 +34,7 @@ import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
 import { getAgentModelItems } from '@shared/agent-utils';
 import {
@@ -46,7 +46,7 @@ import {
 import { normalizeTrackingAgentId, normalizeTrackingModelId } from '@shared/tracking-config';
 import type { AgentExecutionMode, AspectRatio, MentionItem } from '@shared/types';
 import { publicSkillTrackingId } from '@shared/skill-catalog';
-import { buildWorkspacePath } from '../../router/paths';
+import { adaptationTarget, buildWorkspacePath, pathToHomeTab } from '../../router/paths';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { useSkillsStore } from '../../store/useSkillsStore';
@@ -154,8 +154,18 @@ export function HomeView() {
     }
     trackUiClick('home_composer', 'open_agent_picker', { model_id: modelId });
   }, [drafts]);
-  const scope = agentDraftScope(accountStatus);
-  const storageKey = homeDraftKey(accountStatus);
+  const location = useLocation();
+  const accountScope = agentDraftScope(accountStatus);
+  const embedded = isCloud() && isStudioEmbed() && window.self !== window.top;
+  const canAdapt = !isCloud() || cloudEnabled('AdaptStudio');
+  const [adaptChoice, setAdaptChoice] = useState<{ key: string; active: boolean }>();
+  const choiceKey = JSON.stringify([accountScope, location.key]);
+  const choice = adaptChoice?.key === choiceKey ? adaptChoice.active : undefined;
+  const fromBookmark = embedded && canAdapt && pathToHomeTab(location.pathname) === 'remake';
+  const target = fromBookmark && choice === undefined ? adaptationTarget(location.search) : undefined;
+  // Opening a saved adaptation must never inherit or clear a separate home draft.
+  const scope = target ? JSON.stringify([accountScope, target.analysisId, target.runId]) : accountScope;
+  const storageKey = target ? undefined : homeDraftKey(accountStatus);
   const [texts, updateTexts] = useState<Record<string, string>>({});
   // Show the submitted draft while setup awaits confirmation without copying it to the signed-in account.
   const setupPrompt = useAppStore(s => s.modal?.kind === 'provider-setup' && s.modal.pendingAction?.kind === 'home-launch'
@@ -190,26 +200,27 @@ export function HomeView() {
   const setStagedFiles = useCallback((next: React.SetStateAction<StagedLocalFile[]>) => {
     updateFiles(prev => ({ ...prev, [scope]: typeof next === 'function' ? next(prev[scope] ?? []) : next }));
   }, [scope]);
-  const canAdapt = !isCloud() || cloudEnabled('AdaptStudio');
-  const [adaptChoice, setAdaptChoice] = useState<{ scope: string; enabled: boolean }>();
   const [analyzing, setAnalyzing] = useState(false);
   const scrape = cloudEnabled('YtDlpScrape');
-  const capabilities = useRemakeCapabilities(scrape, canAdapt && /https?:\/\//i.test(prompt));
-  const reference = detectReference(prompt, stagedFiles.map(item => item.file), capabilities.validationMode);
+  // The host Agent owns link resolution. A failed legacy capability check must
+  // not turn a recognized video link into an ordinary creation request.
+  const capabilities = useRemakeCapabilities(scrape, !embedded && canAdapt && /https?:\/\//i.test(prompt));
+  const reference = detectReference(prompt, stagedFiles.map(item => item.file), embedded ? 'platform' : capabilities.validationMode);
   const adaptActive = useRef(false);
   useEffect(() => {
     adaptActive.current = true;
     return () => { adaptActive.current = false; };
   }, []);
-  const adapting = canAdapt && (adaptChoice?.scope === scope ? adaptChoice.enabled : reference.auto);
-  const previewLink = adapting && !stagedFiles.length && !isApiMounted() && scrape ? reference.link : null;
+  const adapting = canAdapt && (choice ?? (fromBookmark || reference.auto));
+  const chatAdaptation = embedded && adapting;
+  const previewLink = !embedded && adapting && !stagedFiles.length && !isApiMounted() && scrape ? reference.link : null;
   const preview = useLinkPreview(previewLink);
   const adaptCopy = t.remake.studio;
   const changeAdapt = () => {
-    setAdaptChoice({ scope, enabled: !adapting });
+    setAdaptChoice({ key: choiceKey, active: !adapting });
     composerInputRef.current?.focus();
   };
-  const launchAdapt = async (files: File[]) => {
+  const launchStandaloneAdaptation = async (files: File[]) => {
     setCreating(true);
     setAnalyzing(true);
     try {
@@ -248,7 +259,7 @@ export function HomeView() {
       setCreating(false);
     }
   };
-  const launchLabel = adapting
+  const launchLabel = chatAdaptation ? t.home.adaptSend : adapting
     ? previewLink && !preview.preview ? adaptCopy.previewLink : adaptCopy.submit
     : t.home.composerLaunch;
   const [composerDragging, setComposerDragging] = useState(false);
@@ -574,7 +585,7 @@ export function HomeView() {
 
   const stageComposerFiles = (fileList: FileList | File[] | null) => {
     const incoming = fileList ? Array.from(fileList) : [];
-    if (analyzing || !incoming.length) return;
+    if (writeDisabled || !incoming.length) return;
     const isZh = locale === 'zh-CN';
     const next = [...stagedFilesRef.current];
     let skippedUnsupported = 0;
@@ -677,13 +688,13 @@ export function HomeView() {
   const handleComposerLaunch = async () => {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
-    if (writeDisabled || (reference.url && capabilities.loading) || (!trimmedPrompt && filesToUpload.length === 0)) return;
-    if (adapting) {
+    if (writeDisabled || (reference.url && capabilities.loading) || (!target && !trimmedPrompt && filesToUpload.length === 0)) return;
+    if (adapting && !embedded) {
       closePopovers();
-      await launchAdapt(filesToUpload);
+      await launchStandaloneAdaptation(filesToUpload);
       return;
     }
-    if (filesToUpload.some(file => file.size > MAX_UPLOAD_FILE_BYTES)) {
+    if (filesToUpload.some(file => file.size > MAX_UPLOAD_FILE_BYTES && (!chatAdaptation || validateVideo(file)))) {
       pushToast(t.home.largeVideo, 'warning');
       return;
     }
@@ -703,8 +714,24 @@ export function HomeView() {
         : `Please inspect and work with my attached file(s): ${filesToUpload.map((f) => f.name).join(', ')}.`);
     closePopovers();
     if (isCloud()) {
+      const listingHistory = !target && !filesToUpload.length && trimmedPrompt === t.home.adaptHistoryPrompt;
+      if (chatAdaptation && !target && !listingHistory) {
+        trackUiClick('remake', 'analyze_reference', {
+          option_value: reference.link ? 'link' : filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
+        });
+      }
       await launchCloudPrompt({
-        prompt: effectivePrompt,
+        prompt: chatAdaptation ? trimmedPrompt : effectivePrompt,
+        adaptation: chatAdaptation ? {
+          target,
+          list: listingHistory,
+          introduction: listingHistory ? '' : target ? t.home.adaptResumePrompt : t.home.adaptPrompt,
+          multipleVideos: t.home.adaptOneVideo,
+          invalidVideo: t.remake.studio.invalidFile,
+          uploadError: t.cloud.failed,
+          scriptLabel: t.home.adaptScriptLabel,
+          invalidSource: t.home.sourceError,
+        } : undefined,
         files: filesToUpload.length > 0 ? filesToUpload : undefined,
         aspectRatio,
         executionMode,
@@ -714,7 +741,12 @@ export function HomeView() {
         navigate,
         setCreating,
         fallbackError: t.cloud.failed,
-        onSuccess: () => { setPrompt(''); clearStagedFiles(); },
+        onSuccess: () => {
+          setPrompt('');
+          clearStagedFiles();
+          setAdaptChoice(fromBookmark ? { key: choiceKey, active: false } : undefined);
+          draftTracking.reset(scope);
+        },
         onError: msg => pushToast(msg, 'error'),
       });
       return;
@@ -958,7 +990,7 @@ export function HomeView() {
                 items={stagedFiles.filter(item => item.previewUrl)} remove={removeStagedFile} />
               <div className="otv-source-text">
                 <ComposerAttachmentTray
-                  readOnly={analyzing || readOnly}
+                  readOnly={writeDisabled}
                   items={otherFiles}
                   isZh={isZh}
                   onRemove={removeStagedFile}
@@ -968,8 +1000,17 @@ export function HomeView() {
                   <div className="otv-agent-chips-row otv-home-chips-row">
                     {adapting && (
                       <Button type="button" variant="plain" className="otv-source-intent" disabled={busy}
-                        aria-label={t.home.cancelAdapt} onClick={changeAdapt}>
-                        <RiFilmLine size={13} />{t.app.adaptDrama}<RiCloseLine size={12} />
+                        data-testid="home-exit-adaptation" aria-label={t.home.cancelAdapt} onClick={changeAdapt}>
+                        <RiFilmLine size={13} />{target ? t.home.adaptResume : t.app.adaptDrama}<RiCloseLine size={12} />
+                      </Button>
+                    )}
+                    {chatAdaptation && !target && !prompt.trim() && !stagedFiles.length && (
+                      <Button type="button" variant="plain" className="otv-mode-status-chip" disabled={writeDisabled}
+                        onClick={() => {
+                          setPrompt(t.home.adaptHistoryPrompt);
+                          composerInputRef.current?.focus();
+                        }}>
+                        {t.home.adaptHistory}
                       </Button>
                     )}
                     {executionMode !== 'auto' && (
@@ -1027,11 +1068,11 @@ export function HomeView() {
                   {preview.preview?.title || new URL(reference.link).hostname}
                 </span>}
                 <textarea
-                  readOnly={analyzing || readOnly}
+                  readOnly={writeDisabled}
                   ref={composerInputRef}
                   rows={1}
-                  aria-label={t.home.composerPlaceholder}
-                  placeholder={adapting
+                  aria-label={target ? t.home.adaptResumePlaceholder : t.home.composerPlaceholder}
+                  placeholder={target ? t.home.adaptResumePlaceholder : adapting
                     ? stagedFiles.length ? t.home.adaptDirection : t.home.adaptPlaceholder
                     : t.home.composerPlaceholder}
                   value={setupPrompt ?? prompt}
@@ -1334,7 +1375,7 @@ export function HomeView() {
                   variant="primary"
                   size="sm"
                   className="rounded-full"
-                  disabled={writeDisabled || (!!reference.url && capabilities.loading) || (!prompt.trim() && stagedFiles.length === 0)}
+                  disabled={writeDisabled || (!!reference.url && capabilities.loading) || (!target && !prompt.trim() && stagedFiles.length === 0)}
                   aria-busy={busy || undefined}
                   onClick={() => void handleComposerLaunch()}
                   title={readOnly ? readOnlyTitle : launchLabel}
@@ -1566,7 +1607,9 @@ export function HomeView() {
             )}
           </div>
 
-          <HomeExamples adapting={adapting} onAdapt={canAdapt ? changeAdapt : undefined} prompt={prompt} inputRef={composerInputRef} example={example} busy={busy} />
+          {!target && (
+            <HomeExamples adapting={adapting} onAdapt={canAdapt ? changeAdapt : undefined} prompt={prompt} inputRef={composerInputRef} example={example} busy={busy} />
+          )}
         </div>
       </section>
 

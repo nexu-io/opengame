@@ -1,3 +1,5 @@
+import { cloudErrorCode, failureMessage, nodeActionCode, nodeKey } from '@/store/cloudFailures';
+import { quoteSpecCode } from '@shared/quote-spec';
 import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
@@ -5,11 +7,13 @@ import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Handle, Position, useStore, useUpdateNodeInternals } from '@xyflow/react';
+import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
 import RiKey2Line from 'open-design-ui/icons/key-2-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiLoginBoxLine from 'open-design-ui/icons/login-box-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiTimeLine from 'open-design-ui/icons/time-line';
 import { Button } from 'open-design-ui/button';
@@ -23,16 +27,20 @@ import {
 import { validateCanvasNodeMediaHealth } from '@shared/node-validation';
 import type { CanvasNodeData, NodeType } from '@shared/types';
 import { membership } from '@/i18n/membership';
+import { getTaskQueueCopy } from '@/i18n/task-queue';
 import { isPaidMultimodalPlan } from '@/utils/monetization';
-import { planLabel, useAppStore } from '@/store/useAppStore';
+import { classifyJobMediaType, projectNodeTaskState } from '@/store/taskQueueEngine';
+import { isCloudWorkspaceReadOnly, planLabel, useAppStore } from '@/store/useAppStore';
 import { useI18n } from '@/store/useI18n';
 import { formatUserError, isContentSafetyError } from '@/utils/errorDisplay';
 import { AttributedOutboundLink } from '../../common/AttributedOutboundLink';
 import { createTrackingEntryId, trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
 import { NodeGenerationOverlay } from '../../common/LoadingStates';
+import { resolveTrackedSmoothProgress, useSmoothProgressClock } from '../../common/useSmoothProgress';
 import { focusCanvasNode, getNodeTypeIcon } from '../../drawers/NodeListDrawer';
 import { useCanvasInteraction } from '../CanvasInteractionContext';
+import { getScriptToAnchorViolation } from '../canvasGuardrails';
 import { useNodeRunAvailability } from '../useMissingAccountModel';
 import { NodeActions } from './NodeActions';
 import { RecoverableMedia } from './RecoverableMedia';
@@ -47,6 +55,11 @@ interface NodeFrameProps {
   widthOverride?: number;
   layoutSignature?: string;
   eyebrowRight?: string;
+  eyebrowAlert?: {
+    label: string;
+    title: string;
+    testId?: string;
+  };
   onPreview?: () => void;
   retryPreview?: () => void;
   children: React.ReactNode;
@@ -62,15 +75,31 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   widthOverride,
   layoutSignature,
   eyebrowRight,
+  eyebrowAlert,
   onPreview,
   retryPreview,
   children,
 }) => {
   const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
+  const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
+  const locale = useAppStore((s) => s.locale);
+  // The graph can lag a retry or arrive before the first job snapshot.
+  const cloud = isCloud();
+  const latest = outcome ?? safeData;
+  const failure = cloud && latest.status === 'error' ? latest : undefined;
+  const cloudError = failure && failureMessage(failure, locale);
+  const unconfirmed = failure && cloudErrorCode(failure) === 'generation_result_unconfirmed';
   data = safeData;
+  if (failure) {
+    data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
+  } else if (cloud && (safeData.status === 'error' || safeData.errorCode || safeData.errorMessage)) {
+    const status = outcome?.status;
+    data = { ...safeData, errorCode: undefined, errorMessage: undefined,
+      status: safeData.status !== 'error' ? safeData.status
+        : status === 'running' || status === 'queued' || status === 'completed' ? status : 'idle' };
+  }
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
-  const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const activeCanvas = useAppStore((s) =>
     s.activeProjectId && s.activeCanvasId
@@ -90,8 +119,12 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const openSettings = useAppStore((s) => s.openSettings);
   const canLogin = useAppStore(s => s.canLogin);
   const t = useI18n();
+  const tqCopy = getTaskQueueCopy(locale);
+  const jobs = useAppStore((s) => s.jobs);
+  const workspaceReadOnly = useAppStore((s) => isCloudWorkspaceReadOnly(s.accountStatus));
   const loginOpenDesign = useAppStore((s) => s.loginOpenDesign);
   const [hovered, setHovered] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [readyPreview, setReadyPreview] = useState('');
   const asset = retryPreview ? data.outputAssets?.[0] : undefined;
   const previewKey = asset && activeCanvas ? JSON.stringify([
@@ -129,27 +162,73 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     };
   }, []);
 
-  const isActive = data.status === 'running';
-  const isQueued = data.status === 'queued';
+  const nodeSnapshot = useMemo(
+    () => ({ id, type: nodeType, position: { x: 0, y: 0 }, data }),
+    [id, nodeType, data],
+  );
+  const nodeTaskState = useMemo(
+    () =>
+      projectNodeTaskState({
+        node: nodeSnapshot,
+        projectId: activeProjectId,
+        canvasId: activeCanvas?.id,
+        jobs,
+        locale,
+        workspaceReadOnly,
+        isCloudMode: isCloud(),
+        canRunDirector: cloudEnabled('CanvasDirector'),
+      }),
+    [nodeSnapshot, activeProjectId, activeCanvas?.id, jobs, locale, workspaceReadOnly],
+  );
+
+  const isActive = nodeTaskState.effectiveStatus === 'running';
+  const isQueued = nodeTaskState.effectiveStatus === 'queued';
   const isBusy = isActive || isQueued;
   const isUploading = data.uploadState === 'uploading';
-  const isError = data.status === 'error';
+  const isError = nodeTaskState.effectiveStatus === 'error';
+  const effectiveErrorCode = nodeTaskState.errorCode ?? data.errorCode;
+  const smoothClockNow = useSmoothProgressClock(isActive);
+  const eyebrowProgressPct = useMemo(() => {
+    if (!isActive) return 0;
+    const targetJob = nodeTaskState.activeJob ?? {
+      id: `node:${id}`,
+      status: 'running' as const,
+      progress: 1,
+      startedAt: new Date(smoothClockNow).toISOString(),
+      runningStartedAt: new Date(smoothClockNow).toISOString(),
+    };
+    const mediaType = classifyJobMediaType(
+      nodeTaskState.activeJob ?? {
+        id: `node:${id}`,
+        projectId: activeProjectId ?? '',
+        canvasId: activeCanvas?.id ?? '',
+        nodeId: id,
+        kind: nodeType === 'editor' ? 'stitch' : 'node',
+        status: 'running',
+        progress: 1,
+        startedAt: targetJob.startedAt,
+      },
+      { type: nodeType },
+    );
+    return resolveTrackedSmoothProgress(targetJob, mediaType, smoothClockNow).percent;
+  }, [isActive, nodeTaskState.activeJob, id, activeProjectId, activeCanvas?.id, nodeType, smoothClockNow]);
+
   const batchWarning = isError && data.batchWarning && warningCount(data.batchCount);
   const pricingEnabled = useAppStore(s => s.runtimeConfig.featureFlags.pricingPageEnabled);
   const errorHookId =
-    data.errorCode === 'insufficient_balance'
+    effectiveErrorCode === 'insufficient_balance'
       ? 'node_402_topup'
-      : data.errorCode === 'tier_limit_exceeded'
+      : effectiveErrorCode === 'tier_limit_exceeded'
         ? 'node_403_upgrade'
-        : data.errorCode === 'auth_expired'
+        : effectiveErrorCode === 'auth_expired'
           ? 'session_expired_401'
           : null;
   const [errorEntryId, setErrorEntryId] = useState<string>(() => createTrackingEntryId());
   useElementViewed(
-    Boolean(isError && errorHookId) && (pricingEnabled || data.errorCode === 'auth_expired'),
+    Boolean(isError && errorHookId) && (pricingEnabled || effectiveErrorCode === 'auth_expired'),
     isError && errorHookId ? `node_err:${id}:${errorHookId}` : null,
     'canvas_node_error',
-    data.errorCode === 'auth_expired' ? 'signin_cta' : 'paywall_cta',
+    effectiveErrorCode === 'auth_expired' ? 'signin_cta' : 'paywall_cta',
     errorHookId
       ? {
           hook_id: errorHookId,
@@ -159,25 +238,34 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         }
       : undefined,
   );
-  const tierFailure = data.errorCode === 'tier_limit_exceeded';
+  const tierFailure = effectiveErrorCode === 'tier_limit_exceeded';
   const currentPlan = useAppStore(s => tierFailure && s.accountStatus?.signedIn ? planLabel(s) : undefined);
   const showTierUpgrade = currentPlan && !isPaidMultimodalPlan(currentPlan);
-  const errorMessage = tierFailure
+  const errorMessage = cloudError ?? (tierFailure
     ? membership[locale].tierFailure
-    : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
-  const rejectedInput = isError && !data.errorCode && (nodeType === 'video' || nodeType === 'image') &&
-    !!errorMessage && isContentSafetyError(errorMessage);
+    : nodeTaskState.failedJob
+      ? nodeTaskState.errorMessage
+      : mediaLimitMessage(effectiveErrorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
+  const failedJob = nodeTaskState.failedJob;
+  const failureCode = failure?.errorCode ?? failedJob?.errorCode ?? effectiveErrorCode;
+  // Public job snapshots omit diagnostics. Only reuse details from the same canvas attempt.
+  const job = outcome ?? failedJob;
+  const savedDetail = !job || job.id === safeData.lastJobId ? safeData.errorMessage : undefined;
+  const failureDetail = job?.errorMessage || savedDetail || failedJob?.error || failedJob?.message || '';
+  const policyStage = failureCode?.toUpperCase() === 'CONTENT_POLICY_VIOLATION' &&
+    (failureDetail === 'output_policy_rejected' || failureDetail === 'input_policy_rejected')
+    ? failureDetail : undefined;
+  const policyError = policyStage && failureMessage({ errorCode: policyStage }, locale);
+  const rejectedInput = isError && (nodeType === 'video' || nodeType === 'image') &&
+    (policyStage ? policyStage === 'input_policy_rejected' : failure ? cloudErrorCode(failure) === 'input_policy_rejected'
+      : isContentSafetyError(failureDetail, failureCode));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));
-  const errorSummary = data.errorCode === 'auth_expired'
-    ? isZh ? 'OpenDesign 登录已过期，提示词已保留' : 'OpenDesign session expired (prompt preserved)'
-    : errorMessage || (isZh ? '生成失败，请重试' : 'Generation failed. Try again.');
-  const isStale = data.status === 'completed' && data.stale === true;
-  const nodeSnapshot = useMemo(
-    () => ({ id, type: nodeType, position: { x: 0, y: 0 }, data }),
-    [id, nodeType, data],
-  );
+  const errorSummary = effectiveErrorCode === 'auth_expired'
+    ? tqCopy.errors.sessionExpired
+    : errorMessage || tqCopy.errors.generationFailed;
+  const isStale = data.status === 'completed' && data.stale === true && !isError && !isBusy;
   const modelAvailability = useNodeRunAvailability(nodeSnapshot);
   const mediaIssue = useMemo(
     () =>
@@ -188,7 +276,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
       }),
     [activeCanvas, nodeSnapshot, locale, activeEntities, canvasMediaHealth],
   );
-  const busy = useAppStore(s => cloudNodeBusy(s.jobs, s.activeProjectId, s.activeCanvasId, id));
+  const busy = isBusy || cloudNodeBusy(jobs, activeProjectId, activeCanvas?.id ?? null, id);
   const directorCloudRedirect =
     nodeType === 'director' && !cloudEnabled('CanvasDirector')
       ? (isZh ? '云端分镜拆解已统一由左侧 SuperAgent 执行' : 'Storyboard breakdown runs via Super Agent on the left in cloud mode')
@@ -200,6 +288,11 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
       : !modelAvailability.ready
         ? modelAvailability.reason
         : mediaIssue?.message;
+  const canShowQuickRetry =
+    isError &&
+    nodeTaskState.canRetry &&
+    !runDisabledReason &&
+    effectiveErrorCode !== 'auth_expired';
 
   const portMode = canvasPortMode(nodeSnapshot);
   const inputPorts = useMemo(
@@ -216,23 +309,34 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     updateNodeInternals(id);
   }, [id, hasInput, hasOutput, widthOverride, layoutSignature, updateNodeInternals]);
 
+  const activeConnectNode = useMemo(
+    () =>
+      activeConnect
+        ? activeCanvas?.nodes.find((n) => n.id === activeConnect.nodeId)
+        : undefined,
+    [activeCanvas?.nodes, activeConnect],
+  );
+
+  const isPairAllowed = (direction: 'target' | 'source'): boolean => {
+    if (!activeConnect) return false;
+    if (direction === 'target' && activeConnect.handleType === 'source') {
+      if (!canNodesConnect(activeConnect.nodeType, nodeType, portMode)) return false;
+      return !getScriptToAnchorViolation(activeConnectNode, nodeSnapshot, activeCanvas, activeEntities);
+    }
+    if (direction === 'source' && activeConnect.handleType === 'target') {
+      if (!canNodesConnect(nodeType, activeConnect.nodeType, activeConnect.nodeMode)) return false;
+      return !getScriptToAnchorViolation(nodeSnapshot, activeConnectNode, activeCanvas, activeEntities);
+    }
+    return false;
+  };
+
   const getPortCompatClass = (
     direction: 'target' | 'source',
   ): 'compatible' | 'incompatible' | '' => {
     if (!activeConnect) return '';
     if (activeConnect.nodeId === id) return '';
     if (activeConnect.handleType === direction) return 'incompatible';
-    if (direction === 'target' && activeConnect.handleType === 'source') {
-      return canNodesConnect(activeConnect.nodeType, nodeType, portMode)
-        ? 'compatible'
-        : 'incompatible';
-    }
-    if (direction === 'source' && activeConnect.handleType === 'target') {
-      return canNodesConnect(nodeType, activeConnect.nodeType, activeConnect.nodeMode)
-        ? 'compatible'
-        : 'incompatible';
-    }
-    return '';
+    return isPairAllowed(direction) ? 'compatible' : 'incompatible';
   };
 
   const isPortPending = (direction: 'downstream' | 'upstream'): boolean =>
@@ -246,8 +350,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     activeConnect &&
       activeConnect.nodeId !== id &&
       (activeConnect.handleType === 'source'
-        ? canNodesConnect(activeConnect.nodeType, nodeType, portMode)
-        : canNodesConnect(nodeType, activeConnect.nodeType, activeConnect.nodeMode)),
+        ? isPairAllowed('target')
+        : isPairAllowed('source')),
   );
   const isConnectTargetHovered = isConnectDropTarget && hovered;
   const connectTargetSide = isConnectTargetHovered
@@ -373,8 +477,10 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         takeCount > 1 && 'otv-node-has-takes',
         errorNumber && 'preflight-error',
       )}
+      data-unconfirmed={unconfirmed || undefined}
       data-connect-target={isConnectTargetHovered ? 'true' : undefined}
       data-connect-side={connectTargetSide}
+      data-node-status={nodeTaskState.effectiveStatus}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={widthOverride ? { width: widthOverride } : undefined}
@@ -397,6 +503,30 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         </div>
 
         <div className="otv-node-eyebrow-right">
+          {isActive && (
+            <span
+              className="otv-badge otv-badge-cyan otv-node-status-pill"
+              data-testid={`node-status-pill-${id}`}
+            >
+              {eyebrowProgressPct}%
+            </span>
+          )}
+          {isQueued && (
+            <span
+              className="otv-badge otv-node-status-pill"
+              data-testid={`node-status-pill-${id}`}
+            >
+              {tqCopy.eyebrowQueued}
+            </span>
+          )}
+          {isError && (
+            <span
+              className="otv-badge otv-badge-danger otv-node-status-pill"
+              data-testid={`node-status-pill-${id}`}
+            >
+              {tqCopy.eyebrowFailed}
+            </span>
+          )}
           {takeCount > 1 && (
             <Button
               type="button"
@@ -443,6 +573,16 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
             >
               <span>{t.workspace.regenerate}</span>
             </Button>
+          )}
+          {eyebrowAlert && (
+            <span
+              className="otv-node-eyebrow-alert"
+              title={eyebrowAlert.title}
+              data-testid={eyebrowAlert.testId}
+            >
+              <RiAlertLine size={11} aria-hidden="true" />
+              <span>{eyebrowAlert.label}</span>
+            </span>
           )}
           {eyebrowRight && <span className="otv-node-eyebrow-meta">{eyebrowRight}</span>}
         </div>
@@ -512,7 +652,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
           <NodeGenerationOverlay
             nodeId={id}
             nodeType={nodeType}
-            status={data.status}
+            status={nodeTaskState.effectiveStatus}
+            activeJob={nodeTaskState.activeJob}
             isZh={isZh}
           />
         )}
@@ -527,31 +668,64 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
 
       {isError && (() => {
         const isOtherWorkspaceTierFailure =
-          data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
-        const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
-        const displayError =
-          data.errorCode === 'auth_expired'
+          effectiveErrorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
+        const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(effectiveErrorCode, isZh);
+        const quoteError = failureCode === quoteSpecCode ? t.quoteSpec(failureDetail) : undefined;
+        const displayError = quoteError ?? policyError ?? cloudError ?? (
+          effectiveErrorCode === 'auth_expired'
             ? errorSummary
             : isOtherWorkspaceTierFailure
               ? errorMessage
-              : mediaLimitErr ??
-                formatUserError(errorMessage || errorSummary, locale, {
-                  errorCode: data.errorCode, batchWarning: !!batchWarning,
-                  context: 'node',
-                });
+              : failedJob && !rejectedInput
+                ? errorSummary
+                : mediaLimitErr ??
+                  formatUserError(failureDetail || errorSummary, locale, {
+                    errorCode: failureCode, batchWarning: !!batchWarning,
+                    context: 'node',
+                  }));
         return (
-        <div role="alert" className="otv-node-error-strip nodrag" title={localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
-              <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary">{displayError}</span>
+        <div
+          role="alert"
+          className="otv-node-error-strip nodrag"
+          data-variant={unconfirmed ? 'warning' : undefined}
+          data-testid={`node-error-strip-${id}`}
+          title={unconfirmed ? undefined : rejectedInput ? displayError : quoteError ?? policyError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}
+        >
+          <div className="otv-node-error-body">
+            <div className="otv-node-error-row">
+              <div className="otv-node-error-copy">
+                <RiErrorWarningLine size={12} className="otv-node-error-icon" aria-hidden="true" />
+                <span className="otv-node-error-summary" data-wrap-error={quoteError || policyError || rejectedInput ? true : undefined}>{displayError}</span>
+              </div>
+              {!unconfirmed && canShowQuickRetry && (
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="otv-node-error-retry-btn"
+                  data-testid={`node-retry-btn-${id}`}
+                  disabled={retrying}
+                  onClick={async (event) => {
+                    event.stopPropagation();
+                    if (retrying) return;
+                    setRetrying(true);
+                    try {
+                      await runNode(id);
+                    } finally {
+                      setRetrying(false);
+                    }
+                  }}
+                >
+                  <RiRefreshLine size={11} className={retrying ? 'otv-spin' : undefined} aria-hidden="true" />
+                  <span>{retrying ? tqCopy.retrying : tqCopy.retry}</span>
+                </Button>
+              )}
             </div>
             {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (
               <Button
                 type="button"
-                size="xs"
-                variant="secondary"
+                variant="plain"
+                className="otv-node-error-retry-btn"
                 style={{ alignSelf: 'flex-start' }}
                 data-testid="node-edit-rejected-input"
                 onClick={event => {
@@ -568,14 +742,14 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                 {t.workspace.editRejectedInput}
               </Button>
             )}
-            {(data.errorCode === 'insufficient_balance' ||
+            {(effectiveErrorCode === 'insufficient_balance' ||
               showTierUpgrade ||
-              data.errorCode === 'auth_expired') && (
+              effectiveErrorCode === 'auth_expired') && (
               <div
                 style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-6)' }}
-                data-testid={`node-error-cta-${data.errorCode}`}
+                data-testid={`node-error-cta-${effectiveErrorCode}`}
               >
-                {data.errorCode === 'insufficient_balance' && (
+                {effectiveErrorCode === 'insufficient_balance' && (
                   <AttributedOutboundLink
                     targetKind="billing_recharge"
                     hookId="node_402_topup"
@@ -608,7 +782,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                     <span>{isZh ? '升级 Plus 解锁' : 'Upgrade to Plus'}</span>
                   </AttributedOutboundLink>
                 )}
-                {data.errorCode === 'auth_expired' && (
+                {effectiveErrorCode === 'auth_expired' && (
                   <Button
                     type="button"
                     variant="primary"
@@ -621,11 +795,11 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                     <span>{isZh ? '重新登录' : 'Sign in again'}</span>
                   </Button>
                 )}
-                {!isCloud() && data.errorCode !== 'auth_expired' && (
+                {!isCloud() && effectiveErrorCode !== 'auth_expired' && (
                   <Button
                     type="button"
-                    variant="secondary"
-                    size="sm"
+                    variant="plain"
+                    className="otv-node-error-retry-btn"
                     icon={<RiKey2Line size={11} aria-hidden="true" />}
                     onClick={() => {
                       if (errorHookId) {

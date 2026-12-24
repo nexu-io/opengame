@@ -1,3 +1,4 @@
+import { tvPublicHref, tvRoute } from '../../../../shared/tv-route.ts';
 import { toPublic } from '../../../../shared/public-base.ts';
 import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
@@ -19,6 +20,11 @@ function getAppRouter() {
       ? EMBED_BASE
       : undefined;
     appRouter = createAppRouter(basename);
+    // Link, NavLink and useHref share this formatter. Leave history and navigate inside the frame.
+    if (basename && isStudioEmbed()) {
+      const createHref = appRouter.createHref;
+      appRouter.createHref = to => tvPublicHref(createHref(to), basename, toPublic('/studios/tv'));
+    }
   }
   return appRouter;
 }
@@ -53,28 +59,14 @@ export function App() {
       });
     }
 
-    const toRelativeRoute = (pathname: string, search: string) => {
-      const relPath = toRelativePath(pathname);
-      const parsed = parseWorkspacePath(relPath);
-      if (parsed?.viewMode === 'interactive' && search) {
-        const params = new URLSearchParams(search);
-        const filtered = new URLSearchParams();
-        const story = params.get('story')?.trim();
-        const mode = params.get('mode')?.trim().toLowerCase();
-        if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) filtered.set('story', story);
-        if (mode === 'edit' || mode === 'split' || mode === 'play') filtered.set('mode', mode);
-        const serialized = filtered.toString();
-        if (serialized) return `${relPath}?${serialized}`;
-      }
-      return relPath;
+    const routePath = ({ pathname, search }: { pathname: string; search: string }) =>
+      tvRoute(toRelativePath(pathname) + search).path;
+    const notify = (path: string) => {
+      window.parent.postMessage({ type: 'opentv:route', path }, window.location.origin);
     };
-
-    const notify = (pathname: string, search: string) => {
-      window.parent.postMessage({ type: 'opentv:route', path: toRelativeRoute(pathname, search) }, window.location.origin);
-    };
-    notify(router.state.location.pathname, router.state.location.search);
+    notify(routePath(router.state.location));
     const unsubscribe = router.subscribe((state) => {
-      notify(state.location.pathname, state.location.search);
+      if (state.navigation.state === 'idle') notify(routePath(state.location));
     });
     const handleHostMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
@@ -89,10 +81,10 @@ export function App() {
         return;
       }
       if (data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;
-      const target = data.path.startsWith('/') && !data.path.startsWith('//') ? data.path : '/';
-      const currentRel = toRelativeRoute(router.state.location.pathname, router.state.location.search);
+      const target = tvRoute(data.path).path;
+      const currentRel = routePath(window.location);
       if (target !== currentRel) {
-        void router.navigate(target);
+        void router.navigate(target, { replace: true });
       }
     };
     window.addEventListener('message', handleHostMessage);

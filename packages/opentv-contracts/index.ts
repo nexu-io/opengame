@@ -278,6 +278,12 @@ export interface TvInternalQuoteCard {
   alreadyCovered?: boolean;
   skippedActiveNodeIds?: string[];
   skippedCompletedNodeIds?: string[];
+  /** True when the quote preview targets only 0-credit renderable editor nodes (OPEND-8760). */
+  editorOnly?: boolean;
+  /** Target renderable editor node IDs for a 0-credit editor-only preview. */
+  editorNodeIds?: string[];
+  /** Renderable editor node IDs ready to stitch when all paid nodes on the canvas are already covered. */
+  readyEditorNodeIds?: string[];
   expiresAt?: string;
 }
 
@@ -308,15 +314,25 @@ export interface TvInternalProduceResponse {
   retake?: boolean;
 }
 
-/** 0-credit internal editor auto-edit & direct FFmpeg stitch contract (OPEND-8745). */
+export interface TvInternalEditorStitchJobItem {
+  jobId: string;
+  runId?: string;
+  nodeId: string;
+  status: string;
+  reused?: boolean;
+}
+
+/** 0-credit internal editor auto-edit & direct FFmpeg stitch contract (OPEND-8745, OPEND-8760). */
 export interface TvInternalEditorStitchRequest {
   requestId?: string;
   workspaceId: string;
+  workspaceType?: 'personal' | 'team';
   memberId?: string;
   role?: string;
   projectId: string;
   canvasId?: string;
   nodeId?: string;
+  nodeIds?: string[];
   expectedRevision?: string;
   editorTimeline?: Record<string, unknown>;
   packaging?: Record<string, unknown>;
@@ -340,16 +356,24 @@ export interface TvInternalEditorStitchRequest {
 export interface TvInternalEditorStitchResponse {
   jobId: string;
   runId: string;
+  executedRunId?: string;
   projectId: string;
   canvasId: string;
   nodeId: string;
   revision: string;
-  status: 'queued';
+  status: 'queued' | string;
+  stage?: 'stitch';
   zeroCredit: true;
+  costCredits?: '0';
+  editorNodeIds?: string[];
+  jobIds?: string[];
+  jobs?: TvInternalEditorStitchJobItem[];
   embedPath: string;
 }
 
 export interface TvInternalJobRecord {
+  errorCode?: string;
+  errorMessage?: string;
   jobId: string;
   runId: string;
   projectId: string;

@@ -1,3 +1,5 @@
+import { publicFailureCode } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
+import { adaptErrorCode, parseMediaFailure } from '../../adapt-errors.ts';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { Pool } from 'pg';
@@ -91,6 +93,7 @@ export type Transport = Omit<ReturnType<typeof transport>, 'enqueueMedia'> & {
 };
 
 export interface JobView {
+  runCreatedAt?: Date;
   id: string;
   runId: string;
   projectId: string;
@@ -105,14 +108,14 @@ export interface JobView {
 }
 
 export const jobView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
-  r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
+  r.created_at AS "runCreatedAt", r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
   j.error_code AS "errorCode", j.error_message AS "errorMessage"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id) WHERE j.workspace_id = $1`;
 
 export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.project_id AS "projectId",
   r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
   j.error_code AS "errorCode", j.error_message AS "errorMessage",
-  r.created_at AS "createdAt",
+  r.created_at AS "createdAt", r.created_at AS "runCreatedAt",
   lo.task_id AS "upstreamTaskId", lo.status AS "upstreamStatus"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
   LEFT JOIN LATERAL (
@@ -121,6 +124,36 @@ export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.
     ORDER BY o.order_seq DESC LIMIT 1
   ) lo ON true
   WHERE j.workspace_id = $1`;
+
+// Legacy failures can have neither field. Use the same fallback on every read and event.
+export function jobResponse(job: JobView): JobView {
+  // Diagnostics can include provider text even while an order is being reconciled.
+  if (job.status !== 'failed') {
+    const errorCode = job.errorCode == null ? job.errorCode : publicFailureCode(job.errorCode);
+    return job.errorMessage == null && job.errorCode === errorCode ? job : { ...job, errorCode, errorMessage: null };
+  }
+  if (job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
+    const errorCode = adaptErrorCode(job.errorCode) ?? 'GENERATION_FAILED';
+    const detail = job.nodeId === 'adapt_analyze' && job.errorMessage
+      ? parseMediaFailure(errorCode + '|' + job.errorMessage).detail : undefined;
+    return { ...job, errorCode, errorMessage: detail ?? null };
+  }
+  return { ...job, errorCode: publicFailureCode(job.errorCode), errorMessage: null };
+}
+
+function publishProgress(events: Pick<Redis, 'publish'>, ws: string, job: JobView) {
+  return events.publish(channel(ws) + 'proj:' + job.projectId, JSON.stringify({
+    type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
+    jobId: job.id, payload: { job: jobResponse(job) }, timestamp: new Date().toISOString(),
+  }));
+}
+
+// Read the committed status and run timestamp, even if a worker beat the enqueue notification.
+export async function publishJobSnapshots(db: Pool, events: Pick<Redis, 'publish'>, ws: string, ids: string[]) {
+  if (!ids.length) return;
+  const { rows } = await db.query<JobView>(jobView + ' AND j.job_id = ANY($2::text[])', [ws, ids]);
+  await Promise.all(rows.map(job => publishProgress(events, ws, job)));
+}
 
 const blocked = new Set(['failed', 'cancelled', 'cancelling', 'skipped_upstream_failed']);
 
@@ -216,17 +249,15 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     if (job.status === 'cancelled' || job.status === 'skipped_upstream_failed') {
       await bus.queue.remove(ticketKey(ws, job.id));
     }
-    await bus.client.publish(channel(ws) + 'proj:' + job.projectId, JSON.stringify({
-      type: 'job:progress', projectId: job.projectId, canvasId: job.canvasId, nodeId: job.nodeId,
-      jobId: job.id, payload: { job }, timestamp: new Date().toISOString(),
-    }));
+    await publishProgress(bus.client, ws, job);
   }
   // Emit a deterministic terminal batch wakeup event when all jobs in a run finish (OPEND-8748).
   if (jobs.length > 0 && (runStatus === 'succeeded' || runStatus === 'failed' || runStatus === 'cancelled')) {
     const first = jobs[0];
     const failedNodes = jobs
       .filter(j => j.status === 'failed')
-      .map(j => ({ nodeId: j.nodeId, jobId: j.id, errorCode: j.errorCode ?? 'GENERATION_FAILED', errorMessage: j.errorMessage ?? 'Generation failed.' }));
+      .map(jobResponse)
+      .map(({ nodeId, id, errorCode, errorMessage }) => ({ nodeId, jobId: id, errorCode, errorMessage }));
     await bus.client.publish(channel(ws) + 'proj:' + first.projectId, JSON.stringify({
       type: 'run:completed',
       projectId: first.projectId,

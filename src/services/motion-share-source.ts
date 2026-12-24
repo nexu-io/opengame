@@ -5,6 +5,7 @@ import { buildPublishBundle, MAX_PUBLISH_BYTES, MAX_PUBLISH_FILES } from '../../
 import { cloudDataDir, cloudDataKey, listCloudDataOwners } from '../../shared/cloud-data-dir.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { WorkspaceStore } from '../../workspace.ts';
+import { canManageWorkspaceResourceShare, type ResourceVisibility } from '../auth/resource-visibility.ts';
 import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
@@ -18,6 +19,8 @@ type MotionAsset = { data: Buffer; filename: string; mimeType: string };
 type MotionFile = { path: string; size: number; read(): Promise<Buffer> };
 export interface MotionShareSource {
   title: string;
+  ownerUserId?: string | null;
+  visibility?: ResourceVisibility | null;
   appOrigin?: string;
   files(): Promise<MotionFile[]>;
   resolveAsset(assetId: string, versionId: string): Promise<MotionAsset>;
@@ -33,13 +36,30 @@ export function createMotionSourceLoader(deps: {
   return async (auth: AuthContext, id: string): Promise<MotionShareSource> => {
     if (id !== 'project' && !isUuid(id)) throw missing();
     const [project] = id === 'project' ? [] : await deps.db.select({
-      owner: projects.ownerUserId, workspace: projects.workspaceId, title: projects.title, trashed: projects.trashed,
+      owner: projects.ownerUserId,
+      workspace: projects.workspaceId,
+      visibility: projects.visibility,
+      title: projects.title,
+      trashed: projects.trashed,
     }).from(projects).where(eq(projects.id, id)).limit(1);
     if (project) {
-      if (project.owner !== auth.userId || project.workspace !== auth.workspaceId) throw forbidden();
+      const visibility: ResourceVisibility | null =
+        project.visibility === 'private' || project.visibility === 'team' ? project.visibility : null;
+      if (
+        !canManageWorkspaceResourceShare(auth, {
+          workspaceId: project.workspace,
+          ownerUserId: project.owner,
+          visibility,
+        })
+      ) {
+        throw forbidden();
+      }
       if (project.trashed) throw missing();
       return {
-        title: project.title, appOrigin: deps.appOrigin,
+        title: project.title,
+        ownerUserId: project.owner,
+        visibility,
+        appOrigin: deps.appOrigin,
         files: async () => (await deps.files.listFiles(auth, id, { allowTrashed: false })).map(file => ({
           path: file.path, size: file.sizeBytes,
           read: () => deps.files.readBinaryBlob(auth.workspaceId, file.blobScope, file.sha256, MAX_PUBLISH_BYTES),

@@ -356,3 +356,43 @@ describe('SimpleMarkdown collapsible code blocks', () => {
     }
   });
 });
+
+describe('SimpleMarkdown nested inline formatting', () => {
+  it('recursively renders inline code and emphasis inside bold, italic, and strikethrough spans without leaking raw backticks', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(createElement(SimpleMarkdown, {
+          content: [
+            'Model: **`doubao-seedance-2-6`** and **flagship `seedream-5.0` with *emphasis* inside**.',
+            '',
+            'Italic *`byteplus-tts-2` voice* and deleted ~~`deprecated-model` option~~.',
+          ].join('\n'),
+        }));
+      });
+
+      const strongs = [...host.querySelectorAll('strong')];
+      expect(strongs).toHaveLength(2);
+      expect(strongs[0].querySelector('code.om-sa-inline-code')?.textContent).toBe('doubao-seedance-2-6');
+      expect(strongs[0].textContent).toBe('doubao-seedance-2-6');
+      expect(strongs[1].querySelector('code.om-sa-inline-code')?.textContent).toBe('seedream-5.0');
+      expect(strongs[1].querySelector('em')?.textContent).toBe('emphasis');
+
+      const ems = [...host.querySelectorAll('em')];
+      expect(ems.some(el => el.querySelector('code.om-sa-inline-code')?.textContent === 'byteplus-tts-2')).toBe(true);
+
+      const del = host.querySelector('del.om-sa-md-del');
+      expect(del?.querySelector('code.om-sa-inline-code')?.textContent).toBe('deprecated-model');
+
+      // Zero raw markdown backticks leaked into rendered text.
+      expect(host.textContent).not.toContain('`');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    }
+  });
+});

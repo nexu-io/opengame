@@ -1,3 +1,5 @@
+import { quoteSpecCode, readQuoteSpec } from '../../../../../packages/opentv-shared/quote-spec.ts';
+import { quoteSpec } from '../i18n/quote-spec.ts';
 import { DISPLAY_NAMES } from '../../../../../packages/opentv-shared/brand.ts';
 import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
@@ -20,6 +22,8 @@ export function registerTemplateMediaMessage(fn: TemplateMediaMessage) {
 }
 
 export type UserErrorCode =
+  | 'CONTENT_POLICY_VIOLATION'
+  | typeof quoteSpecCode
   | 'insufficient_balance'
   | 'tier_limit_exceeded'
   | 'auth_expired'
@@ -28,7 +32,7 @@ export type UserErrorCode =
 
 export interface FormatUserErrorOptions {
   batchWarning?: boolean;
-  errorCode?: UserErrorCode;
+  errorCode?: string;
   context?: 'node' | 'agent' | 'toast' | 'general';
 }
 
@@ -86,7 +90,7 @@ function hasCjk(text: string): boolean {
   return /[\u4e00-\u9fff]/.test(text);
 }
 
-function formatByErrorCode(code: UserErrorCode, raw: string, isZh: boolean): string {
+function formatByErrorCode(code: string, raw: string, isZh: boolean): string {
   if (code === 'insufficient_balance') {
     const credits = extractRequiredCredits(raw);
     if (credits) {
@@ -113,9 +117,10 @@ function formatByErrorCode(code: UserErrorCode, raw: string, isZh: boolean): str
       ? '同时运行的视频生成任务已达上限，请等待当前任务完成后重试'
       : 'Video generation concurrency limit reached. Wait for a running video to finish and try again.';
   }
-  return isZh
+  if (code === 'rate_limited') return isZh
     ? '当前生成请求较多，请稍候几秒再试（未扣费）'
     : 'Too many requests right now. Wait a few seconds and try again (not charged).';
+  return '';
 }
 
 const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
@@ -158,12 +163,21 @@ const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
 
 // Content moderation rejections, including input-image privacy checks
 // (e.g. `input_policy`, `InputImageSensitiveContentDetected.PrivacyInformation`).
-function displayPolicy(raw: string) {
-  return /^内容未通过审核|^提示词或参考图触发了安全审核/.test(raw) ? 'content_policy' : contentPolicyCategory(raw);
+function displayPolicy(raw: string, code?: string) {
+  const category = contentPolicyCategory(raw);
+  if (category) return category;
+  if (code?.toUpperCase() === 'CONTENT_POLICY_VIOLATION') return 'content_policy';
 }
 
-export function isContentSafetyError(raw: string): boolean {
-  return displayPolicy(raw) !== undefined;
+export function isContentSafetyError(raw: string, code?: string): boolean {
+  return displayPolicy(raw, code) !== undefined;
+}
+
+export function formatQuoteError(raw: string, locale: Locale, code?: string) {
+  if (raw.startsWith(quoteSpecCode + ': ')) return quoteSpec[locale](raw.slice(quoteSpecCode.length + 2));
+  if (code === quoteSpecCode || (raw.endsWith('request a new quote.') && readQuoteSpec(raw).field !== 'settings')) {
+    return quoteSpec[locale](raw);
+  }
 }
 
 export function formatUserError(
@@ -175,8 +189,19 @@ export function formatUserError(
   const raw = extractRawMessage(input);
   const context = opts?.context ?? 'general';
 
+  const quote = formatQuoteError(raw, locale, opts?.errorCode);
+  if (quote) return quote;
+  const policy = displayPolicy(raw, opts?.errorCode);
+  if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
+  if (policy) {
+    return isZh
+      ? '内容未通过审核，请修改提示词或更换参考图。'
+      : 'Content review failed. Edit the prompt or replace the reference image.';
+  }
+
   if (opts?.errorCode) {
-    return formatByErrorCode(opts.errorCode, raw, isZh);
+    const known = formatByErrorCode(opts.errorCode, raw, isZh);
+    if (known) return known;
   }
 
   if (!raw) {
@@ -355,15 +380,6 @@ export function formatUserError(
     return isZh
       ? '视频续写需要连接源视频，并选择支持续写的视频模型'
       : 'Video extension requires a source video and a model that supports extend mode.';
-  }
-
-  // 14. Content Safety / Moderation
-  const policy = displayPolicy(raw);
-  if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
-  if (policy) {
-    return isZh
-      ? '内容未通过审核，请修改提示词或更换参考图。'
-      : 'Content review failed. Edit the prompt or replace the reference image.';
   }
 
   // 15. Connector / Vela / OpenDesign Upload & Download

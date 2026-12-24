@@ -15,6 +15,7 @@ export const enRemakeInput = {
   previewBusy: 'Reading video…',
   previewHint: 'Download and preview before AI analysis. Up to 500 MB.',
   linkErrors: {
+    GENERATION_FAILED: 'Generation failed. Please try again.',
     MODEL_TIMEOUT: 'The model took too long to respond. Your input is saved. Try again later.',
     ADAPT_ANALYSIS_FAILED: 'Could not analyze this video right now. Retry or upload a local video.',
     INSUFFICIENT_BALANCE: 'Not enough credits for this step. Your input is saved. Check your balance or plan before retrying.',
@@ -62,6 +63,7 @@ export const zhRemakeInput = {
   previewBusy: '正在读取视频…',
   previewHint: '先下载并预览视频，确认后再用 AI 拆解。最大 500 MB。',
   linkErrors: {
+    GENERATION_FAILED: '生成失败，请重试',
     MODEL_TIMEOUT: '模型响应超时，已保留输入，请稍后重试。',
     ADAPT_ANALYSIS_FAILED: '视频智能拆解暂时失败，请重试或上传本地视频。',
     INSUFFICIENT_BALANCE: '当前账号余额或套餐额度不足，已保留输入。请确认额度后重试。',

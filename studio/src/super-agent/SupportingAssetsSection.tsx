@@ -35,12 +35,13 @@ import {
   isRemoteReadyLiveJob,
   normalizeDisplayLiveVisualJobs,
   resolveFrozenRemoteElapsedMs,
+  resolveLiveMediaFailureReason,
 } from './liveMediaPresentation';
 import { isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness';
 import { useLiveImageThumbRetry, useSupportingAssetDownload } from './supportingMediaHooks';
 import './liveMedia.css';
 import { RiArrowDownSLine, RiArrowLeftSLine, RiArrowRightSLine, RiBox3Line, RiCloseLine, RiDownload2Line, RiExternalLinkLine, RiFilmLine, RiFolderOpenLine, RiImageLine, RiLoader4Line, RiPauseFill, RiPlayFill } from 'open-design-ui/icons';
-export { formatLiveMediaStageLabel };
+export { formatLiveMediaStageLabel, resolveLiveMediaFailureReason };
 
 export type SupportingModalityFilter = 'all' | 'image' | '3d' | 'video' | 'audio';
 
@@ -588,6 +589,7 @@ function LiveVisualJobCard({
   const frozenElapsedMs = isRemoteReady ? resolveFrozenRemoteElapsedMs(job) : undefined;
   const hasRealProgress = isActiveLoading && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
   const stageText = formatLiveMediaStageLabel(t, job, false);
+  const failureReason = resolveLiveMediaFailureReason(t, job);
   const visualModality: 'image' | '3d' | 'video' =
     job.modality === '3d' ? '3d' : job.modality === 'video' ? 'video' : 'image';
   const badge = visualBadgeSpec(visualModality, t);
@@ -649,6 +651,11 @@ function LiveVisualJobCard({
             >
               <span className="om-sa-live-visual-stage-text" title={stageText}>{stageText}</span>
             </span>
+            {failureReason && (
+              <span className="om-sa-live-visual-error" title={failureReason}>
+                {failureReason}
+              </span>
+            )}
           </div>
         )}
 
@@ -876,6 +883,7 @@ function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
   const frozenElapsedMs = isRemoteReady ? resolveFrozenRemoteElapsedMs(job) : undefined;
   const hasRealProgress = isActiveLoading && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
   const stageText = formatLiveMediaStageLabel(t, job, false);
+  const failureReason = resolveLiveMediaFailureReason(t, job);
   const kindKey = audioKindLabelKey(inferAudioKindFromCapability(job.capabilityId));
 
   return (
@@ -908,16 +916,30 @@ function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
         />
       </span>
 
-      <div className="om-sa-live-audio-main">
-        <strong className="om-sa-audio-title">{job.title}</strong>
-        {kindKey && <span className="om-sa-audio-kind">{t(kindKey)}</span>}
+      <div className={failureReason ? 'om-sa-live-audio-main om-sa-live-audio-main--with-error' : 'om-sa-live-audio-main'}>
+        {failureReason ? (
+          <>
+            <div className="om-sa-live-audio-heading">
+              <strong className="om-sa-audio-title">{job.title}</strong>
+              {kindKey && <span className="om-sa-audio-kind">{t(kindKey)}</span>}
+            </div>
+            <span className="om-sa-live-audio-error" title={failureReason}>
+              {failureReason}
+            </span>
+          </>
+        ) : (
+          <>
+            <strong className="om-sa-audio-title">{job.title}</strong>
+            {kindKey && <span className="om-sa-audio-kind">{t(kindKey)}</span>}
+          </>
+        )}
       </div>
 
       <span
         className="om-sa-live-audio-stage"
         data-live-state={job.state}
         data-live-stage={job.stage || undefined}
-        title={stageText}
+        title={failureReason ? `${stageText}: ${failureReason}` : stageText}
       >
         {stageText}
       </span>

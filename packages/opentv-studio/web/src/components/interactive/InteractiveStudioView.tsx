@@ -41,12 +41,20 @@ import type {
   MediaSwapReport, PlaySessionState, SimulationResult, StoryNodeGenerateRequest, StoryVariableMap, ValidationReport,
 } from '@shared/interactive-types';
 import { normalizeTrackingTemplateId } from '@shared/tracking-config';
+import { api } from '@/api/client';
 import { interactiveApi, InteractiveExportBlockedError } from '@/api/interactive';
+import { getTranslations } from '@/i18n';
 import { PortalContainer } from '@/productRoot';
 import { buildWorkspacePath } from '@/router/paths';
+import { rememberCanvasBase } from '@/store/canvasBase';
 import { canvasKey, useAppStore } from '@/store/useAppStore';
 import { isStudioPaneEmbed } from '@/utils/studioEmbed';
 import { trackUiClick } from '@/tracking/tracert';
+import {
+  runCloudInteractiveBatchGeneration,
+  runCloudInteractiveNodeGeneration,
+  type CloudInteractiveGenerateDeps,
+} from './cloudInteractiveGenerate';
 import { InteractivePlayer, type InteractivePlayerHandle } from './InteractivePlayer';
 import { InteractiveDebuggerPanel } from './InteractiveDebuggerPanel';
 import { ExportIssuesDialog, InteractiveShareModal } from './InteractiveShareModal';
@@ -204,6 +212,14 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   }, [projectId, refreshProjectAssets]);
 
   useEffect(() => {
+    if (!isCloud()) return;
+    const state = useAppStore.getState();
+    if (state.models.length === 0) {
+      void state.refreshModels();
+    }
+  }, []);
+
+  useEffect(() => {
     if (!standalone || !story?.id) { setShareStatus(null); return; }
     let cancelled = false;
     interactiveApi.getShareStatus(projectId, story.id).then(res => {
@@ -319,15 +335,78 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
       }
     });
   }
+  function buildCloudGenerateDeps(signal: AbortSignal): CloudInteractiveGenerateDeps {
+    return {
+      locale,
+      copy: getTranslations(locale).cloud,
+      signal,
+      getModels: () => useAppStore.getState().models,
+      refreshModels: () => useAppStore.getState().refreshModels(),
+      linkNodeToCanvas: interactiveApi.linkNodeToCanvas,
+      syncNodeFromCanvas: interactiveApi.syncNodeFromCanvas,
+      getCanvas: api.getCanvas,
+      rememberCanvasBase,
+      saveCanvas: api.saveCanvas,
+      quoteBatch: api.quoteBatch,
+      listJobs: api.listJobs,
+      requestConfirmation: (message) => useAppStore.getState().requestConfirmation(message),
+      pushToast,
+      onStoryUpdated: (updated) => {
+        if (!mounted.current) return;
+        apply(updated);
+      },
+      onCanvasSaved: (savedCanvas) => {
+        const key = canvasKey(projectId, savedCanvas.id);
+        const state = useAppStore.getState();
+        if (
+          state.activeProjectId === projectId &&
+          state.activeCanvasId === savedCanvas.id &&
+          state.canvases[key] &&
+          !saves.hasUnsavedChanges(key)
+        ) {
+          void openCanvas(projectId, savedCanvas.id, { preserveViewMode: true });
+        }
+      },
+      onJobsUpdated: (pid) => {
+        void useAppStore.getState().refreshProjectJobs(pid);
+      },
+    };
+  }
+  async function flushLinkedCanvasEdits() {
+    if (!canvas) return;
+    const key = canvasKey(projectId, canvas);
+    await saves.flush(key);
+    if (saves.hasUnsavedChanges(key)) throw new Error(studio.saveCanvas);
+  }
   function generateNodeMedia(req: StoryNodeGenerateRequest) {
     return run(async () => {
-      if (!story) return;
+      const currentStory = latest.current ?? story;
+      if (!currentStory) return;
       trackUiClick('interactive', 'generate_media', { work_id: projectId, option_value: req.target, trigger: 'inspector' });
       const controller = new AbortController();
       generationAbort.current = controller;
       setGeneratingNodeId(req.nodeId);
       try {
-        const result = await interactiveApi.generateNodeMedia(projectId, story.id, req, controller.signal);
+        if (isCloud()) {
+          await flushLinkedCanvasEdits();
+          const result = await runCloudInteractiveNodeGeneration(
+            buildCloudGenerateDeps(controller.signal),
+            { projectId, story: currentStory, request: req, canvasId: canvas },
+          );
+          if (!mounted.current || controller.signal.aborted || result.cancelled) return;
+          apply(result.story);
+          if (result.report) setSwap(result.report);
+          void refreshProjectAssets(projectId);
+          if (result.failedMessage) {
+            pushToast(result.failedMessage, 'error');
+            return;
+          }
+          const output = req.target === 'image' ? studio.frame : studio.video;
+          const note = result.usedParentLastFrame ? studio.continued : '';
+          pushToast(studio.generated(output, note), 'success');
+          return;
+        }
+        const result = await interactiveApi.generateNodeMedia(projectId, currentStory.id, req, controller.signal);
         if (!mounted.current || controller.signal.aborted) return;
         apply(result.story);
         setSwap(result.report);
@@ -343,13 +422,34 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
   }
   function batchGenerate(target: 'image' | 'video') {
     return run(async () => {
-      if (!story) return;
+      const currentStory = latest.current ?? story;
+      if (!currentStory) return;
       trackUiClick('interactive', 'generate_media', { work_id: projectId, option_value: target, trigger: 'batch' });
       const controller = new AbortController();
       generationAbort.current = controller;
       setBatchTarget(target);
       try {
-        const result = await interactiveApi.batchGenerateMedia(projectId, story.id, {
+        if (isCloud()) {
+          await flushLinkedCanvasEdits();
+          const result = await runCloudInteractiveBatchGeneration(
+            buildCloudGenerateDeps(controller.signal),
+            {
+              projectId,
+              story: currentStory,
+              request: { target, onlyMissing: true, inheritParentLastFrame: true, useCastReferences: true },
+              canvasId: canvas,
+            },
+          );
+          if (!mounted.current || controller.signal.aborted || result.cancelled) return;
+          apply(result.story);
+          void refreshProjectAssets(projectId);
+          const generated = result.generatedNodeIds.length;
+          const skipped = result.skippedNodeIds.length;
+          const failed = result.failedNodes.length;
+          pushToast(studio.batchResult(generated, skipped, failed), failed ? 'warning' : 'success');
+          return;
+        }
+        const result = await interactiveApi.batchGenerateMedia(projectId, currentStory.id, {
           target, onlyMissing: true, inheritParentLastFrame: true, useCastReferences: true,
         }, controller.signal);
         if (!mounted.current || controller.signal.aborted) return;
@@ -667,11 +767,13 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
                       {studio.missingVideos}
                     </DropdownItem>
                   </DropdownGroup>
-                  <DropdownSeparator />
-                  <DropdownItem icon={<RiVideoAddLine size={14} />} data-testid="studio-render-videos"
-                    onClick={() => void renderVideos()}>
-                    {studio.renderPreviews}
-                  </DropdownItem>
+                  {!isCloud() && <>
+                    <DropdownSeparator />
+                    <DropdownItem icon={<RiVideoAddLine size={14} />} data-testid="studio-render-videos"
+                      onClick={() => void renderVideos()}>
+                      {studio.renderPreviews}
+                    </DropdownItem>
+                  </>}
                 </DropdownContent>
               </Dropdown>
             </>}
@@ -802,7 +904,7 @@ function Studio({ projectId, canvasId, initialStoryId }: InteractiveStudioViewPr
               onLinkNodeToCanvas={linkNodeToCanvas} onSyncNodeFromCanvas={syncNodeFromCanvas}
               story={story} node={node} validation={validation} locale={locale}
               projectAssets={projectAssets ?? []} lastSwapReport={swap} onChangeStory={edit}
-              onRenderNodeVideo={renderVideos}
+              onRenderNodeVideo={isCloud() ? undefined : renderVideos}
               onPlayFromNode={launch} onDuplicateNode={duplicate} onDeleteNode={remove} onFixTiming={fixTiming}
               onSwapMedia={(id, media) => run(async () => {
                 trackUiClick('interactive', 'swap_media', { work_id: projectId, option_value: media.kind });

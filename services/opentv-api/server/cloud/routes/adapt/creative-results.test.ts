@@ -6,13 +6,17 @@ import { adapt } from './index.ts';
 import { execute, type Ticket } from './jobs.ts';
 import { initial, session } from './store.ts';
 
-function fixture() {
+function fixture(silent = false) {
   const actor = { workspaceId: 'ws', memberId: 'member', appUserId: 'user', writable: true, role: 'owner' as const };
   const doc = initial('source', { kind: 'story_text', key: 'ref', videoUrl: undefined, title: 'Test',
     aspectRatio: '16:9', sha: undefined, storyText: 'Story' });
   const draft = { analysisId: 'source', runId: 'run', revision: 4, shots: [
     { index: 1, title: 'Wait', dialogue: 'Original line', motionPrompt: 'Stand still' },
-  ] };
+  ], ...(silent && {
+    shots: [{ index: 1, title: 'Listen', characterIds: ['a'], sceneId: 's', motionPrompt: 'Look down' }],
+    characters: [{ id: 'a', name: 'Alex', visualPrompt: 'red coat' }, { id: 'b', name: 'Jo', visualPrompt: 'green scarf' }],
+    scenes: [{ id: 's', visualPrompt: 'train platform' }], visualStyle: 'live action',
+  }) };
   doc.runs.run = { draft, workflow: { projectId: 'project', canvasId: 'canvas' } };
   let saved = JSON.stringify(doc);
   const materials = new Map<string, string>();
@@ -74,6 +78,15 @@ it('resolves the accepted portrait as an exact workspace material', async () => 
   assert.ok(items[0].imageUrl.endsWith('/library/' + cast.itemId + '/image'));
   actor.workspaceId = 'other';
   assert.deepEqual((await read()).items, []);
+});
+
+it('preserves the visible cast, location and style when revising a silent reaction', async () => {
+  const { app, submit } = fixture(true);
+  const { jobId } = await submit('adapt/revise-shot', { analysisId: 'source', runId: 'run', index: 1, note: 'Look up' },
+    { index: 1, title: 'Listen', motionPrompt: 'Look up', characterIds: ['b'] });
+  const response = await app.request('/remake/adapt/source/runs/run/proposals/' + jobId);
+  const { proposal } = await response.json();
+  assert.equal(proposal.prompt, 'live action\ntrain platform\nAlex · red coat\nLook up\nListen');
 });
 
 it('keeps shot proposals separate even after filming, without changing the draft, timing, or approved dialogue', async () => {

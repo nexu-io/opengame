@@ -115,11 +115,11 @@
 .om-overflow-fade[data-fade-start="true"] { --om-fade-start: var(--motion-space-24); }
 .om-overflow-fade[data-fade-end="true"] { --om-fade-end: var(--motion-space-24); }
 [data-plain-arrows] > .om-overflow-fade[data-fade-start="true"] {
-  --om-fade-start: var(--motion-space-12);
+  --om-fade-start: var(--motion-space-24);
   --om-fade-start-inset: calc(var(--motion-control) + var(--motion-space-4));
 }
 [data-plain-arrows] > .om-overflow-fade[data-fade-end="true"] {
-  --om-fade-end: var(--motion-space-12);
+  --om-fade-end: var(--motion-space-24);
   --om-fade-end-inset: calc(var(--motion-control) + var(--motion-space-4));
 }
 /* Retained by the disclosure primitive until exit completes; no layout scaling. */

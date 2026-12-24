@@ -235,6 +235,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
 
       const stripTransientFields = (game: StoredGameRecord): StoredGameRecord => {
         const {
+          ownerUserId: _ownerUserId,
           ownerName: _ownerName,
           ownerAvatarUrl: _ownerAvatarUrl,
           isOwner: _isOwner,
@@ -252,6 +253,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
           ...row.data,
           id: gameId,
           visibility: row.visibility,
+          ownerUserId: row.userId,
           ownerName: ownerProfile.ownerName,
           ownerAvatarUrl: ownerProfile.ownerAvatarUrl,
           isOwner: row.userId === owner.userId,

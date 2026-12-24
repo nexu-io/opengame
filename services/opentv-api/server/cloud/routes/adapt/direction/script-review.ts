@@ -61,6 +61,7 @@ function reviewInstructions(staged: boolean, stageOpenings: boolean) {
     sop.screenwritingSop, sop.directorSop,
     ...copy.review, copy.format,
     stageOpenings ? copy.stage : copy.reviewOnly,
+    stageOpenings ? '同一时刻续拍或反打时，起幅写清前镜已改变的道具状态、位置与持有者。在每镜 visualPrompt 写明沿用的现场光线和固定布景，不要恢复场景表中的初始状态。' : '',
     staged ? copy.timedItem : copy.item, copy.constraints,
     staged ? copy.timed : continuityDirection + copy.untimed,
     '核对待审 adaptedTitle 与实际分镜。仅当片名作出明确事实断言且与分镜相反时，在 edits 同级加 "titleCorrection":{"claim":"逐字引用片名中错误的表述","index":镜号,"evidence":"该镜动作、画面或对白的连续原文","issue":"两者哪里矛盾","replacement":"最小更正后的完整片名"}。仅需改名时保留 "edits":[]。',

@@ -16,9 +16,10 @@ import {
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
+import { canManageWorkspaceResourceShare } from '../auth/resource-visibility.ts';
 import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import type { GameBundleFiles, GameFileLocation } from './game-bundle-files.ts';
-import { canReadGameDraft, type GameProjectReadPort, type GameProjectRecord } from './game-ports.ts';
+import type { GameProjectReadPort, GameProjectRecord } from './game-ports.ts';
 import {
   classifyWechatFailure,
   DefaultWechatCiRunner,
@@ -81,7 +82,7 @@ export class WechatCloudPublishService {
     authorize(actor, write);
     const game = await this.options.projects.getProject(actor, id);
     if (!game) throw new PublishError(404, 'NOT_FOUND', 'Game not found.');
-    if (!canReadGameDraft(actor, game, 'owner-only')) throw new PublishError(403, 'FORBIDDEN', 'You do not own this game.');
+    if (!canManageWorkspaceResourceShare(actor, game)) throw new PublishError(403, 'FORBIDDEN', 'You do not own this game.');
     return game;
   }
 

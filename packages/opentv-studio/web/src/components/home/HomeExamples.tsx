@@ -44,7 +44,10 @@ export function HomeExamples({ prompt, inputRef, example, busy, adapting, onAdap
           aria-pressed={adapting}
           data-testid="home-adapt-drama-btn"
           disabled={busy}
-          onClick={onAdapt}
+          onClick={() => {
+            trackUiClick('home_composer', 'starter_pill', { option_value: 'remake', position: 0 });
+            onAdapt();
+          }}
         >
           <RiFilmLine size={13} aria-hidden="true" className="otv-composer-query-pill-icon" />
           <span>{t.quickPills.remake}</span>
@@ -52,6 +55,7 @@ export function HomeExamples({ prompt, inputRef, example, busy, adapting, onAdap
         {quickStarters.map((item, idx) => {
           const isSelected = prompt.trim() === item.prompt.trim();
           const apply = (append = false) => {
+            if (!append && adapting) onAdapt?.();
             example.apply({ title: '', text: append ? prompt + '\n' + item.prompt : item.prompt }, append);
             focusComposerExample(inputRef.current, !isSelected);
           };

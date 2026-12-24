@@ -2,17 +2,12 @@ import { cloudEnabled, isCloud } from '@/api/cloud';
 import { resolveMultiCanvasUiState } from './multiCanvasPolicy';
 import { postSuperAgentHandoff } from '../home/cloudLaunch';
 import { isStudioEmbed, isStudioPaneEmbed } from '@/utils/studioEmbed';
-import { ExportJobActions, exportStage } from '../common/ExportJobActions';
 import { getInteractiveStudioCopy } from '@/i18n/interactive-studio';
+import { getTaskQueueCopy } from '@/i18n/task-queue';
 import { BRAND } from '@shared/brand';
-import { mediaLimitMessage } from '@shared/media-limit';
-import type { WorkflowJob } from '@shared/types';
-import { formatQueuedReason, pendingOrderNotice, queueCopy, videoOrders } from '../../i18n/video-orders';
-import { classifyNodeError } from '../../utils/monetization';
-import { displayNodeLabel } from '../../utils/nodeVisuals';
 import { PortalContainer } from '../../productRoot';
 import { formatUserError } from '../../utils/errorDisplay';
-import { use, useEffect, useRef, useState } from 'react';
+import { use, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArchiveStackLine from 'open-design-ui/icons/archive-stack-line';
 import RiArrowLeftLine from 'open-design-ui/icons/arrow-left-line';
@@ -28,7 +23,6 @@ import RiPencilLine from 'open-design-ui/icons/pencil-line';
 import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiShareLine from 'open-design-ui/icons/share-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
-import RiStopFill from 'open-design-ui/icons/stop-fill';
 import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
@@ -37,6 +31,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
+import { projectCanvasTaskState } from '../../store/taskQueueEngine';
 import { canOpenExport, confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore, useCanvasSaveStatus } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { trackUiClick } from '../../tracking/tracert';
@@ -46,6 +41,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { OpenTvMark } from '../common/OpenTvMark';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { RenameCanvasDialog } from './RenameCanvasDialog';
+import { TaskQueuePopover } from './TaskQueuePopover';
 import { TvProjectCollabControls } from './TvProjectCollabControls';
 import { LazyStyle } from '../common/LazyStyle';
 import canvasSubbarCss from './canvas-subbar.css?inline';
@@ -71,10 +67,6 @@ const SUBBAR_BP = {
   ULTRA_NARROW: 460,
 } as const;
 
-const jobBadge: Partial<Record<WorkflowJob['status'], string>> = {
-  running: 'otv-badge-cyan', completed: 'otv-badge-success', error: 'otv-badge-danger',
-};
-
 export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome?: boolean; inert?: boolean }) {
   const t = useI18n();
   const location = useLocation();
@@ -96,8 +88,6 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const { chrome: copy, isZh } = getInteractiveStudioCopy(locale);
   const allJobs = useAppStore((s) => s.jobs);
   const agentTasks = useAppStore((s) => s.agentTasks);
-  const openAgentTask = useAppStore((s) => s.openAgentTask);
-  const stopAgentSession = useAppStore((s) => s.stopAgentSession);
   const canUndo = useAppStore((s) => s.canUndo);
   const canRedo = useAppStore((s) => s.canRedo);
 
@@ -106,9 +96,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const multiCanvasEnabled = cloudEnabled('MultiCanvas');
   const undo = useAppStore((s) => s.undo);
   const redo = useAppStore((s) => s.redo);
-  const cancelJob = useAppStore((s) => s.cancelJob);
-  const recoverVideoOrder = useAppStore(s => s.recoverVideoOrder);
-  const [recovering, setRecovering] = useState<string>();
+  const refreshProjectJobs = useAppStore((s) => s.refreshProjectJobs);
   const saveTemplate = useAppStore((s) => s.saveTemplate);
   const openModal = useAppStore((s) => s.openModal);
   const portalContainer = use(PortalContainer);
@@ -162,13 +150,28 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
     activeProjectId ? { work_id: activeProjectId } : undefined,
   );
 
+  const activeCanvasDoc = activeProjectId && activeCanvasId
+    ? loadedCanvases[`${activeProjectId}:${activeCanvasId}`]
+    : undefined;
+  const taskProjection = useMemo(
+    () =>
+      projectCanvasTaskState({
+        projectId: activeProjectId,
+        canvasId: activeCanvasId,
+        canvas: activeCanvasDoc,
+        jobs: allJobs,
+        locale,
+        workspaceReadOnly,
+        isCloudMode: isCloud(),
+        canRunDirector: cloudEnabled('CanvasDirector'),
+      }),
+    [activeProjectId, activeCanvasId, activeCanvasDoc, allJobs, locale, workspaceReadOnly],
+  );
+
   if (!project) return null;
 
   const canvases = project.canvases ?? [];
   const currentCanvas = canvases.find(c => c.id === activeCanvasId);
-  // The durable receipt below replaces local timeout entries, which would
-  // otherwise keep saying "waiting" after the video was recovered.
-  const jobs = allJobs.filter(job => job.projectId === project.id && job.status !== 'waiting');
   const currentViewMode = parseWorkspacePath(location.pathname)?.viewMode ?? viewMode;
   const suffix = currentViewMode === 'interactive' ? location.search : '';
   const canvasNameCounts = new Map<string, number>();
@@ -215,105 +218,32 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       setDeletingCanvas(false);
     }
   };
-  const activeJobs = jobs.filter((j) => j.status === 'running' || j.status === 'queued');
-  const activeWorkflowIdsWithChildren = new Set<string>();
-  for (const j of activeJobs) {
-    if (j.workflowJobId) activeWorkflowIdsWithChildren.add(j.workflowJobId);
-  }
-  const activeJobCount = activeJobs.filter(
-    (j) => !(j.kind === 'workflow' && activeWorkflowIdsWithChildren.has(j.id)),
-  ).length;
   const activeAgentTasks = agentTasks.filter((t) => t.state === 'running' || t.state === 'waiting');
-  const videoCopy = videoOrders[locale];
-  const recoverable = project.videoOrders?.filter(o => o.canvasId === activeCanvasId && (o.status === 'pending' || o.status === 'succeeded')
-    && !activeJobs.some(job => job.id === (o.jobId ?? o.id))) ?? [];
-  const totalRunningCount = activeJobCount + activeAgentTasks.length;
+  const totalRunningCount = taskProjection.activeJobCount + activeAgentTasks.length;
+  const unresolvedFailedCount = taskProjection.unresolvedFailedCount;
 
   const exportHint = t.workspace.addNodeBeforeExport;
-  const qCopy = queueCopy[locale];
-  const localizeJobKind = (kind: WorkflowJob['kind']): string => qCopy.jobKind[kind] ?? kind;
-  const getJobTitle = (j: WorkflowJob): string => {
-    if (j.nodeId) {
-      const doc =
-        loadedCanvases[`${j.projectId}:${j.canvasId}`] ??
-        (activeCanvasId ? loadedCanvases[`${project.id}:${activeCanvasId}`] : undefined);
-      const node = doc?.nodes.find((n) => n.id === j.nodeId);
-      if (node) return displayNodeLabel(node.data);
-    }
-    return localizeJobKind(j.kind);
-  };
-  const formatJobStatus = (j: WorkflowJob): string => {
-    switch (j.status) {
-      case 'queued':
-        return qCopy.queued;
-      case 'running': {
-        if (j.kind === 'stitch' || j.kind === 'export') return exportStage(j, t.exportTask);
-        const pct = typeof j.progress === 'number' && Number.isFinite(j.progress) && j.progress > 0
-          ? Math.round(j.progress)
-          : 0;
-        return pct > 0 ? `${qCopy.running} · ${pct}%` : qCopy.running;
-      }
-      case 'completed':
-        return qCopy.done;
-      case 'waiting':
-        return videoCopy.pending;
-      case 'cancelled':
-        return qCopy.cancelled;
-      case 'error':
-        return qCopy.failed;
-    }
-  };
-  const formatJobMessage = (j: WorkflowJob): string | undefined => {
-    if ((j.kind === 'stitch' || j.kind === 'export') && j.status !== 'error') return;
-    if (j.status === 'queued') return formatQueuedReason(j, isZh);
-    if (j.videoDispatch?.status === 'stopped') {
-      return videoCopy.stoppedDuringSubmit(j.videoDispatch.workspaceId || videoCopy.original);
-    }
-    if (j.videoTask && j.status === 'cancelled') return videoCopy.stopped;
-    const raw = j.status === 'error' ? (j.error || j.message) : j.message;
-    if (!raw) return undefined;
-    if (j.status === 'error') {
-      const code = classifyNodeError(raw);
-      const friendly = code ? mediaLimitMessage(code, isZh) : undefined;
-      if (friendly) return friendly;
-    }
-    return raw;
-  };
-  const activeWorkflowJobs = jobs.filter(
-    (j) => j.kind === 'workflow' && (j.status === 'running' || j.status === 'queued'),
-  );
-  const activeWorkflowIdSet = new Set(activeWorkflowJobs.map((j) => j.id));
-  const nonPinnedJobs = jobs.filter((j) => !activeWorkflowIdSet.has(j.id));
-  const compareIso = (a?: string | null, b?: string | null) => (a ?? '').localeCompare(b ?? '');
-  const activeRunningJobs = nonPinnedJobs
-    .filter((j) => j.status === 'running')
-    .sort((a, b) => compareIso(a.startedAt, b.startedAt));
-  const activeQueuedJobs = nonPinnedJobs
-    .filter((j) => j.status === 'queued')
-    .sort((a, b) => {
-      const aAhead = typeof a.queueAhead === 'number' ? a.queueAhead : Number.MAX_SAFE_INTEGER;
-      const bAhead = typeof b.queueAhead === 'number' ? b.queueAhead : Number.MAX_SAFE_INTEGER;
-      if (aAhead !== bAhead) return aAhead - bAhead;
-      return compareIso(a.startedAt, b.startedAt);
-    });
-  const terminalJobs = nonPinnedJobs
-    .filter((j) => j.status !== 'running' && j.status !== 'queued')
-    .sort((a, b) => compareIso(b.finishedAt ?? b.startedAt, a.finishedAt ?? a.startedAt));
-  const activeDisplayJobs = [...activeRunningJobs, ...activeQueuedJobs];
-  const visibleJobs = [
-    ...activeDisplayJobs,
-    ...terminalJobs.slice(0, Math.max(0, 8 - activeDisplayJobs.length)),
-  ];
+  const tqCopy = getTaskQueueCopy(locale);
   const syncLabel = syncState === 'error' ? t.workspace.syncFailed
     : syncState === 'syncing' ? t.workspace.syncing : t.workspace.synced;
   const jobsLabel = t.workspace.activityLabel;
-  const jobsTitle = totalRunningCount ? `${jobsLabel} (${totalRunningCount})` : jobsLabel;
+  const jobsTitle =
+    totalRunningCount > 0 && unresolvedFailedCount > 0
+      ? `${jobsLabel} · ${tqCopy.triggerRunningAndFailed(totalRunningCount, unresolvedFailedCount)}`
+      : totalRunningCount > 0
+        ? `${jobsLabel} (${totalRunningCount})`
+        : unresolvedFailedCount > 0
+          ? `${jobsLabel} · ${tqCopy.triggerFailed(unresolvedFailedCount)}`
+          : jobsLabel;
   const anyPopoverOpen = canvasMenuOpen || jobsMenuOpen || saveTemplateOpen;
 
   const paneEmbed = isStudioPaneEmbed();
   const showSyncInMore = moreMenuWidth <= SUBBAR_BP.COMPACT_ACTIONS && saveStatus !== 'error';
   const showUndoRedoInMore = moreMenuWidth <= SUBBAR_BP.COLLAPSE_UTILITIES;
-  const showJobsInMore = moreMenuWidth <= SUBBAR_BP.ULTRA_NARROW && totalRunningCount === 0;
+  const showJobsInMore =
+    moreMenuWidth <= SUBBAR_BP.ULTRA_NARROW &&
+    totalRunningCount === 0 &&
+    unresolvedFailedCount === 0;
   const showShareInMore = !hostChrome && moreMenuWidth <= SUBBAR_BP.COLLAPSE_UTILITIES;
 
   return (
@@ -666,6 +596,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
           onOpenChange={(nextOpen) => {
             if (nextOpen) {
               trackUiClick('canvas_header', 'open_jobs', { work_id: project.id });
+              void refreshProjectJobs(project.id);
             }
             setJobsMenuOpen(nextOpen);
             if (!nextOpen && overflowAnchor === 'jobs') {
@@ -678,20 +609,56 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
               <Button
                 type="button"
                 variant="plain"
+                data-testid="canvas-jobs-trigger"
+                data-failed-count={unresolvedFailedCount}
+                data-running-count={totalRunningCount}
                 className={cn(
                   'otv-badge otv-subbar-jobs-pill',
-                  totalRunningCount === 0 && 'otv-subbar-jobs-idle',
-                  totalRunningCount > 0 && 'otv-badge-accent otv-subbar-jobs-running',
+                  totalRunningCount === 0 && unresolvedFailedCount === 0 && 'otv-subbar-jobs-idle',
+                  totalRunningCount > 0 && unresolvedFailedCount === 0 && 'otv-badge-accent otv-subbar-jobs-running',
+                  totalRunningCount === 0 && unresolvedFailedCount > 0 && 'otv-badge-danger otv-subbar-jobs-has-error',
+                  totalRunningCount > 0 && unresolvedFailedCount > 0 && 'otv-subbar-jobs-mixed otv-subbar-jobs-has-error',
                 )}
                 title={jobsTitle}
                 aria-label={jobsTitle}
               >
-                <RiListCheck3 size={12} aria-hidden="true" />
+                <span className="otv-subbar-jobs-icon-wrap">
+                  <RiListCheck3 size={12} aria-hidden="true" />
+                  {unresolvedFailedCount > 0 && (
+                    <span
+                      className="otv-subbar-jobs-error-dot"
+                      data-testid="jobs-failed-dot"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
                 {totalRunningCount > 0 && (
                   <Badge count={totalRunningCount} variant="brand" size="sm" />
                 )}
-                <span className="otv-hide-label-md">
-                  {totalRunningCount > 0 ? t.workspace.runningJobs : jobsLabel}
+                {totalRunningCount > 0 && unresolvedFailedCount > 0 && (
+                  <span className="otv-subbar-jobs-sep" aria-hidden="true">·</span>
+                )}
+                {unresolvedFailedCount > 0 && (
+                  <Badge
+                    count={unresolvedFailedCount}
+                    variant="danger"
+                    size="sm"
+                    data-testid="jobs-failed-count"
+                  />
+                )}
+                <span
+                  className={cn(
+                    'otv-hide-label-md',
+                    unresolvedFailedCount > 0 && 'otv-subbar-jobs-failed-text',
+                  )}
+                >
+                  {totalRunningCount > 0 && unresolvedFailedCount > 0
+                    ? tqCopy.eyebrowFailed
+                    : totalRunningCount > 0
+                      ? t.workspace.runningJobs
+                      : unresolvedFailedCount > 0
+                        ? tqCopy.eyebrowFailed
+                        : jobsLabel}
                 </span>
               </Button>
             }
@@ -700,258 +667,26 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             placement="bottom-end"
             arrow={false}
             sideOffset={6}
+            initialFocus={false}
             anchor={overflowAnchor === 'jobs' ? moreBtnRef : undefined}
             container={row2El}
             positionerClassName="otv-od-positioner"
-            className="otv-popover"
-            style={{
-              width: 'min(320px, calc(100vw - 24px))',
-              maxHeight: 340,
-              overflowY: 'auto',
-              padding: 'var(--od-space-10)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 'var(--od-space-6)',
-            }}
+            className="otv-popover otv-tq-popover"
           >
-            {agentTasks.length > 0 && (
-              <>
-                <PopoverTitle style={{ fontSize: 'var(--od-text-sm)' }}>
-                  {copy.agentTasks}
-                </PopoverTitle>
-                {agentTasks.slice(0, 5).map((task) => (
-                  <div
-                    key={`${task.projectId}:${task.id}`}
-                    className="otv-queue-row"
-                    style={{
-                      padding: 'var(--od-space-8) var(--od-space-10)',
-                      borderRadius: 'var(--otv-radius-sm)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 'var(--od-space-6)',
-                    }}
-                  >
-                    <Button
-                      type="button"
-                      variant="plain"
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        textAlign: 'left',
-                        padding: 0,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'flex-start',
-                        gap: 'var(--od-space-2)',
-                      }}
-                      onClick={() => {
-                        setJobsMenuOpen(false);
-                        void openAgentTask(task.projectId, task.id);
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontWeight: 600,
-                          fontSize: 'var(--od-text-sm)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          maxWidth: '100%',
-                        }}
-                      >
-                        {task.title}
-                      </span>
-                      <span className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
-                        {task.projectName ? `${task.projectName} · ` : ''}
-                        {task.agentId} · {task.state}
-                      </span>
-                    </Button>
-                    {task.state === 'running' && (
-                      <IconButton
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void stopAgentSession(task.projectId, task.id)}
-                        title={copy.stopTask}
-                        aria-label={copy.stopTask}
-                        icon={<RiStopFill size={14} aria-hidden="true" />}
-                      />
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
-
-            <PopoverTitle style={{ fontSize: 'var(--od-text-sm)' }}>
-              {copy.renderJobs}
-            </PopoverTitle>
-            {recoverable.map(order => (
-              <div key={order.id} style={{ overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
-                <div>{order.workspaceId || videoCopy.original} · {order.taskId}</div>
-                <div>
-                  {order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
-                  {order.actualCostUsd !== undefined && ` · $${order.actualCostUsd}`}{order.supersededBy && ` · ${videoCopy.superseded}`}
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  data-testid="recover-video-order"
-                  disabled={!!recovering}
-                  onClick={async () => {
-                    setRecovering(order.id);
-                    try { await recoverVideoOrder(order.id); } finally { setRecovering(undefined); }
-                  }}
-                >
-                  {order.status === 'pending' ? videoCopy.query : videoCopy.recover}
-                </Button>
-              </div>
-            ))}
-            {activeWorkflowJobs.map((wf) => {
-              const wfChildren = activeJobs.filter((j) => j.workflowJobId === wf.id);
-              const wfRunning = wfChildren.filter((j) => j.status === 'running').length;
-              const wfQueued = wfChildren.filter((j) => j.status === 'queued').length;
-              const summaryParts: string[] = [];
-              if (wfRunning > 0) summaryParts.push(qCopy.runningCount(wfRunning));
-              if (wfQueued > 0) summaryParts.push(qCopy.queuedCount(wfQueued));
-              const summaryText =
-                summaryParts.length > 0
-                  ? summaryParts.join(' · ')
-                  : wf.status === 'queued'
-                    ? qCopy.queued
-                    : qCopy.workflowRunning;
-              return (
-                <div
-                  key={wf.id}
-                  className="otv-queue-row"
-                  style={{
-                    padding: 'var(--od-space-8) var(--od-space-10)',
-                    borderRadius: 'var(--otv-radius-sm)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 'var(--od-space-8)',
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-2)', minWidth: 0 }}>
-                    <span
-                      style={{
-                        fontWeight: 600,
-                        fontSize: 'var(--od-text-sm)',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {localizeJobKind('workflow')}
-                    </span>
-                    <span className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
-                      {summaryText}
-                    </span>
-                  </div>
-                  {wf.cancellable !== false && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="xs"
-                      data-testid={`cancel-job-${wf.id}`}
-                      onClick={() => {
-                        trackUiClick('canvas_run', 'cancel_job', {
-                          option_value: wf.kind,
-                          ...(activeProjectId ? { work_id: activeProjectId } : {}),
-                        });
-                        void cancelJob(wf.id);
-                      }}
-                    >
-                      {qCopy.stopAll}
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
-            {visibleJobs.length === 0 && activeWorkflowJobs.length === 0 && !recoverable.length ? (
-              <div
-                className="otv-subtle"
-                style={{ padding: 'var(--od-space-6) var(--od-space-2)', fontSize: 'var(--od-text-sm)' }}
-              >
-                {t.app.empty}
-              </div>
-            ) : (
-              visibleJobs.map((j) => {
-                const jobTitle = getJobTitle(j);
-                const jobMessage = formatJobMessage(j);
-                const isQueuedRow = j.status === 'queued';
-                return (
-                  <div
-                    key={j.id}
-                    className="otv-queue-row"
-                    style={{
-                      padding: 'var(--od-space-8) var(--od-space-10)',
-                      borderRadius: 'var(--otv-radius-sm)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 'var(--od-space-4)',
-                    }}
-                  >
-                    <div className="otv-queue-heading">
-                      <div className="otv-queue-identity">
-                        <span
-                          title={jobTitle}
-                          style={{
-                            fontWeight: 600,
-                            fontSize: 'var(--od-text-sm)',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                            minWidth: 0,
-                          }}
-                        >
-                          {jobTitle}
-                        </span>
-                        <span className={('otv-badge ' + (jobBadge[j.status] ?? '')).trim()}>{formatJobStatus(j)}</span>
-                      </div>
-                      {j.cancellable !== false && (j.status === 'running' || isQueuedRow) && (
-                        <IconButton
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => {
-                            trackUiClick('canvas_run', 'cancel_job', {
-                              option_value: j.kind,
-                              ...(activeProjectId ? { work_id: activeProjectId } : {}),
-                            });
-                            void cancelJob(j.id);
-                          }}
-                          title={isQueuedRow ? qCopy.cancelQueue : t.workspace.cancelJob}
-                          aria-label={isQueuedRow ? qCopy.cancelQueue : t.workspace.cancelJob}
-                          icon={<RiStopFill size={14} aria-hidden="true" />}
-                          data-testid={`cancel-job-${j.id}`}
-                        />
-                      )}
-                      {(j.kind === 'stitch' || j.kind === 'export') && <ExportJobActions job={j} />}
-                    </div>
-                    {!isQueuedRow && j.videoDispatch?.status === 'submitting' && (
-                      <span className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
-                        {j.videoDispatch.workspaceId || videoCopy.original} · {videoCopy.cancelRisk}
-                      </span>
-                    )}
-                    {j.videoTask && (
-                      <span style={{ fontSize: 'var(--od-text-xs)', overflowWrap: 'anywhere' }}>
-                        {j.videoTask.workspaceId || videoCopy.original} · {j.videoTask.taskId}
-                        {j.videoTask.actualCostUsd !== undefined && ` · $${j.videoTask.actualCostUsd}`}
-                        {!isQueuedRow && j.videoTask.status === 'pending' && !j.finishedAt && ` · ${videoCopy.cancelRisk}`}
-                      </span>
-                    )}
-                    {jobMessage && (
-                      <span className="otv-muted" style={{ fontSize: 'var(--od-text-xs)' }}>
-                        {jobMessage}
-                      </span>
-                    )}
-                  </div>
-                );
-              })
-            )}
+            <TaskQueuePopover
+              project={project}
+              activeCanvasId={activeCanvasId}
+              loadedCanvases={loadedCanvases}
+              jobs={allJobs}
+              projection={taskProjection}
+              agentTasks={agentTasks}
+              locale={locale}
+              isZh={isZh}
+              workspaceReadOnly={workspaceReadOnly}
+              agentTasksHeading={copy.agentTasks}
+              stopTaskLabel={copy.stopTask}
+              onClose={() => setJobsMenuOpen(false)}
+            />
           </PopoverContent>
         </Popover>
 

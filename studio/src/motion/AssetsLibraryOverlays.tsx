@@ -10,7 +10,7 @@ import { AssetGenerationCard } from './AssetCreationVisuals';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { SettingsDialog } from './settingsPrimitives';
 import type { useAssetBrowser } from './AssetBrowser';
-import type { useAssetsLibraryActions } from './useAssetsLibraryActions';
+import { summarizeBulkRemovalSelection, type useAssetsLibraryActions } from './useAssetsLibraryActions';
 import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowLeftLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiGroupLine, RiLink, RiSearchLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type LibraryActions = ReturnType<typeof useAssetsLibraryActions>;
@@ -130,8 +130,7 @@ export function AssetsLibraryHeader({
   onUploadLocal: () => void;
   onOpenImportUrl: () => void;
 }) {
-  const { t, locale } = useI18n();
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const { t } = useI18n();
   const searchLabel = designView
     ? t('Search design projects')
     : motionView
@@ -257,19 +256,29 @@ export function AssetsBulkActionBar({
   kind,
   workspaceReadOnly,
   visibleAssets,
+  selectableIds,
   actions,
   onExitTrash,
 }: {
   kind: string;
   workspaceReadOnly: boolean;
   visibleAssets: LibraryAsset[];
+  selectableIds?: string[];
   actions: LibraryActions;
   onExitTrash: () => void;
 }) {
   const { t } = useI18n();
   const { bulkSelecting, bulkSelectedIds, bulkActionBusy } = actions;
-  const showBar = (!workspaceReadOnly && bulkSelecting && visibleAssets.length > 0) || kind === 'trash';
+  const allSelectableIds = selectableIds ?? visibleAssets.map(item => item.id);
+  const removalSummary = summarizeBulkRemovalSelection(bulkSelectedIds);
+  const showBar = (!workspaceReadOnly && bulkSelecting && allSelectableIds.length > 0) || kind === 'trash';
   if (!showBar) return null;
+
+  const bulkRemoveLabel = removalSummary.permanentCount === 0
+    ? t('Move to trash ({count})', { count: bulkSelectedIds.length })
+    : removalSummary.trashCount === 0
+      ? t('Delete permanently ({count})', { count: bulkSelectedIds.length })
+      : t('Remove ({count})', { count: bulkSelectedIds.length });
 
   return (
     <div
@@ -284,7 +293,7 @@ export function AssetsBulkActionBar({
             {t('Back to assets')}
           </Button>
         )}
-        {!workspaceReadOnly && visibleAssets.length > 0 && (!bulkSelecting ? (
+        {!workspaceReadOnly && allSelectableIds.length > 0 && (!bulkSelecting ? (
           <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => actions.setBulkSelecting(true)}>
             <RiCheckboxCircleLine size={15} />
             {t('Select')}
@@ -297,9 +306,9 @@ export function AssetsBulkActionBar({
             <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
-              onClick={() => actions.setBulkSelectedIds(bulkSelectedIds.length === visibleAssets.length ? [] : visibleAssets.map(item => item.id))}
+              onClick={() => actions.setBulkSelectedIds(bulkSelectedIds.length === allSelectableIds.length ? [] : allSelectableIds)}
             >
-              {bulkSelectedIds.length === visibleAssets.length ? t('Deselect all') : t('Select all')}
+              {bulkSelectedIds.length === allSelectableIds.length ? t('Deselect all') : t('Select all')}
             </Button>
             <span className="om-muted">{t('{count} selected', { count: bulkSelectedIds.length })}</span>
           </>
@@ -316,7 +325,7 @@ export function AssetsBulkActionBar({
               onClick={() => actions.setTrashingBulk(true)}
             >
               <RiDeleteBinLine size={15} />
-              {t('Move to trash ({count})', { count: bulkSelectedIds.length })}
+              {bulkRemoveLabel}
             </Button>
           )}
           {kind === 'trash' && bulkSelecting && visibleAssets.length > 0 && (
@@ -410,24 +419,52 @@ export function AssetsLibraryDialogs({
           </div>
         </SettingsDialog>
       )}
-      {trashingBulk && (
-        <SettingsDialog onClose={() => { if (!bulkActionBusy) actions.setTrashingBulk(false); }} title={t('Move to trash?')}>
-          <div className="om-asset-action-dialog">
-            <p className="om-muted">{t('Move {count} selected assets to trash? You can restore them later from Trash.', { count: bulkSelectedIds.length })}</p>
-            <div className="om-asset-action-dialog-foot">
-              <Button size="sm" type="button" variant="ghost" disabled={bulkActionBusy} onClick={() => actions.setTrashingBulk(false)}>{t('Cancel')}</Button>
-              <Button size="sm"
-                type="button"
-                variant="danger"
-                loading={bulkActionBusy}
-                onClick={() => { actions.setTrashingBulk(false); void actions.runBulkTrashOrRestore(true); }}
-              >
-                {t('Move to trash')}
-              </Button>
+      {trashingBulk && (() => {
+        const { trashCount, permanentCount } = summarizeBulkRemovalSelection(bulkSelectedIds);
+        const hasPermanent = permanentCount > 0;
+        const isMixed = trashCount > 0 && permanentCount > 0;
+        const dialogTitle = !hasPermanent
+          ? t('Move to trash?')
+          : isMixed
+            ? t('Move to trash and delete permanently?')
+            : t('Delete permanently');
+        const dialogCopy = !hasPermanent
+          ? t('Move {count} selected assets to trash? You can restore them later from Trash.', { count: trashCount })
+          : isMixed
+            ? t('Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.', {
+                trashCount,
+                permanentCount,
+              })
+            : t('Permanently delete {count} selected Game/TV projects? This action cannot be undone.', {
+                count: permanentCount,
+              });
+        const confirmLabel = !hasPermanent
+          ? t('Move to trash')
+          : isMixed
+            ? t('Trash & delete permanently')
+            : t('Delete permanently');
+        return (
+          <SettingsDialog onClose={() => { if (!bulkActionBusy) actions.setTrashingBulk(false); }} title={dialogTitle}>
+            <div className="om-asset-action-dialog">
+              <p className="om-muted">{dialogCopy}</p>
+              <div className="om-asset-action-dialog-foot">
+                <Button size="sm" type="button" variant="ghost" disabled={bulkActionBusy} onClick={() => actions.setTrashingBulk(false)}>{t('Cancel')}</Button>
+                <Button size="sm"
+                  type="button"
+                  variant="danger"
+                  loading={bulkActionBusy}
+                  onClick={() => {
+                    actions.setTrashingBulk(false);
+                    void actions.runBulkTrashOrRestore(true, hasPermanent ? { allowPermanentProjectDelete: true } : undefined);
+                  }}
+                >
+                  {confirmLabel}
+                </Button>
+              </div>
             </div>
-          </div>
-        </SettingsDialog>
-      )}
+          </SettingsDialog>
+        );
+      })()}
       {deletingAsset && (
         <SettingsDialog onClose={() => { if (!deletingBusy) actions.setDeletingAsset(null); }} title={t('Delete permanently')}>
           <div className="om-asset-action-dialog">

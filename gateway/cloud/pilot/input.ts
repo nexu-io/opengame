@@ -789,17 +789,19 @@ export type PilotInputParts = {
   turnContext?: string;
   /** Optional compact TV canvas summary (<= 250 UTF-8 bytes); fail-open when no TV canvas is attached. */
   tvCanvas?: TvCanvasSummaryInput | string | null;
+  tvAdaptation?: string;
   /** Summary of the earlier conversation; only for a new Pilot session. */
   summary?: string;
 };
 
 /** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, tvCanvas, publishInstructions, designGuidance, summary }: PilotInputParts): string {
+export function buildPilotInput({ text, attachments, turnContext, tvCanvas, tvAdaptation, publishInstructions, designGuidance, summary }: PilotInputParts): string {
   const blocks = [stripNul(text)];
   if (attachments) blocks.push(stripNul(attachments));
   if (turnContext) blocks.push(stripNul(turnContext));
   const tvBlock = formatTvCanvasTurnContext(tvCanvas);
   if (tvBlock) blocks.push(tvBlock);
+  if (tvAdaptation) blocks.push(wrap('opendesign_tv_adaptation', tvAdaptation));
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
     blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));

@@ -3,6 +3,7 @@ import { Queue } from 'bullmq';
 import type { Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import { isUnconfirmedGeneration } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import { digest, type Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { cookieHash, Denied, router, sameSecret, transaction, verifyWriter } from '../../pilot/access.ts';
@@ -12,7 +13,8 @@ import { redis } from '../../runtime.ts';
 import { orderKey, type Step } from '../../workers/gen/plan.ts';
 import { advance, transport, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
-import { orderedShots, planMissing, productionScript, retakeTarget, videoOptions } from './shots.ts';
+import { jobNotice } from '../job-notice.ts';
+import { orderedShots, planMissing, productionScript, retakeTarget, videoOptions, videoOptionsWithCapabilities } from './shots.ts';
 import { checkFilm } from './film-check.ts';
 import { save, session } from './store.ts';
 
@@ -57,7 +59,7 @@ async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = fals
   if (!row) throw new Denied(404, 'MISSING_CANVAS');
   const shots = orderedShots(script, JSON.parse(row.graph));
   const { rows } = await db.query(`SELECT * FROM (
-    SELECT DISTINCT ON (j.node_id) j.node_id, j.job_id, j.status, r.created_at
+    SELECT DISTINCT ON (j.node_id) j.node_id, j.job_id, j.status, j.error_code, j.error_message, r.created_at
     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id,run_id)
     WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.canvas_id=$3
     ORDER BY j.node_id,(j.status = ANY($4::text[])) DESC,r.created_at DESC
@@ -86,8 +88,8 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
   }
   // The review endpoint only runs on explicit user action, never after stitching.
   const canReview = () => env.OPENTV_ADAPT_FILM_REVIEW === undefined || env.OPENTV_ADAPT_FILM_REVIEW === '1';
-  const models = async (c: Context<CloudEnv>) => videoOptions((await call(c.get('actor'), 'models')).models);
-  app.get(path + '/models', async c => c.json({ models: await models(c) }));
+  const models = async (c: Context<CloudEnv>) => (await call(c.get('actor'), 'models')).models;
+  app.get(path + '/models', async c => c.json({ models: videoOptions(await models(c)) }));
   app.get(path, async c => {
     const { shots, rows, film, busy, projectId, script, doc, access } = await snapshot(db, c);
     const reviewEnabled = canReview() && c.get('actor').writable && access === 'writable';
@@ -96,9 +98,11 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       ? checked.result : undefined;
     const previousFilm = rows.find(j => j.status === 'succeeded' && j.node_id.startsWith('adapt-film/') &&
       j.node_id !== film?.node_id)?.job_id;
-    return c.json({ projectId, busy, reviewEnabled, review, previousFilm, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => ({
-      id, asset, title, durationSec, status: rows.find(j => j.node_id === id)?.status ?? 'idle',
-    })), film: film && { status: film.status, asset: film.status === 'succeeded' ? film.job_id : undefined } });
+    return c.json({ projectId, busy, reviewEnabled, review, previousFilm, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => {
+      const job = rows.find(j => j.node_id === id);
+      return { id, asset, title, durationSec, status: job?.status ?? 'idle', ...jobNotice(job),
+        ...(isUnconfirmedGeneration(job?.error_code, job?.status) && { unconfirmed: true }) };
+    }), film: film && { status: film.status, asset: film.status === 'succeeded' ? film.job_id : undefined } });
   });
   app.post(path + '/review', async c => {
     const actor = c.get('actor');
@@ -147,7 +151,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     if (current.access !== 'writable') throw new Denied(403, 'FORBIDDEN');
     const { key, ws, projectId, canvasId, revision, shots } = current;
     if (current.busy) throw new Denied(409, 'ACTIVE_GENERATION');
-    const option = (await models(c)).find(m => m.model === input.model);
+    const option = videoOptionsWithCapabilities(await models(c)).find(m => m.model === input.model);
     if (!option) throw new Denied(409, 'MODEL_UNAVAILABLE');
     const steps = planMissing(shots, option, input.preview, input.retake, input.useCastReferences);
     await bindPortraits(db, ws, projectId, steps);
@@ -229,7 +233,9 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
         latest.doc.runs[latest.script.runId].workflow!.videoModel = input.model;
         await save(tx, ws, latest.doc);
       }
-      await connection.save(ws, run, { steps, sessionHash: hash });
+      // Add display metadata only after computing the signed plan and run ID.
+      const { quoteCapabilities } = option;
+      await connection.save(ws, run, { steps: steps.map(step => ({ ...step, quoteCapabilities })), sessionHash: hash });
     });
     await advance(db, connection, ws, run);
     return c.json({ runId: run }, 202);

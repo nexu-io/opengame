@@ -32,15 +32,15 @@
 }
 
 .om-chip-rail[data-overflow-end]:not([data-overflow-start]) > .om-chip-rail-track {
-  mask-image: linear-gradient(to right, black calc(100% - var(--motion-space-28)), transparent calc(100% - var(--motion-space-2)));
+  mask-image: linear-gradient(to right, black calc(100% - var(--motion-space-40)), transparent calc(100% - var(--motion-space-2)));
 }
 
 .om-chip-rail[data-overflow-start]:not([data-overflow-end]) > .om-chip-rail-track {
-  mask-image: linear-gradient(to left, black calc(100% - var(--motion-space-28)), transparent calc(100% - var(--motion-space-2)));
+  mask-image: linear-gradient(to left, black calc(100% - var(--motion-space-40)), transparent calc(100% - var(--motion-space-2)));
 }
 
 .om-chip-rail[data-overflow-start][data-overflow-end] > .om-chip-rail-track {
-  mask-image: linear-gradient(to right, transparent var(--motion-space-2), black var(--motion-space-28), black calc(100% - var(--motion-space-28)), transparent calc(100% - var(--motion-space-2)));
+  mask-image: linear-gradient(to right, transparent var(--motion-space-2), black var(--motion-space-40), black calc(100% - var(--motion-space-40)), transparent calc(100% - var(--motion-space-2)));
 }
 
 /* Boxed chip: outlined rounded rectangle; the selected one is filled. */

@@ -131,6 +131,9 @@ function normalizeSubtitleArray(raw: unknown): EditorSubtitleItem[] {
       startSec: Math.max(0, Number(startSec.toFixed(3))),
       endSec: Number(endSec.toFixed(3)),
       text,
+      ...(typeof rec.speaker === 'string' && { speaker: rec.speaker.trim().slice(0, 64) }),
+      ...(typeof rec.tag === 'string' && { tag: rec.tag.trim().slice(0, 64) }),
+      ...(typeof rec.color === 'string' && { color: rec.color.trim().slice(0, 16) }),
     });
   }
   return cues;

@@ -1,4 +1,5 @@
-import { cloudEn, cloudZh } from './cloud.ts';
+import { quoteSpec } from './quote-spec.ts';
+import { cloudEn, cloudZh, unconfirmedResult } from './cloud.ts';
 import { jaStageActors, koStageActors } from './stage3d.ts';
 import { en as enBase } from './en.ts';
 import { zh as zhBase } from './zh.ts';
@@ -45,6 +46,8 @@ function applyHomeOverlay(
   const overlay = extraHomeOverlays[locale];
   return {
     ...base,
+    quoteSpec: quoteSpec[locale],
+    cloud: { ...cloudEn, confirmUncertain: unconfirmedResult[locale] },
     featuredWall: featuredWallCopy[locale],
     ...(overlay?.seedanceBanner ? { seedanceBanner: overlay.seedanceBanner } : {}),
     ...(overlay?.agentStatus ? { agentStatus: overlay.agentStatus } : {}),

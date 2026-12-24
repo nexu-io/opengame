@@ -7,7 +7,8 @@
  */
 
 import socialUrlGuardCopy from '../../../shared/social-url-guard-copy.json' with { type: 'json' };
-import { findBlockedSocialUrlInText } from '../../../shared/tv-capabilities.ts';
+import { parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff.ts';
+import { findBlockedSocialUrlInText, isTvAdaptPlatformHost, isTvAdvancedActionEnabled } from '../../../shared/tv-capabilities.ts';
 
 type GuardLang = 'zh-CN' | 'en';
 
@@ -30,6 +31,7 @@ export interface BlockedSocialVideoTurnInput {
   mode?: string | null;
   intent?: string | null;
   isTvConversation?: boolean;
+  tvHandoff?: string;
 }
 
 export interface BlockedSocialVideoTurnMatch {
@@ -134,6 +136,18 @@ export function evaluateBlockedSocialVideoTurn(
   }
   if (!inTvScope && !explicitVideoIntent) {
     return null;
+  }
+
+  // A TV launch can nominate one source for the scoped importer. This is
+  // routing only. The TV API still verifies the Pilot identity, feature
+  // flag, workspace, supported platform and permitted destination.
+  if (mode === 'tv' && input.tvHandoff && !input.attachments?.length && isTvAdvancedActionEnabled('adapt_drama')) {
+    const selection = parseTvAdaptationSelection(input.tvHandoff);
+    if (selection?.subAction === 'analyze' && !selection.blobSha256 && text.match(/https?:\/\//gi)?.length === 1) {
+      const source = URL.parse(extractBlockedUrlFromText(text));
+      if (source && isTvAdaptPlatformHost(source.hostname) && !source.port &&
+          !source.username && !source.password && !VIDEO_EXT_RE.test(source.pathname)) return null;
+    }
   }
 
   const lang: GuardLang = CJK_CHAR_RE.test(text) ? 'zh-CN' : 'en';

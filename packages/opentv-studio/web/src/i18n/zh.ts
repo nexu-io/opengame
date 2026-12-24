@@ -1,3 +1,4 @@
+import { quoteSpec } from './quote-spec.ts';
 import { zhRemakeInput } from './remake-input.ts';
 import { mcpZh } from './mcp-session.ts';
 import { zhTelemetry } from './telemetry.ts';
@@ -9,6 +10,7 @@ import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const zh = {
+  quoteSpec: quoteSpec['zh-CN'],
   review: { captions: '字幕', version: '版本', download: '下载' },
   exportTask: zhExportTask, editorSave: zhEditorSave, stageActors: zhStageActors,
   editorCaptions: { applyAll: '应用到全部字幕', burnHint: '合成 MP4 时将字幕烧录到画面并生成 .srt 字幕文件' },
@@ -130,8 +132,8 @@ export const zh = {
     newCanvasTitle: '新建画布创作',
     importFilesTitle: '导入本地文件创作',
     uploadFilesTitle: '上传素材创作',
-    importFilesHint: '支持图片、视频、音频、剧本与 3D',
-    uploadFilesHint: '支持图片、视频、音频与剧本',
+    importFilesHint: '支持图片、视频、音频、剧本、3D 与 .zip / .opentv.zip 项目包',
+    uploadFilesHint: '支持图片、视频、音频、剧本与 .zip / .opentv.zip 项目包',
     importFilesDropHint: '松开即可导入为画布节点',
     uploadFilesDropHint: '松开即可上传为画布节点',
     importFilesMenuItem: '导入本地文件为画布节点',
@@ -156,6 +158,15 @@ export const zh = {
     noMedia: '暂无图片或视频',
     assetReadError: '素材读取失败，请重试或从本地上传',
     composerPlaceholder: '描述你的创意，或上传素材、粘贴视频链接、导入剧本，开始创作…',
+    adaptPrompt: '帮我改编成短剧。先拆解剧情和人物关系，再和我确认改编方向。',
+    adaptResume: '继续上次的短剧改编',
+    adaptResumePrompt: '帮我继续这个短剧改编。先看一下已有的进度。',
+    adaptResumePlaceholder: '直接发送查看已有进度，也可以说说想调整的地方…',
+    adaptHistory: '查看历史改编',
+    adaptHistoryPrompt: '帮我列出当前工作区的短剧改编记录，我想继续之前的项目。',
+    adaptOneVideo: '请只保留一段要改编的视频。',
+    adaptScriptLabel: '原剧本',
+    adaptSend: '发送给 Super Agent',
     adaptDirection: '说说你想怎么改编…',
     adaptPlaceholder: '上传视频、粘贴视频链接或导入剧本，告诉我你想怎么改编…',
     adapting: '正在拆解…',
@@ -482,6 +493,71 @@ export const zh = {
         },
       ],
     },
+  },
+  canvasAudit: {
+    scriptAnchorBlocked: (roleLabel: string) =>
+      `不建议将脚本直连到${roleLabel}，整集剧情会污染基础设定图；请将脚本连向具体分镜关键帧`,
+    roleCharacter: '角色锚点',
+    roleScene: '场景锚点',
+    pollutedEdgeLabel: '勿直连设定锚点',
+    pollutedEdgeTooltip:
+      '脚本直连角色或场景锚点会把整集剧情灌入基础设定图，请点击断开此连线。',
+    disconnectEdgeAria: (label: string) => `断开「${label}」连线`,
+    disconnectEdgeFallbackAria: '断开连线',
+    aspectMismatchShort: (actual: string, expected: string) => `${actual} ≠ ${expected}`,
+    aspectMismatchTooltip: (actual: string, expected: string, width: number, height: number) =>
+      `当前产物为 ${actual}（${width}×${height}），与目标画幅 ${expected} 不一致`,
+    aspectMismatchNotice: (actual: string, expected: string, width: number, height: number) =>
+      `当前产物画幅（${actual}，${width}×${height}）与目标 ${expected} 不一致，可切换比例或重新生成`,
+    inheritedFromCanvas: '继承画布',
+    matchCanvasRatio: (ratio: string) => `同步画布 (${ratio})`,
+    triggerAria: (count: number) => `画布防呆检查：${count} 项提示`,
+    triggerLabel: (count: number) => `${count} 项检查`,
+    panelTitle: '画布防呆检查',
+    errorBadge: (count: number) => `${count} 阻断`,
+    warningBadge: (count: number) => `${count} 提示`,
+    issueScriptToAnchor: (sourceLabel: string, roleLabel: string) =>
+      `脚本「${sourceLabel}」直连了${roleLabel}`,
+    issueAspectMismatch: (actual: string, expected: string) =>
+      `产物比例 ${actual} 与目标 ${expected} 不一致`,
+    issueMissingAnchor: (missingKind: 'anchor' | 'character' | 'scene') =>
+      missingKind === 'character'
+        ? '关键帧未连接上游角色锚点'
+        : missingKind === 'scene'
+          ? '关键帧未连接上游场景锚点'
+          : '关键帧未连接上游角色/场景锚点',
+    locateNode: '定位节点',
+    disconnect: '断开',
+    disconnectedToast: '已断开脚本直连设定锚点的连线',
+  },
+  editorPackaging: {
+    settings: '包装与设置', presets: '包装预设', opening: '片头', ending: '片尾',
+    off: '关闭', modern: '现代', guofeng: '国风', title: '片名', episode: '集标',
+    subtitle: '片头副标题', endingTitle: '片尾文案', next: '下集提示', endText: '未完待续',
+    speaker: '角色字幕', speakerName: '角色名', tag: '该角色的字幕标签', color: '该角色的字幕颜色',
+  },
+  editorGuardrails: {
+    safeZoneShow: '显示安全区辅助线',
+    safeZoneHide: '隐藏安全区辅助线',
+    safeZoneTitle: '标题安全区 15%',
+    safeZoneSubtitle: '字幕安全区 20%',
+    safeZoneAction: '画面安全区',
+    syncUpstreamBtn: '一键同步上游素材',
+    syncUpstreamHint: (count: number) => `上游已有 ${count} 个就绪素材，可进入工作台同步`,
+    syncedToast: (visualCount: number, audioCount: number) =>
+      `已从上游同步 ${visualCount} 个画面与 ${audioCount} 条音频片段`,
+    syncUnfinishedToast: (missingCount: number) =>
+      `已连接的 ${missingCount} 个上游节点尚未生成完成`,
+    syncEmptyToast: '画布中暂无可同步的已生成素材',
+    templateAppliedToast: (name: string) => `已应用「${name}」预设`,
+    templateMontage: '混剪成片',
+    templateTalkingHead: '口播字幕',
+    templateDramaBatch: '批量短剧',
+    defaultSubtitleSample: '开场口播字幕示例',
+    defaultSubtitleStyleLabel: '字幕样式',
+    subtitleStyleClassic: '经典',
+    subtitleStyleCinema: '电影',
+    subtitleStyleVivid: '醒目',
   },
   voiceCompanion: voiceCompanionZh, openskydive: openskydiveZh, telemetry: zhTelemetry,
 } as const;

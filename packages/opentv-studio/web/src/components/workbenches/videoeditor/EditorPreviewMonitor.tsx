@@ -1,14 +1,17 @@
-import { subtitleInk } from '@shared/editor-subtitle';
+import { cardOpacity, cardWindows, speakerAppearance } from './packagingPreview';
+import { cardInk, subtitleInk } from '@shared/editor-subtitle';
 import { useStore, type StoreApi } from 'zustand';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RiArrowLeftSLine from 'open-design-ui/icons/arrow-left-s-line';
 import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
+import RiAspectRatioLine from 'open-design-ui/icons/aspect-ratio-line';
 import RiCollapseDiagonalLine from 'open-design-ui/icons/collapse-diagonal-line';
 import RiExpandDiagonalLine from 'open-design-ui/icons/expand-diagonal-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiLoader4Line from 'open-design-ui/icons/loader-4-line';
 import RiPauseLine from 'open-design-ui/icons/pause-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSkipBackLine from 'open-design-ui/icons/skip-back-line';
 import RiSkipForwardLine from 'open-design-ui/icons/skip-forward-line';
 import RiVolumeMuteLine from 'open-design-ui/icons/volume-mute-line';
@@ -17,6 +20,8 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { EditorTimelineClip, EditorTimelineState } from '@shared/types';
 import { api } from '@/api/client';
+import { SafeZoneOverlay } from '@/components/common/SafeZoneOverlay';
+import { useI18n } from '@/store/useI18n';
 import {
   clampNum,
   computeActualContentEndSec,
@@ -39,6 +44,7 @@ export interface EditorPreviewMonitorProps {
   onPlayingChange: (playing: boolean) => void;
   onToggleMute: () => void;
   onResolveClipSourceDuration?: (clipId: string, durationSec: number) => void;
+  onSyncUpstream?: () => void;
 }
 
 // The timeline rounds to milliseconds. Even a small drag can cross a frame boundary.
@@ -100,7 +106,9 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   onPlayingChange,
   onToggleMute,
   onResolveClipSourceDuration,
+  onSyncUpstream,
 }) => {
+  const { editorGuardrails } = useI18n();
   const stageShellRef = useRef<HTMLDivElement>(null);
   const activeVideoRef = useRef<HTMLVideoElement | null>(null);
   const outgoingVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -110,6 +118,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   const autoplayMutedRef = useRef(false);
   const onPlayingRef = useRef(onPlayingChange);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showSafeZone, setShowSafeZone] = useState(false);
   const [mediaFailState, setMediaFailState] = useState<{ key: string; count: number }>({
     key: '',
     count: 0,
@@ -119,6 +128,10 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
   playingRef.current = playing;
   onPlayingRef.current = onPlayingChange;
 
+  const windows = useMemo(() => cardWindows(timeline), [timeline]);
+  const { titleCard, endingCard } = timeline.packaging ?? {};
+  const titleOpacity = cardOpacity(playheadSec, windows.title);
+  const endingOpacity = cardOpacity(playheadSec, windows.ending, true);
   const actualEnd = useMemo(() => computeActualContentEndSec(timeline), [timeline]);
   const totalDuration = actualEnd > 0 ? actualEnd : 0;
   const snapshot = useMemo(
@@ -359,7 +372,16 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
         <div className="otv-ve-stage-bounds">
           <div
             className="otv-ve-stage-frame"
-            style={{ '--ve-aspect': String(aspectNumeric) } as React.CSSProperties}
+            style={{
+              '--ve-aspect': String(aspectNumeric),
+              '--card-white': subtitleInk.white,
+              '--card-black': subtitleInk.black,
+              '--card-guofeng': cardInk.guofeng,
+              '--card-outline': cardInk.outline,
+              '--card-subtitle': cardInk.subtitle,
+              '--card-episode': cardInk.episode,
+              '--card-badge': cardInk.badge,
+            } as React.CSSProperties}
             data-aspect={timeline.aspectRatio}
           >
             {outgoingClip && outgoingUrl && (
@@ -477,7 +499,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                         ? '从左侧画布素材或资产库添加视频/图片到时间线'
                         : 'Add video or image clips from the media bin'}
                 </span>
-                {activeMediaExhausted && (
+                {activeMediaExhausted ? (
                   <Button
                     type="button"
                     variant="secondary"
@@ -486,7 +508,38 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                   >
                     <span>{isZh ? '重新加载预览' : 'Retry preview'}</span>
                   </Button>
+                ) : (
+                  !timeline.clips.some((c) => c.track === 'video') &&
+                  onSyncUpstream && (
+                    <Button
+                      type="button"
+                      variant="plain"
+                      size="sm"
+                      className="otv-ve-stage-sync-btn"
+                      icon={<RiRefreshLine size={13} aria-hidden="true" />}
+                      data-testid="ve-sync-upstream-btn"
+                      onClick={onSyncUpstream}
+                    >
+                      <span>{editorGuardrails.syncUpstreamBtn}</span>
+                    </Button>
+                  )
                 )}
+              </div>
+            )}
+
+            {showSafeZone && <SafeZoneOverlay aspectNumeric={aspectNumeric} />}
+
+            {activeClip && titleOpacity > 0 && titleCard?.title?.trim() && (
+              <div className="otv-ve-card" data-style={titleCard.style} style={{ opacity: titleOpacity }}>
+                {titleCard.episode?.trim() && <span className="otv-ve-episode">{titleCard.episode.trim()}</span>}
+                {titleCard.title.trim()}
+                {titleCard.subtitle?.trim() && <small>{titleCard.subtitle.trim()}</small>}
+              </div>
+            )}
+            {activeClip && endingOpacity > 0 && endingCard?.text?.trim() && (
+              <div className="otv-ve-card is-ending" data-style={endingCard.style} style={{ opacity: endingOpacity }}>
+                {endingCard.text.trim()}
+                {endingCard.subtitle?.trim() && <small>{endingCard.subtitle.trim()}</small>}
               </div>
             )}
 
@@ -499,13 +552,15 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
                 '--caption-yellow': subtitleInk.yellow,
               } as React.CSSProperties}>
                 {snapshot.subtitles.map((sub) => {
+                  const { color, tag } = speakerAppearance(sub, timeline.packaging);
                   const styleKind = sub.style ?? timeline.defaultSubtitleStyle ?? 'classic';
                   return (
                     <div
                       key={sub.id}
+                      style={{ color }}
                       className={`otv-ve-subtitle-cue style-${styleKind}`}
                     >
-                      {sub.text}
+                      {tag && '\u3010' + tag + '\u3011'}{sub.text}
                     </div>
                   );
                 })}
@@ -619,6 +674,19 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
         </div>
 
         <div className="otv-ve-transport-group">
+          <IconButton
+            type="button"
+            variant="ghost"
+            className="otv-editor-toggle"
+            aria-pressed={showSafeZone}
+            data-active={showSafeZone}
+            data-testid="ve-safe-zone-toggle"
+            size="xs"
+            aria-label={showSafeZone ? editorGuardrails.safeZoneHide : editorGuardrails.safeZoneShow}
+            title={showSafeZone ? editorGuardrails.safeZoneHide : editorGuardrails.safeZoneShow}
+            icon={<RiAspectRatioLine size={14} aria-hidden="true" />}
+            onClick={() => setShowSafeZone((prev) => !prev)}
+          />
           <IconButton
             type="button"
             variant="ghost"

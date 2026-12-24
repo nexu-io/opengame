@@ -107,19 +107,44 @@ it('binds the price to the reviewed take, submits once and changes films only af
   assert.deepEqual(plans.get(runId)?.steps.map(s => s.nodeId), ['shot-2']);
   assert.deepEqual(plans.get(runId)?.steps[0].staticAssets,
     [{ assetId: 'cast-mei', role: 'reference', expectedSha256: portraitHash }]);
+  assert.deepEqual(plans.get(runId)?.steps[0].quoteCapabilities?.resolutions, ['720p']);
   assert.equal((await read()).film.asset, film);
+  Object.assign(rows[0], { status: 'running', error_code: 'server_busy' });
+  assert.equal((await read()).shots[1].unconfirmed, true);
   rows[0].status = 'failed';
+  assert.equal((await read()).shots[1].unconfirmed, undefined);
+  Object.assign(rows[0], { error_code: 'UPSTREAM_TASK_TIMEOUT' });
+  const uncertain = await read();
+  assert.equal(uncertain.shots[1].unconfirmed, true);
+  assert.equal(uncertain.shots[1].asset, retake.asset);
+  assert.equal(uncertain.film.asset, film);
+  assert.deepEqual(uncertain.review, review);
+  assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
+  const errorMessage = 'Audio unavailable. Available options include On / Off. Adjust the settings and request a new quote.';
+  Object.assign(rows[0], { error_code: 'QUOTE_SPEC_UNAVAILABLE', error_message: errorMessage });
+  Object.assign(nodes[1].data, { status: 'error', lastJobId: rows[0].job_id, activeTakeIndex: 0,
+    takeHistory: [{ id: retake.asset, outputAssets: nodes[1].data.outputAssets }] });
   const failed = await read();
+  assert.equal(failed.shots?.[1].errorCode, 'QUOTE_SPEC_UNAVAILABLE');
+  assert.equal(failed.shots[1].errorMessage, errorMessage);
+  await quote({ batchId: randomUUID() }, 200);
   assert.equal(failed.shots[1].asset, retake.asset);
   assert.equal(failed.film.asset, film);
   assert.deepEqual(failed.review, review);
-  assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
+  // A new stitch request may reuse the film after a failed retake, without buying another shot.
+  const stitch = await app.request('/s/r/production/stitch', { method: 'POST' });
+  assert.equal(stitch.status, 202);
+  assert.deepEqual(await stitch.json(), {});
+  assert.equal((await read()).film.asset, film);
+  assert.equal((await quote(card, 409)).error, 'QUOTE_CHANGED');
   assert.deepEqual(orders, ['shot-2']);
   assert.deepEqual(enqueued, [rows[0].job_id]);
   // Simulate the worker committing a new active take in the graph.
   rows[0].status = 'succeeded';
+  nodes[1].data.status = 'completed';
   nodes[1].data.outputAssets[0].id = rows[0].job_id;
   const changed = await read();
+  assert.equal(changed.shots[1].unconfirmed, undefined);
   assert.equal(changed.videoModel, 'base');
   assert.equal(changed.film, undefined);
   assert.equal(changed.previousFilm, film);

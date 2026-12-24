@@ -259,13 +259,37 @@ export type TvReferenceUrlCheckResult =
       supportedInputs: readonly string[];
     };
 
-const BLOCKED_SOCIAL_HOSTS: ReadonlyArray<{ platform: BlockedSocialPlatform; suffixes: readonly string[] }> = [
-  { platform: 'douyin', suffixes: ['douyin.com', 'iesdouyin.com', 'douyinvod.com'] },
-  { platform: 'xiaohongshu', suffixes: ['xiaohongshu.com', 'xhslink.com', 'xhscdn.com'] },
-  { platform: 'bilibili', suffixes: ['bilibili.com', 'b23.tv', 'bilivideo.com'] },
-  { platform: 'youtube', suffixes: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'] },
-  { platform: 'tiktok', suffixes: ['tiktok.com', 'tiktokv.com'] },
+// Platform pages eligible for a verified Adapt import are a strict subset
+// of the domains blocked in generic prompts, project writes and media URLs.
+const BLOCKED_SOCIAL_HOSTS: ReadonlyArray<{
+  platform: BlockedSocialPlatform;
+  pages: readonly string[];
+  blockedOnly: readonly string[];
+}> = [
+  { platform: 'douyin', pages: ['douyin.com'], blockedOnly: ['iesdouyin.com', 'douyinvod.com'] },
+  { platform: 'xiaohongshu', pages: ['xiaohongshu.com', 'xhslink.com'], blockedOnly: ['xhscdn.com'] },
+  { platform: 'bilibili', pages: ['bilibili.com', 'b23.tv'], blockedOnly: ['bilivideo.com'] },
+  { platform: 'youtube', pages: ['youtube.com', 'youtu.be'], blockedOnly: ['youtube-nocookie.com'] },
+  { platform: 'tiktok', pages: ['tiktok.com'], blockedOnly: ['tiktokv.com'] },
 ];
+
+function matchesHost(host: string, suffixes: readonly string[]): boolean {
+  return suffixes.some(suffix => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+/** Narrow the social-link guard only. The TV service still validates the full source URL and workspace. */
+export function isTvAdaptPlatformHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return BLOCKED_SOCIAL_HOSTS.some(entry => matchesHost(host, entry.pages));
+}
+
+// X and Twitter only support status pages. Do not allow an entire host
+// through the social URL guard just because a single post can be imported.
+export function isTvAdaptPlatformPage(url: URL): boolean {
+  return isTvAdaptPlatformHost(url.hostname)
+    || (/(^|\.)(x|twitter)\.com$/i.test(url.hostname)
+      && /^\/(?:[a-z0-9_]+|i\/web)\/status(?:es)?\/\d+(?:\/|$)/i.test(url.pathname));
+}
 
 const DIRECT_MEDIA_EXTENSIONS = new Set([
   '.mp4',
@@ -288,7 +312,7 @@ const PRIVATE_OR_LOOPBACK_HOST_RE = /^(?:localhost|127\.|10\.|192\.168\.|169\.25
 function matchBlockedSocialPlatform(hostname: string): BlockedSocialPlatform | undefined {
   const lower = hostname.toLowerCase().replace(/\.$/, '');
   for (const entry of BLOCKED_SOCIAL_HOSTS) {
-    if (entry.suffixes.some(suffix => lower === suffix || lower.endsWith(`.${suffix}`))) {
+    if (matchesHost(lower, entry.pages) || matchesHost(lower, entry.blockedOnly)) {
       return entry.platform;
     }
   }
@@ -397,7 +421,7 @@ export function inspectTvReferenceUrl(
 }
 
 const BLOCKED_SOCIAL_DOMAIN_PATTERN = BLOCKED_SOCIAL_HOSTS
-  .flatMap(entry => entry.suffixes)
+  .flatMap(entry => [...entry.pages, ...entry.blockedOnly])
   .map(suffix => suffix.replace(/\./g, '\\.'))
   .join('|');
 

@@ -249,11 +249,11 @@ describe('@openmotion/observability/browser', () => {
     expect(sdk.captureReactException).not.toHaveBeenCalled();
   });
 
-  it('applies errorSampleRate on captureStudioRenderCrash while preserving privacy isolation', async () => {
+  it('captures fatal captureStudioRenderCrash at 100% when enabled while honoring 0 kill-switch and privacy isolation', async () => {
     const sampleCases = [
       { errorSampleRate: 0, random: 0, expectedSends: 0 },
       { errorSampleRate: 1, random: 0.9999, expectedSends: 1 },
-      { errorSampleRate: 0.25, random: 0.5, expectedSends: 0 },
+      { errorSampleRate: 0.25, random: 0.5, expectedSends: 1 },
       { errorSampleRate: 0.25, random: 0.1, expectedSends: 1 },
     ];
     for (const testCase of sampleCases) {

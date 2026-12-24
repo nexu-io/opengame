@@ -14,12 +14,13 @@ import {
   type MonetizationGateReason,
 } from '../../../../shared/monetization-gate';
 import type { EntitlementHookId } from '../../../../tracking/events.ts';
-import { getHostedSubscriptionAccount, type HostedSubscriptionAccount } from '../accountOffer';
+import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSubscriptionAccount } from '../accountOffer';
 import type { CloudAccountSummary, CloudWorkspaceSummary } from '../cloudAccountTypes';
 import type { Fields } from '../reporting';
 import * as trackingV2 from '../trackingV2';
 import { notifyProvidersChanged } from '../useProviderDirectory';
 
+export { buildCloudSubscriptionUrl, getHostedSubscriptionAccount, type HostedSubscriptionAccount };
 export type { MonetizationGateClassification, MonetizationGateKind, MonetizationGateReason };
 
 export interface MonetizationGateRequest {

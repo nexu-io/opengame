@@ -1833,7 +1833,7 @@
   "Invite teammates (publish popover)": "팀원 초대",
   "Sharing with teammates? Invite them to collaborate": "팀원과 공유하나요? 초대해서 함께 편집하세요",
   "Invite teammates to review": "팀원을 리뷰에 초대",
-  "Enterprise API": "기업용 API",
+  "Router": "기업용 토큰",
   "Get API": "API 받기",
   "Console": "콘솔",
   "Affiliate Program": "파트너 프로그램",
@@ -1855,5 +1855,10 @@
   "Join Feishu group": "Feishu 그룹 참여",
   "Join Discord": "Discord 참여",
   "Contact Support": "고객 지원 문의",
-  "Send feedback": "피드백 보내기"
+  "Send feedback": "피드백 보내기",
+  "Opening Agent…": "Agent 여는 중…",
+  "Loading project…": "프로젝트 불러오는 중…",
+  "Close Settings to continue": "계속하려면 설정을 닫아 주세요",
+  "Waiting for project to finish loading": "프로젝트 로드가 완료되기를 기다리는 중",
+  "Busy with an active operation": "진행 중인 작업이 완료될 때까지 기다려 주세요"
 }

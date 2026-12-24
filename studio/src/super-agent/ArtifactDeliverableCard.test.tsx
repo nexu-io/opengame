@@ -2128,4 +2128,163 @@ describe('ArtifactDeliverableCard', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('brands TV Studio canvas and interactive artifacts with Short Drama Studio icon, tone, and non-duplicated subtitle', async () => {
+    const tvCanvasWithSubtitle: SuperAgentArtifact = {
+      id: 'tv:proj-1:canvas-1',
+      kind: 'web',
+      title: '剑冢雨 · 20s 国风仙侠动态漫剧',
+      subtitle: 'Short Drama Studio',
+      url: 'https://open-design.example/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio&workspaceId=ws-1',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const tvZipWithoutSubtitle: SuperAgentArtifact = {
+      id: 'tv:proj-2:canvas-2',
+      kind: 'web',
+      title: '霓虹雨夜',
+      url: 'https://open-design.example/opentv-app/projects/proj-2/canvas/canvas-2?cloud=1&embed=studio',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const tvInteractive: SuperAgentArtifact = {
+      id: 'tv-interactive:proj-3:story-1',
+      kind: 'web',
+      title: '金銮惊变',
+      subtitle: 'TV Studio',
+      url: 'https://open-design.example/opentv-app/projects/proj-3/interactive/canvas-3?story=story-1',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const tvInteractiveQueryOnly: SuperAgentArtifact = {
+      id: 'tv-interactive:proj-ig:story-1',
+      kind: 'web',
+      title: '最后一通外卖',
+      url: '/opentv-app/projects/proj-ig/interactive?cloud=1&embed=studio&story=story-1',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const tvInteractiveAbsoluteQueryOnly: SuperAgentArtifact = {
+      id: 'tv-interactive:proj-ig2:story-2',
+      kind: 'web',
+      title: '夜班电梯',
+      url: 'https://open-design.example/opentv-app/projects/proj-ig2/interactive?cloud=1&embed=studio&story=story-2',
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    for (const artifact of [
+      tvCanvasWithSubtitle,
+      tvZipWithoutSubtitle,
+      tvInteractive,
+      tvInteractiveQueryOnly,
+      tvInteractiveAbsoluteQueryOnly,
+    ]) {
+      const meta = artifactDeliverableMeta(artifact);
+      expect(meta).toEqual({
+        icon: 'clapperboard-line',
+        tone: 'video',
+        typeLabel: 'Short Drama Studio',
+        primaryActionLabel: 'Open editor',
+        primaryActionIcon: 'clapperboard-line',
+      });
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <div>
+            <ArtifactDeliverableCard artifact={tvCanvasWithSubtitle} onOpenArtifactId={vi.fn()} />
+            <ArtifactDeliverableCard artifact={tvZipWithoutSubtitle} onOpenArtifactId={vi.fn()} />
+            <ArtifactDeliverableCard artifact={tvInteractiveQueryOnly} onOpenArtifactId={vi.fn()} />
+          </div>
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const cards = [...container.querySelectorAll<HTMLElement>('.om-sa-deliverable-card')];
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      expect(card.querySelector('.om-sa-deliverable-icon')?.getAttribute('data-tone')).toBe('video');
+      expect(card.querySelector('[data-odui-icon="clapperboard-line"]')).toBeTruthy();
+      expect(card.querySelector('[data-odui-icon="global-line"]')).toBeNull();
+      // Never renders "网页" or duplicated "短剧工作室 · 短剧工作室".
+      expect(card.querySelector('.om-sa-deliverable-meta small')?.textContent?.trim()).toBe('短剧工作室');
+      expect(card.textContent).not.toContain('网页');
+      expect(card.textContent).not.toContain('复制链接');
+      expect(card.textContent).not.toContain('在系统浏览器中打开');
+    }
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('keeps Design deliverable thumbnail iframe stable when cloud signed preview tokens rotate for the same revision', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    setCachedCloudDisklessMode(true);
+    const makeSignedToken = (iatOffsetSec: number, label: string) => {
+      const iat = Math.floor(Date.now() / 1000) + iatOffsetSec;
+      const payload = btoa(JSON.stringify({ iat, exp: iat + 3600 }))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      return `om_dpt_${payload}.${label}`;
+    };
+    try {
+      const firstUrl = `https://preview.example.test/motion-api/design/raw/d-stable-1/~t/${makeSignedToken(-10, 'tok1')}/index.html?rev=2`;
+      const rotatedUrl = `https://preview.example.test/motion-api/design/raw/d-stable-1/~t/${makeSignedToken(0, 'tok2')}/index.html?rev=2`;
+      const baseArtifact: SuperAgentArtifact = {
+        id: 'design:d-stable-1',
+        kind: 'design-project',
+        title: 'Storyboard Handoff',
+        scenario: 'document',
+        projectId: 'd-stable-1',
+        entry: 'index.html',
+        revision: '2',
+        url: firstUrl,
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      const { container, root } = renderCard(baseArtifact, { layout: 'hero' });
+      await flush();
+
+      const thumb = container.querySelector<HTMLElement>('.om-sa-deliverable-design-thumb')!;
+      const initialIframe = thumb.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(initialIframe).toBeTruthy();
+      expect(initialIframe.getAttribute('src')).toContain(firstUrl);
+
+      await act(async () => {
+        initialIframe.dispatchEvent(new Event('load'));
+      });
+      expect(thumb.getAttribute('data-loaded')).toBe('true');
+
+      // Re-rendering with a rotated signed token for the same project + revision must not reset the loaded preview.
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ArtifactDeliverableCard
+              artifact={{ ...baseArtifact, url: rotatedUrl, updatedAt: 3 }}
+              layout="hero"
+              onOpenArtifactId={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await flush();
+
+      const nextIframe = thumb.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(nextIframe).toBe(initialIframe);
+      expect(nextIframe.getAttribute('src')).toContain(firstUrl);
+      expect(thumb.getAttribute('data-loaded')).toBe('true');
+
+      act(() => root.unmount());
+      container.remove();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -263,6 +263,8 @@ type StoredUserGameMeta = {
   updatedAt?: string;
   source?: string;
   shelfProjectId?: string;
+  ownerUserId?: string;
+  visibility?: 'private' | 'team';
 };
 
 function normalizeStoredGenre(raw: unknown): GameGenre {
@@ -325,10 +327,16 @@ export class CloudUserGameProjectReadPort implements GameProjectReadPort {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       if (parsed.source && parsed.source !== 'mine') return null;
 
+      const trueOwnerUserId =
+        typeof parsed.ownerUserId === 'string' && parsed.ownerUserId.trim()
+          ? parsed.ownerUserId.trim()
+          : owner.userId;
+      const trueOwner: CloudDataOwner = { workspaceId: owner.workspaceId, userId: trueOwnerUserId };
+
       let verifiedShelfProjectId: string | undefined;
       if (typeof parsed.shelfProjectId === 'string' && parsed.shelfProjectId) {
         if (this.getShelfBinding) {
-          const bound = await this.getShelfBinding(owner, gameId);
+          const bound = await this.getShelfBinding(trueOwner, gameId);
           if (bound !== parsed.shelfProjectId) return null;
           verifiedShelfProjectId = bound;
         } else {
@@ -341,7 +349,8 @@ export class CloudUserGameProjectReadPort implements GameProjectReadPort {
       return {
         id: gameId,
         workspaceId: owner.workspaceId,
-        ownerUserId: owner.userId,
+        ownerUserId: trueOwnerUserId,
+        ...(parsed.visibility === 'private' || parsed.visibility === 'team' ? { visibility: parsed.visibility } : {}),
         title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim() : gameId,
         description: typeof parsed.description === 'string' ? parsed.description : '',
         genre: normalizeStoredGenre(parsed.genre),

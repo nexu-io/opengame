@@ -3,10 +3,10 @@ import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-
 import type { Locale } from '../i18n/locale';
 import type { McpConfigResponse, McpCheckResponse, McpSetupResponse, McpUninstallResponse, McpSyncResponse } from './mcpTypes';
 export type * from './mcpTypes';
-import type { StitchOptions } from './stitch-options';
+import { cloudStitchBody, type StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
-import { normalizeCloudStitchJob, pollCloudStitch, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
+import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
 import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
@@ -231,6 +231,7 @@ export const api = {
     credentialsPath(project), { method: 'POST', body: JSON.stringify({ canWrite }) }),
   revokeCredential: (project: string, id: string) => request<void>(
     credentialsPath(project) + '/' + encodeURIComponent(id), { method: 'DELETE' }),
+  previewQuote: previewQuote.bind(null, request),
   quoteBatch: quoteBatch.bind(null, request),
   cloudFeatures: () => request<typeof import('@shared/cloud-features').cloudFeatures>('/features'),
   renewMedia: (projectId: string, id: string) => signAssets(request, projectId, [id], true),
@@ -758,7 +759,7 @@ export const api = {
       const scope = cloudSignal();
       const submitted = await request<{ jobId: string; status: string; nodeId?: string; startedAt?: string }>(
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
-        { method: 'POST', headers, body: JSON.stringify(opts ?? {}) },
+        { method: 'POST', headers, body: JSON.stringify(cloudStitchBody(opts)) },
       );
       const startedAt = typeof submitted.startedAt === 'string' && submitted.startedAt.trim()
         ? submitted.startedAt
@@ -778,6 +779,7 @@ export const api = {
 
       const statusPath = `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch/${encodeURIComponent(submitted.jobId)}`;
       const finished = await pollCloudStitch(request, statusPath, initialJob, {
+        locale,
         signal: scope,
         reportJob,
       });
@@ -800,7 +802,8 @@ export const api = {
   async listJobs(projectId: string): Promise<WorkflowJob[]> {
     if (isCloud()) {
       const rows = await request<JobRow[]>(`/generation/jobs?projectId=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
-      return rows.map(workflowJob);
+      const snapshotNow = new Date().toISOString();
+      return rows.map((row) => workflowJob(row, snapshotNow));
     }
     const data = await request<unknown>(`/jobs?projectId=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
     return unwrap<WorkflowJob[]>(data, 'jobs');
@@ -1745,7 +1748,7 @@ export type ProductionModel = { castReferenceLimit?: number; model: string; labe
 export type ProductionSnapshot = {
   projectId: string; videoModel?: string; busy: boolean; film?: { asset?: string; status: string };
   reviewEnabled?: boolean; review?: FilmReview; previousFilm?: string;
-  shots: { id: string; title?: string; durationSec: number; asset?: string; status: string }[];
+  shots: { id: string; title?: string; durationSec: number; asset?: string; status: string; unconfirmed?: boolean; errorCode?: string; errorMessage?: string }[];
 };
 type StoredReview = NonNullable<CanvasNodeData['adaptFilmReview']>;
 export type FilmReview = Pick<StoredReview, 'status'> & {

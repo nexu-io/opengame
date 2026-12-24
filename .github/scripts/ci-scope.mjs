@@ -232,6 +232,9 @@ const studioFullTriggerPath = file => (
   || file === 'studio/src/i18n/messages.ts'
   || file === 'studio/src/i18n/localePreference.ts'
   || file.startsWith('packages/design-system/')
+  // packages/observability/browser.ts is transitively imported across the Studio test suite
+  // (~600 files); promote to sharded `studio_mode=full` to stay within the 12m Source checks budget.
+  || file.startsWith('packages/observability/')
   || file === 'scripts/warp-npm-ci.mjs'
   || file === 'scripts/cloud-npm-ci.sh'
   || file === '.github/workflows/ci.yml'

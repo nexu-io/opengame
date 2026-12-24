@@ -1869,7 +1869,7 @@
   "Invite teammates (publish popover)": "Inviter des coéquipiers",
   "Sharing with teammates? Invite them to collaborate": "Partager avec l’équipe ? Invitez-les à collaborer",
   "Invite teammates to review": "Inviter des coéquipiers à relire",
-  "Enterprise API": "API entreprise",
+  "Router": "Jeton d’entreprise",
   "Get API": "Obtenir l’API",
   "Console": "Console",
   "Affiliate Program": "Programme d’affiliation",
@@ -1891,5 +1891,10 @@
   "Join Feishu group": "Rejoindre le groupe Feishu",
   "Join Discord": "Rejoindre Discord",
   "Contact Support": "Contacter le support",
-  "Send feedback": "Envoyer un retour"
+  "Send feedback": "Envoyer un retour",
+  "Opening Agent…": "Ouverture de l’Agent…",
+  "Loading project…": "Chargement du projet…",
+  "Close Settings to continue": "Fermez les paramètres pour continuer",
+  "Waiting for project to finish loading": "En attente du chargement complet du projet",
+  "Busy with an active operation": "Une opération est en cours"
 }

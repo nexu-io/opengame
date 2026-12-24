@@ -609,7 +609,18 @@
     "Short Drama project deleted": "已删除短剧项目",
     "Could not load Short Drama projects": "无法加载短剧项目",
     "No matching Short Drama projects": "未找到匹配的短剧项目",
-    "No Short Drama projects yet": "还没有短剧项目"
+    "No Short Drama projects yet": "还没有短剧项目",
+    "Could not load TV projects": "无法加载 TV 项目",
+    "No matching TV projects": "未找到匹配的 TV 项目",
+    "No TV projects yet": "暂无 TV 项目",
+    "Delete permanently ({count})": "彻底删除 ({count})",
+    "Remove ({count})": "移除 ({count})",
+    "Move to trash and delete permanently?": "移入回收站并彻底删除？",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "确定要彻底删除已选中的 {count} 个游戏/TV 项目吗？此操作无法撤销。",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "确定要将已选中的 {trashCount} 项移入回收站（可恢复），并彻底删除 {permanentCount} 个游戏/TV 项目吗？彻底删除无法撤销。",
+    "Trash & delete permanently": "移入回收站并彻底删除",
+    "Permanently deleted {count} projects": "已彻底删除 {count} 个项目",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "已将 {trashed} 项移入回收站，并彻底删除 {deleted} 个项目"
   },
   "ja": {
     "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
@@ -1223,7 +1234,18 @@
     "Short Drama project deleted": "ショートドラマプロジェクトを削除しました",
     "Could not load Short Drama projects": "ショートドラマプロジェクトを読み込めませんでした",
     "No matching Short Drama projects": "一致するショートドラマプロジェクトはありません",
-    "No Short Drama projects yet": "ショートドラマプロジェクトはまだありません"
+    "No Short Drama projects yet": "ショートドラマプロジェクトはまだありません",
+    "Could not load TV projects": "TV プロジェクトを読み込めませんでした",
+    "No matching TV projects": "一致する TV プロジェクトがありません",
+    "No TV projects yet": "TV プロジェクトはまだありません",
+    "Delete permanently ({count})": "完全に削除 ({count})",
+    "Remove ({count})": "削除 ({count})",
+    "Move to trash and delete permanently?": "ゴミ箱へ移動して完全に削除しますか？",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "選択した {count} 件のゲーム／TV プロジェクトを完全に削除しますか？この操作は取り消せません。",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "選択した {trashCount} 件をゴミ箱へ移動（復元可能）し、{permanentCount} 件のゲーム／TV プロジェクトを完全に削除しますか？完全な削除は取り消せません。",
+    "Trash & delete permanently": "ゴミ箱へ移動して完全に削除",
+    "Permanently deleted {count} projects": "{count} 件のプロジェクトを完全に削除しました",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} 件をゴミ箱へ移動し、{deleted} 件のプロジェクトを完全に削除しました"
   },
   "ko": {
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
@@ -1502,7 +1524,18 @@
     "Short Drama project deleted": "숏폼 드라마 프로젝트가 삭제되었습니다",
     "Could not load Short Drama projects": "숏폼 드라마 프로젝트를 불러올 수 없습니다",
     "No matching Short Drama projects": "일치하는 숏폼 드라마 프로젝트가 없습니다",
-    "No Short Drama projects yet": "아직 숏폼 드라마 프로젝트가 없습니다"
+    "No Short Drama projects yet": "아직 숏폼 드라마 프로젝트가 없습니다",
+    "Could not load TV projects": "TV 프로젝트를 불러오지 못했습니다",
+    "No matching TV projects": "일치하는 TV 프로젝트가 없습니다",
+    "No TV projects yet": "아직 TV 프로젝트가 없습니다",
+    "Delete permanently ({count})": "영구 삭제 ({count})",
+    "Remove ({count})": "제거 ({count})",
+    "Move to trash and delete permanently?": "휴지통으로 이동하고 영구 삭제할까요?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "선택한 게임/TV 프로젝트 {count}개를 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "선택한 {trashCount}개 항목을 휴지통으로 이동(복원 가능)하고 게임/TV 프로젝트 {permanentCount}개를 영구 삭제할까요? 영구 삭제는 되돌릴 수 없습니다.",
+    "Trash & delete permanently": "휴지통 이동 및 영구 삭제",
+    "Permanently deleted {count} projects": "{count}개의 프로젝트를 영구 삭제했습니다",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed}개 항목을 휴지통으로 이동하고 {deleted}개 프로젝트를 영구 삭제했습니다"
   },
   "de": {
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
@@ -1781,7 +1814,18 @@
     "Short Drama project deleted": "Kurzdrama-Projekt gelöscht",
     "Could not load Short Drama projects": "Kurzdrama-Projekte konnten nicht geladen werden",
     "No matching Short Drama projects": "Keine passenden Kurzdrama-Projekte",
-    "No Short Drama projects yet": "Noch keine Kurzdrama-Projekte"
+    "No Short Drama projects yet": "Noch keine Kurzdrama-Projekte",
+    "Could not load TV projects": "TV-Projekte konnten nicht geladen werden",
+    "No matching TV projects": "Keine passenden TV-Projekte",
+    "No TV projects yet": "Noch keine TV-Projekte",
+    "Delete permanently ({count})": "Dauerhaft löschen ({count})",
+    "Remove ({count})": "Entfernen ({count})",
+    "Move to trash and delete permanently?": "In den Papierkorb verschieben und dauerhaft löschen?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "{count} ausgewählte Game-/TV-Projekte dauerhaft löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "{trashCount} ausgewählte Elemente in den Papierkorb verschieben (wiederherstellbar) und {permanentCount} Game-/TV-Projekte dauerhaft löschen? Dauerhafte Löschungen können nicht rückgängig gemacht werden.",
+    "Trash & delete permanently": "In Papierkorb & dauerhaft löschen",
+    "Permanently deleted {count} projects": "{count} Projekte dauerhaft gelöscht",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} Elemente in den Papierkorb verschoben und {deleted} Projekte dauerhaft gelöscht"
   },
   "fr": {
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
@@ -2060,7 +2104,18 @@
     "Short Drama project deleted": "Projet de série courte supprimé",
     "Could not load Short Drama projects": "Impossible de charger les projets de séries courtes",
     "No matching Short Drama projects": "Aucun projet de série courte correspondant",
-    "No Short Drama projects yet": "Aucun projet de série courte pour le moment"
+    "No Short Drama projects yet": "Aucun projet de série courte pour le moment",
+    "Could not load TV projects": "Impossible de charger les projets TV",
+    "No matching TV projects": "Aucun projet TV correspondant",
+    "No TV projects yet": "Aucun projet TV pour le moment",
+    "Delete permanently ({count})": "Supprimer définitivement ({count})",
+    "Remove ({count})": "Supprimer ({count})",
+    "Move to trash and delete permanently?": "Mettre à la corbeille et supprimer définitivement ?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "Supprimer définitivement {count} projets Jeu/TV sélectionnés ? Cette action est irréversible.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Mettre {trashCount} éléments sélectionnés à la corbeille (restaurables) et supprimer définitivement {permanentCount} projets Jeu/TV ? Les suppressions définitives sont irréversibles.",
+    "Trash & delete permanently": "Corbeille et suppression définitive",
+    "Permanently deleted {count} projects": "{count} projets supprimés définitivement",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} éléments mis à la corbeille et {deleted} projets supprimés définitivement"
   },
   "ru": {
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
@@ -2339,7 +2394,18 @@
     "Short Drama project deleted": "Проект мини-драмы удалён",
     "Could not load Short Drama projects": "Не удалось загрузить проекты мини-драм",
     "No matching Short Drama projects": "Подходящих проектов мини-драм не найдено",
-    "No Short Drama projects yet": "Проектов мини-драм пока нет"
+    "No Short Drama projects yet": "Проектов мини-драм пока нет",
+    "Could not load TV projects": "Не удалось загрузить TV-проекты",
+    "No matching TV projects": "Подходящих TV-проектов не найдено",
+    "No TV projects yet": "Пока нет TV-проектов",
+    "Delete permanently ({count})": "Удалить навсегда ({count})",
+    "Remove ({count})": "Удалить ({count})",
+    "Move to trash and delete permanently?": "Переместить в корзину и удалить навсегда?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "Удалить навсегда выбранные проекты Игр/ТВ ({count})? Это действие нельзя отменить.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Переместить выбранные элементы ({trashCount}) в корзину (с возможностью восстановления) и удалить навсегда проекты Игр/ТВ ({permanentCount})? Необратимое удаление нельзя отменить.",
+    "Trash & delete permanently": "В корзину и удалить навсегда",
+    "Permanently deleted {count} projects": "Проекты удалены навсегда: {count}",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "Перемещено в корзину: {trashed}, удалено навсегда проектов: {deleted}"
   },
   "es": {
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
@@ -2618,7 +2684,18 @@
     "Short Drama project deleted": "Proyecto de miniserie eliminado",
     "Could not load Short Drama projects": "No se pudieron cargar los proyectos de miniseries",
     "No matching Short Drama projects": "No hay proyectos de miniseries coincidentes",
-    "No Short Drama projects yet": "Aún no hay proyectos de miniseries"
+    "No Short Drama projects yet": "Aún no hay proyectos de miniseries",
+    "Could not load TV projects": "No se pudieron cargar los proyectos de TV",
+    "No matching TV projects": "No hay proyectos de TV coincidentes",
+    "No TV projects yet": "Aún no hay proyectos de TV",
+    "Delete permanently ({count})": "Eliminar permanentemente ({count})",
+    "Remove ({count})": "Quitar ({count})",
+    "Move to trash and delete permanently?": "¿Mover a la papelera y eliminar permanentemente?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "¿Eliminar permanentemente {count} proyectos de Juego/TV seleccionados? Esta acción no se puede deshacer.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "¿Mover {trashCount} elementos seleccionados a la papelera (recuperables) y eliminar permanentemente {permanentCount} proyectos de Juego/TV? Las eliminaciones permanentes no se pueden deshacer.",
+    "Trash & delete permanently": "Papelera y eliminar permanentemente",
+    "Permanently deleted {count} projects": "{count} proyectos eliminados permanentemente",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} elementos movidos a la papelera y {deleted} proyectos eliminados permanentemente"
   },
   "pt-BR": {
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
@@ -2909,7 +2986,18 @@
     "Short Drama project deleted": "Projeto de minissérie excluído",
     "Could not load Short Drama projects": "Não foi possível carregar os projetos de minisséries",
     "No matching Short Drama projects": "Nenhum projeto de minissérie correspondente",
-    "No Short Drama projects yet": "Ainda não há projetos de minisséries"
+    "No Short Drama projects yet": "Ainda não há projetos de minisséries",
+    "Could not load TV projects": "Não foi possível carregar os projetos de TV",
+    "No matching TV projects": "Nenhum projeto de TV correspondente",
+    "No TV projects yet": "Ainda não há projetos de TV",
+    "Delete permanently ({count})": "Excluir permanentemente ({count})",
+    "Remove ({count})": "Remover ({count})",
+    "Move to trash and delete permanently?": "Mover para a lixeira e excluir permanentemente?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "Excluir permanentemente {count} projetos de Jogo/TV selecionados? Esta ação não pode ser desfeita.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Mover {trashCount} itens selecionados para a lixeira (restauráveis) e excluir permanentemente {permanentCount} projetos de Jogo/TV? Exclusões permanentes não podem ser desfeitas.",
+    "Trash & delete permanently": "Lixeira e excluir permanentemente",
+    "Permanently deleted {count} projects": "{count} projetos excluídos permanentemente",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} itens movidos para a lixeira e {deleted} projetos excluídos permanentemente"
   },
   "it": {
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
@@ -3188,7 +3276,18 @@
     "Short Drama project deleted": "Progetto di miniserie eliminato",
     "Could not load Short Drama projects": "Impossibile caricare i progetti di miniserie",
     "No matching Short Drama projects": "Nessun progetto di miniserie corrispondente",
-    "No Short Drama projects yet": "Ancora nessun progetto di miniserie"
+    "No Short Drama projects yet": "Ancora nessun progetto di miniserie",
+    "Could not load TV projects": "Impossibile caricare i progetti TV",
+    "No matching TV projects": "Nessun progetto TV corrispondente",
+    "No TV projects yet": "Nessun progetto TV ancora",
+    "Delete permanently ({count})": "Elimina definitivamente ({count})",
+    "Remove ({count})": "Rimuovi ({count})",
+    "Move to trash and delete permanently?": "Spostare nel cestino ed eliminare definitivamente?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "Eliminare definitivamente {count} progetti Gioco/TV selezionati? Questa azione non può essere annullata.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Spostare {trashCount} elementi selezionati nel cestino (ripristinabili) ed eliminare definitivamente {permanentCount} progetti Gioco/TV? Le eliminazioni definitive non possono essere annullate.",
+    "Trash & delete permanently": "Cestina ed elimina definitivamente",
+    "Permanently deleted {count} projects": "{count} progetti eliminati definitivamente",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} elementi spostati nel cestino e {deleted} progetti eliminati definitivamente"
   },
   "tr": {
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
@@ -3467,6 +3566,17 @@
     "Short Drama project deleted": "Kısa dizi projesi silindi",
     "Could not load Short Drama projects": "Kısa dizi projeleri yüklenemedi",
     "No matching Short Drama projects": "Eşleşen kısa dizi projesi yok",
-    "No Short Drama projects yet": "Henüz kısa dizi projesi yok"
+    "No Short Drama projects yet": "Henüz kısa dizi projesi yok",
+    "Could not load TV projects": "TV projeleri yüklenemedi",
+    "No matching TV projects": "Eşleşen TV projesi yok",
+    "No TV projects yet": "Henüz TV projesi yok",
+    "Delete permanently ({count})": "Kalıcı olarak sil ({count})",
+    "Remove ({count})": "Kaldır ({count})",
+    "Move to trash and delete permanently?": "Çöp kutusuna taşınsın ve kalıcı olarak silinsin mi?",
+    "Permanently delete {count} selected Game/TV projects? This action cannot be undone.": "Seçili {count} Oyun/TV projesi kalıcı olarak silinsin mi? Bu işlem geri alınamaz.",
+    "Move {trashCount} selected items to trash (restorable) and permanently delete {permanentCount} Game/TV projects? Permanent deletions cannot be undone.": "Seçili {trashCount} öğe çöp kutusuna taşınsın (geri yüklenebilir) ve {permanentCount} Oyun/TV projesi kalıcı olarak silinsin mi? Kalıcı silme işlemleri geri alınamaz.",
+    "Trash & delete permanently": "Çöpe taşı ve kalıcı olarak sil",
+    "Permanently deleted {count} projects": "{count} proje kalıcı olarak silindi",
+    "Moved {trashed} items to trash and permanently deleted {deleted} projects": "{trashed} öğe çöp kutusuna taşındı ve {deleted} proje kalıcı olarak silindi"
   }
 }

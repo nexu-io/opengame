@@ -1,6 +1,7 @@
 import { ReviewCaptions } from './ReviewCaptions';
 import { useAppStore } from '@/store/useAppStore';
 import React, { useEffect, useState } from 'react';
+import RiAspectRatioLine from 'open-design-ui/icons/aspect-ratio-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
 import RiDownload2Line from 'open-design-ui/icons/download-2-line';
 import { mediaFilename, projectMediaFile } from '@shared/media-download';
@@ -9,16 +10,21 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useI18n } from '@/store/useI18n';
 import type { MediaPreviewPayload } from '@/utils/nodeVisuals';
+import { SafeZoneOverlay } from '../common/SafeZoneOverlay';
 
 export const MediaLightbox: React.FC = () => {
   const t = useI18n();
   const [saving, setSaving] = useState(false);
   const [payload, setPayload] = useState<MediaPreviewPayload | null>(null);
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
 
   useEffect(() => {
     const onPreview = (ev: Event) => {
       const detail = (ev as CustomEvent<MediaPreviewPayload>).detail;
       if (detail?.url) {
+        setShowSafeZone(false);
+        setNaturalAspect(null);
         setPayload(detail);
       }
     };
@@ -85,6 +91,19 @@ export const MediaLightbox: React.FC = () => {
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', flexShrink: 0 }}>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="otv-editor-toggle"
+              aria-pressed={showSafeZone}
+              data-active={showSafeZone}
+              data-testid="lightbox-safe-zone-toggle"
+              aria-label={showSafeZone ? t.editorGuardrails.safeZoneHide : t.editorGuardrails.safeZoneShow}
+              title={showSafeZone ? t.editorGuardrails.safeZoneHide : t.editorGuardrails.safeZoneShow}
+              onClick={() => setShowSafeZone((prev) => !prev)}
+              icon={<RiAspectRatioLine size={15} aria-hidden="true" />}
+            />
             {nativeSave ? (
               <Button type="button" variant="secondary" size="sm" loading={saving} disabled={saving}
                 onClick={save} icon={<RiDownload2Line size={13} aria-hidden="true" />}>
@@ -113,13 +132,41 @@ export const MediaLightbox: React.FC = () => {
         </div>
 
         <div className="otv-lightbox-stage">
-          {payload.kind === 'video' ? (
-            <video key={payload.url} src={payload.url} controls autoPlay playsInline className="otv-lightbox-media">
-              {payload.reviewCaptions && <ReviewCaptions src={payload.url} />}
-            </video>
-          ) : (
-            <img src={payload.url} alt={payload.title ?? 'Preview'} className="otv-lightbox-media" />
-          )}
+          <div className="otv-lightbox-media-frame" data-testid="lightbox-media-frame">
+            {payload.kind === 'video' ? (
+              <video
+                key={payload.url}
+                src={payload.url}
+                controls
+                autoPlay
+                playsInline
+                className="otv-lightbox-media"
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget;
+                  if (el.videoWidth > 0 && el.videoHeight > 0) {
+                    setNaturalAspect(el.videoWidth / el.videoHeight);
+                  }
+                }}
+              >
+                {payload.reviewCaptions && <ReviewCaptions src={payload.url} />}
+              </video>
+            ) : (
+              <img
+                src={payload.url}
+                alt={payload.title ?? 'Preview'}
+                className="otv-lightbox-media"
+                onLoad={(e) => {
+                  const el = e.currentTarget;
+                  if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                    setNaturalAspect(el.naturalWidth / el.naturalHeight);
+                  }
+                }}
+              />
+            )}
+            {showSafeZone && naturalAspect !== null && (
+              <SafeZoneOverlay aspectNumeric={naturalAspect} />
+            )}
+          </div>
         </div>
       </div>
     </div>

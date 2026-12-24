@@ -132,3 +132,30 @@ test('OPEND-8520: concurrent remake/page-load GET burst coalesces session resolv
   assert.equal(postRes.status, 404);
   assert.equal(resolveCalls, 2, 'POST must bypass read cache and resolve session live');
 });
+
+test('model catalog failures log only safe metadata and preserve the warning response', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const db = { query: async () => ({ rows: [], rowCount: 1 }) } as unknown as Pool;
+  const upstream: typeof fetch = async input => {
+    if (String(input).includes('/api/internal/session/resolve')) {
+      return Response.json({
+        authenticated: true, sessionId: 'session', user: { authUserId: 'auth', appUserId: 'app' },
+        activeWorkspaceId: 'ws', workspaces: [{ workspaceId: 'ws', workspaceMemberId: 'member',
+          role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable' }],
+      });
+    }
+    return Response.json({ code: 'PRIVATE_TOKEN', message: 'Authorization: Bearer secret' }, { status: 503 });
+  };
+  const store = storage(env);
+  t.after(() => store.client.destroy());
+  const app = cloudApp(db, amr(env, upstream), store, env, undefined, undefined, undefined, upstream);
+  const response = await app.request('/api/opentv/models', { headers: { ...headers, cookie: 'om_session=private' } });
+  assert.equal(response.status, 200);
+  const message = 'AMR model catalog temporarily unavailable';
+  assert.deepEqual(await response.json(), {
+    models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message }],
+  });
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['media_catalog_failed', { name: 'Denied', status: 503, code: 'MEDIA_UNAVAILABLE', message }],
+  ]);
+});

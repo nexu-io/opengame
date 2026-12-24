@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
+import RiAlertLine from 'open-design-ui/icons/alert-line';
 import RiInformationLine from 'open-design-ui/icons/information-line';
 import { Button } from 'open-design-ui/button';
 import { cn } from 'open-design-ui/cn';
 import { Slider } from 'open-design-ui/slider';
 import { getModelPresentation } from '@shared/model-presentation';
 import type { AspectRatio, CanvasNode, ModelDescriptor, NodeTake } from '@shared/types';
+import { useI18n } from '@/store/useI18n';
+import type { AspectRatioMismatch, AspectRatioSource } from './canvasGuardrails';
 import { RatioGlyph } from './RatioGlyph';
 
 const IMAGE_RATIO_ORDER: ReadonlyArray<string> = [
@@ -62,6 +65,10 @@ interface SharedSpecProps {
   onSelectTake: (index: number) => void;
   allowedAspectRatios: string[];
   aspectLock?: { reason?: string; hint: string } | null;
+  effectiveAspectRatio?: AspectRatio;
+  aspectSource?: AspectRatioSource;
+  canvasTargetAspect?: AspectRatio;
+  aspectMismatch?: AspectRatioMismatch | null;
   allowedResolutions: string[];
   scaleOptions?: number[] | null;
   invalidUpscale: boolean;
@@ -87,6 +94,10 @@ export const VideoSpecPopoverContent: React.FC<VideoSpecPopoverProps> = ({
   onSelectTake,
   allowedAspectRatios,
   aspectLock,
+  effectiveAspectRatio,
+  aspectSource,
+  canvasTargetAspect,
+  aspectMismatch,
   allowedResolutions,
   scaleOptions,
   invalidUpscale,
@@ -97,7 +108,15 @@ export const VideoSpecPopoverContent: React.FC<VideoSpecPopoverProps> = ({
   onUpdateNode,
   onSelectAspectRatio,
 }) => {
+  const { canvasAudit } = useI18n();
   const [durPreview, setDurPreview] = useState<number | null>(null);
+  const selectedAspect = effectiveAspectRatio ?? node.data.aspectRatio ?? 'auto';
+  const canMatchCanvasRatio =
+    aspectSource === 'node' &&
+    selectedAspect !== 'auto' &&
+    Boolean(canvasTargetAspect) &&
+    canvasTargetAspect !== selectedAspect &&
+    allowedAspectRatios.includes(canvasTargetAspect!);
   const ratioChoices = useMemo(
     () => buildRatioChoices(allowedAspectRatios, VIDEO_RATIO_ORDER),
     [allowedAspectRatios],
@@ -141,6 +160,24 @@ export const VideoSpecPopoverContent: React.FC<VideoSpecPopoverProps> = ({
         </div>
       )}
 
+      {aspectMismatch && (
+        <div
+          className="otv-spec-mismatch-notice"
+          role="status"
+          data-testid="dock-aspect-mismatch-notice"
+        >
+          <RiAlertLine size={13} aria-hidden="true" />
+          <span>
+            {canvasAudit.aspectMismatchNotice(
+              aspectMismatch.actual,
+              aspectMismatch.expected,
+              aspectMismatch.width,
+              aspectMismatch.height,
+            )}
+          </span>
+        </div>
+      )}
+
       {takeSpecsContent}
 
       {cost != null && cost > 0 && (
@@ -152,13 +189,32 @@ export const VideoSpecPopoverContent: React.FC<VideoSpecPopoverProps> = ({
 
       {!upscaler && (
         <div className="otv-spec-section">
-          <div className="otv-spec-label">{isZh ? '比例' : 'Aspect Ratio'}</div>
+          <div className="otv-spec-label-row">
+            <span className="otv-spec-label">{isZh ? '比例' : 'Aspect Ratio'}</span>
+            {!aspectLock && aspectSource === 'canvas' && (
+              <span className="otv-spec-hint" data-testid="dock-aspect-inherited-hint">
+                {canvasAudit.inheritedFromCanvas}
+              </span>
+            )}
+            {!aspectLock && canMatchCanvasRatio && canvasTargetAspect && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="otv-spec-sync-ratio-btn"
+                data-testid="dock-match-canvas-ratio-btn"
+                onClick={() => onSelectAspectRatio(canvasTargetAspect)}
+              >
+                {canvasAudit.matchCanvasRatio(canvasTargetAspect)}
+              </Button>
+            )}
+          </div>
           {aspectLock ? (
             <div className="otv-spec-note">{aspectLock.hint}</div>
           ) : (
             <div className="otv-ratio-grid">
               {ratioChoices.map((ar) => {
-                const active = (node.data.aspectRatio ?? 'auto') === ar;
+                const active = selectedAspect === ar;
                 return (
                   <Button
                     key={ar}
@@ -356,6 +412,10 @@ export const ImageSpecPopoverContent: React.FC<SharedSpecProps> = ({
   onSelectTake,
   allowedAspectRatios,
   aspectLock,
+  effectiveAspectRatio,
+  aspectSource,
+  canvasTargetAspect,
+  aspectMismatch,
   allowedResolutions,
   scaleOptions,
   invalidUpscale,
@@ -365,10 +425,18 @@ export const ImageSpecPopoverContent: React.FC<SharedSpecProps> = ({
   onUpdateNode,
   onSelectAspectRatio,
 }) => {
+  const { canvasAudit } = useI18n();
   const ratioChoices = useMemo(
     () => buildRatioChoices(allowedAspectRatios, IMAGE_RATIO_ORDER),
     [allowedAspectRatios],
   );
+  const selectedAspect = effectiveAspectRatio ?? node.data.aspectRatio ?? '16:9';
+  const canMatchCanvasRatio =
+    aspectSource === 'node' &&
+    selectedAspect !== 'auto' &&
+    Boolean(canvasTargetAspect) &&
+    canvasTargetAspect !== selectedAspect &&
+    allowedAspectRatios.includes(canvasTargetAspect!);
   const resChoices = (scaleOptions ?? allowedResolutions) as Array<string | number>;
   const currentRes = (node.data.resolution ?? upscaler?.capabilities?.defaultResolution ?? allowedResolutions[0] ?? '2K')
     .trim()
@@ -399,6 +467,24 @@ export const ImageSpecPopoverContent: React.FC<SharedSpecProps> = ({
               </Button>
             ))}
           </div>
+        </div>
+      )}
+
+      {aspectMismatch && (
+        <div
+          className="otv-spec-mismatch-notice"
+          role="status"
+          data-testid="dock-aspect-mismatch-notice"
+        >
+          <RiAlertLine size={13} aria-hidden="true" />
+          <span>
+            {canvasAudit.aspectMismatchNotice(
+              aspectMismatch.actual,
+              aspectMismatch.expected,
+              aspectMismatch.width,
+              aspectMismatch.height,
+            )}
+          </span>
         </div>
       )}
 
@@ -449,13 +535,32 @@ export const ImageSpecPopoverContent: React.FC<SharedSpecProps> = ({
       {!upscaler && (
         <>
           <div className="otv-spec-section">
-            <div className="otv-spec-label">{isZh ? '比例' : 'Aspect Ratio'}</div>
+            <div className="otv-spec-label-row">
+              <span className="otv-spec-label">{isZh ? '比例' : 'Aspect Ratio'}</span>
+              {!aspectLock && aspectSource === 'canvas' && (
+                <span className="otv-spec-hint" data-testid="dock-aspect-inherited-hint">
+                  {canvasAudit.inheritedFromCanvas}
+                </span>
+              )}
+              {!aspectLock && canMatchCanvasRatio && canvasTargetAspect && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="otv-spec-sync-ratio-btn"
+                  data-testid="dock-match-canvas-ratio-btn"
+                  onClick={() => onSelectAspectRatio(canvasTargetAspect)}
+                >
+                  {canvasAudit.matchCanvasRatio(canvasTargetAspect)}
+                </Button>
+              )}
+            </div>
             {aspectLock ? (
               <div className="otv-spec-note">{aspectLock.hint}</div>
             ) : (
               <div className="otv-ratio-grid">
                 {ratioChoices.map((ar) => {
-                  const active = (node.data.aspectRatio ?? '16:9') === ar;
+                  const active = selectedAspect === ar;
                   return (
                     <Button
                       key={ar}

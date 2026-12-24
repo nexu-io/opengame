@@ -28,6 +28,7 @@ const suggestions = 'suggestions [{id,title,genreTag,hookPitch,characterShifts:s
 const shot = '{index:number,title,sceneId,characterIds:string[],durationSec:number,camera,visualPrompt,motionPrompt,dialogue}';
 const instructions = {
   adapt_analyze: (timed: boolean) => 'Analyze the story or video contact sheet. Return a single flat JSON object at the top level (do not wrap inside an analysis key) with: ' +
+    (timed ? 'Use compact JSON. Cover the complete source through the final beat. Use short, distinct phrases for each beat field, avoid repeating the summary in other fields. Keep precise times, actions, reactions, key lines and causal links. ' : '') +
     'logline, viralFormula {openingHook,coreConflict,turningPoint,pacingNote}, ' +
     'characters [{id,name,archetype,appearance,motivation,arc}], relationships [{from,to,label,tension}], ' +
     'beats [{index,' + (timed ? 'startSec:number,endSec:number,' : '') +
@@ -296,8 +297,12 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
           ? opts.streamOverride
           : (isReader(effectiveModel) || effectiveModel === 'deepseek-v4.1-flash-1214');
         const key = phase === 'write' ? ticket : { ...ticket, jobId: ticket.jobId + '-' + phase };
+        // The writer's budget includes reasoning. Keep enough space for all
+        // timed turns in a long episode, without raising repair or review limits.
+        const longDraft = phase === 'write' && ticket.kind === 'adapt_draft_script' &&
+          typeof ticket.input.targetDurationSec === 'number' && ticket.input.targetDurationSec > 30;
         const maxTokens = effectiveModel === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan')
-          ? 24576
+          ? (longDraft ? 32768 : 24576)
           : ticket.kind === 'adapt_analyze' && /gemini/i.test(effectiveModel)
             ? 16384
             : undefined;
@@ -447,7 +452,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
 
 // The existing gen consumer accepts video orders only. Use a separate BullMQ
 // consumer for Adapt, sharing the API pool and forwarding all FFmpeg to Lane C.
-export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, prefix = 'bull') {
+export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, prefix = 'bull', publishFailure?: Services['publishFailure']) {
   const connection = redis(env);
   const producer = { prefix, connection: { ...connection, maxRetriesPerRequest: 1 } };
   const name = 'tv-worker-gen-adapt';
@@ -466,10 +471,11 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
     return { ...result.outputs, source: { ...result.outputs.source,
       duration: info?.duration, hasAudio: info?.hasAudio, width: info?.width, height: info?.height } };
   }, request);
+  handlers.publishFailure = publishFailure;
   handlers.recordFailure = async (key, code) => (await queue.getBackend().client).set(key, code, { EX: 3600 });
   const worker = new Worker<Ticket>(name, async job => {
     // Never re-submit a paid request after losing the worker lock.
-    if (job.attemptsStarted > 1) return failed(db, job.data, 'ADAPT_ANALYSIS_FAILED');
+    if (job.attemptsStarted > 1) return failed(db, job.data, 'ADAPT_ANALYSIS_FAILED', undefined, publishFailure);
     return execute(db, job.data, handlers);
   }, { connection, prefix, concurrency: 4, lockDuration: 120_000 });
   const unavailable = () => console.error('Adapt queue unavailable');

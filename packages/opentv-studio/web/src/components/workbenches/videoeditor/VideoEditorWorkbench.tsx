@@ -18,6 +18,7 @@ import RiImageLine from 'open-design-ui/icons/image-line';
 import RiMultiImageLine from 'open-design-ui/icons/multi-image-line';
 import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiPlayLine from 'open-design-ui/icons/play-line';
+import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import RiUpload2Line from 'open-design-ui/icons/upload-2-line';
@@ -34,6 +35,7 @@ import { checkTimelineSources, missingClipMessage, timelineSourceKey, timelineSt
 import { EditorInspector } from './EditorInspector';
 import { EditorPreviewMonitor } from './EditorPreviewMonitor';
 import { EditorTimeline, type EditorSelection } from './EditorTimeline';
+import { resolveCanvasTargetAspectRatio } from '@/components/canvas/canvasGuardrails';
 import {
   buildInitialTimelineFromCanvas,
   clampNum,
@@ -56,6 +58,7 @@ import {
   roundSec,
   sortNodesLeftToRight,
   splitClipAtTime,
+  syncTimelineFromCanvas,
 } from './timelineUtils';
 import { LazyStyle } from '@/components/common/LazyStyle';
 import videoEditorCss from './video-editor.css?inline';
@@ -127,9 +130,10 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
   const locale = useAppStore((s) => s.locale);
   const modal = useAppStore((s) => s.modal);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const projectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const projectAssets = useAppStore((s) => s.projectAssets);
-  const { exportTask } = useI18n();
+  const { exportTask, editorGuardrails } = useI18n();
   const updateNode = useAppStore((s) => s.updateNode);
   const stitchCanvas = useAppStore((s) => s.stitchCanvas);
   const uploadAsset = useAppStore((s) => s.uploadAsset);
@@ -154,6 +158,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     [canvas?.nodes, effectiveNodeId],
   );
 
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(canvas, projectAspectRatio);
   const [timeline, setTimeline] = useState<EditorTimelineState>(() => {
     if (editorNode?.data.editorTimeline) {
       return reconcileSavedEditorTimeline(editorNode.data.editorTimeline, editorNode, canvas);
@@ -161,7 +166,12 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     if (modal?.kind === 'video-editor' && modal.nodeId === effectiveNodeId && modal.initialTimeline) {
       return reconcileSavedEditorTimeline(modal.initialTimeline, editorNode, canvas);
     }
-    return buildInitialTimelineFromCanvas(effectiveNodeId, canvas, activeProjectId);
+    return buildInitialTimelineFromCanvas(
+      effectiveNodeId,
+      canvas,
+      activeProjectId,
+      canvasTargetAspect,
+    );
   });
   const [durations] = useState(() => createDurationReconciler(timeline.clips));
   const timelineRef = useRef(timeline);
@@ -386,7 +396,7 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     const onKeyDown = (e: KeyboardEvent) => {
       if (showRecovery) return;
       // Focus may still be on the trigger while the portaled menu is opening.
-      if (editorRoot?.querySelector('.otv-select-trigger[aria-expanded="true"]')) return;
+      if (editorRoot?.querySelector('.otv-select-trigger[aria-expanded="true"], [aria-haspopup="dialog"][aria-expanded="true"]')) return;
       if (e.composedPath().some(el => el instanceof Element && el.matches('[role="menu"], [role="listbox"]'))) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -675,6 +685,40 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     setSelection({ kind: 'subtitle', id: created.id });
   };
 
+  const handleSyncUpstreamMedia = useCallback(() => {
+    const result = syncTimelineFromCanvas(
+      timelineRef.current,
+      effectiveNodeId,
+      canvas,
+      activeProjectId,
+      canvasTargetAspect,
+    );
+    if (result.status === 'upstream-unfinished') {
+      pushToast(editorGuardrails.syncUnfinishedToast(result.missingCount), 'warning');
+      return;
+    }
+    if (result.status === 'empty') {
+      pushToast(editorGuardrails.syncEmptyToast, 'info');
+      return;
+    }
+    setPlaying(false);
+    playhead.setState(0);
+    handleChangeTimeline(result.timeline, true);
+    const firstVisual =
+      result.timeline.clips.find((c) => c.track === 'video') ?? result.timeline.clips[0];
+    setSelection(firstVisual ? { kind: 'clip', id: firstVisual.id } : null);
+    pushToast(editorGuardrails.syncedToast(result.visualCount, result.audioCount), 'success');
+  }, [
+    activeProjectId,
+    canvas,
+    canvasTargetAspect,
+    editorGuardrails,
+    effectiveNodeId,
+    handleChangeTimeline,
+    playhead,
+    pushToast,
+  ]);
+
   const handleImportScriptSubtitles = () => {
     const imported = importSubtitlesFromCanvas(canvas);
     if (imported.length === 0) {
@@ -746,40 +790,46 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
     const reusableAsset = resolveReusableExportAsset(timeline, currentSignature, latestRender, editorNode, nodeTitle);
     let workingTimeline = timeline;
     if (reusableAsset && activeProjectId) {
-      let reusableExists = false;
+      let reusableCheck: 'exists' | 'missing' | 'transient_error' = 'transient_error';
       try {
-        reusableExists = await api.assetFileExists(activeProjectId, reusableAsset.relativePath, AbortSignal.timeout(15_000));
+        reusableCheck = (await api.assetFileExists(activeProjectId, reusableAsset.relativePath, AbortSignal.timeout(15_000)))
+          ? 'exists'
+          : 'missing';
       } catch {
-        reusableExists = false;
+        reusableCheck = 'transient_error';
       }
       const targetAfterReuseCheck = useAppStore.getState();
       if (targetAfterReuseCheck.activeProjectId !== activeProjectId || targetAfterReuseCheck.activeCanvasId !== canvas?.id) {
         setCheckingSources(false);
         return;
       }
-      if (reusableExists) {
+      const stillMatchesAfterHead = computeExportSignature(timelineRef.current) === currentSignature;
+      if (reusableCheck === 'exists' && stillMatchesAfterHead) {
         setCheckingSources(false);
         const filename = sanitizeDownloadFilename(nodeTitle, reusableAsset.name);
         void downloadProjectAsset(activeProjectId, reusableAsset, filename);
-        pushToast(
-          isZh ? '未修改时间线，已复用上次成片开始下载' : 'Timeline unchanged — downloading previous export',
-          'success',
-        );
+        pushToast(exportTask.reusedDownload, 'success');
         return;
       }
-      // Previous final asset expired or was deleted: clear stale render pointer and re-stitch.
-      const cleared: EditorTimelineState = {
-        ...timelineRef.current,
-        lastRenderedAssetPath: undefined,
-        lastRenderedSignature: undefined,
-      };
-      workingTimeline = cleared;
-      lastRenderedSignatureRef.current = null;
-      setLatestRender(null);
-      timelineRef.current = cleared;
-      setTimeline(cleared);
-      persistTimelineToNode(cleared);
+      if (reusableCheck === 'missing' && stillMatchesAfterHead) {
+        // Previous final asset explicitly returned 403/404: clear stale render pointer and re-stitch.
+        const cleared: EditorTimelineState = {
+          ...timelineRef.current,
+          lastRenderedAssetPath: undefined,
+          lastRenderedSignature: undefined,
+        };
+        workingTimeline = cleared;
+        lastRenderedSignatureRef.current = null;
+        setLatestRender(null);
+        timelineRef.current = cleared;
+        setTimeline(cleared);
+        persistTimelineToNode(cleared);
+      } else {
+        // Timeline changed during HEAD check or HEAD hit a transient error: re-stitch current timeline without clearing valid pointers.
+        workingTimeline = timelineRef.current;
+      }
     }
+    const exportSignature = computeExportSignature(workingTimeline);
 
     let affected: EditorTimelineClip[];
     try {
@@ -814,32 +864,35 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
 
       if (asset) {
         // Persist render pointer/signature even when background export completes after closing the modal,
-        // as long as the node's timeline has not diverged from the exported signature.
+        // only when the node's timeline has not diverged from the exported signature.
         const current = useAppStore.getState();
         if (current.activeProjectId === activeProjectId && current.activeCanvasId === canvas?.id) {
           if (current.modal === modal) {
-            const unchanged = computeExportSignature(timelineRef.current) === currentSignature;
-            lastRenderedSignatureRef.current = unchanged ? currentSignature : null;
+            const unchanged = computeExportSignature(timelineRef.current) === exportSignature;
             setLatestRender(asset);
-            const updatedTimeline: EditorTimelineState = {
-              ...timelineRef.current,
-              lastRenderedAssetPath: asset.relativePath,
-              ...(unchanged ? { lastRenderedSignature: currentSignature } : {}),
-            };
-            timelineRef.current = updatedTimeline;
-            setTimeline(updatedTimeline);
-            persistTimelineToNode(updatedTimeline);
+            if (unchanged) {
+              lastRenderedSignatureRef.current = exportSignature;
+              const updatedTimeline: EditorTimelineState = {
+                ...timelineRef.current,
+                lastRenderedAssetPath: asset.relativePath,
+                lastRenderedSignature: exportSignature,
+              };
+              timelineRef.current = updatedTimeline;
+              setTimeline(updatedTimeline);
+              persistTimelineToNode(updatedTimeline);
+            }
           } else if (effectiveNodeId) {
             const currentNode = current.getActiveCanvas()?.nodes.find(n => n.id === effectiveNodeId);
             const savedTimeline = currentNode?.data.editorTimeline ?? workingTimeline;
-            const unchanged = computeExportSignature(savedTimeline) === currentSignature;
-            current.updateNode(effectiveNodeId, {
-              editorTimeline: {
-                ...savedTimeline,
-                lastRenderedAssetPath: asset.relativePath,
-                ...(unchanged ? { lastRenderedSignature: currentSignature } : {}),
-              },
-            });
+            if (computeExportSignature(savedTimeline) === exportSignature) {
+              current.updateNode(effectiveNodeId, {
+                editorTimeline: {
+                  ...savedTimeline,
+                  lastRenderedAssetPath: asset.relativePath,
+                  lastRenderedSignature: exportSignature,
+                },
+              });
+            }
           }
         }
 
@@ -1026,6 +1079,19 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
             )}
 
             <TabsPanel value="canvas" className="otv-ve-bin-panel">
+              <div className="otv-ve-bin-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  icon={<RiRefreshLine size={13} aria-hidden="true" />}
+                  className="otv-ve-full-btn"
+                  data-testid="ve-bin-sync-upstream-btn"
+                  onClick={handleSyncUpstreamMedia}
+                >
+                  <span>{editorGuardrails.syncUpstreamBtn}</span>
+                </Button>
+              </div>
               <div className="otv-ve-bin-scroll">
                 {noVisuals && <TimelineStitchNotice editorId={effectiveNodeId} onClose={requestClose} />}
                 {canvasMediaEntries.length === 0 ? (
@@ -1350,24 +1416,29 @@ export const VideoEditorWorkbench: React.FC<VideoEditorWorkbenchProps> = ({ node
             onPlayingChange={setPlaying}
             onToggleMute={() => setMuted((m) => !m)}
             onResolveClipSourceDuration={handleResolveClipSourceDuration}
+            onSyncUpstream={handleSyncUpstreamMedia}
           />
         </main>
 
         {/* Right Property Inspector */}
         <aside className="otv-ve-right" aria-label={isZh ? '属性检查器' : 'Inspector'}>
-          <EditorInspector
-            timeline={timeline}
-            selection={selection}
-            playhead={playhead}
-            isZh={isZh}
-            onChangeTimeline={handleChangeTimeline}
-            onApplyStyleToAll={style => {
-              const next = { ...timeline, defaultSubtitleStyle: style,
-                subtitles: timeline.subtitles.map(cue => ({ ...cue, style })) };
-              handleChangeTimeline(next);
-            }}
-            onSelect={setSelection}
-          />
+          <PortalContainer value={editorRoot ?? undefined}>
+            <EditorInspector
+              title={nodeTitle}
+              onSeek={seconds => { setPlaying(false); playhead.setState(seconds); }}
+              timeline={timeline}
+              selection={selection}
+              playhead={playhead}
+              isZh={isZh}
+              onChangeTimeline={handleChangeTimeline}
+              onApplyStyleToAll={style => {
+                const next = { ...timeline, defaultSubtitleStyle: style,
+                  subtitles: timeline.subtitles.map(cue => ({ ...cue, style })) };
+                handleChangeTimeline(next);
+              }}
+              onSelect={setSelection}
+            />
+          </PortalContainer>
         </aside>
       </div>
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { gameFetch } from '../gameHostBoundary/api';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import type { MechanicAvailability, MechanicMetadata, MechanicParams, MechanicReport } from '../../../shared/game-mechanic-contract';
 
 const VERIFY_DELAY_MS = 200;
@@ -13,7 +14,8 @@ async function readMechanic<T>(url: string, init: RequestInit): Promise<Mechanic
 }
 
 export function useGameReplayGuard(gameId: string | null, params: MechanicParams) {
-  const path = gameId ? `/motion-api/games/${encodeURIComponent(gameId)}` : null;
+  const cloudGuest = useIsKnownCloudGuest();
+  const path = gameId && !cloudGuest ? `/motion-api/games/${encodeURIComponent(gameId)}` : null;
   const [loaded, setLoaded] = useState<{ path: string; metadata: MechanicMetadata | null }>();
   const [simulateFor, setSimulateFor] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);

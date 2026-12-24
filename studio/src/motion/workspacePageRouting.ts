@@ -1,3 +1,4 @@
+import { tvRoute } from '../../../shared/tv-route';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 import { skillCategories, type SkillCategory } from './skillCategories';
@@ -196,7 +197,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const superAgentDesignModule: SuperAgentDesignModuleId | null =
     isSuperAgentDesignModule(rawSuperAgentDesignModule) ? rawSuperAgentDesignModule : null;
   const isGameRoute = specialty?.id === 'game' || (page === 'agent' && superAgentMode === 'game');
-  const tvPath = specialty?.id === 'tv' ? query.get('tvPath') || null : null;
+  const tvPath = specialty?.id === 'tv' ? tvRoute(query.get('tvPath'), query).path : null;
   const gameId = isGameRoute
     ? query.get('game') || query.get('id') || null
     : null;
@@ -220,14 +221,14 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
     ...(designScene ? { designScene } : {}), ...(designProject ? { designProject } : {}), ...(extendedSoundTab ? { soundTab: extendedSoundTab.id } : {}),
     ...(studioTab ? { studioTab } : {}), ...(communityHub ? { communityHub } : {}),
     ...(workspaceRail ? { workspaceRail: true } : {}),
-    modelOverview: page === 'model' ? model : null, modelHub, creators, creator: creators ? query.get('creator')?.trim() || null : null, specialty, ...(tvPath ? { tvPath } : {}), ...(gameId ? { gameId } : {}), ...(gamePublicationId ? { gamePublicationId } : {}), ...(gameTemplates ? { gameTemplates } : {}), ...(gameNews ? { gameNews } : {}), community, medium, assetId: page === 'assets' ? query.get('asset') || null : null,
+    modelOverview: page === 'model' ? model : null, modelHub, creators, creator: creators ? query.get('creator')?.trim() || null : null, specialty, ...(tvPath && tvPath !== '/' ? { tvPath } : {}), ...(gameId ? { gameId } : {}), ...(gamePublicationId ? { gamePublicationId } : {}), ...(gameTemplates ? { gameTemplates } : {}), ...(gameNews ? { gameNews } : {}), community, medium, assetId: page === 'assets' ? query.get('asset') || null : null,
     assetVersion: page === 'assets' && query.get('asset') ? query.get('version') || null : null, explore: page === 'explore' || modelHubIndex, scenarioHub, scenarioCategory, scenario, ...(designEntry && { scenarioEntry: 'design' as const }), scenarioRun, scenarioStep, scenarioMode, studio, settings, brandKit: settings === 'brand-kit' ? query.get('kit') || null : null, assets: page === 'assets', skills: page === 'skills', plugins: page === 'plugins', skillCategory: page === 'skills' ? skillCategories.find(value => value === (query.get('category') ?? query.get('skillCategory'))) ?? null : null, skill: selectedSkill, templates, templateCollection,
     ...(templateIndustry && { templateIndustry }), mcpInSettings: page === 'settings' && settings === 'mcp',
     mcpExample: settings === 'mcp' ? query.get('example') : null,
     client: mcpClients.find(value => value.id === query.get('host'))?.id ?? 'codex',
     setup: query.get('setup') === 'manual' ? 'manual' : 'agent',
     provider: settings === 'providers' ? query.get('provider') || null : null,
-    template: query.get('template') || null };
+    template: specialty?.id === 'tv' && !templates ? null : query.get('template') || null };
 }
 
 export type WorkspacePagePatch = Partial<WorkspacePage> & {
@@ -264,6 +265,9 @@ export function workspacePageHref(
   // checking, and has to survive navigation (for example the root page redirecting to the game page).
   const realCommunityCounts = url.searchParams.get('community') === 'real';
   for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'story', 'category', 'entry']) url.searchParams.delete(key);
+  if (current.tvPath) {
+    new URLSearchParams(tvRoute(current.tvPath).search).forEach((_, key) => url.searchParams.delete(key));
+  }
   if (realCommunityCounts) url.searchParams.set('community', 'real');
   if (current.settings === 'mcp' || page.settings === 'mcp') url.searchParams.delete('example');
   if (currentSearchPage === 'api') url.searchParams.delete('tool');
@@ -439,17 +443,10 @@ export function workspacePageHref(
       : `/model-hub/${encodeURIComponent(page.modelHub)}`;
   } else if (page.specialty) {
     if (page.specialty.id === 'tv') {
-      const rawSub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
-      const [subPathOnly, subSearch = ''] = rawSub.split('?');
-      url.pathname = `/studios/tv${subPathOnly}`;
+      const { pathname, search } = tvRoute(page.tvPath);
+      url.pathname = '/studios/tv' + (pathname === '/' ? '' : pathname);
+      new URLSearchParams(search).forEach((value, key) => url.searchParams.set(key, value));
       url.searchParams.delete('tvPath');
-      if (subSearch) {
-        const subParams = new URLSearchParams(subSearch);
-        const story = subParams.get('story')?.trim();
-        const mode = subParams.get('mode')?.trim().toLowerCase();
-        if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) url.searchParams.set('story', story);
-        if (mode === 'edit' || mode === 'split' || mode === 'play') url.searchParams.set('mode', mode);
-      }
     } else {
       url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;
     }

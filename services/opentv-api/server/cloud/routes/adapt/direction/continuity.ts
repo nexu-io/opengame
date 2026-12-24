@@ -47,10 +47,14 @@ interface MotionSection {
   motionPrompt?: string;
 }
 
+export function sameMoment(prev: MotionSection | undefined, next: MotionSection) {
+  return !!prev && !!next.sceneId && next.sceneId === prev.sceneId && !next.timeJump &&
+    (next.handoff === 'continue' || next.handoff === 'reverse');
+}
+
 // Apply the same boundary rule whether the two shots share a render or not.
 export function motionAtCut(prev: MotionSection | undefined, next: MotionSection) {
-  if (!prev || !next.sceneId || next.sceneId !== prev.sceneId || next.timeJump ||
-      (next.handoff !== 'continue' && next.handoff !== 'reverse')) return;
+  if (!prev || !sameMoment(prev, next)) return;
   const tail = endingContext(prev.motionPrompt, prev.lines?.map(line => line.text));
   return { tail, motion: tail && next.motionPrompt ? continueMotion(tail, next.motionPrompt) : next.motionPrompt };
 }

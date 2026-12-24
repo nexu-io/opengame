@@ -17,7 +17,7 @@ export interface DockPresetsPopoverContentProps {
   activePresetCount: number;
   promptValue: string;
   isPresetSelected: (preset: MaterialPreset) => boolean;
-  onSelectTab: (tab: PresetsPopoverTab) => void;
+  onSelectTab?: (tab: PresetsPopoverTab) => void;
   onSelectPreset: (preset: MaterialPreset) => void;
   onSelectQuickPrompt: (prompt: string) => void;
   onClearPresets: (category?: MaterialCategory) => void;
@@ -58,10 +58,11 @@ export const DockPresetsPopoverContent: React.FC<DockPresetsPopoverContentProps>
 
   const activeCategoryTab: MaterialCategory | null = activeTab === 'quick' ? null : activeTab;
   const activeCategoryCount = activeCategoryTab ? categoryCounts[activeCategoryTab] : 0;
+  const selectedCount = onSelectTab ? activePresetCount : activeCategoryCount;
 
   return (
     <>
-      <div className="otv-dock-preset-tabs">
+      {onSelectTab && <div className="otv-dock-preset-tabs">
         {MATERIAL_CATEGORY_TABS.map((tab) => {
           const tabCount = categoryCounts[tab.id];
           return (
@@ -71,6 +72,7 @@ export const DockPresetsPopoverContent: React.FC<DockPresetsPopoverContentProps>
               variant="plain"
               className={cn('otv-chip otv-dock-popover-preset-chip', activeTab === tab.id && 'active')}
               data-testid={`dock-preset-tab-${tab.id}`}
+              aria-pressed={activeTab === tab.id}
               data-has-selection={tabCount > 0 ? 'true' : 'false'}
               onClick={() => onSelectTab(tab.id)}
             >
@@ -88,6 +90,7 @@ export const DockPresetsPopoverContent: React.FC<DockPresetsPopoverContentProps>
           variant="plain"
           className={cn('otv-chip otv-dock-popover-preset-chip', activeTab === 'quick' && 'active')}
           data-testid="dock-preset-tab-quick"
+          aria-pressed={activeTab === 'quick'}
           data-has-selection={matchedQuickPromptId ? 'true' : 'false'}
           onClick={() => onSelectTab('quick')}
         >
@@ -100,7 +103,7 @@ export const DockPresetsPopoverContent: React.FC<DockPresetsPopoverContentProps>
             />
           )}
         </Button>
-      </div>
+      </div>}
 
       <div className="otv-dock-popover-scroll">
         {activeTab === 'quick' ? (
@@ -165,15 +168,15 @@ export const DockPresetsPopoverContent: React.FC<DockPresetsPopoverContentProps>
         )}
       </div>
 
-      {activePresetCount > 0 && (
+      {selectedCount > 0 && (
         <div className="otv-dock-presets-footer" data-testid="dock-presets-footer">
           <span data-testid="dock-presets-selected-summary">
-            {activePresetCount === 1
+            {selectedCount === 1
               ? translations.workspace.presetsSelectedSingle
-              : translations.workspace.presetsSelectedPlural.replace('{count}', String(activePresetCount))}
+              : translations.workspace.presetsSelectedPlural.replace('{count}', String(selectedCount))}
           </span>
           <div className="otv-dock-presets-footer-actions">
-            {activeCategoryTab && activeCategoryCount > 0 && activeCategoryCount < activePresetCount && (
+            {activeCategoryTab && activeCategoryCount > 0 && (!onSelectTab || activeCategoryCount < activePresetCount) && (
               <Button
                 type="button"
                 variant="plain"
@@ -184,15 +187,17 @@ export const DockPresetsPopoverContent: React.FC<DockPresetsPopoverContentProps>
                 {translations.workspace.clearPresetCategory}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="plain"
-              className="otv-dock-presets-clear-btn"
-              data-testid="dock-presets-clear-all-btn"
-              onClick={() => onClearPresets()}
-            >
-              {translations.workspace.clearAllPresets}
-            </Button>
+            {onSelectTab && (
+              <Button
+                type="button"
+                variant="plain"
+                className="otv-dock-presets-clear-btn"
+                data-testid="dock-presets-clear-all-btn"
+                onClick={() => onClearPresets()}
+              >
+                {translations.workspace.clearAllPresets}
+              </Button>
+            )}
           </div>
         </div>
       )}

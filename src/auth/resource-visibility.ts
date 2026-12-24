@@ -129,3 +129,30 @@ export function canManageWorkspaceResourceVisibility(
   }
   return hasMinRole(ctx, 'admin');
 }
+
+/**
+ * Unified team share/publication management check across Motion, Game, and Design
+ * (OPEND-8964 / OPEND-8965):
+ * - Always requires matching `workspaceId`.
+ * - Project creator (`resource.ownerUserId === ctx.userId`) is always allowed.
+ * - Inside a `team` workspace, a workspace `owner` or `admin` can also manage share/preview/publish
+ *   on team-visible resources (`canReadWorkspaceResource`), while regular `editor`/`member`/`viewer`
+ *   peers remain blocked (`403`).
+ * - Outside a `team` workspace (personal workspace or unset), remains strictly owner-only.
+ */
+export function canManageWorkspaceResourceShare(
+  ctx: Pick<AuthContext, 'workspaceId' | 'userId' | 'workspaceType' | 'role' | 'amrWorkspaceRole'>,
+  resource: WorkspaceResourceAccessTarget,
+): boolean {
+  if (resource.workspaceId !== ctx.workspaceId) return false;
+  if (resource.ownerUserId && resource.ownerUserId === ctx.userId) return true;
+  if (ctx.workspaceType === 'team') {
+    if (!canReadWorkspaceResource(ctx, resource)) return false;
+    return (
+      hasMinRole(ctx, 'admin') ||
+      ctx.amrWorkspaceRole === 'owner' ||
+      ctx.amrWorkspaceRole === 'admin'
+    );
+  }
+  return false;
+}

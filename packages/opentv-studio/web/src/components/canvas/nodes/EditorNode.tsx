@@ -15,11 +15,20 @@ import RiRefreshLine from 'open-design-ui/icons/refresh-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
 import { Button } from 'open-design-ui/button';
-import type { CanvasNodeData, EditorTimelineState } from '@shared/types';
+import type { CanvasNodeData } from '@shared/types';
 import { api } from '@/api/client';
 import { checkTimelineSources, missingClipMessage, timelineStitchOptions } from '@/components/workbenches/videoeditor/timelinePreflight';
 import { connectedStitchHint } from '@/components/common/StitchNotice';
-import { buildInitialTimelineFromCanvas } from '@/components/workbenches/videoeditor/timelineUtils';
+import {
+  applyEditorQuickTemplate,
+  buildInitialTimelineFromCanvas,
+  type EditorQuickTemplate,
+} from '@/components/workbenches/videoeditor/timelineUtils';
+import {
+  detectAspectRatioMismatch,
+  resolveCanvasTargetAspectRatio,
+  resolveEffectiveNodeAspectRatio,
+} from '@/components/canvas/canvasGuardrails';
 import { useAppStore } from '@/store/useAppStore';
 import { displayNodeLabel, openMediaLightbox, resolveMediaStageLayout } from '@/utils/nodeVisuals';
 import { countReconciledEditorSubtitles, reconcileSavedEditorTimeline } from '@/components/workbenches/videoeditor/timelineUtils';
@@ -27,12 +36,11 @@ import { ReviewCaptions } from '../ReviewCaptions';
 import { isEditorNodeStitching } from './editorStitchState';
 import { NodeFrame } from './NodeFrame';
 
-type EditorQuickTemplate = 'montage' | 'talking-head' | 'drama-batch';
-
 export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const nodeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const projectAspectRatio = useAppStore((s) => s.getActiveProject()?.aspectRatio);
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const stitchCanvas = useAppStore((s) => s.stitchCanvas);
   const selectNode = useAppStore((s) => s.selectNode);
@@ -51,7 +59,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     isEditorNodeStitching(nodeData.status, s.jobs, activeProjectId, canvas?.id, id),
   );
 
-  const { exportTask } = useI18n();
+  const { exportTask, canvasAudit, editorGuardrails } = useI18n();
   const plan = connectedSources(canvas, id);
   const { sources: visualAssets, audioAssets } = plan;
   const videoAssets = visualAssets.filter(a => a.kind === 'video');
@@ -98,23 +106,53 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   }, [finalUrl, syncNaturalDimensions, videoRef]);
 
   const activeNatural = naturalDims?.url === finalUrl ? naturalDims : null;
+  const canvasTargetAspect = resolveCanvasTargetAspectRatio(canvas, projectAspectRatio);
+  const effectiveAspect = resolveEffectiveNodeAspectRatio(
+    savedTimeline ? { aspectRatio: savedTimeline.aspectRatio } : nodeData,
+    canvasTargetAspect,
+    projectAspectRatio,
+  );
+  const actualWidth = finalAsset?.width ?? activeNatural?.width;
+  const actualHeight = finalAsset?.height ?? activeNatural?.height;
+  const aspectMismatch = finalUrl
+    ? detectAspectRatioMismatch({
+        targetRatio: effectiveAspect.targetRatio,
+        width: actualWidth,
+        height: actualHeight,
+      })
+    : null;
+  const eyebrowAlert = aspectMismatch
+    ? {
+        label: canvasAudit.aspectMismatchShort(aspectMismatch.actual, aspectMismatch.expected),
+        title: canvasAudit.aspectMismatchTooltip(
+          aspectMismatch.actual,
+          aspectMismatch.expected,
+          aspectMismatch.width,
+          aspectMismatch.height,
+        ),
+        testId: 'node-aspect-mismatch-badge',
+      }
+    : undefined;
   const { width, cssAspect } = resolveMediaStageLayout({
     aspectRatio: nodeData.aspectRatio,
     asset: finalUrl ? finalAsset : null,
     natural: activeNatural,
     minWidth: 288,
   });
-  const trackSummary = savedTimeline
-    ? isZh
-      ? `${timelineVideoCount} 画面 · ${timelineAudioCount} 音轨 · ${subtitleCount} 字幕`
-      : `${timelineVideoCount} visual · ${timelineAudioCount} audio · ${subtitleCount} subs`
-    : visualAssets.length === 0 && audioAssets.length === 0
-      ? isZh
-        ? '连接视频、图片或音频节点，或进入工作台编排'
-        : 'Connect video/image/audio nodes or open workbench'
-      : isZh
-        ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨${subtitleCount > 0 ? ` · ${subtitleCount} 字幕` : ''}`
-        : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio${subtitleCount > 0 ? ` · ${subtitleCount} subs` : ''}`;
+  const trackSummary =
+    savedTimeline && timelineVideoCount === 0 && visualAssets.length > 0
+      ? editorGuardrails.syncUpstreamHint(visualAssets.length)
+      : savedTimeline
+        ? isZh
+          ? `${timelineVideoCount} 画面 · ${timelineAudioCount} 音轨 · ${subtitleCount} 字幕`
+          : `${timelineVideoCount} visual · ${timelineAudioCount} audio · ${subtitleCount} subs`
+        : visualAssets.length === 0 && audioAssets.length === 0
+          ? isZh
+            ? '连接视频、图片或音频节点，或进入工作台编排'
+            : 'Connect video/image/audio nodes or open workbench'
+          : isZh
+            ? `${videoAssets.length} 视频 · ${imageAssets.length} 图片 · ${audioAssets.length} 音轨${subtitleCount > 0 ? ` · ${subtitleCount} 字幕` : ''}`
+            : `${videoAssets.length} video · ${imageAssets.length} image · ${audioAssets.length} audio${subtitleCount > 0 ? ` · ${subtitleCount} subs` : ''}`;
 
   const [checkingSources, setCheckingSources] = useState(false);
   const sourceCheck = useRef<AbortController | null>(null);
@@ -162,59 +200,24 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const handleApplyTemplate = (e: React.MouseEvent, tpl: EditorQuickTemplate) => {
     e.stopPropagation();
     ensureSelected();
-    const base = savedTimeline ?? buildInitialTimelineFromCanvas(id, canvas, activeProjectId);
-    let next: EditorTimelineState = base;
+    const base =
+      savedTimeline ??
+      buildInitialTimelineFromCanvas(id, canvas, activeProjectId, canvasTargetAspect);
+    const next = applyEditorQuickTemplate(base, tpl, {
+      defaultSubtitleText: editorGuardrails.defaultSubtitleSample,
+    });
+    const templateLabel =
+      tpl === 'montage'
+        ? editorGuardrails.templateMontage
+        : tpl === 'talking-head'
+          ? editorGuardrails.templateTalkingHead
+          : editorGuardrails.templateDramaBatch;
+    pushToast(editorGuardrails.templateAppliedToast(templateLabel), 'success');
 
-    if (tpl === 'montage') {
-      let seenFirstVideo = false;
-      next = {
-        ...base,
-        aspectRatio: '16:9',
-        clips: base.clips.map((c) => {
-          if (c.track !== 'video') return c;
-          if (!seenFirstVideo) {
-            seenFirstVideo = true;
-            return c;
-          }
-          return { ...c, transitionIn: 'dissolve', transitionDurationSec: 0.5 };
-        }),
-      };
-    } else if (tpl === 'talking-head') {
-      const hasSubs = base.subtitles.length > 0;
-      next = {
-        ...base,
-        aspectRatio: '9:16',
-        burnSubtitles: true,
-        subtitles: hasSubs
-          ? base.subtitles
-          : [
-              {
-                id: `sub-tpl-${Date.now().toString(36)}`,
-                startSec: 0,
-                endSec: 2.5,
-                text: isZh ? '开场口播字幕示例' : 'Opening talking-head subtitle',
-              },
-            ],
-      };
-    } else if (tpl === 'drama-batch') {
-      let seenFirstVideo = false;
-      next = {
-        ...base,
-        aspectRatio: '9:16',
-        burnSubtitles: true,
-        clips: base.clips.map((c) => {
-          if (c.track !== 'video') return c;
-          const patched = { ...c, filterPreset: 'cinema' as const };
-          if (!seenFirstVideo) {
-            seenFirstVideo = true;
-            return patched;
-          }
-          return { ...patched, transitionIn: 'fade' as const, transitionDurationSec: 0.4 };
-        }),
-      };
+    if (!savedTimeline && timelineSources(next).blocked) {
+      openVideoEditor(id, next);
+      return;
     }
-
-    if (!savedTimeline && timelineSources(next).blocked) return openVideoEditor(id, next);
     updateNode(id, {
       editorTimeline: next,
       aspectRatio: next.aspectRatio,
@@ -240,6 +243,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       eyebrowRight={
         savedTimeline ? `${savedTimeline.aspectRatio} · ${savedTimeline.resolution}` : undefined
       }
+      eyebrowAlert={eyebrowAlert}
     >
       {finalUrl ? (
         <div
@@ -347,7 +351,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               icon={<RiFilmLine size={11} aria-hidden="true" />}
               onClick={(e) => handleApplyTemplate(e, 'montage')}
             >
-              <span>{isZh ? '混剪成片' : 'Montage'}</span>
+              <span>{editorGuardrails.templateMontage}</span>
             </Button>
             <Button
               type="button"
@@ -357,7 +361,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               icon={<RiClosedCaptioningLine size={11} aria-hidden="true" />}
               onClick={(e) => handleApplyTemplate(e, 'talking-head')}
             >
-              <span>{isZh ? '口播字幕' : 'Subtitles'}</span>
+              <span>{editorGuardrails.templateTalkingHead}</span>
             </Button>
             <Button
               type="button"
@@ -367,7 +371,7 @@ export const EditorNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               icon={<RiSparkling2Line size={11} aria-hidden="true" />}
               onClick={(e) => handleApplyTemplate(e, 'drama-batch')}
             >
-              <span>{isZh ? '批量短剧' : 'Short Drama'}</span>
+              <span>{editorGuardrails.templateDramaBatch}</span>
             </Button>
           </div>
 

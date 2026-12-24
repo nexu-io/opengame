@@ -152,6 +152,7 @@ function isExternalStudioActionWrite(args?: Args): boolean {
     : {};
   if (action === 'stage_produce' && params.dryRun === true) return false;
   const subAction = typeof params.subAction === 'string' ? params.subAction : '';
+  if (action === 'adapt_drama' && subAction === 'status') return false;
   if ((action === 'adapt_drama' || action === 'interactive_story') && (subAction === 'list' || subAction === 'get')) {
     return false;
   }

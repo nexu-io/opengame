@@ -963,4 +963,85 @@ describe('SupportingAssetsSection component', () => {
     expect(container.querySelector('[data-live-stage="remote_ready"]')).not.toBeNull();
     expect(container.querySelector('.om-sa-visual-card-img')).toBeNull();
   });
+
+  it('surfaces errorSummary and fallback reason on failed live audio and visual cards without cluttering superseded attempts', async () => {
+    const now = Date.now();
+    const jobs: SuperAgentLiveMediaJob[] = [
+      {
+        id: 'job-aud-err',
+        capabilityId: 'music',
+        modality: 'audio',
+        title: 'NOVA ONE trailer score 15s',
+        state: 'failed',
+        stage: 'failed',
+        errorSummary: 'Music model timed out after 90s while rendering 15s soundtrack',
+        startedAt: now - 10_000,
+        updatedAt: now - 1_000,
+      },
+      {
+        id: 'job-aud-generic',
+        capabilityId: 'music',
+        modality: 'audio',
+        title: 'Backup Score',
+        state: 'failed',
+        stage: 'failed',
+        errorSummary: 'Generation failed',
+        startedAt: now - 9_000,
+        updatedAt: now - 1_000,
+      },
+      {
+        id: 'job-aud-superseded',
+        capabilityId: 'music',
+        modality: 'audio',
+        title: 'Old Attempt',
+        state: 'failed',
+        stage: 'failed',
+        superseded: true,
+        errorSummary: 'Should stay hidden',
+        startedAt: now - 12_000,
+        updatedAt: now - 5_000,
+      },
+      {
+        id: 'job-vis-err',
+        capabilityId: 'text-to-image',
+        modality: 'image',
+        title: 'Hero Poster',
+        state: 'failed',
+        stage: 'failed',
+        errorSummary: 'Prompt rejected by safety filter',
+        startedAt: now - 8_000,
+        updatedAt: now - 1_000,
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <LiveMediaShelf
+            jobs={jobs}
+            completedArtifacts={[]}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const audioErrors = [...container.querySelectorAll('.om-sa-live-audio-error')];
+    expect(audioErrors).toHaveLength(2);
+    expect(audioErrors[0]?.textContent).toBe('Music model timed out after 90s while rendering 15s soundtrack');
+    expect(audioErrors[0]?.getAttribute('title')).toBe('Music model timed out after 90s while rendering 15s soundtrack');
+    expect(audioErrors[1]?.textContent).toBe('未返回具体原因，请重试或切换模型');
+
+    const supersededRow = container.querySelector('.om-sa-audio-row--live[data-superseded="true"]');
+    expect(supersededRow?.querySelector('.om-sa-live-audio-error')).toBeNull();
+
+    const visualError = container.querySelector('.om-sa-live-visual-error');
+    expect(visualError?.textContent).toBe('Prompt rejected by safety filter');
+    expect(visualError?.getAttribute('title')).toBe('Prompt rejected by safety filter');
+  });
 });

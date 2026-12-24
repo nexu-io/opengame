@@ -1,4 +1,4 @@
-import { smallUploadLimit, type InitUploadRequest } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { uploadCloudBlob } from '../../../../../packages/opentv-shared/cloud-upload.ts';
 import type { CanvasDocument } from '../../../../../packages/opentv-shared/types.ts';
 import { cloudSignal } from './cloud.ts';
 import {
@@ -19,37 +19,11 @@ import { putPart } from './transport.ts';
 export { assetItem, cloudAssetId, seedSignedAssetUrls, signedUrl, type AssetRow };
 
 type Bound = { blobSha256: string; asset?: AssetRow };
-type Plan = { deduplicated: true } & Bound | {
-  deduplicated: false; uploadId: string; partSizeBytes: number;
-  parts: { partNumber: number; putUrl: string }[];
-};
 
 export async function upload(request: CloudRequest, file: Blob, projectId?: string): Promise<Bound> {
   const signal = cloudSignal();
-  if (!signal || !file.size) throw new Error('Invalid cloud upload');
-  const input: InitUploadRequest = { projectId, sizeBytes: file.size };
-  if (file.size < smallUploadLimit && globalThis.crypto?.subtle) {
-    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-    input.sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
-  }
-  signal.throwIfAborted();
-  const path = '/assets/uploads/';
-  const plan = await request<Plan>(path + 'init', { method: 'POST', body: JSON.stringify(input), signal });
-  if (plan.deduplicated) return plan;
-  const { partSizeBytes: size } = plan;
-  if (!Number.isSafeInteger(size) || size <= 0 || plan.parts.length !== Math.ceil(file.size / size)) {
-    throw new Error('Invalid upload plan');
-  }
-  const parts = [];
-  for (const [index, { putUrl, partNumber }] of plan.parts.entries()) {
-    if (partNumber !== index + 1) throw new Error('Invalid upload order');
-    const etag = await putPart(putUrl, file.slice(index * size, partNumber * size), signal);
-    parts.push({ partNumber, etag });
-  }
-  signal.throwIfAborted();
-  return request(path + encodeURIComponent(plan.uploadId) + '/commit', {
-    method: 'POST', body: JSON.stringify({ parts }), signal,
-  });
+  if (!signal) throw new Error('Invalid cloud upload');
+  return uploadCloudBlob<Bound>(request, putPart, signal, file, projectId);
 }
 
 // Keep temporary bearer URLs out of the persisted graph and undo history.

@@ -10,9 +10,11 @@
  *   AMR identity errors reject so the caller's backoff and circuit breaker can retry safely
  *   without issuing any AMR media task request.
  */
+import { setProcessWorkspaceDefaultMediaModelsResolver } from '../../gateway/cloud/pilot/workspace-defaults.ts';
 import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
 import type { AuthStore } from '../auth/store.ts';
+import { createWorkspaceDefaultMediaModelsResolver } from './workspace-default-media-models.ts';
 import type {
   GatewayCallContext,
   GatewayMediaTaskEndpoint,
@@ -29,9 +31,9 @@ let activeCloudBridgeMediaObserver: CloudBridgeMediaObserver | undefined;
 
 export function bindCloudBridgeMediaObserver(input: {
   enabled: boolean;
-  authStore: Pick<AuthStore, 'findMembership'>;
+  authStore: Pick<AuthStore, 'findMembership'> & Partial<Pick<AuthStore, 'findWorkspaceById'>>;
   amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
-  gateway: Pick<PlatformModelGateway, 'observeMediaTask'>;
+  gateway: Pick<PlatformModelGateway, 'observeMediaTask'> & Partial<Pick<PlatformModelGateway, 'listMediaModels' | 'getBillingSummary'>>;
 }): void {
   activeCloudBridgeMediaObserver =
     input.enabled && input.amrIdentity && input.gateway.observeMediaTask
@@ -41,6 +43,21 @@ export function bindCloudBridgeMediaObserver(input: {
           observeMediaTask: input.gateway.observeMediaTask.bind(input.gateway),
         })
       : undefined;
+  setProcessWorkspaceDefaultMediaModelsResolver(
+    input.enabled && input.authStore.findWorkspaceById && input.gateway.listMediaModels && input.gateway.getBillingSummary
+      ? createWorkspaceDefaultMediaModelsResolver({
+          authStore: {
+            findMembership: input.authStore.findMembership.bind(input.authStore),
+            findWorkspaceById: input.authStore.findWorkspaceById.bind(input.authStore),
+          },
+          amrIdentity: input.amrIdentity,
+          gateway: {
+            listMediaModels: input.gateway.listMediaModels.bind(input.gateway),
+            getBillingSummary: input.gateway.getBillingSummary.bind(input.gateway),
+          },
+        })
+      : undefined,
+  );
 }
 
 export const delegatedCloudBridgeMediaObserver: CloudBridgeMediaObserver = (owner, input) =>

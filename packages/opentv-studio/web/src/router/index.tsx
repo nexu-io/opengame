@@ -1,5 +1,6 @@
 import { lazy, Suspense, use } from 'react';
 import { PortalContainer } from '../productRoot';
+import { isCloud } from '../api/cloud';
 import { isHostChromeMode } from '../utils/hostChrome';
 import {
   Navigate,
@@ -31,6 +32,12 @@ import {
   WorkspaceLayout,
 } from './lazyPages';
 import { buildWorkspacePath } from './paths';
+
+// Keep the same composer mounted while moving between home and a bookmark.
+// Only local standalone TV still needs its own editor.
+function HomeEntry({ remake = false }: { remake?: boolean }) {
+  return remake && !isCloud() ? <RemakePage /> : <HomePage />;
+}
 
 const LazyRootRouteErrorBoundary = lazy(() =>
   import('../components/common/RootRouteErrorBoundary').then((m) => ({
@@ -92,8 +99,8 @@ export const appRoutes: RouteObject[] = [
       {
         element: <HomeShell />,
         children: [
-          { index: true, element: <HomePage /> },
-          { path: 'remake', element: <RemakePage /> },
+          { index: true, element: <HomeEntry /> },
+          { path: 'remake', element: <HomeEntry remake /> },
           { path: 'interactive', element: <InteractiveHubPage /> },
           { path: 'projects', element: <ProjectsPage /> },
           { path: 'assets', element: <AssetsPage /> },

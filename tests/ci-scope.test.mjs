@@ -84,6 +84,8 @@ test('presentation documents and game template content skip product regressions'
   assert.equal(classifyChanges(['shared/workspace-switch-guard.ts']).studioMode, 'changed', 'Small leaf shared/workspace-switch-guard.ts stays in fast changed mode');
   assert.equal(classifyChanges(['studio/vitest.config.ts']).studioMode, 'full', 'Vitest config edit forces full Studio suite');
   assert.equal(classifyChanges(['packages/design-system/tokens.css']).studioMode, 'full', 'Design system edit forces full Studio suite');
+  assert.equal(classifyChanges(['packages/observability/browser.ts']).studioMode, 'full', 'Observability edit (transitively imported by Studio tests) promotes to sharded full Studio mode');
+  assert.equal(classifyChanges(['packages/observability/browser.ts']).opengameRuntime, true, 'Observability full Studio mode retains runtime-core shard');
   assert.equal(classifyChanges([]).studioMode, 'full', 'Unknown diff must retain full Studio suite');
   assert.equal(classifyChanges(['packages/opendesign-studio/src/App.tsx', 'studio/src/super-agent/ConversationStream.tsx']).opengameRuntime, false, 'Cloud OpenDesign/SuperAgent Studio UI skips OpenGame runtime regression');
   assert.equal(classifyChanges(['services/opentv-api/server/cloud/pilot/quotes.ts', 'tests/cloud/tv-run-cloud.test.ts']).opengameRuntime, false, 'OpenTV cloud service + tv cloud test skips OpenGame runtime regression');

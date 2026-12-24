@@ -3113,17 +3113,30 @@ export function ArtifactBrowserPane({
     },
     [activeGameArtifactId],
   );
+  const { account: workspaceAccount } = useAccountSummary({ eager: false, enabled: false });
+  const isTeamWorkspace = workspaceAccount?.activeWorkspace?.workspaceType === 'team';
+  const isTeamWorkspaceAdmin =
+    isTeamWorkspace &&
+    (workspaceAccount?.activeWorkspace?.role === 'owner' || workspaceAccount?.activeWorkspace?.role === 'admin');
   const matchingFeedGame = activeArtifact ? matchCurrentFeedGame(activeArtifact, gameFeed?.currentGame) : null;
   const gameSource = matchingFeedGame?.source ?? gameMeta?.source;
   const isGameTrial = isTrialGameArtifact(activeArtifact, gameSource);
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
-  const publishGameId = resolvePublishableGameId(activeArtifact, gameSource);
-  const publishSession = useGamePublishSession(publishGameId ? activeArtifact?.id : null);
-  const publishPanelOpen = Boolean(publishGameId && publishSession?.open);
   const gameCloudTarget = resolveGameCloudTarget(activeArtifact);
   const openedOwnedGame = cloud && !chatId && studioMode === 'game' && !isGameTrial
     && openedGame?.source === 'mine' && openedGame.id === activeGameProjectId && !openedGame.multiplayer
     && !gameCloudTarget?.revision ? openedGame : undefined;
+  const activeGameIsOwner = gameMeta?.game?.isOwner ?? openedOwnedGame?.isOwner ?? openedGame?.isOwner;
+  // Team permission alignment (OPEND-8965): regular team members cannot cloud-share or publish
+  // another member's workspace game; project owners and team workspace owners/admins can.
+  const canManageGameShare =
+    activeArtifact?.kind !== 'game-project'
+    || isGameTrial
+    || isTeamWorkspaceAdmin
+    || (isTeamWorkspace ? activeGameIsOwner === true : activeGameIsOwner !== false);
+  const publishGameId = canManageGameShare ? resolvePublishableGameId(activeArtifact, gameSource) : undefined;
+  const publishSession = useGamePublishSession(publishGameId ? activeArtifact?.id : null);
+  const publishPanelOpen = Boolean(publishGameId && publishSession?.open);
   const deliveryCard = useGamePreviewDelivery(openedOwnedGame, active && viewMode === 'preview' && !publishPanelOpen);
   const tuningSession = useGameTuningSession(activeGameProjectId);
 
@@ -4050,7 +4063,8 @@ export function ArtifactBrowserPane({
     (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
     // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
+    // Regular team members cannot manage cloud share for another member's game (OPEND-8965).
+    || (Boolean(gameCloudTarget) && canManageGameShare && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')

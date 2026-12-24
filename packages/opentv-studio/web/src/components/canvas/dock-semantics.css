@@ -641,3 +641,40 @@
   color: var(--otv-text-2);
   font-size: var(--od-text-step-10);
 }
+
+/* Aspect ratio mismatch callout & canvas inheritance controls (OPEND-8751) */
+.otv-dock-inline-btn.has-aspect-warning {
+  background: var(--otv-warning-soft);
+}
+
+.otv-dock-aspect-warn-icon {
+  color: var(--otv-warning);
+  flex-shrink: 0;
+}
+
+.otv-spec-mismatch-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--od-space-6);
+  padding: var(--od-space-8) var(--od-space-10);
+  border: 0;
+  border-radius: var(--otv-radius-md);
+  background: var(--otv-warning-soft);
+  color: var(--otv-warning);
+  font-size: var(--od-text-xs);
+  line-height: 1.4;
+}
+
+.otv-spec-mismatch-notice > svg {
+  flex-shrink: 0;
+  margin-top: var(--od-space-2);
+}
+
+.otv-spec-sync-ratio-btn {
+  height: 22px;
+  padding: 0 var(--od-space-6);
+  font-size: var(--od-text-xs);
+  color: var(--otv-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}

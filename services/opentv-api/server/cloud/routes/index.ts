@@ -13,6 +13,7 @@ import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-p
 import { cloudPrefix } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
 import { guardApiRequests } from '../../request-guard.ts';
+import { Denied } from '../pilot/access.ts';
 import type { Amr } from '../auth/amr.ts';
 import { createOpengameSessionResolver, type IdentityResolver } from '../auth/identityResolver.ts';
 import {
@@ -29,7 +30,7 @@ import { media, normalizeCloudMediaModel } from '../pilot/media.ts';
 import { findCatalogModel } from '../pilot/model-capabilities.ts';
 import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
-import { transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
 import { createOpenTvPresenceStore } from '../collab/presence.ts';
 import { assets } from './assets/index.ts';
@@ -194,6 +195,13 @@ export function cloudApp(
     }
   };
 
+  const hasAdaptDirector = directorAvailable(env);
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env), hasAdaptDirector,
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1', async ticket => {
+      const bus = getGenBus();
+      if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
+    });
+
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
     const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
@@ -218,6 +226,10 @@ export function cloudApp(
       OPENTV_INTERNAL_PREFIX,
       internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
         quoteSecret: env.SESSION_SECRET,
+        adaptation: {
+          routes: adaptRoutes, directorAvailable: hasAdaptDirector,
+          membership: (auth, workspace) => amr.membership(auth, workspace),
+        },
         storage,
         ...(pricing
           ? {
@@ -315,7 +327,15 @@ export function cloudApp(
         return true;
       });
       return c.json({ models: filtered, warnings: [] });
-    } catch {
+    } catch (error) {
+      // Denied.message may contain an upstream code. Only emit known catalog codes.
+      const denied = error instanceof Denied;
+      const code = denied && ['MEDIA_UNAVAILABLE', 'MEDIA_UPSTREAM_INVALID', 'INVALID_AMR'].includes(error.message)
+        ? error.message : 'MEDIA_CATALOG_FAILED';
+      console.warn('media_catalog_failed', {
+        name: denied ? 'Denied' : error instanceof Error ? 'Error' : 'Unknown',
+        status: denied ? error.status : undefined, code, message: 'AMR model catalog temporarily unavailable',
+      });
       return c.json({ models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message: 'AMR model catalog temporarily unavailable' }] });
     }
   });
@@ -340,8 +360,6 @@ export function cloudApp(
 
   const presence = createOpenTvPresenceStore(env);
   process.once('SIGTERM', () => presence.close());
-  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));

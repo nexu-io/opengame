@@ -1,5 +1,6 @@
 /* Page geometry only; visual recipes belong to the shared design system. */
 .om-mcp-page { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; container-type: inline-size; }
+.om-mcp-page > * { flex-shrink: 0; }
 .om-mcp-page[data-in-settings] { overflow: visible; }
 .om-mcp-content, .om-mcp-page > .om-workspace-breadcrumb { width: min(100%, 1180px); margin-inline: auto; padding-inline: 36px; }
 .om-mcp-content { padding-block-end: var(--motion-space-48); }

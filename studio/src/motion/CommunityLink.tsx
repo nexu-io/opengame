@@ -1,5 +1,4 @@
 import { useI18n } from '../i18n/I18n';
-import { Tooltip } from '../components/ui/Tooltip';
 import discordLogo from './community-discord.svg';
 import feishuLogo from '../../../packages/design-system/brand/community-feishu.svg';
 
@@ -9,15 +8,5 @@ export const feishu = { platform: '飞书', href: 'https://applink.feishu.cn/cli
 export function useCommunityLink() {
   const { t, locale } = useI18n();
   const { platform, href, icon } = locale === 'zh-CN' ? feishu : discord;
-  return { href, icon, platform, label: t('Join OpenMotion on {platform}', { platform }) };
-}
-
-export function CommunityLink() {
-  const { href, icon, label } = useCommunityLink();
-  return <Tooltip label={label} side="bottom" lines={2}>
-    <a className="motion-icon-button motion-community-link" href={href}
-      target="_blank" rel="noopener noreferrer" aria-label={label}>
-      <img src={icon} width="16" height="16" alt="" />
-    </a>
-  </Tooltip>;
+  return { href, icon, platform, label: t('Join OpenDesign on {platform}', { platform }) };
 }

@@ -93,7 +93,7 @@ export const StoryboardView: React.FC = () => {
   const queueAgentMention = useAppStore((s) => s.queueAgentMention);
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const { storyboard: copy, isZh, locale: errorLocale } = getInteractiveStudioCopy(locale);
+  const { storyboard: copy, isZh } = getInteractiveStudioCopy(locale);
   const qCopy = queueCopy[locale];
   const assets = activeProjectId ? projectAssets[activeProjectId] ?? [] : [];
   const nodes = canvas?.nodes ?? [];
@@ -1340,7 +1340,7 @@ export const StoryboardView: React.FC = () => {
 
               {selectedItem.node?.data.status === 'error' && selectedItem.node.data.errorMessage && (
                 <div className="otv-sb-status-banner" role="alert">
-                  {formatUserError(selectedItem.node.data.errorMessage, errorLocale, {
+                  {formatUserError(selectedItem.node.data.errorMessage, locale, {
                     errorCode: selectedItem.node.data.errorCode,
                     context: 'node',
                   })}

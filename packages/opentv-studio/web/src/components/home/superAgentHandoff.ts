@@ -8,6 +8,8 @@ export interface SuperAgentHandoffPayload {
   prompt: string;
   title?: string;
   autoSend?: boolean;
+  intent?: 'adapt_drama';
+  adaptation?: { analysisId?: string; runId?: string; blobSha256?: string; list?: boolean };
   projectId?: string;
   canvasId?: string;
   files?: File[];
@@ -59,6 +61,10 @@ export function buildSuperAgentMessage(payload: SuperAgentHandoffPayload): Super
   };
   if (payload.handoffId) msg.handoffId = payload.handoffId;
   if (payload.title) msg.title = payload.title;
+  if (payload.intent === 'adapt_drama') {
+    msg.intent = payload.intent;
+    if (payload.adaptation) msg.adaptation = payload.adaptation;
+  }
   if (typeof payload.autoSend === 'boolean') msg.autoSend = payload.autoSend;
   if (payload.projectId) msg.projectId = payload.projectId;
   if (payload.canvasId) msg.canvasId = payload.canvasId;

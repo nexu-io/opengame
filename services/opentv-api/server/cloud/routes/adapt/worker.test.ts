@@ -226,7 +226,7 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
   assert.equal(billingCalls, 1);
 });
 
-function directorFixture(respond: (key: string) => Response) {
+function directorFixture(respond: (key: string) => Response, targetDurationSec?: number) {
   const env = { AMR_API_INTERNAL_URL: 'https://mock.invalid', AMR_INTERNAL_TOKEN: 'test', OPENTV_ADAPT_DIRECTOR: '0' };
   const actor = { appUserId: 'u', memberId: 'm', workspaceId: 'w', writable: true, role: 'owner' };
   const job = { jobId: 'j', workspaceId: 'w', sessionHash: 'session', kind: 'adapt_draft_script' as const, input: {} };
@@ -256,8 +256,11 @@ function directorFixture(respond: (key: string) => Response) {
       return respond(key);
     }
     assert.equal(body.stream, true);
-    assert.equal(body.max_tokens, 24576);
-    const content = JSON.stringify(key === 'j' ? {} : key === 'j-repair' ? draft : { edits: [] });
+    const longWrite = key === 'j' && targetDurationSec === 60;
+    assert.equal(body.max_tokens, longWrite ? 32768 : 24576);
+    const repaired = targetDurationSec ? { ...draft, shots: Array.from({ length: targetDurationSec / 5 }, (_, i) =>
+      ({ ...draft.shots[0], takeId: 't' + i, handoff: 'reset' })) } : draft;
+    const content = JSON.stringify(key === 'j' ? {} : key === 'j-repair' ? repaired : { edits: [] });
     if (key === 'j-repair') {
       const frame = JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] });
       return new Response('data: ' + frame + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
@@ -266,6 +269,15 @@ function directorFixture(respond: (key: string) => Response) {
   });
   return { api, actor, job, env, calls, cancel() { active = false; } };
 }
+
+it('adds reasoning headroom only to the initial long script, never to a short script, repair or review', async () => {
+  for (const targetDurationSec of [30, 60]) {
+    const { api, actor, job, calls } = directorFixture(() => { throw new Error('Unexpected director request'); }, targetDurationSec);
+    const result = await api.generate({ ...job, input: { targetDurationSec } }, actor, { analysis: {} });
+    assert.equal(result.targetDurationSec, targetDurationSec);
+    assert.deepEqual(calls, ['j', 'j-repair', 'j-review']);
+  }
+});
 
 it('sends different request keys for writer, repair and director and stops when the job is cancelled', async () => {
   const { api, actor, job, env, calls, cancel } = directorFixture(() =>

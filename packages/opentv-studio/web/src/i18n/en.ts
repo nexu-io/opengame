@@ -1,3 +1,4 @@
+import { quoteSpec } from './quote-spec.ts';
 import { enRemakeInput } from './remake-input.ts';
 import { mcpEn } from './mcp-session.ts';
 import { enTelemetry } from './telemetry.ts';
@@ -9,6 +10,7 @@ import { enStageActors, enStageRecording } from './stage3d.ts';
 import { openskydiveEn, voiceCompanionEn, voiceLauncherEn } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const en = {
+  quoteSpec: quoteSpec['en-US'],
   review: { captions: 'Subtitles', version: 'Version', download: 'Download' },
   exportTask: enExportTask, editorSave: enEditorSave, stageActors: enStageActors,
   editorCaptions: { applyAll: 'Apply to all subtitles', burnHint: 'Burn subtitles into MP4 and save a separate .srt' },
@@ -131,8 +133,8 @@ export const en = {
     newCanvasTitle: 'New Canvas',
     importFilesTitle: 'Import Local Files',
     uploadFilesTitle: 'Upload Assets',
-    importFilesHint: 'Images, video, audio, scripts & 3D',
-    uploadFilesHint: 'Images, video, audio & scripts',
+    importFilesHint: 'Images, video, audio, scripts, 3D & .zip / .opentv.zip bundles',
+    uploadFilesHint: 'Images, video, audio, scripts & .zip / .opentv.zip bundles',
     importFilesDropHint: 'Drop files to create canvas nodes',
     uploadFilesDropHint: 'Drop files to upload as canvas nodes',
     importFilesMenuItem: 'Import files as canvas nodes',
@@ -157,6 +159,15 @@ export const en = {
     noMedia: 'No images or videos yet',
     assetReadError: 'Could not load the asset. Retry or upload a local copy.',
     composerPlaceholder: 'Describe your idea or paste a video link…',
+    adaptPrompt: 'Help me adapt this into a short drama. First break down the plot and character relationships, then ask me about the direction.',
+    adaptResume: 'Continue drama adaptation',
+    adaptResumePrompt: 'Help me continue this drama adaptation. First check the existing progress.',
+    adaptResumePlaceholder: 'Send to check progress, or describe what you want to change…',
+    adaptHistory: 'View past adaptations',
+    adaptHistoryPrompt: 'List the short drama adaptations in this workspace so I can continue a previous project.',
+    adaptOneVideo: 'Keep only one source video to adapt.',
+    adaptScriptLabel: 'Source script',
+    adaptSend: 'Send to Super Agent',
     adaptDirection: 'How would you like to adapt it?',
     adaptPlaceholder: 'Add a video, link or script and describe your adaptation…',
     adapting: 'Analyzing…',
@@ -307,7 +318,7 @@ export const en = {
       `${reason || 'Inputs changed'}. Regenerate only this node.`,
     presetsSelectedSingle: '1 preset selected',
     presetsSelectedPlural: '{count} presets selected',
-    clearPresetCategory: 'Clear tab',
+    clearPresetCategory: 'Clear category',
     clearAllPresets: 'Clear all',
     quickPromptsTab: 'Prompts',
     emptyQuickPrompts: 'No prompt templates available',
@@ -478,6 +489,71 @@ export const en = {
           text: 'On a rain-soaked rooftop a detective trades a memory chip for a clue about her missing sister. The client confesses, unaware that every billboard is broadcasting his words. Then the detective recognizes her sister in the crowd.' },
       ],
     },
+  },
+  canvasAudit: {
+    scriptAnchorBlocked: (roleLabel: string) =>
+      `Cannot connect a script directly to ${roleLabel} — wiring full-episode text into an anchor pollutes base appearance. Connect the script to shot keyframes instead.`,
+    roleCharacter: 'a character anchor',
+    roleScene: 'a scene anchor',
+    pollutedEdgeLabel: 'Avoid script → anchor',
+    pollutedEdgeTooltip:
+      'Connecting a script directly to a character or scene anchor injects episode plot into the base sheet. Disconnect this edge.',
+    disconnectEdgeAria: (label: string) => `Disconnect "${label}"`,
+    disconnectEdgeFallbackAria: 'Disconnect edge',
+    aspectMismatchShort: (actual: string, expected: string) => `${actual} ≠ ${expected}`,
+    aspectMismatchTooltip: (actual: string, expected: string, width: number, height: number) =>
+      `Output is ${actual} (${width}×${height}), while target aspect ratio is ${expected}`,
+    aspectMismatchNotice: (actual: string, expected: string, width: number, height: number) =>
+      `Rendered output (${actual}, ${width}×${height}) mismatches target ${expected}. Switch ratio or regenerate.`,
+    inheritedFromCanvas: 'Inherited from canvas',
+    matchCanvasRatio: (ratio: string) => `Match canvas (${ratio})`,
+    triggerAria: (count: number) => `Canvas audit: ${count} checks`,
+    triggerLabel: (count: number) => `${count} checks`,
+    panelTitle: 'Canvas Audit',
+    errorBadge: (count: number) => `${count} blocking`,
+    warningBadge: (count: number) => `${count} warnings`,
+    issueScriptToAnchor: (sourceLabel: string, roleLabel: string) =>
+      `Script "${sourceLabel}" wired directly into ${roleLabel}`,
+    issueAspectMismatch: (actual: string, expected: string) =>
+      `Output ${actual} mismatches target ${expected}`,
+    issueMissingAnchor: (missingKind: 'anchor' | 'character' | 'scene') =>
+      missingKind === 'character'
+        ? 'Keyframe has no upstream character anchor connected'
+        : missingKind === 'scene'
+          ? 'Keyframe has no upstream scene anchor connected'
+          : 'Keyframe has no upstream character/scene anchor connected',
+    locateNode: 'Locate node',
+    disconnect: 'Disconnect',
+    disconnectedToast: 'Disconnected script-to-anchor edge',
+  },
+  editorPackaging: {
+    settings: 'Titles & settings', presets: 'Title presets', opening: 'Opening', ending: 'Ending',
+    off: 'Off', modern: 'Modern', guofeng: 'Chinese', title: 'Title', episode: 'Episode',
+    subtitle: 'Opening subtitle', endingTitle: 'Ending text', next: 'Next episode', endText: 'To be continued',
+    speaker: 'Speaker captions', speakerName: 'Speaker name', tag: 'Speaker label', color: 'Speaker color',
+  },
+  editorGuardrails: {
+    safeZoneShow: 'Show safe zone guides',
+    safeZoneHide: 'Hide safe zone guides',
+    safeZoneTitle: 'Title safe · 15%',
+    safeZoneSubtitle: 'Subtitle safe · 20%',
+    safeZoneAction: 'Action safe',
+    syncUpstreamBtn: 'Sync Upstream Media',
+    syncUpstreamHint: (count: number) => `${count} upstream ready — open editor to sync`,
+    syncedToast: (visualCount: number, audioCount: number) =>
+      `Synced ${visualCount} visual and ${audioCount} audio clips from upstream`,
+    syncUnfinishedToast: (missingCount: number) =>
+      `${missingCount} connected upstream node(s) have no rendered output yet`,
+    syncEmptyToast: 'No rendered media found on canvas to sync',
+    templateAppliedToast: (name: string) => `Applied "${name}" preset`,
+    templateMontage: 'Montage',
+    templateTalkingHead: 'Subtitles',
+    templateDramaBatch: 'Short Drama',
+    defaultSubtitleSample: 'Opening talking-head subtitle',
+    defaultSubtitleStyleLabel: 'Subtitle Style',
+    subtitleStyleClassic: 'Classic',
+    subtitleStyleCinema: 'Cinema',
+    subtitleStyleVivid: 'Vivid',
   },
   voiceCompanion: voiceCompanionEn, openskydive: openskydiveEn, telemetry: enTelemetry,
 } as const;

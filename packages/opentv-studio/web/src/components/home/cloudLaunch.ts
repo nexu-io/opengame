@@ -1,6 +1,8 @@
 import type { AspectRatio } from '@shared/types';
 import type { NavigateFunction } from 'react-router';
+import { uploadBlobDirect } from '@/api/client';
 import { cloudScope } from '@/api/cloud';
+import { prepareAdaptation, type AdaptationIntent } from './adaptHandoff';
 import { isApiMounted } from '@/api/transport';
 import { getHost } from '@/host';
 import { buildWorkspacePath } from '@/router/paths';
@@ -38,6 +40,7 @@ function normalizeCloudAspectRatio(raw?: string): AspectRatio | undefined {
 
 export async function launchCloudPrompt(options: {
   prompt: string;
+  adaptation?: AdaptationIntent;
   files?: File[];
   aspectRatio?: string;
   executionMode?: string;
@@ -60,14 +63,32 @@ export async function launchCloudPrompt(options: {
     // Embedded cloud Home 0->1 hands off directly to the host SuperAgent without
     // pre-creating an empty TV project or passing projectId/canvasId.
     // Wait for host ACK so prompt & staged files are never cleared on upload/validation failure.
+    const workspace = cloudScope();
+    if (options.adaptation && !workspace?.id) {
+      options.onError(options.fallbackError);
+      return;
+    }
+    const message = options.adaptation
+      ? await prepareAdaptation(options.adaptation, options.prompt, options.files ?? [], uploadBlobDirect)
+      : { prompt: options.prompt, files: options.files };
+    if (options.adaptation && workspace !== cloudScope()) {
+      options.onError(options.fallbackError);
+      return;
+    }
     const handoff = await requestSuperAgentHandoff({
-      prompt: options.prompt,
-      files: options.files?.length ? options.files : undefined,
+      ...message,
+      ...(options.adaptation ? { autoSend: true, intent: 'adapt_drama' } : {}),
       aspectRatio: options.aspectRatio,
       executionMode: mapExecutionModeForSuperAgent(options.executionMode),
       permissionMode: options.permissionMode,
       ...(options.modelId ? { modelId: options.modelId } : {}),
     });
+    // Adaptations require the host. Never fall back to a blank project or
+    // clear another workspace's draft when an upload / ACK races a switch.
+    if (options.adaptation && (!handoff.handedOff || workspace !== cloudScope())) {
+      options.onError(options.fallbackError);
+      return;
+    }
     if (handoff.handedOff) {
       if (handoff.ok) {
         options.onSuccess();

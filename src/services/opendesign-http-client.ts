@@ -871,4 +871,32 @@ export class OpenDesignHttpClient {
       },
     };
   }
+
+  /**
+   * Server-side revocation of all `share_auth_sessions` on the public share subdomain for a user
+   * signing out or being replaced on the main host (OPEND-8962). Because `__Host-od_share_session`
+   * is host-locked to the share origin, deleting the backing session rows guarantees the next
+   * `/api/share-auth/session` call returns `{ authenticated: false }` and clears the stale cookie.
+   */
+  async revokeShareAuthUserSessions(identity: {
+    appUserId?: string | null;
+    authUserId?: string | null;
+  }): Promise<{ ok: true; revokedCount: number }> {
+    const appUserId = typeof identity.appUserId === 'string' && identity.appUserId.trim()
+      ? identity.appUserId.trim()
+      : undefined;
+    const authUserId = typeof identity.authUserId === 'string' && identity.authUserId.trim()
+      ? identity.authUserId.trim()
+      : undefined;
+    if (!appUserId && !authUserId) {
+      return { ok: true, revokedCount: 0 };
+    }
+    return this.post<
+      { appUserId?: string; authUserId?: string },
+      { ok: true; revokedCount: number }
+    >('share-auth/revoke-user', {
+      ...(appUserId ? { appUserId } : {}),
+      ...(authUserId ? { authUserId } : {}),
+    });
+  }
 }

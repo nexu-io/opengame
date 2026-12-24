@@ -159,6 +159,15 @@ const audioTaskPath = standaloneApiPrefix + '/v1/media/audio/tasks';
 export const chatTimeoutMs = 120_000;
 const chatCompletionsPath = '/v1/chat/completions';
 
+export function isImageEdit(body: string) {
+  try {
+    const images = JSON.parse(body)?.images;
+    return Array.isArray(images) && images.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function amr(
   env: NodeJS.ProcessEnv,
   request = fetch,
@@ -259,14 +268,7 @@ export function amr(
       let timeoutMs = 90_000;
       let includeRole = true;
       if (modality === 'image') {
-        let hasReferenceImages = false;
-        try {
-          const parsed = JSON.parse(body) as { images?: unknown };
-          hasReferenceImages = Array.isArray(parsed.images) && parsed.images.length > 0;
-        } catch {
-          hasReferenceImages = false;
-        }
-        targetPath = hasReferenceImages ? imageEditPath : imageGenPath;
+        targetPath = isImageEdit(body) ? imageEditPath : imageGenPath;
         timeoutMs = 120_000;
       } else if (modality === 'text') {
         targetPath = chatCompletionsPath;

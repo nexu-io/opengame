@@ -2,14 +2,16 @@ import { MAX_EPISODE_SEC } from '../../../../../../../packages/opentv-shared/ada
 import { dialogueText, lineProblem, prepareSceneDialogue, speechUnits, type SceneLine } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
 
 // A generation segment may contain several camera setups and speaking turns.
-export function sceneWritingDirection(maxSeconds: number): string {
+export function sceneWritingDirection(maxSeconds: number, target?: number): string {
   const limit = Number.isFinite(maxSeconds) && maxSeconds > 0
     ? `每段最多 ${Math.min(maxSeconds, MAX_EPISODE_SEC)} 秒`
     : '每段按当前模型可拍时长安排';
-  return `真人整场拍摄。先推演一场完整的戏，再按表演需要决定生成几段、各拍多久。${limit}，全片合计不超过 ${MAX_EPISODE_SEC} 秒，讲完即收。换景要有动机。
+  const runtime = target ? '全片合计恰好 ' + target + ' 秒' : '全片合计不超过 ' + MAX_EPISODE_SEC + ' 秒，讲完即收';
+  return `真人整场拍摄。先推演一场完整的戏，再按表演需要决定生成几段、各拍多久。${limit}，${runtime}。换景要有动机。
 按用户方向找到最值得演的矛盾和观众最后应感到的变化。从角色正在做的事切入，用阻力迫使他选择。让人看清触发行动、谁看见或听见了什么、因此怎样回应，最后让决定的后果落到画面上。删去不改变局面的支线。
 先按角色走一遍，再沿摄影机的视线看一遍。核对人物掌握的信息、道具去向和动作后果，关键变化需让观众看见或听见。同场跨段保持演员面貌、服装、声线和空间方位。多人互动时写明谁向谁说话、谁把物品交给谁，切镜后保持对象一致。关键数字或文字影响因果时，用人物自然反应或对白传达其含义，避免仅靠道具小字交代反转。跟拍、转焦或切换机位要跟上表演。
 比较合拍和独立拍。相互依赖的动作、交接或对话反应尽量连续拍。若遮挡会丢失关键信息、调度难兼顾或需要独立节奏，允许同场分拍。切点接住上一动作的速度、视线和持物状态，避免重演。
+场景表只描述稳定的空间、光线和材质。每镜的 visualPrompt 都要独立写明当前机位可见的固定布景、光线和材质，续拍和反打也一样。开合、遮盖、交接等会变化的状态写进分镜，在切镜前明确道具最后的位置和状态，反打从这个结果接起。靠实物揭示真相时，留出看得清关键细节的近景，再切人物反应。
 同段可有多句对白、多人轮流说话。按段内相对时间安排每句话的起止、说话人和同时发生的动作。可声音先行或用内心独白，区分画内与画外，只有正在当面说话的人对口型。
 按角色口吻试排。让下一句接住对方刚说的话或刚做的事。台词只写说出口的话，表演括注移入动作，听筒、画外等声源放在说话人名后。
 按真实语速和动作耗时核对整段，允许边说边做。能排下就保留原词、称呼、语气词、生活细节和触发行动的原因。太赶先调时间，仍说不完才删重复解释。保留关键选择和收束。让未看原片的观众也能理解变化。`;
@@ -24,13 +26,17 @@ export function speechTail(lines: SceneLine[]) {
   return enters ? 1 : 0.8;
 }
 
+export function speechLimit(line: SceneLine) {
+  return 6 * (line.endSec - line.startSec) + 1;
+}
+
 // Timed exchanges have an actual speech window for every line. Use the same
 // feasibility check in the writer and the director instead of estimating twice.
 export function sceneDialogueProblem(lines: SceneLine[], durationSec: number) {
   const issue = lineProblem(lines, durationSec);
   if (issue) return issue;
   for (const [j, l] of lines.entries()) {
-    if (speechUnits(l.text) > 6 * (l.endSec - l.startSec) + 1) {
+    if (speechUnits(l.text) > speechLimit(l)) {
       return `第${j + 1}句台词过长，请先给原句留足发声时间，必要时拆到相邻镜头，保留原意与口吻。`;
     }
   }
@@ -127,12 +133,14 @@ export function rehearsalSummary(shots: TimedScene[]): string {
   return pacing.length ? `试排（发音单位/秒）${pacing.join('。')}。语速上限不是目标。动作可与对白同时发生。` : '';
 }
 
-// Last writer pass only. Move a shared dialogue/action boundary together.
+// Move a shared dialogue/action boundary together before requesting a rewrite.
 // Keep silence, speakers and words intact. Reject unclear or conflicting
 // clocks instead of applying trial timings to the audio track in isolation.
 export function alignRehearsal(shot: StagedScene) {
   const { lines, durationSec, motionPrompt } = shot;
   if (lineProblem(lines, durationSec) || !sceneDialogueProblem(lines, durationSec)) return;
+  const adjacent = alignAdjacent(shot);
+  if (adjacent) return adjacent;
   const trial = prepareSceneDialogue(dialogueText(lines), [], durationSec);
   if (!trial.ok || trial.lines.length !== lines.length) return;
   const total = (list: SceneLine[]) => list.reduce((sum, l) => sum + (l.endSec - l.startSec), 0);
@@ -151,14 +159,44 @@ export function alignRehearsal(shot: StagedScene) {
     adjusted.push({ ...old, startSec, endSec });
   }
   if (sceneDialogueProblem(adjusted, durationSec)) return;
-  // Each timed action must use known boundaries, with no extra point cues.
+  return alignActions(motionPrompt, durationSec, adjusted, anchors);
+}
+
+// A small overrun can borrow time from an immediately adjacent reply.
+// Move only an explicit shared action cut, never silence or an unrelated cue.
+function alignAdjacent({ lines, motionPrompt, durationSec }: StagedScene) {
+  for (let i = 1; i < lines.length; i++) {
+    const left = lines[i - 1], right = lines[i];
+    if (left.endSec !== right.startSec) continue;
+    const a = speechUnits(left.text), b = speechUnits(right.text);
+    if (!a || !b || (a <= speechLimit(left) && b <= speechLimit(right))) continue;
+    const boundary = +(left.startSec + (right.endSec - left.startSec) * a / (a + b)).toFixed(3);
+    if (Math.abs(boundary - left.endSec) > 0.4) continue;
+    const adjusted = lines.slice();
+    adjusted[i - 1] = { ...left, endSec: boundary };
+    adjusted[i] = { ...right, startSec: boundary };
+    if (sceneDialogueProblem(adjusted, durationSec)) continue;
+    const result = alignActions(motionPrompt, durationSec, adjusted, new Map([[left.endSec, boundary]]), left.endSec);
+    if (result) return result;
+  }
+}
+
+function alignActions(motionPrompt: string, durationSec: number, adjusted: SceneLine[],
+  anchors: Map<number, number>, sharedBoundary?: number) {
+  // A full retime requires all action boundaries to be mapped. A local
+  // edit leaves all other ranges fixed and rejects crossing a camera cut.
   const marker = /(?:^|(?<=[。！？；;\n]))\s*(?:第\s*)?(\d+(?:\.\d+)?)(\s*(?:秒|s)?\s*[-–—~～到至]\s*)(\d+(?:\.\d+)?)\s*(?:秒|s)(?=[：:，,\s])/gu;
   const ranges = [...motionPrompt.matchAll(marker)];
   if (!ranges.length || ranges[0].index !== 0 || /\d\s*(?:秒|s\b|[:：]\d|[-–—~～到至]\s*\d)/u.test(motionPrompt.replace(marker, ''))) return;
+  if (sharedBoundary !== undefined && !ranges.some(([, a]) => Number(a) === sharedBoundary)) return;
   let cursor = 0;
   for (const [, a, , b] of ranges) {
     const start = Number(a), end = Number(b);
-    if (start !== cursor || end <= start || !anchors.has(end)) return;
+    if (sharedBoundary !== undefined) {
+      if (!anchors.has(start)) anchors.set(start, start);
+      if (!anchors.has(end)) anchors.set(end, end);
+    }
+    if (start !== cursor || end <= start || !anchors.has(end) || anchors.get(start)! >= anchors.get(end)!) return;
     cursor = end;
   }
   if (cursor !== durationSec) return;

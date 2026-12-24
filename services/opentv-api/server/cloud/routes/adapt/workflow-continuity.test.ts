@@ -1,12 +1,51 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { orderedShots, planMissing, productionScript } from './shots.ts';
-import { bindCast, takePrompt } from './workflow.ts';
+import { bindCast, shootingGraph, stagedPrompt, takePrompt } from './workflow.ts';
+import { planQuotedSteps } from '../../pilot/quotes.ts';
+import { planSteps } from '../../workers/gen/plan.ts';
 import { mediaUrl } from './store.ts';
 
 const first = { index: 1, sceneId: 'station', durationSec: 12, dialogue: '老宋：怎么是你？' };
 const next = { index: 2, sceneId: 'station', durationSec: 12, handoff: 'reverse' as const,
   motionPrompt: '0–2秒：她朝另一侧走去。', dialogue: '小钱：车要开了。' };
+
+it('keeps cut order and visible cast through Agent quoting without importing other locations or angles', () => {
+  const draft = {
+    analysisId: 'demo', visualStyle: 'live action',
+    characters: [{ id: 'a', name: 'Lin', visualPrompt: 'red coat' }, { id: 'b', name: 'Jo', visualPrompt: 'green scarf' }],
+    scenes: [{ id: 's1', visualPrompt: 'wooden bench' }, { id: 's2', visualPrompt: 'blue ferry' }],
+    shots: [
+      { index: 1, durationSec: 20, sceneId: 's1', characterIds: ['a'], motionPrompt: 'Lin drops the key.' },
+      { index: 2, durationSec: 10, sceneId: 's1', characterIds: ['a'], handoff: 'continue' as const, motionPrompt: 'Lin reaches down.' },
+      { index: 3, durationSec: 10, sceneId: 's2', characterIds: ['b'], handoff: 'continue' as const, motionPrompt: 'Jo waves.' },
+      { index: 4, durationSec: 20, sceneId: 's1', characterIds: ['a'], handoff: 'reset' as const, motionPrompt: 'Lin turns.' },
+    ],
+  };
+  const graph = shootingGraph(draft, draft.shots, 'video-model', '16:9');
+  const ids = new Set(graph.nodes.map(n => n.id));
+  const steps = planQuotedSteps(graph, ids);
+  assert.deepEqual(steps.map(s => s.parents), [[], ['shot-1'], ['shot-2'], ['shot-3']]);
+  assert.deepEqual(steps.map(s => s.mediaInputs?.map(m => m.sourceNodeId) ?? []), [[], ['shot-1'], [], []]);
+  assert.deepEqual(planSteps(graph).map(s => s.mediaInputs), steps.map(s => s.mediaInputs));
+  assert.deepEqual(steps.map(s => JSON.parse(s.body).duration), [20, 10, 10, 20]);
+  const prompts = steps.map(s => JSON.parse(s.body).prompt);
+  assert.match(prompts[1], /drops the key/);
+  assert.match(prompts[2], /live action.*blue ferry.*green scarf/s);
+  assert.doesNotMatch(prompts[2], /red coat|wooden bench|reaches down/);
+  assert.match(prompts[3], /wooden bench.*red coat/s);
+  assert.doesNotMatch(prompts[3], /green scarf|blue ferry|waves/);
+  const script = productionScript.parse({ ...draft, projectId: 'p', canvasId: 'c', runId: 'r' });
+  assert.equal(orderedShots(script, graph)[3].prompt.match(/red coat/g)?.length, 1);
+  for (const change of [{ handoff: 'reverse' as const }, { timeJump: true }, { handoff: 'reset' as const }]) {
+    const other = shootingGraph(draft, [draft.shots[0], { ...draft.shots[1], ...change }], 'video-model', '16:9');
+    const [retake] = planQuotedSteps(other, new Set(['shot-2']));
+    assert.equal(retake.mediaInputs, undefined);
+    assert.equal(JSON.parse(retake.body).prompt.includes('drops the key'), change.handoff === 'reverse');
+  }
+  const ordinary = { ...graph, edges: graph.edges.map(({ id, source, target }) => ({ id, source, target })) };
+  assert.equal(planQuotedSteps(ordinary, ids).filter(s => s.mediaInputs?.[0]?.role === 'video_ref').length, 3);
+});
 
 function requestAfter(motionPrompt: string) {
   const shots = [{ ...first, motionPrompt }, next];
@@ -18,6 +57,24 @@ function requestAfter(motionPrompt: string) {
   const option = { model: 'm', label: 'm', ratios: ['9:16'], durations: [12], resolution: '720p', audio: true };
   return JSON.parse(planMissing(orderedShots(script, { nodes }), option, false)[1].body).prompt as string;
 }
+
+it('keeps an opened parcel open across a reaction cut and a single-shot revision', () => {
+  const draft = { analysisId: 'parcel', scenes: [
+    { id: 'shop', name: 'workshop', visualPrompt: 'sealed parcel', description: 'Lin walks in' },
+  ], shots: [
+    { index: 1, durationSec: 5, sceneId: 'shop', motionPrompt: 'Lin opens the parcel.' },
+    { index: 2, durationSec: 5, sceneId: 'shop', handoff: 'reverse' as const,
+      visualPrompt: 'warm sidelight, open parcel on the oak counter', motionPrompt: 'Jo reads the letter.' },
+  ] };
+  const graph = shootingGraph(draft, draft.shots, 'video-model', '16:9');
+  const script = productionScript.parse({ ...draft, projectId: 'p', canvasId: 'c', runId: 'r' });
+  assert.match(graph.nodes[0].data.prompt, /sealed parcel/);
+  for (const prompt of [graph.nodes[1].data.prompt, orderedShots(script, graph)[1].prompt,
+    stagedPrompt(draft, [draft.shots[0], { ...draft.shots[1], motionPrompt: 'Jo gasps.' }], 1)]) {
+    assert.match(prompt, /workshop.*warm sidelight, open parcel on the oak counter/s);
+    assert.doesNotMatch(prompt, /sealed parcel|Lin walks in/);
+  }
+});
 
 it('carries a prop transfer across a reaction cut without replaying the old clock or dialogue', () => {
   const motion = '0–2秒：她走进车站。2–6秒：她在柱边停下。6–8.2秒：箱子落在座椅下。8.2–11秒：她蹲下伸手，9.5秒起开口。11–12秒：她抬头。';

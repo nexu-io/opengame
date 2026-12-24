@@ -7,6 +7,7 @@ import type { WebPublishMode, WebPublishStatusResponse } from '../../shared/web-
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller, V2WorkType } from '../../tracking/v2/enums.ts';
+import { canManageWorkspaceResourceShare, type ResourceVisibility } from '../auth/resource-visibility.ts';
 import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { GamePublication, GamePublicationStore, PublicationOwnerScope } from './game-publication-store.ts';
@@ -27,7 +28,9 @@ function publicMotionWorkId(storedKey: string): string {
   return CLOUD_DATA_PROJECT_KEY_RE.test(storedKey) ? 'project' : storedKey;
 }
 
-export interface SnapshotPublishTargetSpec<TSource extends { title: string }> {
+export interface SnapshotPublishTargetSpec<
+  TSource extends { title: string; ownerUserId?: string | null; visibility?: ResourceVisibility | null },
+> {
   readonly kind: 'motion' | 'design';
   readonly studio: 'motion' | 'design';
   readonly label: 'Motion' | 'Design';
@@ -39,14 +42,18 @@ export interface SnapshotPublishTargetSpec<TSource extends { title: string }> {
   buildSnapshot(id: string, source: TSource): Promise<PublishBundle>;
 }
 
-export interface SnapshotWebPublishDeps<TSource extends { title: string }> {
+export interface SnapshotWebPublishDeps<
+  TSource extends { title: string; ownerUserId?: string | null; visibility?: ResourceVisibility | null },
+> {
   store: GamePublicationStore;
   storage: MotionShareStorage;
   source(auth: AuthContext, id: string): Promise<TSource>;
   cloudTracking?: CloudTrackingHandle;
 }
 
-export class SnapshotWebPublishService<TSource extends { title: string }> {
+export class SnapshotWebPublishService<
+  TSource extends { title: string; ownerUserId?: string | null; visibility?: ResourceVisibility | null },
+> {
   readonly origin: string;
   private readonly spec: SnapshotPublishTargetSpec<TSource>;
   private readonly deps: SnapshotWebPublishDeps<TSource>;
@@ -64,14 +71,33 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     return new CloudError('NOT_FOUND', `${this.spec.label} share was not found.`);
   }
 
-  private ownerScope(auth: AuthContext): PublicationOwnerScope | undefined {
-    return this.spec.ownerScoped ? { workspaceId: auth.workspaceId, ownerId: auth.userId } : undefined;
+  private ownerScope(auth: AuthContext, ownerUserId?: string | null): PublicationOwnerScope | undefined {
+    return this.spec.ownerScoped
+      ? { workspaceId: auth.workspaceId, ownerId: ownerUserId ?? auth.userId }
+      : undefined;
   }
 
-  private checkOwner(row: GamePublication | null, auth: AuthContext) {
-    if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId || row.targetKind !== this.spec.kind)) {
+  private checkOwner(
+    row: GamePublication | null,
+    auth: AuthContext,
+    project?: Pick<TSource, 'ownerUserId' | 'visibility'> | null,
+  ) {
+    if (!row) return;
+    if (row.workspaceId !== auth.workspaceId || row.targetKind !== this.spec.kind) {
       throw forbidden();
     }
+    if (row.ownerId === auth.userId) return;
+    if (project?.ownerUserId && project.ownerUserId === auth.userId) return;
+    if (
+      canManageWorkspaceResourceShare(auth, {
+        workspaceId: row.workspaceId,
+        ownerUserId: project?.ownerUserId ?? row.ownerId,
+        visibility: project?.visibility ?? 'team',
+      })
+    ) {
+      return;
+    }
+    throw forbidden();
   }
 
   private assertAccess(auth: AuthContext, write = false, allowPilotTurn = false) {
@@ -114,8 +140,11 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
         throw error;
       }
     }
-    const row = await this.deps.store.byGame(this.spec.publicationKey(auth, id), this.ownerScope(auth));
-    this.checkOwner(row, auth);
+    const row = await this.deps.store.byGame(
+      this.spec.publicationKey(auth, id),
+      this.ownerScope(auth, project?.ownerUserId),
+    );
+    this.checkOwner(row, auth, project);
     if (!project && !row) {
       throw new CloudError('PROJECT_NOT_FOUND', `${this.spec.label} project was not found.`);
     }
@@ -149,13 +178,23 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     this.assertAccess(auth, true);
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
     const key = this.spec.publicationKey(auth, id);
-    const owner = this.ownerScope(auth);
-    const row = await this.deps.store.byGame(key, owner);
-    this.checkOwner(row, auth);
     if (mode === 'stop') {
-      if (!row) {
-        await this.deps.source(auth, normalizedId);
+      let project: TSource | null = null;
+      let owner = this.ownerScope(auth);
+      let row = await this.deps.store.byGame(key, owner);
+      if (!row || row.ownerId !== auth.userId) {
+        try {
+          project = await this.deps.source(auth, normalizedId);
+        } catch (error) {
+          if (error instanceof CloudError && error.status === 403) throw error;
+          if (!row) throw error;
+        }
+        if (project && !row) {
+          owner = this.ownerScope(auth, project.ownerUserId);
+          row = await this.deps.store.byGame(key, owner);
+        }
       }
+      this.checkOwner(row, auth, project);
       const savedMeta = await this.frozenMeta(row);
       const entryPath = savedMeta.entryPath ?? 'index.html';
       return {
@@ -165,6 +204,9 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
       };
     }
     const project = await this.deps.source(auth, normalizedId);
+    const owner = this.ownerScope(auth, project.ownerUserId);
+    const row = await this.deps.store.byGame(key, owner);
+    this.checkOwner(row, auth, project);
     const bundle = mode === 'publish' || mode === 'new_link'
       ? await this.spec.buildSnapshot(normalizedId, project)
       : null;
@@ -188,23 +230,33 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     this.assertAccess(auth, true);
     const normalizedId = isUuid(id) ? id.toLowerCase() : id;
     const key = this.spec.publicationKey(auth, id);
-    const owner = this.ownerScope(auth);
+    let owner = this.ownerScope(auth);
     const freeze = mode === 'publish' || mode === 'new_link';
 
     // Stopping an owned live share link must still succeed after the source project is trashed/deleted or while Shelf is degraded.
     let project: TSource | null = null;
     if (mode === 'stop') {
-      const existing = await this.deps.store.byGame(key, owner);
-      this.checkOwner(existing, auth);
-      if (!existing) {
-        await this.deps.source(auth, normalizedId);
+      let existing = await this.deps.store.byGame(key, owner);
+      if (!existing || existing.ownerId !== auth.userId) {
+        try {
+          project = await this.deps.source(auth, normalizedId);
+        } catch (error) {
+          if (error instanceof CloudError && error.status === 403) throw error;
+          if (!existing) throw error;
+        }
+        if (project && !existing) {
+          owner = this.ownerScope(auth, project.ownerUserId);
+          existing = await this.deps.store.byGame(key, owner);
+        }
       }
+      this.checkOwner(existing, auth, project);
     } else {
       project = await this.deps.source(auth, normalizedId);
+      owner = this.ownerScope(auth, project.ownerUserId);
     }
 
     const before = freeze ? await this.deps.store.byGame(key, owner) : null;
-    this.checkOwner(before, auth);
+    this.checkOwner(before, auth, project);
     const bundle = freeze && project ? await this.spec.buildSnapshot(normalizedId, project) : null;
     if (bundle && project) {
       if (expectedRevision && expectedRevision !== bundle.contentFingerprint) {
@@ -217,7 +269,7 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
     }
     let updated = false;
     const row = await this.deps.store.mutate(key, async previous => {
-      this.checkOwner(previous, auth);
+      this.checkOwner(previous, auth, project);
       if (expectedPublication && expectedPublication !== cloudPublicationDigest(previous)) {
         throw new CloudError('REVISION_CONFLICT', 'The public link changed. Request another approval.', { applied: false });
       }
@@ -236,7 +288,8 @@ export class SnapshotWebPublishService<TSource extends { title: string }> {
       }
       return {
         id: previous?.id ?? randomUUID(), targetKind: this.spec.kind, gameId: key, title: project!.title,
-        workspaceId: auth.workspaceId, ownerId: auth.userId, shelfProjectId: null, webSdkFallback: null,
+        workspaceId: auth.workspaceId, ownerId: previous?.ownerId ?? project?.ownerUserId ?? auth.userId,
+        shelfProjectId: null, webSdkFallback: null,
         slug: mode === 'new_link' ? randomUUID() : previous?.slug ?? randomUUID(),
         status: 'published', frozenRevision: bundle.contentFingerprint, version: (previous?.version ?? 0) + 1,
         fileCount: bundle.fileCount, totalBytes: bundle.totalBytes, publishedAt: now, updatedAt: now,

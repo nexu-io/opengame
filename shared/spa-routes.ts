@@ -352,7 +352,7 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
           const isTvScene = parts.length === 3 && Boolean(third && findTechniqueStudio('tv')?.scenes.some(id => id === third));
           if (isTvScene && !query.has('scene')) query.set('scene', third);
           else if (parts.length > 2 && !query.has('tvPath')) {
-            let tvPath = '/' + parts.slice(2).join('/');
+            let tvPath = normalized.slice('/studios/tv'.length);
             if (parts[2] === 'projects' && parts[4] === 'interactive') {
               const subQuery = new URLSearchParams();
               const story = query.get('story')?.trim();

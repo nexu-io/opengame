@@ -9,10 +9,11 @@ import { Hono } from 'hono';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest, type Amr } from '../../auth/amr.ts';
-import { dispatch, inspectDue, recoverStaleEditorHandoffs, type Services } from './orders.ts';
+import { dispatch, submitVideo, inspectDue, recoverStaleEditorHandoffs, type Services } from './orders.ts';
 import { guardApiRequests } from '../../../request-guard.ts';
 import { buildCloudVideoBody, orderKey, planSteps, type Plan } from './plan.ts';
 import { advance, type Transport } from './queue.ts';
+import { writeNodeFailure } from './media.ts';
 
 describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', () => {
   it('plans image, video, audio (speech & music), and text steps with opendesign: prefix stripped and DAG dependencies preserved', () => {
@@ -1093,7 +1094,7 @@ describe('OPEND-8361 generation recovery', () => {
     const order = {
       workspaceId: 'ws', memberId: 'member', role: 'member', job_id: 'job', run_id: 'run', node_id: 'node',
       order_seq: '1', idempotency_key: 'key', request_body_sha256: digest('{}'), task_id: null as string | null,
-      status: 'queued', modality, uncertain_ms: 0,
+      status: 'queued', modality, uncertain_ms: 0, quote_id: null, execution_id: null,
     };
     const plan: Plan = { sessionHash: 'hash', steps: [{ nodeId: 'node', body: '{}', parents: [], modality }] };
     const outputs: string[] = [];
@@ -1153,6 +1154,172 @@ describe('OPEND-8361 generation recovery', () => {
       advance: () => advance(db, bus, 'ws', 'run'),
     };
   }
+
+  it('honors execution-only confirmations in submitVideo and keeps legacy retries without either identifier', async () => {
+    for (const executionId of ['run', undefined]) {
+      const f = fixture('video');
+      const body = JSON.stringify({ resolution: '720p' });
+      const keys: string[] = [];
+      const client = {
+        async query(sql: string, args: unknown[] = []) {
+          if (sql.includes('FROM tv_quote_confirmations')) {
+            return { rows: [{ member_id: 'member', input_fingerprint: digest(body), auth_user_id: null }], rowCount: 1 };
+          }
+          if (sql.includes('WITH inserted AS')) {
+            return { rows: [{
+              ...f.order, status: 'submitting', request_body_sha256: args[4], idempotency_key: args[3],
+              quote_id: args[6], execution_id: args[7],
+            }], rowCount: 1 };
+          }
+          return f.db.query(sql, args);
+        },
+        release() {},
+      };
+      const db = { query: client.query, connect: async () => client } as unknown as Pool;
+      const api = {
+        submit: async (_actor: unknown, key: string) => {
+          keys.push(key);
+          return Response.json({ message: 'supported resolutions: 480p, 1080p' }, { status: 400 });
+        },
+      } as unknown as Amr;
+      const outcome = await submitVideo(db, api, { ...f.ticket, executionId, body, orderSeq: '1' });
+      const key = orderKey('ws', 'job', '1');
+      assert.deepEqual(keys, executionId ? [key] : [key, key + ':video-adapt']);
+      assert.equal(outcome.rejected, 'upstream_rejected');
+      assert.equal(f.job.errorCode, executionId ? 'QUOTE_SPEC_UNAVAILABLE' : 'UPSTREAM_HTTP_400');
+    }
+  });
+
+  for (const [modality, input, rejection, setting, options] of [
+    ['video', { resolution: '720p' }, 'supported resolutions: 2160p', 'Resolution', ''],
+    ['video', { resolution: '720p' }, 'supported resolutions: 480p, 1440p, 1080p, 1080p, 9999p', 'Resolution', '480p, 1080p'],
+    ['video', { resolution: '720p' }, '支持的清晰度：480p、1080p。', 'Resolution', '480p, 1080p'],
+    ['video', { generate_audio: true }, 'generate_audio not supported', 'Audio', ''],
+    ['video', { ratio: '16:9' }, 'invalid ratio; supported ratios: 1:1, 9:16', 'Aspect ratio', '1:1, 9:16'],
+    ['video', { images: [{ asset_id: 'ref', role: 'reference' }] }, 'reference not supported', 'Reference media', ''],
+    ['video', { videos: [{ asset_id: 'clip' }] }, 'videos not supported', 'Reference media', ''],
+    ['video', { duration: 6 }, 'unsupported duration; supported durations: 5s, 10s', 'Duration', '5s, 10s'],
+    ['image', { output: { resolution: '1K', aspect_ratio: '9:16' } },
+      'unpublished output profile; supported { aspect_ratio, resolution } profiles: { aspect_ratio: "1:1", resolution: "2K" }, { aspect_ratio: "4:5", resolution: "secret" }',
+      'Image format', '1:1 / 2K'],
+    ['image', { output: { resolution: '1K' } }, 'supported resolutions: 2K, 4K', 'Resolution', '2K, 4K'],
+    ['image', { images: ['a', 'b'] }, 'at most 1 input images', 'Reference media', ''],
+    ['image', { images: ['a'] }, 'does not support edits', 'Reference media', ''],
+    ['image', { quality: 'high' }, 'invalid quality', 'Quality', ''],
+    ['image', { count: 3 }, 'invalid count', 'Output count', ''],
+    ['text', { messages: [{ role: 'user', content: [{ type: 'text', text: 'abc' }, { type: 'image_url' }] }] },
+      'image_url not supported', 'Reference media', ''],
+    ['video', {}, 'supported durations: 5, 10, 0, 70, secret', 'Duration', '5s, 10s'],
+    ['video', {}, '支持的时长：5 秒、10秒、15', 'Duration', '5s, 10s, 15s'],
+    ['video', {}, '支持的声音设置：开、关、未知', 'Audio', 'On / Off'],
+    ['video', {}, 'supported generate_audio: on, off, true, false', 'Audio', 'On / Off'],
+    ['video', {}, 'supported audio values: on/off', 'Audio', 'On / Off'],
+    ['video', {}, '不支持的分辨率：480p', 'Resolution', ''],
+    ['video', {}, 'supported durations: 3s, 5s, 25s', 'Duration', '5s'],
+    ['video', {}, '支持的比例：1:1、16:9', 'Aspect ratio', '1:1, 16:9'],
+  ] as const) {
+    it(`stops a confirmed ${modality} order after 400 for ${setting}: ${rejection.slice(0, 16)}`, async () => {
+      const f = fixture(modality);
+      const body = JSON.stringify({ model: 'test', ...input });
+      f.plan.steps[0].body = body;
+      Object.assign(f.plan.steps[0], { quoteCapabilities: modality === 'image'
+        ? { outputProfiles: { generations: { profiles: [{ aspect_ratio: '1:1', resolution: '2K' }, { aspect_ratio: '1:1', resolution: '4K' }] } } }
+        : { resolutions: ['480p', '720p', '1080p'], aspectRatios: ['16:9', '1:1', '9:16'], durations: [5, 10, 15], audio: { values: ['on', 'off'] } } });
+      Object.assign(f.order, { request_body_sha256: digest(body), quote_id: 'confirmed', execution_id: null });
+      const keys: string[] = [];
+      const api = {
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+        submit: async (_actor: unknown, key: string) => {
+          keys.push(key);
+          return Response.json({ error: { code: 'invalid_request', message: rejection + '; private detail 4K' } }, { status: 400 });
+        },
+      } as unknown as Amr;
+      await dispatch(f.db, api, { bus: f.bus, media: {} } as Services, f.ticket);
+      assert.deepEqual(keys, ['key']);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'QUOTE_SPEC_UNAVAILABLE');
+      assert.equal(f.job.errorMessage, setting === 'Reference media'
+        ? 'Reference media unavailable. Replace or remove it, then request a new quote.'
+        : setting + ' unavailable.' + (options ? ' Available options include ' + options + '.' : '') + ' Adjust the settings and request a new quote.');
+    });
+  }
+
+  it('persists only the confirmed moderation stage without provider detail', async () => {
+    for (const [code, message, stage] of [
+      ['CONTENT_POLICY_VIOLATION', 'private OutputImageSensitiveContentDetected', 'output'],
+      ['invalid_request', 'private output_policy', 'output'],
+      ['output_moderation_blocked', 'private', 'output'],
+      ['input_moderation_blocked', 'private', 'input'],
+    ]) {
+      const f = fixture('video');
+      Object.assign(f.order, { quote_id: 'confirmed' });
+      await f.send(() => Response.json({ error: { code, message } }, { status: 400 }));
+      assert.equal(f.job.errorCode, 'CONTENT_POLICY_VIOLATION');
+      assert.equal(f.job.errorMessage, stage + '_policy_rejected');
+    }
+  });
+
+  for (const [code, message, policy] of [
+    ['safety_system_unavailable', 'Content safety system unavailable'],
+    ['moderation_timeout', 'Content moderation timed out'],
+    ['invalid_request', 'Invalid parameter: content_moderation'],
+    ['moderation_failed', 'Invalid parameter: moderation'],
+    ['CONTENT_POLICY_VIOLATION', 'blocked', true],
+    ['invalid_request', 'Input rejected by content moderation', true],
+    ['', '参考素材未通过内容审核', true],
+    ['invalid_request', 'Prompt too long'],
+    ['invalid_request', '参考图片中包含的文字过长'],
+    ['invalid_request', '音频模型已停用，请检查时长设置'],
+    ['invalid_request', '积分不足，无法使用当前清晰度'],
+    ['invalid_request', '参考视频的文案长度超出限制'],
+    ['invalid_request', '参考素材上传失败，请稍后再试'],
+    ['invalid_request', '当前账户余额不足，无法生成指定分辨率的视频'],
+    ['invalid_request', 'unable to process 720p'],
+    ['voice_not_found', 'Audio voice not found'],
+    ['model_disabled', 'Audio model disabled'],
+    ['insufficient_balance', 'Insufficient balance'],
+    ['invalid_request', 'Audio service timed out'],
+    ['invalid_request', 'Audio voice ID is not available'],
+    ['invalid_request', 'Word count exceeds the maximum prompt length'],
+  ] as const) {
+    it(`preserves non-spec failures without retrying: ${message}`, async () => {
+      const f = fixture('video');
+      Object.assign(f.order, { quote_id: 'confirmed' });
+      await f.send(() => Response.json({ error: { code, message } }, { status: 400 }));
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, policy ? 'CONTENT_POLICY_VIOLATION' : code);
+      assert.equal(f.job.errorMessage, policy ? 'Content blocked by safety checks.' : message);
+    });
+  }
+
+  it('shows no alternatives without a catalog and never resubmits the rejected request', async () => {
+    const f = fixture('video');
+    Object.assign(f.order, { quote_id: 'confirmed' });
+    await f.send(() => Response.json({ message: 'supported resolutions: 480p, 1080p' }, { status: 400 }));
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.job.errorMessage, 'Resolution unavailable. Adjust the settings and request a new quote.');
+  });
+
+  it('matches exact image profiles per operation without recombining ratios and resolutions', async () => {
+    const profile = (ratio: string, size: string) => ({ aspect_ratio: ratio, resolution: size });
+    const generation = profile('1:1', '2K');
+    const edit = profile('9:16', '4K');
+    const message = 'unpublished output profile; supported { aspect_ratio, resolution } profiles: ' +
+      '{ aspect_ratio: "1:1", resolution: "4K" }, { aspect_ratio: "9:16", resolution: "4K" }, { aspect_ratio: "1:1", resolution: "2K" }';
+    for (const editing of [false, true]) {
+      const f = fixture('image');
+      const body = JSON.stringify({ model: 'test', ...(editing && { images: ['ref'] }) });
+      Object.assign(f.order, { quote_id: 'confirmed', request_body_sha256: digest(body) });
+      Object.assign(f.plan.steps[0], { body, quoteCapabilities: { outputProfiles: {
+        generations: { profiles: [generation] }, edits: { profiles: [edit] },
+      } } });
+      await f.send(() => Response.json({ message }, { status: 400 }));
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.job.errorMessage, 'Image format unavailable. Available options include ' +
+        (editing ? '9:16 / 4K' : '1:1 / 2K') + '. Adjust the settings and request a new quote.');
+    }
+  });
 
   it('submits a quoted cast as references only and never rebinds them as first frames', async () => {
     const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -1220,7 +1387,7 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(f.job.errorMessage, 'bad [redacted-uri]');
     }
     for (const [reply, code] of [
-      [() => new Response(null, { status: 503 }), 'UPSTREAM_HTTP_503'],
+      [() => new Response(null, { status: 503 }), 'GENERATION_RESULT_UNCONFIRMED'],
       [() => new Response('broken'), 'INVALID_UPSTREAM_RESPONSE'],
       [() => { throw new Error('https://private.test'); }, 'UPSTREAM_REQUEST_FAILED'],
       [() => { throw new DOMException('timeout', 'TimeoutError'); }, 'UPSTREAM_TIMEOUT'],
@@ -1262,6 +1429,30 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
+  it('distinguishes a lost receipt or a failed task lookup from a confirmed rejection with the same code', async () => {
+    const unavailable = (status: number) => Response.json({ error: { code: 'server_busy' } }, { status });
+    for (const task of [null, 'known-task']) {
+      const f = fixture('video');
+      await f.send(() => unavailable(503));
+      assert.equal(f.job.status, 'submitting');
+      assert.equal(f.job.errorCode, 'server_busy');
+      f.order.uncertain_ms = 16 * 60_000;
+      f.order.task_id = task;
+      if (task) f.job.status = f.order.status = 'running';
+      await f.inspect(() => unavailable(task ? 422 : 503));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
+      assert.equal(f.calls.length, 2);
+      assert.match(f.calls[1], task ? /known-task/ : /fingerprint=/);
+    }
+    const rejected = fixture('video');
+    await rejected.send(() => unavailable(422));
+    assert.equal(rejected.job.errorCode, 'server_busy');
+    const chat = fixture();
+    await chat.send(() => unavailable(503));
+    assert.equal(chat.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
+  });
+
   it('reconciles uncertain paid requests without reposting and records terminal task errors', async () => {
     const f = fixture('audio');
     await f.send(() => new Response(null, { status: 502 }));
@@ -1271,7 +1462,7 @@ describe('OPEND-8361 generation recovery', () => {
     await f.inspect(() => new Response(null, { status: 404 }));
     assert.match(f.calls[1], /audio\/tasks\?fingerprint=/);
     assert.equal(f.job.status, 'failed');
-    assert.equal(f.job.errorCode, 'UPSTREAM_HTTP_404');
+    assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
     assert.ok(f.job.errorMessage);
     const running = fixture('image');
     running.job.status = running.order.status = 'running';
@@ -1301,16 +1492,13 @@ describe('OPEND-8361 generation recovery', () => {
   });
 
   it('fails a running task immediately on terminal polling 404 or 422 responses', async () => {
-    for (const [status, expectedCode] of [
-      [404, 'UPSTREAM_HTTP_404'],
-      [422, 'UPSTREAM_HTTP_422'],
-    ] as const) {
+    for (const status of [404, 422]) {
       const f = fixture('audio');
       f.job.status = f.order.status = 'running';
       f.order.task_id = `aud-task-${status}`;
       await f.inspect(() => Response.json({ error: { message: `task ${status}` } }, { status }));
       assert.equal(f.job.status, 'failed');
-      assert.equal(f.job.errorCode, expectedCode);
+      assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
       assert.ok(f.job.errorMessage);
     }
   });
@@ -2325,4 +2513,45 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(savedMime, 'video/mp4', 'video saveUrl fallback contentType must be video/mp4');
     assert.equal(fMime.job.status, 'succeeded');
   });
+});
+
+it('run:completed exposes exactly the failed job projections from job:progress', async () => {
+  const jobs = [' RATE_LIMITED ', ' ', null, 'private provider trace'].map((errorCode, i) => ({
+    id: 'j' + i, nodeId: 'n' + i, projectId: 'p', canvasId: 'c', runId: 'run',
+    status: 'failed', errorCode, errorMessage: 'private provider trace',
+  }));
+  const db = { connect: async () => ({
+    async query(sql: string) { return { rows: sql.includes('FOR UPDATE OF j') ? jobs : [] }; },
+    release() {},
+  }) } as unknown as Pool;
+  const events: string[] = [];
+  const bus = {
+    load: async () => ({ steps: [] }),
+    client: { publish: async (_topic: string, body: string) => events.push(body) },
+  } as unknown as Transport;
+  await advance(db, bus, 'ws', 'run');
+  const batch = JSON.parse(events.pop()!);
+  assert.equal(batch.type, 'run:completed');
+  assert.equal(batch.payload.counts.failed, 4);
+  assert.deepEqual(batch.payload.failedNodes, events.map(event => {
+    const { id, nodeId, errorCode, errorMessage } = JSON.parse(event).payload.job;
+    return { nodeId, jobId: id, errorCode, errorMessage };
+  }));
+  assert.doesNotMatch(JSON.stringify(batch), /private provider trace/);
+  assert.equal(jobs[0].errorMessage, 'private provider trace');
+});
+
+it('the locked failure update compares bigint order sequences before replacing a newer take', async () => {
+  const active = 9007199254740993n;
+  const cx = {
+    async query(sql: string, args: string[]) {
+      if (sql.includes('FROM tv_jobs')) return { rows: [{ project_id: 'p', canvas_id: 'c', node_id: 'n' }] };
+      assert.match(sql, /FOR UPDATE OF c/);
+      assert.match(sql, /\$8::bigint\s*>=\s*COALESCE\(\(t.data->>'activeOrderSeq'\)::bigint,\s*0\)/);
+      return { rowCount: BigInt(args[7]) >= active ? 1 : 0 };
+    },
+  } as unknown as Parameters<typeof writeNodeFailure>[0];
+  const fail = (seq: bigint) => writeNodeFailure(cx, 'ws', 'j', 'TIMEOUT', 'internal only', String(seq));
+  assert.equal(await fail(active - 1n), undefined);
+  assert.deepEqual(await fail(active + 1n), { projectId: 'p', canvasId: 'c' });
 });

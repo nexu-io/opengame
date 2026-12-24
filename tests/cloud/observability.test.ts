@@ -549,6 +549,20 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     const overridden = await render(undefined, 'opengame-topic.' + testDomain);
     assert.ok(overridden.includes('"environment":"lane"'));
     assert.ok(overridden.includes('"release":"opengame@123456789abc"'));
+
+    // Non-managed cloud domains with explicit runtime SENTRY_WEB_DSN (e.g. open-design-all-in-one)
+    // still derive the commit SHA release from shared/web-sentry.json instead of falling back to 0.0.1.
+    const allInOneApi = createStubApiDeps(root, {
+      APP_PRODUCT: 'opengame',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      APP_PUBLIC_ORIGIN: 'https://open-design-all-in-one.open-design.' + testDomain,
+      SENTRY_WEB_DSN: LOOPBACK_DSN,
+      SENTRY_ENVIRONMENT: 'test',
+    });
+    const allInOneHtml = await (await allInOneApi.app.request('/')).text();
+    assert.ok(allInOneHtml.includes(LOOPBACK_DSN));
+    assert.ok(allInOneHtml.includes('"release":"opengame@123456789abc"'));
+    assert.ok(allInOneHtml.includes('"errorSampleRate":1'));
   });
 
   it('pins the unified open-design-web managed Sentry DSN in deploy/Dockerfile.services (OPEND-8348)', async () => {

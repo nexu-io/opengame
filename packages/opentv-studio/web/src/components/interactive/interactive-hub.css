@@ -52,16 +52,20 @@
   color: var(--otv-text-2);
 }
 
-.otv-ig-filter-bar,
-.otv-ig-hub .otv-ig-stack:has(> .otv-ig-templates) > [role='group'] {
+.otv-ig-filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--od-space-6);
-  padding: var(--od-space-6);
+  justify-content: space-between;
+  gap: var(--od-space-10);
+  padding: var(--od-space-8) var(--od-space-10);
   border: 1px solid var(--otv-border-subtle);
   border-radius: var(--otv-radius-lg);
   background: var(--otv-surface-1);
+}
+
+.otv-ig-filter-controls {
+  margin-inline-start: auto;
 }
 
 .otv-ig-topology-card,

@@ -65,6 +65,59 @@ export function filterVisibleCategories<T extends { id: string }>(
   );
 }
 
+/**
+ * Selects the authoritative template catalog for the Featured wall & search view (OPEND-8875):
+ * when Prism publishes cloud templates, keep Prism first while preserving deduped official
+ * built-in workflow templates so built-in story keywords (e.g. Neon Rain / Cyber Chang'an) remain
+ * searchable on `/featured` without appending legacy repository fallbacks.
+ */
+export function selectFeaturedCatalogTemplates<
+  T extends { id: string; source?: string; builtin?: boolean },
+>(
+  templates: readonly T[],
+): { mode: 'catalog'; items: T[] } | { mode: 'fallback'; repoExtra: T[] } {
+  const prism = templates.filter((tpl) => tpl.source === 'prism');
+  if (prism.length > 0) {
+    const seen = new Set(prism.map((tpl) => tpl.id));
+    const builtin = templates.filter(
+      (tpl) => (tpl.source === 'builtin' || tpl.builtin === true) && !seen.has(tpl.id),
+    );
+    return { mode: 'catalog', items: [...prism, ...builtin] };
+  }
+  return {
+    mode: 'fallback',
+    repoExtra: templates.filter((tpl) => tpl.source === 'repository'),
+  };
+}
+
+const STRAY_TEMPLATE_TEXT_CHARS_RE = /[\uFFFC\uFEFF\u200B\u200C\u2060\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]+/g;
+
+/**
+ * Strips stray CMS object-replacement characters (`U+FFFC`), BOM/zero-width
+ * spacers, and invisible control characters from external template metadata.
+ */
+export function sanitizeTemplateDisplayText(raw: string | undefined | null): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(STRAY_TEMPLATE_TEXT_CHARS_RE, '').replace(/\s+/g, ' ').trim();
+}
+
+export function sanitizeTemplateTags(tags?: readonly string[]): string[] | undefined {
+  if (!tags?.length) return undefined;
+  const cleaned = tags.map(tag => sanitizeTemplateDisplayText(tag)).filter(Boolean);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+export function sanitizeTemplateBeats<T extends { time?: string; title: string; description: string }>(
+  beats?: readonly T[],
+): Array<{ time?: string; title: string; description: string }> | undefined {
+  if (!beats?.length) return undefined;
+  return beats.map(beat => ({
+    ...(beat.time !== undefined ? { time: sanitizeTemplateDisplayText(beat.time) } : {}),
+    title: sanitizeTemplateDisplayText(beat.title),
+    description: sanitizeTemplateDisplayText(beat.description),
+  }));
+}
+
 export function normalizeCreationPrompt(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();

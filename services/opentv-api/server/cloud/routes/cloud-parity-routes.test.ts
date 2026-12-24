@@ -430,16 +430,17 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
   assert.equal(runningBody.job.finishedAt, undefined);
   assert.equal(runningBody.job.cancellable, true);
 
-  // Failed stitch includes startedAt, finishedAt, cancellable: false, and persisted errorMessage
+  // Failed stitch includes startedAt, finishedAt, cancellable: false, and structured errorCode without leaking raw diagnostics
   pollRow = { status: 'failed', nodeId: 'editor-1', createdAt: '2026-12-23T09:00:00.000Z', errorMessage: 'FFmpeg failed' };
   const failedRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(submitBody.jobId)}`);
   assert.equal(failedRes.status, 200);
-  const failedBody = (await failedRes.json()) as { job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean; error?: string } };
+  const failedBody = (await failedRes.json()) as { job: { status: string; startedAt?: string; finishedAt?: string; cancellable?: boolean; error?: string; errorCode?: string } };
   assert.equal(failedBody.job.status, 'error');
   assert.equal(failedBody.job.startedAt, '2026-12-23T09:00:00.000Z');
   assert.ok(typeof failedBody.job.finishedAt === 'string' && failedBody.job.finishedAt.length > 0);
   assert.equal(failedBody.job.cancellable, false);
-  assert.equal(failedBody.job.error, 'FFmpeg failed');
+  assert.equal(failedBody.job.errorCode, 'MEDIA_STITCH_FAILED');
+  assert.equal(failedBody.job.error, undefined);
 
   // Workbench EditorTimelineState audio tracks ('audio-vo', 'audio-bgm', 'audio-sfx') must not be dropped on /stitch
   const tlRes = await app.request('/projects/p1/canvases/c1/stitch', {

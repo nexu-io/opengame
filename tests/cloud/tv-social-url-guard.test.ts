@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { tvAdaptationHandoff } from '../../shared/tv-adaptation-handoff.ts';
 import { evaluateBlockedSocialVideoTurn } from '../../gateway/cloud/pilot/social-url-guard.ts';
 
 test('evaluateBlockedSocialVideoTurn intercepts anti-bot social links in 0ms for TV/video-adapt intents', () => {
@@ -108,4 +109,23 @@ test('evaluateBlockedSocialVideoTurn inserts user URLs literally without interpr
   assert.equal(hit.url, trickyUrl);
   assert.ok(hit.message.includes(trickyUrl), 'guidance must preserve literal $&, $$, $` characters in URL');
   assert.doesNotMatch(hit.message, /\{url\}/);
+});
+
+test('only a TV adaptation launch with one supported page can request scoped platform import', () => {
+  const source = 'https://www.bilibili.com/video/BV1vLtj65EvB?x=1';
+  const launch = { mode: 'tv', tvHandoff: tvAdaptationHandoff(undefined, '16:9'), text: '帮我改编这个短剧 ' + source };
+  assert.equal(evaluateBlockedSocialVideoTurn(launch), null);
+  for (const changes of [
+    { mode: 'motion' }, { tvHandoff: undefined }, { tvHandoff: 'adapt_drama' },
+    { tvHandoff: tvAdaptationHandoff({ list: true }) },
+    { tvHandoff: tvAdaptationHandoff({ blobSha256: 'c'.repeat(64) }) },
+    { attachments: [{ kind: 'document' }] },
+    { text: launch.text + ' https://example.test' },
+    { text: 'https://www.bilibili.com:8443/video/BV1vLtj65EvB' },
+    { text: 'https://www.bilibili.com/path/sample.mp4' },
+    { text: 'https://cdn.bilivideo.com/path/asset' },
+  ]) {
+    assert.equal(evaluateBlockedSocialVideoTurn({ ...launch, ...changes })?.code,
+      'SOCIAL_VIDEO_URL_UNSUPPORTED', JSON.stringify(changes));
+  }
 });

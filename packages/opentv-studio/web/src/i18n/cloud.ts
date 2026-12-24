@@ -1,4 +1,36 @@
+import type { Locale } from './locale.ts';
+
+export const unconfirmedResult: Record<Locale, string> = {
+  'zh-CN': '结果未确认，请先刷新查看，再决定要不要重试',
+  'en-US': 'Result not confirmed. Refresh to check before trying again.',
+  'ja-JP': '結果を確認できませんでした。再試行する前にページを更新して確認してください。',
+  'ko-KR': '결과가 확인되지 않았습니다. 다시 시도하기 전에 페이지를 새로고침해 확인하세요.',
+  'de-DE': 'Ergebnis nicht bestätigt. Aktualisiere die Seite und prüfe das Ergebnis, bevor du es erneut versuchst.',
+  'es-ES': 'Resultado sin confirmar. Actualiza la página y comprueba el resultado antes de volver a intentarlo.',
+  'fr-FR': 'Résultat non confirmé. Actualisez la page et vérifiez le résultat avant de réessayer.',
+  'it-IT': 'Risultato non confermato. Aggiorna la pagina e controlla il risultato prima di riprovare.',
+  'pt-BR': 'Resultado não confirmado. Atualize a página e confira o resultado antes de tentar novamente.',
+  'ru-RU': 'Результат не подтверждён. Перед повторной попыткой обновите страницу и проверьте результат.',
+  'tr-TR': 'Sonuç doğrulanmadı. Tekrar denemeden önce sayfayı yenileyip sonucu kontrol edin.',
+};
+
 export const cloudEn = {
+  contentPolicy: 'Content review failed. Adjust the prompt or references and try again.',
+  generationResolution: 'Select a resolution supported by this model.',
+  generationUnpriced: 'Pricing is temporarily unavailable for this model.',
+  inputPolicy: 'Content review failed. Edit the prompt or replace the reference image.',
+  missingAsset: 'Check that the input media is available and try again.',
+  missingCanvas: 'The source canvas is unavailable. Reopen the project and try again.',
+  quoteExpired: 'Review the latest quote and confirm it again.',
+  accessLost: 'You need edit access to this workspace.',
+  sessionExpired: 'Your session expired. Sign in again.',
+  stitchFailed: 'Could not assemble the video. Try again later.',
+  uploadFailed: 'Could not upload the input media. Try again.',
+  skippedLabel: 'Skipped',
+  skipped: 'Skipped because an earlier node did not finish.',
+  generationFailed: 'Generation failed. Please try again.',
+  failureReason: (reason: string) => 'Generation failed. ' + reason,
+  batchFailure: 'Generation failed for multiple nodes. Check the affected nodes for details.',
   film: {
     progress: (n: number, total: number) => 'Production · ' + n + ' / ' + total + ' shots complete',
     saveFailed: 'Script not saved. Keep your changes here and check whether another tab edited this version.',
@@ -71,8 +103,7 @@ export const cloudEn = {
   noRunnableNodes: 'No runnable nodes with a configured model were found in this selection.',
   allCompletedConfirm: (count: number) =>
     `All ${count} priced node(s) on this canvas are already completed and up to date.\nRe-run all ${count} node(s) anyway?`,
-  confirmUncertain:
-    'Could not verify confirmation. Check Jobs or refresh before running again to avoid duplicate charges.',
+  confirmUncertain: unconfirmedResult['en-US'],
   jobsRefreshFailed:
     'Batch submitted, but Jobs could not refresh automatically. Open Jobs or refresh to view progress.',
   failed: 'The operation failed. Please try again.',
@@ -99,6 +130,22 @@ export const cloudEn = {
   mcpExpires: 'Expires: ',
 };
 export const cloudZh = {
+  contentPolicy: '内容未通过审核，请调整提示词或参考素材后重试。',
+  generationResolution: '请选择这个模型支持的分辨率。',
+  generationUnpriced: '这个模型暂时没有价格。',
+  inputPolicy: '内容未通过审核，请修改提示词或更换参考图。',
+  missingAsset: '请检查输入素材是否可用后重试。',
+  missingCanvas: '源画布不可用，请重新打开项目后重试。',
+  quoteExpired: '请查看最新报价并重新确认。',
+  accessLost: '需要此工作区的编辑权限。',
+  sessionExpired: '登录已过期，请重新登录。',
+  stitchFailed: '视频合成失败，请稍后重试。',
+  uploadFailed: '输入素材上传失败，请重试。',
+  skippedLabel: '已跳过',
+  skipped: '上游节点未完成，已跳过。',
+  generationFailed: '生成失败，请重试',
+  failureReason: (reason: string) => '生成失败。' + reason,
+  batchFailure: '多个节点生成失败，请查看对应节点的失败原因。',
   film: {
     progress: (n: number, total: number) => '开拍成片 · 已生成 ' + n + ' / ' + total + ' 镜',
     saveFailed: '剧本未保存，请先保留修改内容，检查其他页面是否也在编辑这一版。',
@@ -170,7 +217,7 @@ export const cloudZh = {
   noRunnableNodes: '当前范围内没有可运行的计费节点，请先为节点配置生成模型。',
   allCompletedConfirm: (count: number) =>
     `画布上全部 ${count} 个计费节点均已完成且无上游变更。\n是否仍要重新运行全部 ${count} 个节点？`,
-  confirmUncertain: '未能确认提交结果，请先在「任务」列表或刷新画布查看运行状态，避免重复扣费。',
+  confirmUncertain: unconfirmedResult['zh-CN'],
   jobsRefreshFailed: '已提交本批次生成，但任务列表未能自动刷新，请打开「任务」或刷新查看进度。',
   failed: '操作失败，请重试。',
   token: '创建令牌', revoke: '吊销', write: '允许写入', read: '只读',

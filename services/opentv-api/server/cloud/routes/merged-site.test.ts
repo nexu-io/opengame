@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import { guardApiRequests } from '../../request-guard.ts';
@@ -115,4 +118,80 @@ test('a projected draft round trip keeps stored media canonical for the other ho
   assert.equal((await save.json()).draft.characters[0].photoUrl, '/studio' + path);
   assert.equal((await (await app.request(url)).json()).draft.characters[0].photoUrl, path);
   assert.ok(!stored.includes('/studio/'));
+});
+
+test('deploy/Dockerfile.services copies every shared module imported by opentv-studio web', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+  const sharedRoot = path.join(repoRoot, 'shared');
+  const sourceExts = new Set(['.ts', '.tsx', '.mts', '.js', '.mjs']);
+
+  const resolveRelative = (fromFile: string, specifier: string): string | null => {
+    const base = path.resolve(path.dirname(fromFile), specifier);
+    const candidates = [base, ...[...sourceExts].map((ext) => base + ext), ...[...sourceExts].map((ext) => path.join(base, 'index' + ext))];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return null;
+  };
+
+  const queue: string[] = [path.join(repoRoot, 'packages/opentv-studio/web/vite.config.ts')];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(fullPath);
+      else if (sourceExts.has(path.extname(entry.name))) queue.push(fullPath);
+    }
+  };
+  walk(path.join(repoRoot, 'packages/opentv-studio/web/src'));
+
+  const visitedShared = new Set<string>();
+  const importedShared = new Set<string>();
+  const specifierRe = /(?:from\s+|import\s*\(\s*|import\s+)['"](\.\.?\/[^'"]+)['"]/g;
+
+  while (queue.length > 0) {
+    const file = queue.pop()!;
+    const content = readFileSync(file, 'utf8');
+    specifierRe.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = specifierRe.exec(content)) !== null) {
+      const target = resolveRelative(file, match[1]);
+      if (!target) continue;
+      const rel = path.relative(sharedRoot, target);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+      const normalized = 'shared/' + rel.split(path.sep).join('/');
+      importedShared.add(normalized);
+      if (!visitedShared.has(target)) {
+        visitedShared.add(target);
+        queue.push(target);
+      }
+    }
+  }
+
+  assert.ok(importedShared.has('shared/public-base.ts'), 'expected shared/public-base.ts to be discovered');
+  assert.ok(importedShared.has('shared/tv-route.ts'), 'expected shared/tv-route.ts to be discovered');
+
+  const dockerfile = readFileSync(path.join(repoRoot, 'deploy/Dockerfile.services'), 'utf8');
+  const stageMatch = dockerfile.match(/^FROM\s+\S+\s+AS\s+opentv-studio-build\b[\s\S]*?(?=^FROM\s|(?![\s\S]))/m);
+  assert.ok(stageMatch, 'expected opentv-studio-build stage in deploy/Dockerfile.services');
+  const stageBody = stageMatch[0];
+
+  const copiedSources = new Set<string>();
+  for (const line of stageBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!/^COPY\s+/i.test(trimmed)) continue;
+    const tokens = trimmed.replace(/^COPY\s+/i, '').split(/\s+/).filter((tok) => tok && !tok.startsWith('--'));
+    if (tokens.length < 2) continue;
+    for (const src of tokens.slice(0, -1)) {
+      copiedSources.add(src.replace(/^\.\//, ''));
+    }
+  }
+
+  const missing = [...importedShared].filter(
+    (sharedFile) => !copiedSources.has('shared') && !copiedSources.has('shared/') && !copiedSources.has(sharedFile),
+  );
+  assert.deepEqual(
+    missing,
+    [],
+    `opentv-studio-build stage in deploy/Dockerfile.services is missing COPY entries for: ${missing.join(', ')}`,
+  );
 });

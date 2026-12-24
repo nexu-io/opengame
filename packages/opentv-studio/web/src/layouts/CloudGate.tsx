@@ -1,3 +1,4 @@
+import { tvRoute } from '../../../../../shared/tv-route.ts';
 import { fromPublic } from '../../../../../shared/public-base.ts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
@@ -14,7 +15,7 @@ function requestHostAuth() {
   const returnPath = rawPath.startsWith('/opentv-app')
     ? rawPath.slice('/opentv-app'.length) || '/'
     : rawPath || '/';
-  window.parent.postMessage({ type: 'opentv:auth-required', returnPath }, window.location.origin);
+  window.parent.postMessage({ type: 'opentv:auth-required', returnPath: tvRoute(returnPath + window.location.search).path }, window.location.origin);
   return true;
 }
 

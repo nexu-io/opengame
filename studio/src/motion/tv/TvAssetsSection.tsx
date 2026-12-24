@@ -15,6 +15,7 @@ import {
   type AssetLibraryViewMode,
   type AssetVisibilityFilter,
   type StudioProjectCardActions,
+  type StudioProjectSelection,
 } from '../StudioProjectsSection';
 import {
   ProjectCardCaption,
@@ -26,7 +27,7 @@ import {
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../swrCache';
 import '../assets.css';
 import '../studioProjects.css';
-import { RiArrowRightSLine, RiFileTextLine, RiGroupLine, RiImageLine, RiLockLine, RiMovieLine, RiMusic2Line } from 'open-design-ui/icons';
+import { RiArrowRightSLine, RiCheckLine, RiGroupLine, RiLockLine, RiMovieLine } from 'open-design-ui/icons';
 
 export interface TvProjectCard {
   id: string;
@@ -62,8 +63,6 @@ export interface MyTvWorkspace {
   retry: () => void;
 }
 
-type TvSubFilter = 'all' | 'projects' | 'image' | 'video' | 'audio' | 'script';
-
 function openTvStudioHome() {
   const target = new URL('/studios/tv', location.href);
   initializeWorkspaceHistory();
@@ -96,21 +95,6 @@ function tvKindLabel(kind: string | null | undefined, t: Translate): string {
       return t('Short Drama Video');
     default:
       return t('Short Drama');
-  }
-}
-
-function tvMediaKindLabel(kind: TvMediaAssetCard['kind'], t: Translate): string {
-  switch (kind) {
-    case 'image':
-      return t('Image');
-    case 'video':
-      return t('Video');
-    case 'audio':
-      return t('Audio');
-    case 'script':
-      return t('Short Drama script');
-    default:
-      return t('Asset');
   }
 }
 
@@ -317,6 +301,7 @@ function TvProjectTile({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   t,
 }: {
   project: TvProjectCard;
@@ -325,16 +310,38 @@ function TvProjectTile({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<TvProjectCard>;
+  selection?: StudioProjectSelection;
   t: Translate;
 }) {
   const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
   const typeLabel = tvKindLabel(project.kind, t);
   const coverSrc = cover?.previewUrl || cover?.url;
   const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+  const selecting = Boolean(selection?.active);
+  const canSelect = selecting && canManage;
+  const isSelected = canSelect && Boolean(selection?.isSelected(project.id));
 
   return (
-    <div className="om-asset-tile om-card" data-project-card>
-      <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openTvProject(project.id)}>
+    <div
+      className="om-asset-tile om-card"
+      data-project-card=""
+      data-selectable={selecting ? 'true' : undefined}
+      data-selected={isSelected ? 'true' : undefined}
+      data-select-disabled={selecting && !canManage ? 'true' : undefined}
+    >
+      <Button
+        variant="plain"
+        className="om-nav-item om-asset-open"
+        disabled={selecting && !canManage}
+        aria-pressed={canSelect ? isSelected : undefined}
+        onClick={() => {
+          if (selecting) {
+            if (canSelect) selection?.onToggle(project.id);
+            return;
+          }
+          openTvProject(project.id);
+        }}
+      >
         <span className="om-asset-preview om-media-surface" data-kind="tv">
           {coverSrc && cover?.kind === 'image' ? (
             <img src={coverSrc} alt="" className="om-asset-tv-thumb" loading="lazy" decoding="async" />
@@ -345,6 +352,11 @@ function TvProjectTile({
           )}
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
+        {canSelect && (
+          <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
+            {isSelected && <RiCheckLine size={13} />}
+          </span>
+        )}
         <ProjectCardCaption
           title={project.title}
           ownerName={project.ownerName}
@@ -356,7 +368,7 @@ function TvProjectTile({
           typePill={`# ${typeLabel}`}
         />
       </Button>
-      {canManage && actions && (
+      {!selecting && canManage && actions && (
         <ProjectCardMoreMenu
           visibility={project.visibility}
           isTeamWorkspace={isTeamWorkspace}
@@ -378,54 +390,6 @@ function TvProjectTile({
   );
 }
 
-function TvAssetIcon({ kind, size }: { kind: TvMediaAssetCard['kind']; size: number }) {
-  if (kind === 'script') return <RiFileTextLine size={size} />;
-  if (kind === 'audio') return <RiMusic2Line size={size} />;
-  if (kind === 'image') return <RiImageLine size={size} />;
-  return <RiMovieLine size={size} />;
-}
-
-function TvMediaAssetTile({
-  asset,
-  t,
-}: {
-  asset: TvMediaAssetCard;
-  t: Translate;
-}) {
-  const timeLabel = formatRelativeTime(asset.createdAt, t);
-  const src = asset.previewUrl || asset.url;
-  const kindLabel = tvMediaKindLabel(asset.kind, t);
-
-  return (
-    <div className="om-asset-tile om-card">
-      <Button
-        variant="plain"
-        className="om-nav-item om-asset-open"
-        onClick={() => openTvProject(asset.projectId, asset.canvasId)}
-      >
-        <span className="om-asset-preview om-media-surface" data-kind="tv">
-          {src && asset.kind === 'image' ? (
-            <img src={src} alt={asset.name} className="om-asset-tv-thumb" loading="lazy" decoding="async" />
-          ) : src && asset.kind === 'video' ? (
-            <video src={src} className="om-asset-tv-thumb" muted playsInline preload="metadata" />
-          ) : (
-            <TvAssetIcon kind={asset.kind} size={30} />
-          )}
-        </span>
-        <span className="om-asset-tile-caption">
-          <strong title={asset.name}>{asset.name}</strong>
-          <span className="om-muted">
-            {`${asset.projectName || t('Short Drama Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}
-          </span>
-          <span className="om-asset-tile-meta">
-            <span className="om-asset-type-pill">{`# ${t('Short Drama')} · ${kindLabel}`}</span>
-          </span>
-        </span>
-      </Button>
-    </div>
-  );
-}
-
 /** Shelf row inside the host `/assets` "All" tab showing recent TV Studio projects. */
 export function TvProjectsRow({
   data,
@@ -433,6 +397,7 @@ export function TvProjectsRow({
   readOnly = false,
   currentUser,
   actions,
+  selection,
   onViewAll,
 }: {
   data: MyTvWorkspace;
@@ -440,6 +405,7 @@ export function TvProjectsRow({
   readOnly?: boolean;
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<TvProjectCard>;
+  selection?: StudioProjectSelection;
   onViewAll: () => void;
 }) {
   const { t } = useI18n();
@@ -471,6 +437,7 @@ export function TvProjectsRow({
             readOnly={readOnly}
             currentUser={currentUser}
             actions={actions}
+            selection={selection}
             t={t}
           />
         ))}
@@ -479,7 +446,7 @@ export function TvProjectsRow({
   );
 }
 
-/** Dedicated `TV` category view on host `/assets`: shows both TV projects and TV media assets. */
+/** Dedicated `TV` category view on host `/assets`: flat project grid/list matching Design, Motion, and Game tabs. */
 export function TvAssetsGrid({
   data,
   query,
@@ -502,7 +469,6 @@ export function TvAssetsGrid({
   viewMode: AssetLibraryViewMode;
 }) {
   const { t } = useI18n();
-  const [subFilter, setSubFilter] = useState<TvSubFilter>('all');
   const covers = useMemo(() => buildProjectCoverMap(data.assets), [data.assets]);
 
   const shownProjects = useMemo(() => {
@@ -522,233 +488,113 @@ export function TvAssetsGrid({
     return [...filtered].sort((a, b) => {
       if (sort === 'name') return a.title.localeCompare(b.title);
       if (sort === 'oldest') return parseTimestamp(a.createdAt) - parseTimestamp(b.createdAt);
-      return parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt);
+      return parseTimestamp(b.updatedAt ?? b.createdAt) - parseTimestamp(a.updatedAt ?? a.createdAt);
     });
   }, [data.projects, visibilityFilter, query, sort, t]);
-
-  const mediaAssets = useMemo(
-    () => (data.assets ?? []).filter(asset => asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio' || asset.kind === 'script'),
-    [data.assets],
-  );
-
-  const visibleProjectIds = useMemo(
-    () => new Set(shownProjects.map(p => p.id)),
-    [shownProjects],
-  );
-
-  const shownAssets = useMemo(() => {
-    const base = mediaAssets.filter(asset => {
-      if (visibilityFilter !== 'all' && !visibleProjectIds.has(asset.projectId)) return false;
-      if (subFilter !== 'all' && subFilter !== 'projects') {
-        return asset.kind === subFilter;
-      }
-      return true;
-    });
-    const filtered = query.trim()
-      ? rankSearchResults(base, query, asset => ({
-          id: `${asset.projectId}:${asset.assetId}`,
-          title: asset.name,
-          subtitle: asset.projectName ?? t('Short Drama Studio'),
-          description: asset.prompt ?? '',
-          tags: [asset.kind],
-        })).map(entry => entry.item)
-      : base;
-    return [...filtered].sort((a, b) => {
-      if (sort === 'name') return a.name.localeCompare(b.name);
-      if (sort === 'oldest') return parseTimestamp(a.createdAt) - parseTimestamp(b.createdAt);
-      return parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt);
-    });
-  }, [mediaAssets, visibilityFilter, visibleProjectIds, subFilter, query, sort, t]);
 
   if (data.error && !data.projects) {
     return (
       <div className="om-asset-empty">
-        <p>{t('Could not load Short Drama projects and assets')}</p>
+        <p>{t('Could not load Short Drama projects')}</p>
         <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
   if (!data.projects) return <ProjectSkeletonGrid previewKind="tv" />;
 
-  const showProjects = subFilter === 'all' || subFilter === 'projects';
-  const showAssets = subFilter !== 'projects';
-  const hasAny = (showProjects && shownProjects.length > 0) || (showAssets && shownAssets.length > 0);
-
-  const counts = {
-    projects: shownProjects.length,
-    image: mediaAssets.filter(a => a.kind === 'image').length,
-    video: mediaAssets.filter(a => a.kind === 'video').length,
-    audio: mediaAssets.filter(a => a.kind === 'audio').length,
-    script: mediaAssets.filter(a => a.kind === 'script').length,
-  };
-
-  const subTabs: Array<{ id: TvSubFilter; label: string; count?: number }> = [
-    { id: 'all', label: t('All') },
-    { id: 'projects', label: t('Short Drama projects'), count: counts.projects },
-    { id: 'image', label: t('Images'), count: counts.image },
-    { id: 'video', label: t('Videos'), count: counts.video },
-    { id: 'audio', label: t('Audio'), count: counts.audio },
-    { id: 'script', label: t('Short Drama script'), count: counts.script },
-  ];
+  if (shownProjects.length === 0) {
+    return (
+      <div className="om-empty om-asset-empty">
+        <RiMovieLine size={36} />
+        <h2 className="om-subtitle">
+          {query.trim() || visibilityFilter !== 'all'
+            ? t('No matching Short Drama projects')
+            : t('No Short Drama projects yet')}
+        </h2>
+        {!query.trim() && visibilityFilter === 'all' && (
+          <Button size="sm" variant="primary" onClick={openTvStudioHome}>
+            {t('Create in Short Drama Studio')}
+          </Button>
+        )}
+      </div>
+    );
+  }
 
   const projectsHeading = t('Short Drama projects');
-  const assetsHeading = t('Short Drama media assets');
+
+  if (viewMode === 'list') {
+    return (
+      <div className="om-asset-list" role="list" aria-label={projectsHeading}>
+        {shownProjects.map(project => {
+          const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
+          const typeLabel = tvKindLabel(project.kind, t);
+          const isTeamItem = project.visibility === 'team';
+          const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
+          return (
+            <div key={project.id} className="om-asset-list-row om-card" role="listitem">
+              <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openTvProject(project.id)}>
+                <span className="om-asset-list-thumb om-media-surface">
+                  <RiMovieLine size={18} />
+                </span>
+                <span className="om-asset-list-main">
+                  <strong title={project.title}>{project.title}</strong>
+                  <ProjectCreatorMeta
+                    ownerName={project.ownerName}
+                    ownerAvatarUrl={project.ownerAvatarUrl}
+                    isOwner={project.isOwner}
+                    currentUser={currentUser}
+                    fallbackLabel={t('Short Drama Studio')}
+                    timeLabel={timeLabel}
+                  />
+                </span>
+                {isTeamWorkspace && (
+                  <span className="om-asset-visibility-pill">
+                    {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
+                    {isTeamItem ? t('Team') : t('Private')}
+                  </span>
+                )}
+                <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
+              </Button>
+              {canManage && actions && (
+                <ProjectCardMoreMenu
+                  visibility={project.visibility}
+                  isTeamWorkspace={isTeamWorkspace}
+                  canToggleVisibility={Boolean(actions.onToggleVisibility)}
+                  canRename={Boolean(actions.onRename)}
+                  canDelete={Boolean(actions.onDelete)}
+                  variant="list"
+                  callbacks={{
+                    onToggleVisibility: actions.onToggleVisibility
+                      ? next => actions.onToggleVisibility!(project, next)
+                      : undefined,
+                    onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
+                    onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
+                    deleteKind: 'delete',
+                    busy: actions.busyId === project.id,
+                  }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
-    <div className="om-tv-assets-section">
-      <div className="om-choice-tabs om-tv-asset-subtabs" role="group" aria-label={t('Short Drama asset filter')}>
-        {subTabs.map(tab => (
-          <Button
-            key={tab.id}
-            variant="plain"
-            className="om-nav-item"
-            aria-pressed={subFilter === tab.id}
-            onClick={() => setSubFilter(tab.id)}
-          >
-            {tab.count !== undefined ? `${tab.label} (${tab.count})` : tab.label}
-          </Button>
-        ))}
-      </div>
-
-      {!hasAny ? (
-        <div className="om-empty om-asset-empty">
-          <RiMovieLine size={36} />
-          <h2 className="om-subtitle">
-            {query.trim()
-              ? t('No matching Short Drama projects or assets')
-              : t('No Short Drama projects or assets yet')}
-          </h2>
-          {!query.trim() && (
-            <Button size="sm" variant="primary" onClick={openTvStudioHome}>
-              {t('Create in Short Drama Studio')}
-            </Button>
-          )}
-        </div>
-      ) : (
-        <>
-          {showProjects && shownProjects.length > 0 && (
-            <section className="om-asset-games" aria-label={projectsHeading}>
-              {subFilter === 'all' && (
-                <header className="om-asset-games-heading">
-                  <h2 className="om-subtitle">{`${projectsHeading} (${shownProjects.length})`}</h2>
-                </header>
-              )}
-              {viewMode === 'list' ? (
-                <div className="om-asset-list" role="list" aria-label={projectsHeading}>
-                  {shownProjects.map(project => {
-                    const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
-                    const typeLabel = tvKindLabel(project.kind, t);
-                    const isTeamItem = project.visibility === 'team';
-                    const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
-                    return (
-                      <div key={project.id} className="om-asset-list-row om-card" role="listitem">
-                        <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openTvProject(project.id)}>
-                          <span className="om-asset-list-thumb om-media-surface">
-                            <RiMovieLine size={18} />
-                          </span>
-                          <span className="om-asset-list-main">
-                            <strong title={project.title}>{project.title}</strong>
-                            <ProjectCreatorMeta
-                              ownerName={project.ownerName}
-                              ownerAvatarUrl={project.ownerAvatarUrl}
-                              isOwner={project.isOwner}
-                              currentUser={currentUser}
-                              fallbackLabel={t('Short Drama Studio')}
-                              timeLabel={timeLabel}
-                            />
-                          </span>
-                          {isTeamWorkspace && (
-                            <span className="om-asset-visibility-pill">
-                              {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
-                              {isTeamItem ? t('Team') : t('Private')}
-                            </span>
-                          )}
-                          <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
-                        </Button>
-                        {canManage && actions && (
-                          <ProjectCardMoreMenu
-                            visibility={project.visibility}
-                            isTeamWorkspace={isTeamWorkspace}
-                            canToggleVisibility={Boolean(actions.onToggleVisibility)}
-                            canRename={Boolean(actions.onRename)}
-                            canDelete={Boolean(actions.onDelete)}
-                            variant="list"
-                            callbacks={{
-                              onToggleVisibility: actions.onToggleVisibility
-                                ? next => actions.onToggleVisibility!(project, next)
-                                : undefined,
-                              onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
-                              onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
-                              deleteKind: 'delete',
-                              busy: actions.busyId === project.id,
-                            }}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="om-asset-grid" aria-label={projectsHeading}>
-                  {shownProjects.map(project => (
-                    <TvProjectTile
-                      key={project.id}
-                      project={project}
-                      cover={covers.get(project.id)}
-                      isTeamWorkspace={isTeamWorkspace}
-                      readOnly={readOnly}
-                      currentUser={currentUser}
-                      actions={actions}
-                      t={t}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-
-          {showAssets && shownAssets.length > 0 && (
-            <section className="om-asset-games" aria-label={assetsHeading}>
-              {subFilter === 'all' && (
-                <header className="om-asset-games-heading">
-                  <h2 className="om-subtitle">{`${assetsHeading} (${shownAssets.length})`}</h2>
-                </header>
-              )}
-              {viewMode === 'list' ? (
-                <div className="om-asset-list" role="list" aria-label={assetsHeading}>
-                  {shownAssets.map(asset => {
-                    const timeLabel = formatRelativeTime(asset.createdAt, t);
-                    return (
-                      <div key={`${asset.projectId}:${asset.assetId}`} className="om-asset-list-row om-card" role="listitem">
-                        <Button
-                          variant="plain"
-                          className="om-nav-item om-asset-list-open"
-                          onClick={() => openTvProject(asset.projectId, asset.canvasId)}
-                        >
-                          <span className="om-asset-list-thumb om-media-surface">
-                            <TvAssetIcon kind={asset.kind} size={18} />
-                          </span>
-                          <span className="om-asset-list-main">
-                            <strong title={asset.name}>{asset.name}</strong>
-                            <span className="om-muted">{`${asset.projectName || t('Short Drama Studio')}${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
-                          </span>
-                          <span className="om-asset-type-pill">{`# ${t('Short Drama')} · ${tvMediaKindLabel(asset.kind, t)}`}</span>
-                        </Button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="om-asset-grid" aria-label={assetsHeading}>
-                  {shownAssets.map(asset => (
-                    <TvMediaAssetTile key={`${asset.projectId}:${asset.assetId}`} asset={asset} t={t} />
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
-        </>
-      )}
+    <div className="om-asset-grid" aria-label={projectsHeading}>
+      {shownProjects.map(project => (
+        <TvProjectTile
+          key={project.id}
+          project={project}
+          cover={covers.get(project.id)}
+          isTeamWorkspace={isTeamWorkspace}
+          readOnly={readOnly}
+          currentUser={currentUser}
+          actions={actions}
+          t={t}
+        />
+      ))}
     </div>
   );
 }

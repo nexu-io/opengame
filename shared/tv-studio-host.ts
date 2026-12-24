@@ -1,14 +1,14 @@
 import { fromPublic } from './public-base.ts';
 import type { SuperAgentArtifact } from './super-agent.ts';
+import { readValidTvInteractiveMode, readValidTvInteractiveStoryId, type TvInteractiveMode } from './tv-route.ts';
+
+export { readValidTvInteractiveMode, readValidTvInteractiveStoryId, TV_INTERACTIVE_STORY_ID_RE, type TvInteractiveMode } from './tv-route.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
 const TV_INTERACTIVE_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/interactive(?:\/([^/?#]+))?(?:\/)?$/;
 const TV_STUDIO_CANVAS_SUBPATH_RE = /^\/projects\/([^/?#]+)\/(?:canvas|storyboard)(?:\/([^/?#]+))?(?:\/)?(?:[?#].*)?$/;
 const TV_STUDIO_INTERACTIVE_SUBPATH_RE = /^\/projects\/([^/?#]+)\/interactive(?:\/([^/?#]+))?(?:\/)?$/;
 const TV_PROJECT_ID_RE = /^[\w-]{1,128}$/;
-export const TV_INTERACTIVE_STORY_ID_RE = /^[a-zA-Z0-9_-]{3,80}$/;
-export type TvInteractiveMode = 'edit' | 'split' | 'play';
-const TV_INTERACTIVE_MODES: ReadonlySet<string> = new Set(['edit', 'split', 'play']);
 const TV_INTERACTIVE_ALLOWED_QUERY_KEYS: ReadonlySet<string> = new Set([
   'story',
   'mode',
@@ -18,18 +18,6 @@ const TV_INTERACTIVE_ALLOWED_QUERY_KEYS: ReadonlySet<string> = new Set([
   'workspaceId',
   'rev',
 ]);
-
-export function readValidTvInteractiveStoryId(value?: string | null): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return TV_INTERACTIVE_STORY_ID_RE.test(trimmed) ? trimmed : undefined;
-}
-
-export function readValidTvInteractiveMode(value?: string | null): TvInteractiveMode | undefined {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim().toLowerCase();
-  return TV_INTERACTIVE_MODES.has(trimmed) ? (trimmed as TvInteractiveMode) : undefined;
-}
 
 function readValidTvId(value?: string | null): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -664,6 +652,8 @@ export type TvSuperAgentLaunchPayload = {
   prompt: string;
   title?: string;
   autoSend?: boolean;
+  intent?: 'adapt_drama';
+  adaptation?: { analysisId?: string; runId?: string; blobSha256?: string; list?: boolean };
   projectId?: string;
   canvasId?: string;
   files?: File[];
@@ -696,6 +686,23 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   const payload = raw as Record<string, unknown>;
   if (payload.type !== 'opentv:super-agent' || typeof payload.prompt !== 'string') return null;
   const prompt = payload.prompt.trim();
+  let adaptation: TvSuperAgentLaunchPayload['adaptation'];
+  if (payload.intent === 'adapt_drama' && payload.adaptation !== undefined) {
+    if (!payload.adaptation || typeof payload.adaptation !== 'object') return null;
+    const { analysisId, runId, blobSha256, list } = payload.adaptation as Record<string, unknown>;
+    const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(id);
+    if ((analysisId !== undefined && !validId(analysisId))
+      || (runId !== undefined && (!analysisId || !validId(runId)))
+      || (blobSha256 !== undefined && (typeof blobSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(blobSha256)))) {
+      return null;
+    }
+    adaptation = {
+      ...(typeof analysisId === 'string' ? { analysisId } : {}),
+      ...(typeof runId === 'string' ? { runId } : {}),
+      ...(typeof blobSha256 === 'string' ? { blobSha256 } : {}),
+      ...(list === true ? { list: true } : {}),
+    };
+  }
 
   const handoffId = typeof payload.handoffId === 'string' && payload.handoffId.trim()
     ? payload.handoffId.trim().slice(0, 128)
@@ -737,6 +744,8 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     prompt,
     ...(title ? { title } : {}),
     ...(autoSend !== undefined ? { autoSend } : {}),
+    ...(payload.intent === 'adapt_drama' ? { intent: payload.intent } : {}),
+    ...(adaptation ? { adaptation } : {}),
     ...(projectId ? { projectId } : {}),
     ...(canvasId ? { canvasId } : {}),
     ...(files && files.length > 0 ? { files } : {}),

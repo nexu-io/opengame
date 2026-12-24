@@ -6,6 +6,8 @@
  * the studio-agnostic Pilot event stream translator (`gateway/cloud/pilot/events.ts`).
  */
 
+import { publicFailureCode } from '../../../packages/opentv-contracts/text-sanitize.ts';
+import { isSfxModelText } from '../../../shared/audio-kind.ts';
 import { defaultCapabilities } from '../../../shared/capability-registry.ts';
 
 export const SHELL_PROGRESS_TOOLS: ReadonlySet<string> = new Set([
@@ -68,6 +70,25 @@ export function normalizePilotToolName(name: string): string {
   return name.trim().toLowerCase().replace(/^mcp__(?:(?!__).)+__/, '');
 }
 
+// Canvas outputs are diagnostic input to Pilot. Only the code belongs in a
+// conversation card, including previews persisted before this projection.
+export function tvDisplayOutput(tool: string, text: string, tvInput = false): string {
+  if (!text.includes('errorMessage') && !text.includes('errorCode')) return text;
+  const name = normalizePilotToolName(tool);
+  if (!name.startsWith('tv_') && (!name.startsWith('opendesign_') ||
+      (!tvInput && !/"studio"\s*:\s*"tv"/.test(text)))) return text;
+  try {
+    const output = JSON.parse(text, (key, value) => {
+      if (key === 'errorMessage') return undefined;
+      return key === 'errorCode' && value != null ? publicFailureCode(value) : value;
+    });
+    return JSON.stringify(output);
+  } catch {
+    // Truncated JSON can end midway through a provider message.
+    return '';
+  }
+}
+
 export function isTvScopedToolCall(
   toolName: string,
   args?: Record<string, unknown>,
@@ -106,6 +127,7 @@ export function isTvWriteToolCall(
     const isDryRun = params?.dryRun === true || outRec?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
     return !isDryRun;
   }
+  if (action === 'adapt_drama' && sub === 'status') return false;
   if (action === 'interactive_story' || action === 'adapt_drama') {
     return sub !== 'get' && sub !== 'list';
   }
@@ -215,8 +237,21 @@ export function isForbiddenPost402TvToolCall(
     if (action === 'stage_produce') {
       const params = asRecord(args?.params);
       const sub = (nonEmptyString(params?.subAction) ?? '').toLowerCase();
+      const stage = (nonEmptyString(params?.stage) ?? '').toLowerCase();
       const isReadOnly = params?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
-      if (!isReadOnly) return { forbidden: true, reason: 'paid_stage_produce_after_402' };
+      const isZeroCreditStitch =
+        !nonEmptyString(params?.quoteId)
+        && sub !== 'retake'
+        && stage !== 'retake'
+        && (
+          sub === 'stitch'
+          || stage === 'stitch'
+          || stage === 'edit'
+          || stage === 'final'
+          || stage === 'assembly'
+          || params?.stitchOnly === true
+        );
+      if (!isReadOnly && !isZeroCreditStitch) return { forbidden: true, reason: 'paid_stage_produce_after_402' };
     }
     return { forbidden: false };
   }
@@ -300,6 +335,8 @@ const STANDALONE_AUDIO_MODE_RE = /^(?:text[-_ ]?to[-_ ]?(?:audio|speech|music|sf
 const STANDALONE_AUDIO_CAPABILITY_RE = /^(?:sound[-_ ]?effects?|sfx|music|speech|tts|voice[-_ ]?(?:clone|changer|over)?|dubbing|stems|asr(?:[-_ ].*)?|transcribe(?:[-_ ].*)?|audio[-_ ].+|text[-_ ]?to[-_ ]?(?:audio|speech|music|sfx|sound[-_ ]?effects?))$/i;
 const STANDALONE_VISUAL_HINT_RE = /^(?:image|video|3d|3d[-_ ].*|world|mesh|character|text[-_ ]?to[-_ ]?(?:image|video)|image[-_ ]?(?:to[-_ ]?video|edit)|camera[-_ ]?control|multi[-_ ]?shot|(?:.*[-_ ])?native[-_ ]?audio)$/i;
 const STANDALONE_AUDIO_FILE_RE = /\.(?:mp3|wav|ogg|flac|m4a|aac)$/i;
+const STANDALONE_VISUAL_MODEL_RE = /(?:^|[:/_-])(?:nano-banana|gpt-image|seedream|imagen|flux|midjourney|seedance|happywan|kling|wan|magi|minimax-h\d|veo|sora|runway|luma|pika|hy-3d|tripo|meshy)(?:$|[:/_-])/i;
+const STANDALONE_AUDIO_MODEL_RE = /(?:^|[:/_-])(?:byteplus-tts|doubao-tts|elevenlabs-(?:v3|sound|music|tts)|seed-audio|kokoro|whisper|minimax-speech|.*[-_]tts(?:[-_].*)?|.*[-_]music(?:[-_].*)?)(?:$|[:/_-])/i;
 
 /**
  * True when a direct paid media call (`generate_media` / `opendesign_capability_run`) targets
@@ -338,9 +375,15 @@ export function isDirectStandaloneAudioOnlyMediaCall(
   ) {
     return true;
   }
-  const filename = nonEmptyString(args.filename) ?? nonEmptyString(args.path) ?? nonEmptyString(args.outputPath);
-  if (allHints.length === 0 && filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
-    return true;
+  if (allHints.length === 0) {
+    const model = nonEmptyString(args.model) ?? nonEmptyString(args.modelId);
+    if (model && !STANDALONE_VISUAL_MODEL_RE.test(model) && (isSfxModelText(model) || STANDALONE_AUDIO_MODEL_RE.test(model))) {
+      return true;
+    }
+    const filename = nonEmptyString(args.filename) ?? nonEmptyString(args.path) ?? nonEmptyString(args.outputPath);
+    if (filename && STANDALONE_AUDIO_FILE_RE.test(filename)) {
+      return true;
+    }
   }
   return false;
 }

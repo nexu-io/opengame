@@ -95,6 +95,24 @@
   margin: var(--motion-space-16) auto 0;
 }
 
+.om-home-template-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-14);
+  padding: var(--motion-space-32) var(--motion-space-16);
+  text-align: center;
+}
+.om-home-template-empty p { margin: 0; }
+.om-home-template-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--motion-space-8);
+}
+
 .om-home-template-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

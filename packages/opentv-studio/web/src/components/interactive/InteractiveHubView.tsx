@@ -147,15 +147,14 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
   onCreate: (id: string) => void;
 }) {
   const { hub } = getInteractiveStudioCopy(zh);
-  const [kind, setKind] = useState('');
   const [category, setCategory] = useState('');
   const [difficulty, setDifficulty] = useState('');
   const [ratio, setRatio] = useState('');
   const categories = new Set(catalog.flatMap(item => item.category ? [item.category] : []));
   const templates = catalog.filter(item =>
-    (!kind || kind === (item.kind ?? 'playable')) && (!category || category === item.category)
-    && (!difficulty || difficulty === (item.difficulty ?? 'beginner')) && (!ratio || ratio === item.aspectRatio));
-  const allTypesLabel = zh ? '全部类型' : 'All types';
+    (!category || category === item.category)
+    && (!difficulty || difficulty === (item.difficulty ?? 'beginner'))
+    && (!ratio || ratio === item.aspectRatio));
   const allCategoriesLabel = zh ? '全部分类' : 'All categories';
   function pills(label: string, options: Record<string, string>, value: string, select: (id: string) => void) {
     return <div role="group" aria-label={label} style={{ ...row, gap: 'var(--od-space-6)' }}>
@@ -173,19 +172,18 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
         {hub.refreshTemplates}
       </Button>
     </div>
-    <div style={{ ...row, justifyContent: 'space-between' }}>
-      {pills(hub.type, { '': allTypesLabel, playable: hub.samples, skeleton: hub.skeletons }, kind, setKind)}
-      <div style={row}>
+    <div className="otv-ig-filter-bar" data-testid="interactive-template-filters">
+      {categories.size > 0 && pills(hub.category, { '': allCategoriesLabel, ...Object.fromEntries(Array.from(categories, name => [name, name])) }, category, setCategory)}
+      <div className="otv-ig-filter-controls" style={row}>
         <SelectDropdown variant="outline" ariaLabel={hub.difficulty} value={difficulty} onValueChange={setDifficulty}
           options={[{ value: '', label: hub.allLevels }, ...Object.entries(difficultyLabels(zh)).map(([value, label]) => ({ value, label }))]} />
         <SelectDropdown variant="outline" ariaLabel={hub.ratio} value={ratio} onValueChange={setRatio}
           options={[{ value: '', label: hub.allRatios }, { value: '16:9', label: '16:9' }, { value: '9:16', label: '9:16' }]} />
       </div>
     </div>
-    {categories.size > 0 && pills(hub.category, { '': allCategoriesLabel, ...Object.fromEntries(Array.from(categories, name => [name, name])) }, category, setCategory)}
     {!templates.length && <div className="otv-ig-empty" role="status">
       {hub.noMatches}
-      <Button size="sm" variant="ghost" onClick={() => { setKind(''); setCategory(''); setDifficulty(''); setRatio(''); }}>
+      <Button size="sm" variant="ghost" onClick={() => { setCategory(''); setDifficulty(''); setRatio(''); }}>
         {hub.clearFilters}
       </Button>
     </div>}
@@ -205,7 +203,7 @@ function TemplateLibrary({ zh, busy, creatingTemplateId, templates: catalog, ref
               <small>{template.tags.join(' · ')}</small>
             </div>
             <Button variant="secondary" data-testid={`interactive-template-${template.id}`} disabled={busy} onClick={() => onCreate(template.id)}>
-              {isLoadingThis ? hub.downloadingTemplate : template.kind === 'skeleton' ? hub.useTemplate : hub.trySample}
+              {isLoadingThis ? hub.downloadingTemplate : hub.useTemplate}
             </Button>
           </article>
         );

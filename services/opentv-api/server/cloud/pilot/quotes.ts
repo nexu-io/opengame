@@ -354,6 +354,55 @@ export function fingerprint(
   );
 }
 
+interface ConfirmedQuote {
+  node_id: string | null;
+  batch_id: string | null;
+  input_fingerprint: string | null;
+  execution_id: string | null;
+}
+
+// A valid full batch has a null scope. Undefined always means an invalid confirmation.
+export function confirmedQuoteScope(quote: ConfirmedQuote) {
+  if (!quote.batch_id || !quote.input_fingerprint || (quote.execution_id !== null &&
+      quote.execution_id !== quote.input_fingerprint)) return;
+  if (quote.node_id === null) return null;
+  if (!quote.node_id) return;
+  try {
+    return new Set(parseQuoteNodeScope(quote.node_id));
+  } catch (error) {
+    if (!(error instanceof Denied)) throw error;
+  }
+}
+
+type QuoteGraph = { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+
+export function runnableQuoteNodes(graph: QuoteGraph, scope: ReadonlySet<string> | null) {
+  const editors = new Set(graph.nodes.filter(n => isRenderableEditorNode(graph, n)).map(n => n.id));
+  const allowed = new Set(graph.nodes.filter(n => (!scope || scope.has(n.id)) &&
+    (hasPricedModel(n) || editors.has(n.id))).map(n => n.id));
+  if (scope) {
+    for (const id of findAutoReadyEditorNodeIds(graph, scope, editors)) allowed.add(id);
+  }
+  return { allowed, editors };
+}
+
+// Only new work requires the exact PostgreSQL snapshot used to price the confirmation.
+export function confirmedQuoteGraph(
+  project: string,
+  canvasId: string,
+  quote: ConfirmedQuote,
+  canvas: { graph: string; revision: string },
+  scope: ReadonlySet<string> | null,
+) {
+  const binding = { canvasId, expectedRevision: canvas.revision, batchId: quote.batch_id!, nodeId: quote.node_id ?? undefined };
+  if (fingerprint(project, binding, canvas.graph) !== quote.input_fingerprint) return;
+  const graph: QuoteGraph = JSON.parse(canvas.graph);
+  if (!Array.isArray(graph?.nodes)) return;
+  const { allowed, editors } = runnableQuoteNodes(graph, scope);
+  if (scope && [...scope].some(id => !allowed.has(id))) return;
+  return { graph, allowed, editors };
+}
+
 export function buildQuoteDisplayMetadata(
   allNodes: readonly { id: string; type?: string; data: Record<string, unknown> }[],
   selectedNodes: readonly { id: string; data: Record<string, unknown> }[],
@@ -820,20 +869,35 @@ async function queue(
   return Boolean(created.rowCount);
 }
 
-async function stageOrders(
+export function quoteBatchCounts(graph: QuoteGraph, selected: { has(id: string): boolean }) {
+  const counts = new Map<string, number>();
+  for (const node of graph.nodes) {
+    if (!selected.has(node.id)) continue;
+    const rawKind = String(node.type ?? (node.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
+    if (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio') {
+      counts.set(node.id, normalizeBatchCount((node.data as Record<string, unknown>)?.batchCount));
+    }
+  }
+  return counts;
+}
+
+type OrderJob = { job_id: string; node_id: string };
+
+export async function stageOrders(
   client: PoolClient,
   actor: WorkspaceActor,
   project: string,
-  input: Batch,
+  input: Pick<Batch, 'canvasId' | 'batchId'>,
   quote: string,
   runId: string,
   steps: Step[],
+  lockedJobs?: readonly OrderJob[],
 ) {
-  const { rows: jobRows } = await client.query<{ job_id: string; node_id: string }>(
+  const jobRows = lockedJobs ?? (await client.query<OrderJob>(
     `SELECT job_id, node_id FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2`,
     [actor.workspaceId, runId],
-  );
-  if (!jobRows.length) return false;
+  )).rows;
+  if (!jobRows.length) return 0;
   const byNode = new Map<string, string[]>();
   for (const row of jobRows) {
     const list = byNode.get(row.node_id);
@@ -846,7 +910,7 @@ async function stageOrders(
     [actor.workspaceId, project, input.canvasId],
   );
   let seq = BigInt(latest.rows[0]?.seq ?? '0');
-  let inserted = false;
+  let inserted = 0;
   for (const step of steps) {
     const jobIds = byNode.get(step.nodeId);
     if (!jobIds?.length) continue;
@@ -880,7 +944,7 @@ async function stageOrders(
           ],
         );
       }
-      if (res.rowCount) inserted = true;
+      if (res.rowCount) inserted++;
     }
   }
   return inserted;
@@ -987,14 +1051,7 @@ export function quotes(
         );
         if (!confirmed.rowCount) throw new Denied(409, 'QUOTE_EXPIRED');
         const executionNodeIds = [...costs.keys(), ...extraEditorNodeIds];
-        const nodeBatchCounts = new Map<string, number>();
-        for (const node of parsedGraph.nodes) {
-          if (!costs.has(node.id)) continue;
-          const rawKind = String(node.type ?? (node.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
-          if (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio') {
-            nodeBatchCounts.set(node.id, normalizeBatchCount((node.data as Record<string, unknown>)?.batchCount));
-          }
-        }
+        const nodeBatchCounts = quoteBatchCounts(parsedGraph, costs);
         if (
           inserted.rowCount &&
           !(await queue(client, actor, project, input, card.inputFingerprint, executionNodeIds, nodeBatchCounts))
