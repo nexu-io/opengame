@@ -13,6 +13,7 @@ import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-p
 import { cloudPrefix } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { cloudFeatures } from '../../../../../packages/opentv-shared/cloud-features.ts';
 import { guardApiRequests } from '../../request-guard.ts';
+import { Denied } from '../pilot/access.ts';
 import type { Amr } from '../auth/amr.ts';
 import { createOpengameSessionResolver, type IdentityResolver } from '../auth/identityResolver.ts';
 import {
@@ -326,7 +327,15 @@ export function cloudApp(
         return true;
       });
       return c.json({ models: filtered, warnings: [] });
-    } catch {
+    } catch (error) {
+      // Denied.message may contain an upstream code. Only emit known catalog codes.
+      const denied = error instanceof Denied;
+      const code = denied && ['MEDIA_UNAVAILABLE', 'MEDIA_UPSTREAM_INVALID', 'INVALID_AMR'].includes(error.message)
+        ? error.message : 'MEDIA_CATALOG_FAILED';
+      console.warn('media_catalog_failed', {
+        name: denied ? 'Denied' : error instanceof Error ? 'Error' : 'Unknown',
+        status: denied ? error.status : undefined, code, message: 'AMR model catalog temporarily unavailable',
+      });
       return c.json({ models: [], warnings: [{ providerId: 'opendesign-account', code: 'media_catalog_failed', message: 'AMR model catalog temporarily unavailable' }] });
     }
   });

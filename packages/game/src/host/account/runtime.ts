@@ -99,7 +99,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const store = gameAccount();
   // The mount primes one shared snapshot before loading Studio. Reads and sign-in requests
   // publish it at the source, so a late legacy setter cannot overwrite a newer identity.
-  const account = useSyncExternalStore(store.subscribeView, store.read);
+  const account = useSyncExternalStore(store.subscribeView, store.read, store.read);
   return {
     account: options?.enabled === false ? null : account,
     error: account.state === 'unavailable',

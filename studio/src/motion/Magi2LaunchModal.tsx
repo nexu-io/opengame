@@ -478,6 +478,7 @@ export function Magi2LaunchModal({
                     html={activeCmsModal.bodyHtml}
                     tracking={activeCmsModal.tracking}
                     fallbackAttributedUrl={ctaHref}
+                    extraCss="h1,h2,h3,p,div{text-wrap:balance;}"
                     onClose={() => closeModal(true, 'pointer', 'close_button')}
                   />
                 ) : (

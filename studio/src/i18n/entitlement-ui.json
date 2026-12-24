@@ -65,7 +65,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "含 20 个任务并发与托管多模态模型。",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "升级到 Plus，解锁旗舰模型与云端部署",
     "Includes hosted image generation and 3 cloud deploys/mo.": "含托管图片生成与每月 3 次云端部署。",
-    "Upgrade to Plus": "升级到 Plus"
+    "Upgrade to Plus": "升级到 Plus",
+    "Audio & Music": "配音与音乐",
+    "Sign in to generate": "登录后生成",
+    "Create with AI": "用 AI 直接生成",
+    "Sign in to open Short Drama Studio": "登录后开启短剧工作室",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "登录后即可在同一工作区内创作 AI 短剧、分镜故事板与互动剧集。"
   },
   "ja": {
     "Data motion": "データモーション",
@@ -133,7 +138,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "同時実行20件とホスト型マルチモーダルモデルが含まれます。",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Plus でフラッグシップモデルとクラウド公開を解除",
     "Includes hosted image generation and 3 cloud deploys/mo.": "ホスト型画像生成と月3回のクラウド公開が含まれます。",
-    "Upgrade to Plus": "Plus にアップグレード"
+    "Upgrade to Plus": "Plus にアップグレード",
+    "Audio & Music": "音声と音楽",
+    "Sign in to generate": "ログインして生成",
+    "Create with AI": "AI で直接生成",
+    "Sign in to open Short Drama Studio": "ログインしてショートドラマスタジオを開く",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "ログインすると、1つのワークスペースでAIショートドラマ、絵コンテ、インタラクティブ作品を制作できます。"
   },
   "ko": {
     "Data motion": "데이터 모션",
@@ -201,7 +211,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "20개 동시 작업 및 호스팅 멀티모달 모델 포함.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Plus로 업그레이드하여 플래그십 모델 및 클라우드 배포 잠금 해제",
     "Includes hosted image generation and 3 cloud deploys/mo.": "호스팅 이미지 생성 및 월 3회 클라우드 배포 포함.",
-    "Upgrade to Plus": "Plus로 업그레이드"
+    "Upgrade to Plus": "Plus로 업그레이드",
+    "Audio & Music": "오디오 및 음악",
+    "Sign in to generate": "로그인하고 생성",
+    "Create with AI": "AI로 바로 생성",
+    "Sign in to open Short Drama Studio": "로그인하여 숏드라마 스튜디오 열기",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "로그인하면 하나의 워크스페이스에서 AI 숏드라마, 스토리보드, 인터랙티브 에피소드를 제작할 수 있습니다."
   },
   "de": {
     "Data motion": "Daten-Motion",
@@ -269,7 +284,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "Enthält 20 parallele Aufgaben und gehostete multimodale Modelle.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Upgrade auf Plus für Flaggschiff-Modelle & Cloud-Deploys",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Enthält gehostete Bildgenerierung und 3 Cloud-Deploys/Monat.",
-    "Upgrade to Plus": "Auf Plus upgraden"
+    "Upgrade to Plus": "Auf Plus upgraden",
+    "Audio & Music": "Audio und Musik",
+    "Sign in to generate": "Zum Generieren anmelden",
+    "Create with AI": "Mit KI erstellen",
+    "Sign in to open Short Drama Studio": "Anmelden, um das Kurzfilm-Studio zu öffnen",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Melden Sie sich an, um KI-Kurzfilme, Storyboards und interaktive Episoden in einem Arbeitsbereich zu erstellen."
   },
   "fr": {
     "Data motion": "Data motion",
@@ -337,7 +357,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "Inclut 20 tâches simultanées et les modèles multimodaux hébergés.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Passez à Plus pour débloquer les modèles phares et les déploiements cloud",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Inclut la génération d'images hébergée et 3 déploiements cloud/mois.",
-    "Upgrade to Plus": "Passer à Plus"
+    "Upgrade to Plus": "Passer à Plus",
+    "Audio & Music": "Audio et musique",
+    "Sign in to generate": "Se connecter pour générer",
+    "Create with AI": "Créer avec l'IA",
+    "Sign in to open Short Drama Studio": "Connectez-vous pour ouvrir le Studio Court-métrage",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Connectez-vous pour créer des courts-métrages IA, des storyboards et des épisodes interactifs dans un seul espace."
   },
   "ru": {
     "Data motion": "Дата-моушн",
@@ -405,7 +430,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "Включает 20 параллельных задач и облачные мультимодальные модели.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Перейдите на Plus для флагманских моделей и облачных публикаций",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Включает облачную генерацию изображений и 3 публикации в месяц.",
-    "Upgrade to Plus": "Перейти на Plus"
+    "Upgrade to Plus": "Перейти на Plus",
+    "Audio & Music": "Аудио и музыка",
+    "Sign in to generate": "Войдите, чтобы создать",
+    "Create with AI": "Создать с ИИ",
+    "Sign in to open Short Drama Studio": "Войдите, чтобы открыть студию мини-сериалов",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Войдите, чтобы создавать ИИ-мини-сериалы, раскадровки и интерактивные эпизоды в одном пространстве."
   },
   "es": {
     "Data motion": "Motion de datos",
@@ -473,7 +503,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "Incluye 20 tareas simultáneas y modelos multimodales alojados.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Mejora a Plus para desbloquear modelos insignia y despliegues en la nube",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Incluye generación de imágenes alojada y 3 despliegues en la nube/mes.",
-    "Upgrade to Plus": "Mejorar a Plus"
+    "Upgrade to Plus": "Mejorar a Plus",
+    "Audio & Music": "Audio y música",
+    "Sign in to generate": "Inicia sesión para generar",
+    "Create with AI": "Crear con IA",
+    "Sign in to open Short Drama Studio": "Inicia sesión para abrir el Estudio de Cortos",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Inicia sesión para crear cortos con IA, storyboards y episodios interactivos en un solo espacio."
   },
   "pt-BR": {
     "Data motion": "Motion de dados",
@@ -541,7 +576,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "Inclui 20 tarefas simultâneas e modelos multimodais hospedados.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Faça upgrade para Plus para modelos principais e deploys em nuvem",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Inclui geração de imagens hospedada e 3 deploys em nuvem/mês.",
-    "Upgrade to Plus": "Fazer upgrade para o Plus"
+    "Upgrade to Plus": "Fazer upgrade para o Plus",
+    "Audio & Music": "Áudio e música",
+    "Sign in to generate": "Entre para gerar",
+    "Create with AI": "Criar com IA",
+    "Sign in to open Short Drama Studio": "Entre para abrir o Estúdio de Curtas",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Entre para criar curtas com IA, storyboards e episódios interativos em um só espaço."
   },
   "it": {
     "Data motion": "Data motion",
@@ -609,7 +649,12 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "Include 20 attività simultanee e modelli multimodali ospitati.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Passa a Plus per modelli di punta e distribuzioni cloud",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Include generazione immagini ospitata e 3 distribuzioni cloud/mese.",
-    "Upgrade to Plus": "Passa a Plus"
+    "Upgrade to Plus": "Passa a Plus",
+    "Audio & Music": "Audio e musica",
+    "Sign in to generate": "Accedi per generare",
+    "Create with AI": "Crea con l'IA",
+    "Sign in to open Short Drama Studio": "Accedi per aprire lo Studio Cortometraggi",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Accedi per creare corti IA, storyboard ed episodi interattivi in un unico spazio di lavoro."
   },
   "tr": {
     "Data motion": "Veri animasyonu",
@@ -677,6 +722,11 @@
     "Includes 20 concurrent tasks and hosted multimodal models.": "20 eşzamanlı görev ve barındırılan çok modlu modeller içerir.",
     "Upgrade to Plus to unlock flagship models & cloud deploys": "Amiral gemisi modeller ve bulut dağıtımları için Plus'a yükseltin",
     "Includes hosted image generation and 3 cloud deploys/mo.": "Barındırılan görsel üretimi ve ayda 3 bulut dağıtımı içerir.",
-    "Upgrade to Plus": "Plus'a yükselt"
+    "Upgrade to Plus": "Plus'a yükselt",
+    "Audio & Music": "Ses ve müzik",
+    "Sign in to generate": "Oluşturmak için giriş yap",
+    "Create with AI": "Yapay zeka ile oluştur",
+    "Sign in to open Short Drama Studio": "Kısa Drama Stüdyosu'nu açmak için giriş yapın",
+    "Create AI short dramas, storyboards, and interactive episodes in one workspace once you sign in.": "Giriş yaptıktan sonra tek bir çalışma alanında yapay zeka kısa dramaları, storyboard'lar ve etkileşimli bölümler oluşturun."
   }
 }

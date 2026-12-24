@@ -137,8 +137,9 @@ describe('OpenGame cloud/main Year-End LaunchModal logic & assets', () => {
     }
   });
 
-  it('computes 12-hour rolling countdown with centiseconds', () => {
-    expect(readMagi2CountdownParts(Date.parse('2026-12-10T17:00:00.250+08:00'), false)).toEqual([11, 59, 59, 75]);
+  it('computes 12-hour rolling countdown aligned with official Pricing 18:00 +08:00 cycle (OPEND-8959)', () => {
+    expect(readMagi2CountdownParts(Date.parse('2026-12-10T17:00:00.250+08:00'), false)).toEqual([0, 59, 59, 75]);
+    expect(readMagi2CountdownParts(Date.parse('2026-12-10T18:00:00.250+08:00'), false)).toEqual([11, 59, 59, 75]);
     expect(readMagi2CountdownParts(Date.parse('2027-01-02T00:00:00+08:00'), false)).toEqual([0, 0, 0, 0]);
   });
 

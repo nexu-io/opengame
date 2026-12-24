@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   StudioRouterProvider,
   createAppRouter,
+  isLocalizedStudioRedirectPath,
+  isPricingRedirectPath,
   type AppRouteHandle,
 } from './createAppRouter';
 import { RESERVED_BACKEND_PREFIXES } from '../../../shared/spa-routes';
@@ -96,6 +98,9 @@ describe('createAppRouter semantic route handles', () => {
     ['/settings/providers', 'settings', false, true],
     ['/mcp-setup', 'mcp', false, true],
     ['/mcp-setup/claude', 'mcp', false, true],
+    ['/pricing', 'explore', true, true],
+    ['/en/pricing', 'explore', true, true],
+    ['/en/studios/agent', 'agent', true, true],
     ['/templates', 'templates', false, true],
     ['/editor', 'editor', true, false],
     ['/editor/proj-123', 'editor', true, false],
@@ -130,6 +135,21 @@ describe('createAppRouter semantic route handles', () => {
       }
     },
   );
+
+  it('recognizes pricing and localized studio redirect paths so WorkspaceFrame does not rewrite them to /404', () => {
+    expect(isPricingRedirectPath('/pricing')).toBe(true);
+    expect(isPricingRedirectPath('/pricing/')).toBe(true);
+    expect(isPricingRedirectPath('/zh/pricing')).toBe(true);
+    expect(isPricingRedirectPath('/en/pricing')).toBe(true);
+    expect(isPricingRedirectPath('/unknown/pricing')).toBe(false);
+    expect(isPricingRedirectPath('/studios/agent')).toBe(false);
+
+    expect(isLocalizedStudioRedirectPath('/en/studios/agent')).toBe(true);
+    expect(isLocalizedStudioRedirectPath('/zh/studios/tv')).toBe(true);
+    expect(isLocalizedStudioRedirectPath('/ja/studios/game')).toBe(true);
+    expect(isLocalizedStudioRedirectPath('/studios/agent')).toBe(false);
+    expect(isLocalizedStudioRedirectPath('/xx/studios/agent')).toBe(false);
+  });
 });
 
 describe('KeepAliveSlot and useKeepAliveVisited', () => {

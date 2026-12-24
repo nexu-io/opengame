@@ -4,12 +4,13 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Hono } from 'hono';
 import {
+  DEFAULT_PROD_ERROR_SAMPLE_RATE,
   RUNTIME_CONFIG_GLOBAL_KEY,
   type BrowserObservabilityConfig,
 } from '../../packages/observability/config.ts';
 import { OPENTV_APP_PREFIX } from '../../packages/opentv-contracts/index.ts';
 
-export const DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE = 0.2;
+export const DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE = DEFAULT_PROD_ERROR_SAMPLE_RATE;
 export const DEFAULT_OPENTV_SENTRY_MAX_TRACES_SAMPLE_RATE = 0.05;
 const DEFAULT_TRACERT_ENDPOINT = 'https://tracert-analytics.com/t/events';
 const OPENTV_TRACKING_CONFIG_ELEMENT_ID = 'opentv-tracking-config' as const;
@@ -46,6 +47,7 @@ export interface OpentvStaticAppOptions {
   readonly documentHeaders: Readonly<Record<string, string>>;
   readonly observabilityConfig?: BrowserObservabilityConfig | null;
   readonly getTrackingConfig?: () => HostTrackingConfigLike | null | undefined;
+  readonly allowSourcemaps?: boolean;
   readonly errorSampleRate?: number;
   readonly maxTracesSampleRate?: number;
 }
@@ -162,8 +164,9 @@ function injectHeadScript(html: string, scriptTag: string): string {
 }
 
 /**
- * Builds the low-sampling cloud observability payload injected into `/opentv-app/` HTML
- * (`window.__OPENMOTION_OBSERVABILITY__`) with strict `product="opentv"` and `surface="cloud"` tags.
+ * Builds the cloud observability payload injected into `/opentv-app/` HTML
+ * (`window.__OPENMOTION_OBSERVABILITY__`) with unified `errorSampleRate` inherited
+ * from the host `studioWebObservability` config and strict `product="opentv"` / `surface="cloud"` tags.
  */
 export function buildOpentvCloudObservabilityConfig(
   base: BrowserObservabilityConfig | null | undefined,
@@ -175,14 +178,19 @@ export function buildOpentvCloudObservabilityConfig(
     options.maxTracesSampleRate,
     DEFAULT_OPENTV_SENTRY_MAX_TRACES_SAMPLE_RATE,
   );
+  const envDefaultErrorRate =
+    base.environment?.trim().toLowerCase() === 'production'
+      ? DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE
+      : 1;
   const errorSampleRate = clampRate(
-    options.errorSampleRate,
-    DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE,
+    options.errorSampleRate ?? base.errorSampleRate,
+    envDefaultErrorRate,
   );
   return Object.freeze({
     ...base,
     dsn: safeDsn,
     tracesSampleRate: Math.min(clampRate(base.tracesSampleRate, 0), maxTracesRate),
+    errorSampleRate,
     sampleRate: errorSampleRate,
     product: 'opentv' as const,
     surface: 'cloud' as const,
@@ -290,6 +298,7 @@ export function mountOpentvStaticApp<TEnv extends { Variables: Record<string, un
     if (!targetFile) return c.notFound();
 
     const ext = path.extname(targetFile).toLowerCase();
+    if (ext === '.map' && !options.allowSourcemaps) return c.notFound();
     const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream';
     const isHtml = ext === '.html';
     const headers: Record<string, string> = {

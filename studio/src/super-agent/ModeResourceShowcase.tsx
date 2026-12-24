@@ -1643,7 +1643,7 @@ export function ModeResourceShowcase({
   }, [mode.id, modeOptions?.designFormat, isPureVideoView, designTemplates, designProjects, designSkills, publishedGameTemplates, myGames, pagedGames, galleryCounts, libraryCount, gameDiscoveryAvailable, coveredMotion.catalog, motionCatalog, motionPurposes, isZh, locale]);
 
   const brandKitList = useWorkspaceResourceList('brand-kit', active && filters.some(filter => filter.id === 'brand-kit'));
-  const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization'
+  const resourceQuery = mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization' || isMotionGraphicsView
     ? designQuery.trim().toLocaleLowerCase()
     : '';
   const assetModality = mode.id === 'audio' ? 'audio' : isPureVideoView ? 'video' : 'image';
@@ -1912,18 +1912,18 @@ export function ModeResourceShowcase({
         const list = activeSkillCategory === 'all'
           ? motionSkills
           : motionSkills.filter(s => s.category === activeSkillCategory);
-        return list.map(motionSkillToAttachment);
+        return applyDesignSearch(list.map(motionSkillToAttachment));
       }
       if (activeFilter === 'top-100-brands') {
-        return rankDiscoverySeries(groupBrandSeries(motionCatalog)).map(b => motionTemplatePromptCard(b.items[0]));
+        return applyDesignSearch(rankDiscoverySeries(groupBrandSeries(motionCatalog)).map(b => motionTemplatePromptCard(b.items[0])));
       }
       if (activeFilter === 'black-friday') {
-        return blackFridayTemplates(motionCatalog, locale).flatMap(stage => stage.items).map(motionTemplatePromptCard);
+        return applyDesignSearch(blackFridayTemplates(motionCatalog, locale).flatMap(stage => stage.items).map(motionTemplatePromptCard));
       }
       if (activeFilter !== 'all') {
-        return templatesInCollection(motionCatalog, activeFilter as TemplateCollection).map(motionTemplatePromptCard);
+        return applyDesignSearch(templatesInCollection(motionCatalog, activeFilter as TemplateCollection).map(motionTemplatePromptCard));
       }
-      return motionCatalog.map(motionTemplatePromptCard);
+      return applyDesignSearch(motionCatalog.map(motionTemplatePromptCard));
     }
     // Design templates (design / research / visualization / website / deck / game)
     const all = designTemplates ?? [];
@@ -2774,7 +2774,7 @@ export function ModeResourceShowcase({
                 </HorizontalRail>
               );
           })()}
-          {(mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization') ? (
+          {(mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization' || isMotionGraphicsView) ? (
             <div className="om-sa-design-bar-controls">
               <Input
                 size="default"
@@ -2794,7 +2794,7 @@ export function ModeResourceShowcase({
                 aria-label={t('Filter templates…')}
                 onChange={event => setDesignQuery(event.target.value)}
               />
-              {mode.id !== 'design' && (
+              {mode.id !== 'design' && !isMotionGraphicsView && (
                 <Button
                   variant="plain"
                   type="button"
@@ -3048,13 +3048,23 @@ export function ModeResourceShowcase({
           ) : !visibleResources.length ? (
             <div className="om-sa-showcase-empty">
               <p className="om-muted">{t('No matching resources found')}</p>
-              <Button size="sm"
-                variant="ghost"
-                className="om-button h-auto"
-                onClick={() => onOpenAllResources(activeFilter === 'asset' || activeFilter === 'brand-kit' ? activeFilter : mode.pickerCategory)}
-              >
-                {t('Browse workspace resources')}
-              </Button>
+              {designQuery ? (
+                <Button size="sm"
+                  variant="ghost"
+                  className="om-button h-auto"
+                  onClick={() => setDesignQuery('')}
+                >
+                  {t('Clear')}
+                </Button>
+              ) : (
+                <Button size="sm"
+                  variant="ghost"
+                  className="om-button h-auto"
+                  onClick={() => onOpenAllResources(activeFilter === 'asset' || activeFilter === 'brand-kit' ? activeFilter : mode.pickerCategory)}
+                >
+                  {t('Browse workspace resources')}
+                </Button>
+              )}
             </div>
           ) : (
             visibleResources.map(item => {

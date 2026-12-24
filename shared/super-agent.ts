@@ -473,6 +473,8 @@ export type SuperAgentArtifact = {
   catalogDimension?: CatalogDimension;
   subtitle?: string;
   playableAd?: boolean;
+  /** False when viewing another teammate's team-visible project inside a team workspace. */
+  isOwner?: boolean;
   projectId?: string;
   sessionId?: string;
   scenario?: string;

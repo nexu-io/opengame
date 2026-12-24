@@ -25,6 +25,7 @@ import { createMemoryShelf } from './helpers/memory-shelf.js';
 const APP_ORIGIN = 'http://app.opendesign.test';
 const PREVIEW_ORIGIN = 'http://preview.opendesign.test';
 const SHARE_ORIGIN = 'http://share.opendesign.test';
+const INTERNAL_SUPERAGENT_TOKEN = 'test-internal-superagent-token-32b';
 
 const owner: DesignAuthContext = {
   workspaceId: 'ws-share-secret',
@@ -107,6 +108,7 @@ async function createThreeOriginFixture(t: TestContext, options?: { oidcSecret?:
     sharePublicOrigin: SHARE_ORIGIN,
     shareAuth,
     shareWebDistDir: distDir,
+    superAgentServiceToken: INTERNAL_SUPERAGENT_TOKEN,
   });
   app.listen(0, '127.0.0.1');
   await once(app, 'listening');
@@ -559,4 +561,141 @@ test('extractClientIp and SHARE_TRUST_PROXY_HOPS resist forged X-Forwarded-For p
     '10.0.12.34',
   );
   assert.equal(otherClient, 0);
+});
+
+test('OPEND-8972: public share comments isolate internal editor/legacy_import annotations from external visitors', async t => {
+  const { db, projectId, call, publish } = await createThreeOriginFixture(t);
+  const pub = await publish('publish');
+
+  // Seed internal Studio review comments (`editor` and `legacy_import`) with non-body DOM selectors.
+  await db.query(
+    `INSERT INTO design_project_comments
+      (comment_id, project_id, author_app_user_id, author_member_id, author_display_name,
+       file_path, anchor, body, status, shelf_revision, seq, anchored_generation, source)
+     VALUES
+      ('cmt-editor-1', $1, $2, $3, 'Internal Reviewer A', 'index.html', $4, 'Pass B internal note', 'open', 1, 1, 1, 'editor'),
+      ('cmt-legacy-2', $1, $2, $3, 'Internal Reviewer B', 'index.html', $4, 'Legacy studio note', 'open', 1, 2, 1, 'legacy_import')`,
+    [
+      projectId,
+      owner.appUserId,
+      owner.workspaceMemberId,
+      JSON.stringify({ selector: '#hero-title', elementId: 'hero-title', htmlHint: 'Hello Share' }),
+    ],
+  );
+
+  // Public share endpoint must return zero internal comments and zero totals.
+  const hiddenRes = await call('share.opendesign.test', `/api/design/shares/${pub.publicToken}/comments?file=index.html`);
+  assert.equal(hiddenRes.status, 200);
+  const hiddenBody = hiddenRes.json() as { comments: unknown[]; latestSeq: number; unresolvedTotal: number };
+  assert.deepEqual(hiddenBody.comments, []);
+  assert.equal(hiddenBody.latestSeq, 0);
+  assert.equal(hiddenBody.unresolvedTotal, 0);
+
+  // External comment created via public share (`source = 'public_share'`) is visible on public share
+  // AND does not cause internal comments to leak.
+  const startRes = await call('share.opendesign.test', `/api/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
+  const startLoc = new URL(String(startRes.headers.location));
+  const txCookie = extractCookies(startRes.headers['set-cookie']);
+  const cbRes = await call('share.opendesign.test', startLoc.pathname + startLoc.search, {
+    headers: { cookie: txCookie },
+  });
+  const sessionCookie = extractCookies(cbRes.headers['set-cookie']);
+
+  const postRes = await call('share.opendesign.test', `/api/design/shares/${pub.publicToken}/comments`, {
+    method: 'POST',
+    headers: { origin: SHARE_ORIGIN, cookie: sessionCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      note: 'External visitor comment',
+      filePath: 'index.html',
+      elementId: 'hero-title',
+      selector: '#hero-title',
+      htmlHint: 'Hello Share',
+      generation: pub.generation,
+    }),
+  });
+  assert.equal(postRes.status, 201);
+
+  const publicRes = await call('share.opendesign.test', `/api/design/shares/${pub.publicToken}/comments?file=index.html`);
+  assert.equal(publicRes.status, 200);
+  const publicBody = publicRes.json() as {
+    comments: Array<{ note: string }>;
+    latestSeq: number;
+    unresolvedTotal: number;
+  };
+  assert.equal(publicBody.comments.length, 1);
+  assert.equal(publicBody.comments[0]!.note, 'External visitor comment');
+  assert.equal(publicBody.unresolvedTotal, 1);
+  assert.ok(publicBody.latestSeq >= 3);
+
+  // Studio internal comment rows remain untouched in design_project_comments (both internal and external).
+  const studioRows = await db.query<{ comment_id: string }>(
+    'SELECT comment_id FROM design_project_comments WHERE project_id = $1 AND file_path = $2',
+    [projectId, 'index.html'],
+  );
+  assert.equal(studioRows.rows.length, 3);
+});
+
+test('OPEND-8962: internal share-auth/revoke-user revokes share_auth_sessions for logging-out user and clears stale cookie', async t => {
+  const { call, publish } = await createThreeOriginFixture(t);
+  const pub = await publish('publish');
+
+  const loginShareUser = async (userId: string, name: string) => {
+    const startRes = await call('share.opendesign.test', `/api/share-auth/start?returnTo=${encodeURIComponent(`/s/${pub.publicToken}`)}`);
+    const startLoc = new URL(String(startRes.headers.location));
+    startLoc.searchParams.set('userId', userId);
+    startLoc.searchParams.set('name', name);
+    const txCookie = extractCookies(startRes.headers['set-cookie']);
+    const cbRes = await call('share.opendesign.test', startLoc.pathname + startLoc.search, {
+      headers: { cookie: txCookie },
+    });
+    assert.equal(cbRes.status, 303);
+    return extractCookies(cbRes.headers['set-cookie']);
+  };
+
+  const cookieA = await loginShareUser('user-a-app', 'Account A');
+  const cookieB = await loginShareUser('user-b-app', 'Account B');
+
+  assert.equal(
+    (await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieA } })).json().authenticated,
+    true,
+  );
+  assert.equal(
+    (await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieB } })).json().authenticated,
+    true,
+  );
+
+  // Unauthorized internal call is rejected.
+  const unauthRes = await call('app.opendesign.test', '/api/internal/design/share-auth/revoke-user', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ appUserId: 'user-a-app' }),
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // Authenticated main-host logout revokes Account A's share sessions without affecting Account B.
+  const revokeRes = await call('app.opendesign.test', '/api/internal/design/share-auth/revoke-user', {
+    method: 'POST',
+    headers: {
+      'x-internal-service-token': INTERNAL_SUPERAGENT_TOKEN,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ appUserId: 'user-a-app', authUserId: 'user-a-app' }),
+  });
+  assert.equal(revokeRes.status, 200);
+  assert.equal((revokeRes.json() as { ok: boolean; revokedCount: number }).ok, true);
+  assert.equal((revokeRes.json() as { revokedCount: number }).revokedCount, 1);
+
+  // Account A's next /api/share-auth/session falls back to signed-out and clears its cookie.
+  const afterA = await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieA } });
+  assert.equal(afterA.status, 200);
+  assert.equal(afterA.json().authenticated, false);
+  const setCookieHeader = Array.isArray(afterA.headers['set-cookie'])
+    ? afterA.headers['set-cookie'].join('; ')
+    : String(afterA.headers['set-cookie'] ?? '');
+  assert.match(setCookieHeader, /Max-Age=0/);
+
+  // Account B remains signed in cleanly.
+  const afterB = await call('share.opendesign.test', '/api/share-auth/session', { headers: { cookie: cookieB } });
+  assert.equal(afterB.status, 200);
+  assert.equal(afterB.json().authenticated, true);
 });

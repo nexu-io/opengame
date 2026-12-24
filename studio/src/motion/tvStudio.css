@@ -23,3 +23,46 @@
   border: 0;
   background: var(--bg-canvas);
 }
+
+.om-tv-studio-guest {
+  display: grid;
+  place-items: center;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  padding: var(--motion-space-32) var(--motion-space-24);
+  background: var(--bg-canvas);
+}
+
+.om-tv-studio-guest-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--motion-space-14);
+  width: min(100%, 440px);
+  padding: var(--motion-space-32) var(--motion-space-28);
+  border-radius: var(--motion-radius-xl);
+  border: 1px solid var(--motion-border-subtle);
+  background: var(--design-card);
+  text-align: center;
+}
+
+.om-tv-studio-guest-card h1 {
+  margin: 0;
+  font-size: var(--motion-text-title);
+}
+
+.om-tv-studio-guest-card p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.om-tv-studio-guest-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-inset);
+  color: var(--motion-strong);
+}

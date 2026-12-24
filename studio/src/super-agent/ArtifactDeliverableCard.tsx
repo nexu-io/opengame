@@ -47,6 +47,7 @@ import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from '../motion/AccountSettings';
 import { modelDisplayLabel } from '../motion/generationLabels';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import { isMediaArtifact } from './assetPresentation';
@@ -930,9 +931,18 @@ export function ArtifactDeliverableCard({
     : formatArtifactCardSubtitle(artifact, t);
   const cloud = useCloudDisklessMode();
   const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
-  const cloudTarget = !unfinishedGame && (!cloud || artifact.kind === 'motion-project') ? resolveArtifactCloudTarget(artifact) : null;
+  const { account: workspaceAccount } = useAccountSummary({ eager: false, enabled: false });
+  const isTeamWorkspaceAdmin =
+    workspaceAccount?.activeWorkspace?.workspaceType === 'team' &&
+    (workspaceAccount.activeWorkspace.role === 'owner' || workspaceAccount.activeWorkspace.role === 'admin');
+  const canManageGameShare =
+    artifact.kind !== 'game-project' || isTeamWorkspaceAdmin || artifact.isOwner !== false;
+  const cloudTarget =
+    !unfinishedGame && (!cloud || artifact.kind === 'motion-project') && canManageGameShare
+      ? resolveArtifactCloudTarget(artifact)
+      : null;
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
-  const publishGameId = unfinishedGame ? null : resolvePublishableGameId(artifact);
+  const publishGameId = !unfinishedGame && canManageGameShare ? resolvePublishableGameId(artifact) : null;
   const publishSession = useGamePublishSession(publishGameId ? artifact.id : null);
   const publishPanelOpen = Boolean(publishGameId && isActiveInViewer && publishSession?.open);
 

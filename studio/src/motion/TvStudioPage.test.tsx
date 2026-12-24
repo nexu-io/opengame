@@ -7,9 +7,10 @@ import { TvStudioPage } from './TvStudioPage';
 import { recordAuthReturnExpectation } from './authRecoveryStore';
 
 const workspace = { id: 'first', effectiveWriteAccess: 'read_only' };
+let mockAccount: Record<string, unknown> = { activeWorkspace: workspace };
 const runtimes = [{ status: 'online', agents: [{ models: [{ id: 'test/model', label: 'Model' }] }] }];
 vi.mock('./useAgentRuntimes', () => ({ useAgentRuntimes: () => ({ data: { runtimes } }) }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: { activeWorkspace: workspace } }) }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: mockAccount }) }));
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (s: string) => s }) }));
 vi.mock('./authRecoveryStore', () => ({ recordAuthReturnExpectation: vi.fn() }));
 
@@ -85,10 +86,38 @@ it('keeps frame controls host-owned on load, history traversal, workspace switch
       returnTo: '/studios/tv' + remake, entryType: 'tv', hookId: 'session_expired_401',
     });
   } finally {
+    mockAccount = { activeWorkspace: workspace };
     await act(async () => root.unmount());
     container.remove();
     document.head.querySelector('meta[name="od-public-base"]')?.remove();
     resetPublicBaseCache();
+    vi.restoreAllMocks();
+  }
+});
+
+it('renders a guest landing card without mounting the OpenTV iframe when signed out (OPEND-8957)', async () => {
+  mockAccount = { state: 'signed-out' };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  try {
+    await act(async () => {
+      root.render(<TvStudioPage active subPath="/featured" />);
+    });
+    expect(container.querySelector('iframe')).toBeNull();
+    const guestMain = container.querySelector('main.om-tv-studio-guest');
+    expect(guestMain).not.toBeNull();
+    const signInBtn = guestMain!.querySelector('button')!;
+    expect(signInBtn.textContent).toContain('Sign in with OpenDesign');
+    await act(async () => signInBtn.click());
+    expect(assign).toHaveBeenCalledTimes(1);
+    const loginUrl = new URL(String(assign.mock.calls[0][0]), window.location.origin);
+    expect(loginUrl.searchParams.get('returnTo')).toBe('/studios/tv/featured');
+  } finally {
+    mockAccount = { activeWorkspace: workspace };
+    await act(async () => root.unmount());
+    container.remove();
     vi.restoreAllMocks();
   }
 });

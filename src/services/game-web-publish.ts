@@ -5,6 +5,7 @@ import type { WebPublicationRecord, WebPublishStatusResponse } from '../../share
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { normalizeClientApp } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
+import { canManageWorkspaceResourceShare } from '../auth/resource-visibility.ts';
 import { hasMinRole, hasScope, resolveAuthClientAppRaw, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { canReadGameDraft, type GamePlayContentSource, type GameProjectReadPort, type GameProjectRecord, type GameShareSnapshotPort, type GameSourceReadOptions } from './game-ports.ts';
@@ -70,21 +71,34 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     this.analytics = options.analytics;
   }
 
+  async readableProject(auth: AuthContext | null | undefined, id: string) {
+    if (!auth) throw new CloudError('UNAUTHORIZED', 'Sign in to access game files.');
+    if (!hasScope(auth, 'projects:read')) throw forbidden();
+    const project = await this.projects.getProject(auth, id);
+    if (!project) throw new CloudError('NOT_FOUND', 'Game not found.');
+    if (!canReadGameDraft(auth, project, 'resource-visibility')) throw forbidden();
+    return project;
+  }
+
   async project(auth: AuthContext | null | undefined, id: string, write = false) {
     if (!auth) throw new CloudError('UNAUTHORIZED', 'Sign in to access game files.');
     if (!hasScope(auth, write ? 'projects:write' : 'projects:read')) throw forbidden();
     const project = await this.projects.getProject(auth, id);
     if (!project) throw write ? forbidden() : new CloudError('NOT_FOUND', 'Game not found.');
-    if (!canReadGameDraft(auth, project, 'owner-only')) throw forbidden();
+    if (!canManageWorkspaceResourceShare(auth, project)) throw forbidden();
     if (write && (!hasMinRole(auth, 'editor') || (auth.effectiveWriteAccess !== undefined && auth.effectiveWriteAccess !== 'writable'))) throw forbidden();
     return project;
   }
 
   async status(auth: AuthContext, id: string, revision?: string): Promise<WebPublishStatusResponse> {
     const game = await this.project(auth, id);
-    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const owner = { workspaceId: game.workspaceId, ownerId: game.ownerUserId };
     const row = await this.store.byGame(id, owner);
-    if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
+    if (row && !canManageWorkspaceResourceShare(auth, {
+      workspaceId: row.workspaceId,
+      ownerUserId: row.ownerId,
+      visibility: game.visibility,
+    })) throw forbidden();
     const active = row ? publicationRecord(row, 'game', this.origin) : null;
     const list = active ? [active] : [];
     const latest = row ? await this.files.inspect(game, false, 'web', undefined, revision) : null;
@@ -130,9 +144,13 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     pinnedRevision?: string,
   ) {
     const game = await this.project(auth, id, true);
-    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const owner = { workspaceId: game.workspaceId, ownerId: game.ownerUserId };
     const row = await this.store.byGame(id, owner);
-    if (row && (row.ownerId !== auth.userId || row.workspaceId !== auth.workspaceId)) throw forbidden();
+    if (row && !canManageWorkspaceResourceShare(auth, {
+      workspaceId: row.workspaceId,
+      ownerUserId: row.ownerId,
+      visibility: game.visibility,
+    })) throw forbidden();
     const revision = mode === 'publish' || mode === 'new_link'
       ? (await this.files.inspect(game, false, 'web', undefined, pinnedRevision)).revision
       : undefined;
@@ -148,10 +166,14 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
     options?: { pinRevision?: boolean },
   ) {
     const game = await this.project(auth, id, true);
-    const owner = { workspaceId: auth.workspaceId, ownerId: auth.userId };
+    const owner = { workspaceId: game.workspaceId, ownerId: game.ownerUserId };
     let updated = false;
     const next = await this.store.mutate(id, async previous => {
-      if (previous && (previous.ownerId !== auth.userId || previous.workspaceId !== auth.workspaceId)) throw forbidden();
+      if (previous && !canManageWorkspaceResourceShare(auth, {
+        workspaceId: previous.workspaceId,
+        ownerUserId: previous.ownerId,
+        visibility: game.visibility,
+      })) throw forbidden();
       if (expectedPublication && expectedPublication !== cloudPublicationDigest(previous)) {
         throw new CloudError('REVISION_CONFLICT', 'The public link changed. Request another approval.', { applied: false });
       }
@@ -173,7 +195,8 @@ export class GameWebPublishService implements GameShareSnapshotPort, GamePlayCon
         && previous.frozenRevision === snapshot.revision && previous.shelfProjectId === shelfProjectId
         && previous.webSdkFallback === !game.playableAd && previous.title === game.title) return previous;
       return {
-        id: previous?.id ?? randomUUID(), gameId: id, ownerId: auth.userId, workspaceId: auth.workspaceId,
+        id: previous?.id ?? randomUUID(), gameId: id,
+        ownerId: previous?.ownerId ?? game.ownerUserId, workspaceId: game.workspaceId,
         targetKind: 'game', title: game.title, shelfProjectId,
         slug: mode === 'new_link' ? randomUUID() : previous?.slug ?? randomUUID(),
         frozenRevision: snapshot.revision, webSdkFallback: !game.playableAd, status: 'published', publishedAt: now, updatedAt: now,

@@ -33,6 +33,7 @@ import type { SkillParameters } from './skillCatalog';
 import { OptionalModalErrorBoundary } from './OptionalModalErrorBoundary';
 import { Suspense, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useTransition, type ReactNode } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
+import { isLocalizedStudioRedirectPath, isPricingRedirectPath } from '../router/createAppRouter';
 import { useI18n } from '../i18n/I18n';
 import { MotionIcon } from './icons';
 import { navigateWorkspace, useWorkspace } from './useWorkspace';
@@ -253,7 +254,12 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const redirectKind = routeRedirect?.kind ?? null;
   const redirectSettingsSection = routeRedirect?.kind === 'settings' ? routeRedirect.section : null;
   useEffect(() => {
-    if (readWorkspacePage(routerLocation.search, routerLocation.hash, routerLocation.pathname, routeCapabilities).notFound && !pendingCreateSceneUnsettled) {
+    if (
+      readWorkspacePage(routerLocation.search, routerLocation.hash, routerLocation.pathname, routeCapabilities).notFound
+      && !pendingCreateSceneUnsettled
+      && !isPricingRedirectPath(routerLocation.pathname)
+      && !isLocalizedStudioRedirectPath(routerLocation.pathname)
+    ) {
       if (routerLocation.pathname !== '/404') {
         navigatePage({ notFound: true, templates: false }, true);
       }

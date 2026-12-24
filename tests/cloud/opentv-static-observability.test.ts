@@ -7,9 +7,12 @@ import { Hono } from 'hono';
 import { buildBrowserObservabilityConfig, parseSentryDsn } from '../../packages/observability/config.ts';
 import {
   CLOUD_HTTP_PROPAGATION_EXCLUDE_RE,
+  createCloudReactErrorHandlers,
+  initCloudBrowserObservability,
   createCloudSentryMonitorPlugin,
   createCloudSentryReporter,
   parseCloudSentryDsn,
+  readCloudBrowserSentryConfig,
   sanitizeCloudText,
   sanitizeCloudUrl,
 } from '../../packages/opentv-studio/web/src/observability/cloudSentry.ts';
@@ -80,11 +83,39 @@ test('mountOpentvStaticApp injects low-sampling Sentry and unlocked host Tracert
   assert.ok(obsMatch, 'expected window.__OPENMOTION_OBSERVABILITY__ script in HTML');
   const obsPayload = JSON.parse(obsMatch[1]) as Record<string, unknown>;
   assert.equal(obsPayload.dsn, 'https://pubkey123@o456.ingest.sentry.io/789');
-  assert.equal(obsPayload.sampleRate, DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE);
+  assert.equal(obsPayload.errorSampleRate, 1);
+  assert.equal(obsPayload.sampleRate, 1);
   assert.equal(obsPayload.tracesSampleRate, DEFAULT_OPENTV_SENTRY_MAX_TRACES_SAMPLE_RATE);
   assert.equal(obsPayload.product, 'opentv');
   assert.equal(obsPayload.surface, 'cloud');
   assert.equal(obsPayload.app, 'opentv-cloud-web');
+
+  // Production inherits base.errorSampleRate (or unified production default 0.25) instead of a private 0.2 override.
+  const prodObs = buildOpentvCloudObservabilityConfig(
+    buildBrowserObservabilityConfig({
+      dsn: 'https://pubkey123@o456.ingest.sentry.io/789',
+      environment: 'production',
+      release: 'opengame@abcdef123456',
+      tracesSampleRate: 0.1,
+      errorSampleRate: 0.5,
+    }),
+  );
+  assert.equal(prodObs?.errorSampleRate, 0.5);
+  assert.equal(prodObs?.sampleRate, 0.5);
+  const prodDefaultObs = buildOpentvCloudObservabilityConfig(
+    buildBrowserObservabilityConfig({
+      dsn: 'https://pubkey123@o456.ingest.sentry.io/789',
+      environment: 'production',
+      tracesSampleRate: 0.1,
+    }),
+  );
+  assert.equal(prodDefaultObs?.errorSampleRate, DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE);
+  assert.equal(prodDefaultObs?.sampleRate, DEFAULT_OPENTV_SENTRY_ERROR_SAMPLE_RATE);
+
+  // Hidden .map files are blocked by default in production defense-in-depth.
+  writeFileSync(path.join(runtimeRoot, 'packages', 'opentv-studio', 'web', 'dist', 'app.js.map'), '{"version":3}');
+  const mapRes = await app.request('/opentv-app/app.js.map');
+  assert.equal(mapRes.status, 404);
 
   // Omitted optional endpoint preserves the Tracert SDK default endpoint and unlocked state.
   const trackMatch = /<script type="application\/json" id="opentv-tracking-config">(\{.*?\})<\/script>/.exec(html);
@@ -476,5 +507,240 @@ test('OpenTV iframe HTML projects entry scripts, preloads and the public base on
     assert.equal(html.includes('name="od-public-base"'), merged);
     assert.ok(html.includes(`href="${prefix}/opentv-app/chunk.js"`));
     assert.ok(html.includes(`src="${prefix}/opentv-app/app.js"`));
+  }
+});
+
+test('cloudSentry prioritizes errorSampleRate, captures fatal render crashes at 100%, keeps no-op onCaughtError, parses Safari/V8 stacks with abs_path, and matches debug_meta', () => {
+  // Prefer unified errorSampleRate over legacy sampleRate, and never coerce null/empty to 0 kill-switch.
+  const cfg = readCloudBrowserSentryConfig({
+    __OPENMOTION_OBSERVABILITY__: {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'test',
+      errorSampleRate: 1,
+      sampleRate: 0.2,
+    },
+  });
+  assert.equal(cfg?.sampleRate, 1);
+
+  const nullFallbackCfg = readCloudBrowserSentryConfig({
+    __OPENMOTION_OBSERVABILITY__: {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'test',
+      sampleRate: null,
+    },
+  });
+  assert.equal(nullFallbackCfg?.sampleRate, 1);
+
+  const emptyFallbackProdCfg = readCloudBrowserSentryConfig({
+    __OPENMOTION_OBSERVABILITY__: {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'production',
+      sampleRate: '',
+    },
+  });
+  assert.equal(emptyFallbackProdCfg?.sampleRate, 0.25);
+
+  // Keep a no-op onCaughtError for the WebMonitorPlugin contract without duplicate boundary reports.
+  const rootHandlers = createCloudReactErrorHandlers();
+  assert.equal(typeof rootHandlers.onUncaughtError, 'function');
+  assert.equal(typeof rootHandlers.onRecoverableError, 'function');
+  assert.equal(typeof rootHandlers.onCaughtError, 'function');
+
+  const caughtRequests: string[] = [];
+  const previousFetch = globalThis.fetch;
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  globalThis.fetch = async (input) => {
+    caughtRequests.push(String(input));
+    return new Response('', { status: 200 });
+  };
+  (globalThis as { window?: unknown }).window = {
+    __OPENMOTION_OBSERVABILITY__: {
+      dsn: 'https://pub123@o100.ingest.sentry.io/42',
+      environment: 'test',
+      sampleRate: 1,
+    },
+    location: { href: 'https://apps.open-design.ai/opentv-app/' },
+  };
+  try {
+    assert.ok(initCloudBrowserObservability());
+    rootHandlers.onCaughtError(new Error('already caught by boundary'));
+    assert.equal(caughtRequests.length, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = previousWindow;
+    }
+  }
+
+  // Populate >70 unrelated debug IDs before the lazy crash chunk to ensure frame-matched lookup never truncates.
+  const capturedBodies: string[] = [];
+  const prevDebugIds = (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds;
+  const manyDebugIds: Record<string, string> = {};
+  for (let i = 0; i < 75; i += 1) {
+    manyDebugIds[`Error\n    at https://apps.open-design.ai/opentv-app/assets/vendor-${i}.js:1:1`] =
+      `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  }
+  manyDebugIds['Error\n    at https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:1:10'] =
+    '11111111-2222-4333-8444-555555555555';
+  manyDebugIds['renderRow@https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js:1:1'] =
+    '22222222-3333-4444-8555-666666666666';
+  manyDebugIds['@https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js:12:4'] =
+    '33333333-4444-4555-8666-777777777777';
+  (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = manyDebugIds;
+  try {
+    const reporter = createCloudSentryReporter(
+      {
+        dsn: 'https://pub123@o100.ingest.sentry.io/42',
+        environment: 'production',
+        release: 'opengame@abcdef123456',
+        sampleRate: 0.25,
+        product: 'opentv',
+        surface: 'cloud',
+        app: 'opentv-cloud-web',
+      },
+      {
+        fetchImpl: async (_input, init) => {
+          capturedBodies.push(String(init?.body ?? ''));
+          return new Response('', { status: 200 });
+        },
+        random: () => 0.99,
+        now: () => 1_700_000_000_000,
+        isDnt: () => false,
+        storage: createMemoryStorage(),
+        getLocationUrl: () => 'https://apps.open-design.ai/opentv-app/',
+      },
+    );
+    assert.ok(reporter);
+
+    assert.equal(reporter.capture(new Error('sampled out window error'), { kind: 'window_error' }), false);
+
+    // 1. V8 stack on lazy-loaded chunk past index 64 -> abs_path + in_app + frame-matched debug_meta.
+    const v8Crash = new Error("Cannot read properties of undefined (reading 'localeCompare')");
+    v8Crash.stack =
+      "TypeError: Cannot read properties of undefined (reading 'localeCompare')\n" +
+      '    at sortItems (https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:286:14)';
+    assert.equal(reporter.capture(v8Crash, { kind: 'route_boundary' }), true);
+
+    // 2. Safari/Firefox stack without header line -> preserves frame 0 + abs_path + debug_meta.
+    const safariCrash = new Error('safari crash');
+    safariCrash.stack =
+      'renderRow@https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js:42:9\n' +
+      'https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js:10:2';
+    assert.equal(reporter.capture(safariCrash, { kind: 'react_uncaught' }), true);
+    assert.equal(capturedBodies.length, 2);
+
+    // 3. Anonymous Firefox frame on line 0 (empty function before @) -> kept as '<anonymous>'.
+    const firefoxAnonCrash = new Error('firefox anonymous crash');
+    firefoxAnonCrash.stack =
+      '@https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js:12:4';
+    assert.equal(reporter.capture(firefoxAnonCrash, { kind: 'route_boundary' }), true);
+    assert.equal(capturedBodies.length, 3);
+
+    const v8Payload = JSON.parse(capturedBodies[0].split('\n')[2]) as {
+      release?: string;
+      exception: { values: Array<{ stacktrace?: { frames: Array<Record<string, unknown>> } }> };
+      debug_meta?: { images: Array<{ type: string; code_file: string; debug_id: string }> };
+    };
+    assert.equal(v8Payload.release, 'opengame@abcdef123456');
+    assert.deepEqual(v8Payload.exception.values[0].stacktrace?.frames, [
+      {
+        function: 'sortItems',
+        filename: 'https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js',
+        abs_path: 'https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js',
+        lineno: 286,
+        colno: 14,
+        in_app: true,
+      },
+    ]);
+    assert.deepEqual(v8Payload.debug_meta, {
+      images: [
+        {
+          type: 'sourcemap',
+          code_file: 'https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js',
+          debug_id: '11111111-2222-4333-8444-555555555555',
+        },
+      ],
+    });
+
+    const safariPayload = JSON.parse(capturedBodies[1].split('\n')[2]) as {
+      exception: { values: Array<{ stacktrace?: { frames: Array<Record<string, unknown>> } }> };
+      debug_meta?: { images: Array<{ type: string; code_file: string; debug_id: string }> };
+    };
+    assert.equal(safariPayload.exception.values[0].stacktrace?.frames.length, 2);
+    assert.deepEqual(safariPayload.exception.values[0].stacktrace?.frames[1], {
+      function: 'renderRow',
+      filename: 'https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js',
+      abs_path: 'https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js',
+      lineno: 42,
+      colno: 9,
+      in_app: true,
+    });
+    assert.deepEqual(safariPayload.debug_meta, {
+      images: [
+        {
+          type: 'sourcemap',
+          code_file: 'https://apps.open-design.ai/opentv-app/assets/CanvasSubBar-lazy99.js',
+          debug_id: '11111111-2222-4333-8444-555555555555',
+        },
+        {
+          type: 'sourcemap',
+          code_file: 'https://apps.open-design.ai/opentv-app/assets/SafariChunk-77.js',
+          debug_id: '22222222-3333-4444-8555-666666666666',
+        },
+      ],
+    });
+
+    const firefoxAnonPayload = JSON.parse(capturedBodies[2].split('\n')[2]) as {
+      exception: { values: Array<{ stacktrace?: { frames: Array<Record<string, unknown>> } }> };
+      debug_meta?: { images: Array<{ type: string; code_file: string; debug_id: string }> };
+    };
+    assert.deepEqual(firefoxAnonPayload.exception.values[0].stacktrace?.frames, [
+      {
+        function: '<anonymous>',
+        filename: 'https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js',
+        abs_path: 'https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js',
+        lineno: 12,
+        colno: 4,
+        in_app: true,
+      },
+    ]);
+    assert.deepEqual(firefoxAnonPayload.debug_meta, {
+      images: [
+        {
+          type: 'sourcemap',
+          code_file: 'https://apps.open-design.ai/opentv-app/assets/FirefoxAnon-88.js',
+          debug_id: '33333333-4444-4555-8666-777777777777',
+        },
+      ],
+    });
+
+    // Hard kill-switch sampleRate === 0 still suppresses everything including route_boundary.
+    const disabledReporter = createCloudSentryReporter(
+      {
+        dsn: 'https://pub123@o100.ingest.sentry.io/42',
+        environment: 'production',
+        sampleRate: 0,
+        product: 'opentv',
+        surface: 'cloud',
+        app: 'opentv-cloud-web',
+      },
+      {
+        fetchImpl: async () => new Response('', { status: 200 }),
+        random: () => 0,
+        now: () => 1_700_000_000_000,
+        isDnt: () => false,
+        storage: createMemoryStorage(),
+      },
+    );
+    assert.ok(disabledReporter);
+    assert.equal(disabledReporter.capture(new Error('disabled crash'), { kind: 'route_boundary' }), false);
+  } finally {
+    if (prevDebugIds === undefined) {
+      delete (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds;
+    } else {
+      (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds = prevDebugIds;
+    }
   }
 });

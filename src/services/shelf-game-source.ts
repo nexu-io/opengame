@@ -31,6 +31,8 @@ type StoredGameMeta = {
   playableAd?: boolean;
   source?: string;
   shelfProjectId?: string;
+  ownerUserId?: string;
+  visibility?: 'private' | 'team';
 };
 
 function errorCode(error: unknown): string | undefined {
@@ -62,14 +64,17 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
     this.files = options.files;
   }
 
-  /** A workspace game of the given creator. */
+  /** A workspace game readable by the caller, preserving its true creator metadata. */
   private async ownedBy(owner: { workspaceId: string; userId: string }, gameId: string): Promise<LocatedGame | null> {
     if (!GAME_ID.test(gameId) || !isCloudDataOwner(owner)) return null;
     const meta = await this.games.forOwner(owner).read(gameId) as StoredGameMeta | null;
     if (!meta || (!this.files && !meta.shelfProjectId) || (meta.source && meta.source !== 'mine')) return null;
-    if (meta.shelfProjectId && await this.getShelfBinding(owner, gameId) !== meta.shelfProjectId) return null;
-    this.owners.set(gameId, { workspaceId: owner.workspaceId, userId: owner.userId });
-    return { owner: { workspaceId: owner.workspaceId, userId: owner.userId }, meta };
+    const trueOwnerUserId =
+      typeof meta.ownerUserId === 'string' && meta.ownerUserId.trim() ? meta.ownerUserId.trim() : owner.userId;
+    const trueOwner: CloudDataOwner = { workspaceId: owner.workspaceId, userId: trueOwnerUserId };
+    if (meta.shelfProjectId && await this.getShelfBinding(trueOwner, gameId) !== meta.shelfProjectId) return null;
+    this.owners.set(gameId, trueOwner);
+    return { owner: trueOwner, meta };
   }
 
   private async locate(gameId: string, options?: GameSourceReadOptions): Promise<LocatedGame | null> {
@@ -91,6 +96,7 @@ export class ShelfGameSource implements GamePlayContentSource, GameProjectReadPo
       id: gameId,
       workspaceId: located.owner.workspaceId,
       ownerUserId: located.owner.userId,
+      ...(meta.visibility === 'private' || meta.visibility === 'team' ? { visibility: meta.visibility } : {}),
       title: meta.title ?? '',
       description: meta.description ?? '',
       controls: meta.controls ?? '',

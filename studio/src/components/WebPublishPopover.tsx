@@ -118,6 +118,9 @@ function formatPublishError(err: unknown, fallback: string, t: (key: string) => 
         : 'Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.',
     );
   }
+  if (err instanceof WebPublishApiError && (err.status === 403 || err.code === 'FORBIDDEN')) {
+    return t('Only the project owner or workspace admin can manage sharing for this project.');
+  }
   return err instanceof Error ? err.message : fallback;
 }
 

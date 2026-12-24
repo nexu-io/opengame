@@ -192,6 +192,9 @@ function projectPublicComment(
   viewerAppUserId: string | null,
   shareAuth: ShareAuthService,
 ): PublicShareCommentDto | null {
+  // Never expose internal Studio review comments (`editor`, `legacy_import`) on public share pages (OPEND-8972).
+  if (row.source !== 'public_share') return null;
+
   const anchor = asRecord(row.anchor) ?? {};
   const elementObj = asRecord(anchor.element);
   const selector =
@@ -434,7 +437,7 @@ export async function handlePublicShareApiRequest(
                 file_path, anchor, body, status, shelf_revision, seq, anchored_generation, source,
                 author_avatar_url, created_at, updated_at
          FROM design_project_comments
-         WHERE project_id = $1 AND file_path = $2 AND seq > $3
+         WHERE project_id = $1 AND file_path = $2 AND seq > $3 AND source = 'public_share'
          ORDER BY seq ASC, created_at ASC
          LIMIT $4`,
         [pub.project_id, requestedFile, afterSeq, limit],
@@ -450,7 +453,7 @@ export async function handlePublicShareApiRequest(
         `SELECT COALESCE(MAX(seq), 0) AS latest_seq,
                 SUM(CASE WHEN status <> 'resolved' THEN 1 ELSE 0 END) AS unresolved_total
          FROM design_project_comments
-         WHERE project_id = $1 AND file_path = $2`,
+         WHERE project_id = $1 AND file_path = $2 AND source = 'public_share'`,
         [pub.project_id, requestedFile],
       );
       const latestSeq = Number(totals.rows[0]?.latest_seq ?? 0);

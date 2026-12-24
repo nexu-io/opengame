@@ -8,7 +8,11 @@ import type {
 } from '@powerformer/lens';
 
 export const CLOUD_OBSERVABILITY_GLOBAL_KEY = '__OPENMOTION_OBSERVABILITY__' as const;
-export const DEFAULT_CLOUD_SENTRY_SAMPLE_RATE = 0.2;
+export const DEFAULT_CLOUD_SENTRY_SAMPLE_RATE = 0.25;
+const CRITICAL_RENDER_CRASH_KINDS = new Set<CloudExceptionMeta['kind']>([
+  'route_boundary',
+  'react_uncaught',
+]);
 const MAX_EVENTS_PER_SESSION = 20;
 const DEDUPE_WINDOW_MS = 60_000;
 const MAX_BREADCRUMBS = 20;
@@ -359,26 +363,106 @@ function defaultIsDnt(): boolean {
   );
 }
 
-function parseStackFrames(stack: string | undefined) {
+const V8_STACK_FRAME_RE = /^at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/;
+const GECKO_WEBKIT_STACK_FRAME_RE =
+  /^(?:([^@]*)@)?((?:https?|chrome-extension|moz-extension|safari-extension|safari-web-extension):\/\/.+?|\/.+?):(\d+):(\d+)$/;
+
+interface CloudSentryStackFrame {
+  readonly function: string;
+  readonly filename?: string;
+  readonly abs_path?: string;
+  readonly lineno?: number;
+  readonly colno?: number;
+  readonly in_app?: boolean;
+}
+
+function parseSingleStackFrame(line: string): CloudSentryStackFrame | null {
+  const v8Match = V8_STACK_FRAME_RE.exec(line);
+  if (v8Match) {
+    const sanitizedUrl = sanitizeCloudUrl(v8Match[2]);
+    return {
+      function: sanitizeCloudText(v8Match[1] ?? '<anonymous>'),
+      filename: sanitizedUrl,
+      abs_path: sanitizedUrl,
+      lineno: Number(v8Match[3]),
+      colno: Number(v8Match[4]),
+      in_app: true,
+    };
+  }
+  const geckoMatch = GECKO_WEBKIT_STACK_FRAME_RE.exec(line);
+  if (geckoMatch) {
+    const sanitizedUrl = sanitizeCloudUrl(geckoMatch[2]);
+    return {
+      function: sanitizeCloudText(geckoMatch[1] || '<anonymous>'),
+      filename: sanitizedUrl,
+      abs_path: sanitizedUrl,
+      lineno: Number(geckoMatch[3]),
+      colno: Number(geckoMatch[4]),
+      in_app: true,
+    };
+  }
+  return null;
+}
+
+function parseStackFrames(stack: string | undefined): CloudSentryStackFrame[] | undefined {
   if (!stack) return undefined;
-  const lines = stack
+  const rawLines = stack
     .split('\n')
-    .slice(1, 25)
     .map((line) => line.trim())
     .filter(Boolean);
-  if (lines.length === 0) return undefined;
-  return lines
-    .map((line) => {
-      const match = /^at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/.exec(line);
-      if (!match) return { function: sanitizeCloudText(line) };
-      return {
-        function: sanitizeCloudText(match[1] ?? '<anonymous>'),
-        filename: sanitizeCloudUrl(match[2]),
-        lineno: Number(match[3]),
-        colno: Number(match[4]),
-      };
-    })
-    .reverse();
+  if (rawLines.length === 0) return undefined;
+
+  const frames: CloudSentryStackFrame[] = [];
+  for (let i = 0; i < rawLines.length && frames.length < 25; i += 1) {
+    const line = rawLines[i];
+    const parsed = parseSingleStackFrame(line);
+    if (parsed) {
+      frames.push(parsed);
+      continue;
+    }
+    // Skip error header line ("TypeError: ...") only when line 0 is not itself a stack frame (V8 vs Safari/Firefox).
+    if (i === 0) continue;
+    frames.push({ function: sanitizeCloudText(line) });
+  }
+  return frames.length > 0 ? frames.reverse() : undefined;
+}
+
+function collectDebugMetaImages(
+  frames: readonly CloudSentryStackFrame[] | undefined,
+): Array<{
+  readonly type: 'sourcemap';
+  readonly code_file: string;
+  readonly debug_id: string;
+}> | undefined {
+  if (!frames || frames.length === 0) return undefined;
+  const debugMap = (globalThis as { _sentryDebugIds?: Record<string, string> })._sentryDebugIds;
+  if (!debugMap || typeof debugMap !== 'object') return undefined;
+
+  const debugIdByCodeFile = new Map<string, string>();
+  for (const [stackText, debugId] of Object.entries(debugMap)) {
+    if (typeof debugId !== 'string' || !debugId.trim()) continue;
+    const parsedFrames = parseStackFrames(stackText);
+    const framePath = parsedFrames?.find((frame) => frame.abs_path)?.abs_path;
+    const rawUrl = framePath ?? extractStackFrameUrls(stackText)[0]?.replace(/:\d+:\d+$/, '');
+    if (!rawUrl) continue;
+    const codeFile = framePath ?? sanitizeCloudUrl(rawUrl);
+    if (codeFile && !debugIdByCodeFile.has(codeFile)) {
+      debugIdByCodeFile.set(codeFile, debugId.trim());
+    }
+  }
+  if (debugIdByCodeFile.size === 0) return undefined;
+
+  const seen = new Set<string>();
+  const images: Array<{ readonly type: 'sourcemap'; readonly code_file: string; readonly debug_id: string }> = [];
+  for (const frame of frames) {
+    const codeFile = frame.abs_path ?? frame.filename;
+    if (!codeFile || seen.has(codeFile)) continue;
+    const debugId = debugIdByCodeFile.get(codeFile);
+    if (!debugId) continue;
+    seen.add(codeFile);
+    images.push({ type: 'sourcemap', code_file: codeFile, debug_id: debugId });
+  }
+  return images.length > 0 ? images : undefined;
 }
 
 export function readCloudBrowserSentryConfig(
@@ -390,14 +474,24 @@ export function readCloudBrowserSentryConfig(
   const record = raw as Record<string, unknown>;
   const parsed = parseCloudSentryDsn(record.dsn);
   if (!parsed) return null;
-  const rawRate = typeof record.sampleRate === 'number' ? record.sampleRate : Number(record.sampleRate);
-  const sampleRate = Number.isFinite(rawRate)
-    ? Math.min(1, Math.max(0, rawRate))
-    : DEFAULT_CLOUD_SENTRY_SAMPLE_RATE;
   const environment =
     typeof record.environment === 'string' && record.environment.trim()
       ? record.environment.trim().slice(0, 64)
       : 'production';
+  const rawRateCandidate =
+    record.errorSampleRate !== undefined && record.errorSampleRate !== null && record.errorSampleRate !== ''
+      ? record.errorSampleRate
+      : record.sampleRate !== undefined && record.sampleRate !== null && record.sampleRate !== ''
+        ? record.sampleRate
+        : undefined;
+  const rawRate =
+    rawRateCandidate === undefined
+      ? Number.NaN
+      : typeof rawRateCandidate === 'number'
+        ? rawRateCandidate
+        : Number(rawRateCandidate);
+  const defaultRate = environment.toLowerCase() === 'production' ? DEFAULT_CLOUD_SENTRY_SAMPLE_RATE : 1;
+  const sampleRate = Number.isFinite(rawRate) ? Math.min(1, Math.max(0, rawRate)) : defaultRate;
   const release =
     typeof record.release === 'string' && record.release.trim()
       ? record.release.trim().slice(0, 128)
@@ -554,7 +648,13 @@ export function createCloudSentryReporter(
       return false;
     }
 
-    if (config.sampleRate <= 0 || (config.sampleRate < 1 && random() >= config.sampleRate)) {
+    // Fatal render-boundary / uncaught React crashes bypass sub-1 random sampling while
+    // respecting sampleRate=0 as a hard disable and still obeying session quota + 60s dedupe.
+    const isCriticalRenderCrash = CRITICAL_RENDER_CRASH_KINDS.has(meta.kind);
+    if (
+      config.sampleRate <= 0 ||
+      (!isCriticalRenderCrash && config.sampleRate < 1 && random() >= config.sampleRate)
+    ) {
       return false;
     }
 
@@ -572,6 +672,7 @@ export function createCloudSentryReporter(
     const eventId = generateEventId();
     const sentAt = new Date(ts).toISOString();
     const frames = parseStackFrames(rawStack);
+    const debugImages = collectDebugMetaImages(frames);
     const safeExtra = sanitizeRecord(meta.extra);
     const safeCustomTags = meta.tags
       ? (sanitizeRecord(meta.tags as Record<string, unknown>) as Record<string, PrimitiveTagValue> | undefined)
@@ -595,6 +696,7 @@ export function createCloudSentryReporter(
           },
         ],
       },
+      ...(debugImages ? { debug_meta: { images: debugImages } } : {}),
       ...(locationUrl ? { request: { url: sanitizeCloudUrl(locationUrl) } } : {}),
       ...(userId ? { user: { id: userId } } : {}),
       tags: {
@@ -688,6 +790,12 @@ export function captureCloudException(error: unknown, meta: CloudExceptionMeta):
   return activeReporter ? activeReporter.capture(error, meta) : false;
 }
 
+/**
+ * Returns React 19 `createRoot` callbacks aligned with the host Studio root.
+ * `onCaughtError` stays a no-op to satisfy `WebMonitorPlugin.createReactErrorHandlers`:
+ * `RouteErrorBoundary` / `RootRouteErrorBoundary` already report caught render crashes
+ * once with `kind: 'route_boundary'`, so reporting here would duplicate events.
+ */
 export function createCloudReactErrorHandlers() {
   return {
     onUncaughtError(error: unknown, errorInfo?: { componentStack?: string }) {
@@ -697,12 +805,8 @@ export function createCloudReactErrorHandlers() {
         extra: errorInfo?.componentStack ? { componentStack: errorInfo.componentStack.slice(0, 512) } : undefined,
       });
     },
-    onCaughtError(error: unknown, errorInfo?: { componentStack?: string }) {
-      console.error(error);
-      captureCloudException(error, {
-        kind: 'react_caught',
-        extra: errorInfo?.componentStack ? { componentStack: errorInfo.componentStack.slice(0, 512) } : undefined,
-      });
+    onCaughtError(_error: unknown) {
+      // No-op: ErrorBoundaries report caught render crashes once with route_boundary.
     },
     onRecoverableError() {
       // Skip recoverable hydration/transition warnings to protect Sentry quota.

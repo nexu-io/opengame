@@ -88,7 +88,7 @@ export function CreationHome({ active, composer, examples, templates, onHomeProm
   };
   return (
     <div className="om-sa-home">
-      <h2 className="om-sa-home-hero">{t('What would you like to create today?')}</h2>
+      <h1 className="om-sa-home-hero">{t('What would you like to create today?')}</h1>
       {composer}
       {examples}
       <div className="om-sa-starter-grid">

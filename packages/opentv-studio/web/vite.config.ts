@@ -7,6 +7,10 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, normalizePath } from 'vite';
 import { storagePrefix } from './src/store/preferences.ts';
 import { DEFAULT_OPENTV_PORT } from '../../../packages/opentv-shared/ports.ts';
+import {
+  createSentryVitePlugins,
+  resolveObservabilityBuildConfig,
+} from '../../../packages/observability/vite.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = __dirname;
@@ -18,6 +22,15 @@ const apiPort = process.env.OPENTV_PORT || process.env.PORT || DEFAULT_OPENTV_PO
 const apiOrigin = `http://127.0.0.1:${apiPort}`;
 
 const buildEnv = process.env;
+const hasUnifiedSourcemapEnv = Boolean(
+  buildEnv.STUDIO_SOURCEMAP?.trim() || buildEnv.SENTRY_DEBUG_IDS?.trim(),
+);
+const opentvBuildObs = hasUnifiedSourcemapEnv
+  ? resolveObservabilityBuildConfig(buildEnv)
+  : {
+      sourcemap: buildEnv.OPENTV_DESKTOP_SOURCEMAPS === '1' ? ('hidden' as const) : false,
+      injectDebugIds: false,
+    };
 export default defineConfig({
   root: rootDir,
   define: { ...testEndpointDefine(buildEnv), ...brandViteDefine(buildEnv) },
@@ -31,6 +44,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    ...(opentvBuildObs.injectDebugIds ? createSentryVitePlugins(buildEnv) : []),
     {
       name: 'opentv:brand',
       transformIndexHtml(html) {
@@ -102,7 +116,7 @@ export default defineConfig({
   build: {
     outDir: path.resolve(rootDir, 'dist'),
     emptyOutDir: true,
-    sourcemap: process.env.OPENTV_DESKTOP_SOURCEMAPS === '1' ? 'hidden' : false,
+    sourcemap: opentvBuildObs.sourcemap,
     rollupOptions: {
       output: {
         manualChunks(id) {

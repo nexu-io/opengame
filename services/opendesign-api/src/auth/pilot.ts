@@ -50,6 +50,40 @@ export interface DesignPilotOptions {
 
 type BrowserIdentity = Pick<Session, 'id' | 'authUserId' | 'appUserId' | 'credentialRevision'>;
 
+/** Live liveness check against `opengame-api` (Contract 1 Mode A). Returns true iff active & non-revoked. */
+export type CheckOpenGameSession = (sessionId: string) => Promise<boolean>;
+
+/**
+ * Server-side continuation lookup for unified `opengame:` browser sessions.
+ * Fail-closed: requires a live `opengame-api` session check and a single non-invalidated
+ * server-persisted identity row in `design_pilot_runs` matching `<rawSessionId>:<appUserId>`.
+ * Never falls through to standalone `design_auth_sessions`.
+ */
+export async function liveOpenGameIdentity(
+  db: Queryable,
+  id: string,
+  workspaceId: string,
+  checkOpenGameSession?: CheckOpenGameSession,
+): Promise<BrowserIdentity | null> {
+  if (!checkOpenGameSession || !id.startsWith('opengame:') || !validId(workspaceId)) return null;
+  const rawSessionId = id.slice('opengame:'.length);
+  if (!validId(rawSessionId)) return null;
+  if (await checkOpenGameSession(id) !== true) return null;
+  const { rows } = await db.query<BrowserIdentity>(
+    `SELECT DISTINCT credential_id AS id, auth_user_id AS "authUserId",
+       app_user_id AS "appUserId", credential_revision AS "credentialRevision"
+       FROM design_pilot_runs
+      WHERE credential_kind = 'session' AND credential_id = $1
+        AND workspace_id = $2 AND invalidated = FALSE
+      LIMIT 2`,
+    [id, workspaceId],
+  );
+  if (rows.length !== 1) return null;
+  const row = rows[0]!;
+  if (row.id !== id || row.credentialRevision !== `${rawSessionId}:${row.appUserId}`) return null;
+  return row;
+}
+
 function browserPrincipal(session: BrowserIdentity, workspaceId: string): DesignPilotCredential {
   return {
     authUserId: session.authUserId, appUserId: session.appUserId, workspaceId,
@@ -65,7 +99,11 @@ export function browserPilotCredential(session: Session, workspaceId: string): D
 }
 
 /** Server-side continuation lookup only. Do not use this to authenticate browser requests or MCP. */
-export function createBrowserPilotResolver(db: Queryable, checkPlatform?: CheckPlatformSource): DesignPilotOptions['resolveCredential'] {
+export function createBrowserPilotResolver(
+  db: Queryable,
+  checkPlatform?: CheckPlatformSource,
+  checkOpenGameSession?: CheckOpenGameSession,
+): DesignPilotOptions['resolveCredential'] {
   return async (id, workspaceId, kind) => {
     if (kind !== 'session' || !validId(id) || !validId(workspaceId)) return null;
     if (id.startsWith('platform:')) {
@@ -73,6 +111,10 @@ export function createBrowserPilotResolver(db: Queryable, checkPlatform?: CheckP
       if (!session) return null;
       const actor = browserPrincipal(session, workspaceId);
       return { ...actor, allows: request => actor.allows(request) && request.expectedMemberId === session.workspaceMemberId };
+    }
+    if (id.startsWith('opengame:')) {
+      const session = await liveOpenGameIdentity(db, id, workspaceId, checkOpenGameSession);
+      return session ? browserPrincipal(session, workspaceId) : null;
     }
     const session = await liveBrowserIdentity(db, id);
     return session ? browserPrincipal(session, workspaceId) : null;

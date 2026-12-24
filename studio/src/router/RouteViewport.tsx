@@ -799,6 +799,10 @@ export function RouteViewport({
                 onOpenGame={openGameStudioDetail}
                 onNavigate={openStudio}
                 onOpenProject={id => navigatePage({ designScene: 'projects', designProject: id, templates: false })}
+                onTryPrompt={prompt => {
+                  queueSuperAgentHandoff({ prompt, newChat: true, autoSend: false });
+                  document.querySelector<HTMLElement>('.om-sa-home-hero')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                }}
               />
             }
           />

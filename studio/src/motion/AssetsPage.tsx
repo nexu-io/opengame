@@ -701,9 +701,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       return b.createdAt - a.createdAt;
     });
   }, [jobs, studioModality, studio, kind, sessionJobIds, dismissedJobIds, savedVersions, browser.query, browser.source]);
-  // Only a confirmed empty image history should default to the guide. An explicit tab selection wins.
+  // Cloud guests have no personal history to inspect, and signed-in users with a confirmed empty
+  // image history default to the guide. An explicit tab selection always wins.
   const defaultGuide = isImageDockStudio
-    ? browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error
+    ? hostedGuest || (browser.data?.total === 0 && !placeholderJobs.length && !browser.query && !browser.stale && !browser.error)
     : studio?.destination.landing || (!isVideoStudio && Boolean(draft.guideExample)) || browser.data?.total === 0;
   const guide = hasGuide && (studioTab ? studioTab === 'guide' : Boolean(defaultGuide));
   const activePlaceholderCount = useMemo(

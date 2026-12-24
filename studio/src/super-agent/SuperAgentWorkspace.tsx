@@ -1260,7 +1260,7 @@ export function SuperAgentWorkspace({
   const [pendingDeployArtifactId, setPendingDeployArtifactId] = useState<string | null>(null);
   const [pendingCodeFile, setPendingCodeFile] = useState<{ artifactId: string; filePath: string; seq: number } | null>(null);
 
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLElement>(null);
   const sidebarDockedRef = useRef(true);
   const dragStartRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const heightDragRef = useRef<{ pointerId: number; startY: number; startHeight: number } | null>(null);
@@ -5005,7 +5005,7 @@ export function SuperAgentWorkspace({
   );
 
   return (
-    <div
+    <main
       ref={rootRef}
       className="om-super-agent"
       data-viewer-open={effectiveViewerOpen || undefined}
@@ -5551,6 +5551,6 @@ export function SuperAgentWorkspace({
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>
-    </div>
+    </main>
   );
 }

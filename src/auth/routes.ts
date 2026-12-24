@@ -429,6 +429,11 @@ export interface AuthRoutesDeps extends AuthMiddlewareDeps {
   oauth21?: OAuth21Config;
   cloudTracking?: CloudTrackingHandle;
   onBrowserLogout?: (sessionKey: string) => Promise<void>;
+  onUserLogout?: (identity: {
+    userId: string;
+    appUserId?: string | null;
+    authUserId?: string | null;
+  }) => Promise<void>;
   onPatRevoked?: (tokenId: string) => Promise<void>;
 }
 
@@ -981,6 +986,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       let silentToken: string | undefined;
       let sessionWorkspaceId = membership.workspace.id;
       let effectiveAmrPilotIdentity = amrPilotIdentity;
+      let replacedUserIdentity: { userId: string; appUserId?: string | null; authUserId?: string | null } | null = null;
       if (silentSignIn) {
         const existing = readBrowserSessionToken(cookies);
         const active = existing && await resolveBrowserSession(deps.store, existing, {
@@ -1014,6 +1020,16 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
               authMode: deps.config.AUTH_MODE, cache: deps.cache,
             }).catch(() => null)
           : null;
+        if (
+          existingActive &&
+          existingActive.auth.userId !== membership.user.id
+        ) {
+          replacedUserIdentity = {
+            userId: existingActive.auth.userId,
+            appUserId: existingActive.auth.appUserId ?? null,
+            authUserId: existingActive.auth.authUserId ?? null,
+          };
+        }
         if (
           existingActive &&
           existingActive.auth.userId === membership.user.id &&
@@ -1061,6 +1077,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (!silentSignIn) {
         const existing = readBrowserSessionToken(cookies);
         if (existing && existing !== cookies[SESSION_COOKIE_NAME]) await discardSilentSession(existing);
+        if (replacedUserIdentity && deps.onUserLogout) {
+          await deps.onUserLogout(replacedUserIdentity).catch(() => {
+            console.warn('[auth] Failed to revoke replaced user share sessions on account switch');
+          });
+        }
         rotateSignInIntent(headers, cookies);
       }
 
@@ -1242,6 +1263,15 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       await deps.cache?.del(idTokenKey).catch(() => {});
       await deps.cache?.del(endSessionKey).catch(() => {});
       if (resolved?.auth.userId) {
+        if (deps.onUserLogout) {
+          await deps.onUserLogout({
+            userId: resolved.auth.userId,
+            appUserId: resolved.auth.appUserId ?? null,
+            authUserId: resolved.auth.authUserId ?? null,
+          }).catch(() => {
+            console.warn('[auth] Failed to revoke user share sessions on logout');
+          });
+        }
         await recordUserLogoutBarrier(resolved.auth.userId);
       }
     }
