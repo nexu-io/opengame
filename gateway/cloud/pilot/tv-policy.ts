@@ -436,7 +436,7 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
   const startedAsTvConversation = Boolean(options.isTvConversation?.());
   let touchedTvProject = false;
   let touchedTvCanvasContext = Boolean(options.hasTvCanvasProject?.());
-  let stageProduceAttempted = false;
+  let stageProduceFailed = false;
   // A TV conversation can only run under activeMediaPolicyMode === 'auto' if a neutral 'auto' turn touched
   // TV mid-turn (before or across a reconnect/restart). Arm the guard immediately on resume/reconnect too.
   let touchedTvProjectMidTurnInAuto = Boolean(
@@ -468,37 +468,25 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
     ) {
       return;
     }
-    if (!stageProduceAttempted && !hasTvCanvasContext()) return;
+    if (!stageProduceFailed && !hasTvCanvasContext()) return;
     const clean = normalizePilotToolName(toolName);
     const isDirectPaidMedia =
       clean === 'generate_media'
       || (clean === 'opendesign_capability_run' && args?.dryRun !== true);
     if (!isDirectPaidMedia) return;
 
-    // After stage_produce was attempted in this turn, block ANY standalone paid media fallback immediately
-    // (including draft tool progress) so the agent cannot silently downgrade when quoting fails.
-    if (stageProduceAttempted) {
-      try {
-        const settled = await options.onTvCanvasBypassGuard({
-          tool: toolName,
-          reason: 'standalone_media_fallback_after_stage_produce',
-        });
-        if (settled !== false) tvCanvasBypassBroken = true;
-      } catch {
-        // Keep guard armed on transient cancellation failure.
-      }
-      return;
-    }
-
-    // In active TV canvas sessions without stage_produce yet, wait for args on draft calls so standalone
-    // audio-only SFX requests aren't false-positived before tool arguments arrive.
+    // Wait for tool arguments on draft calls and exempt standalone audio/SFX requests FIRST (OPEND-8871)
+    // so dual-track TV turns (canvas quote + standalone SFX/audio) are never falsely hard-aborted.
     if (phase === 'draft' && !args) return;
     if (!isDirectStandaloneVisualMediaCall(toolName, args)) return;
 
+    const reason = stageProduceFailed
+      ? 'standalone_media_fallback_after_stage_produce'
+      : 'standalone_visual_media_bypass_in_tv_canvas_session';
     try {
       const settled = await options.onTvCanvasBypassGuard({
         tool: toolName,
-        reason: 'standalone_visual_media_bypass_in_tv_canvas_session',
+        reason,
       });
       if (settled !== false) tvCanvasBypassBroken = true;
     } catch {
@@ -567,7 +555,6 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
       }
       if (calls.some(call => isTvStageProduceCall(call.name, call.arguments))) {
         touchedTvCanvasContext = true;
-        stageProduceAttempted = true;
       }
       // Pre-scan parallel tool calls so `[tv_write, generate_media]` or `[generate_media, tv_write]` in the same
       // assistant batch arms the mid-turn TV auto-media guard before any direct paid media call is evaluated.
@@ -588,7 +575,6 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
       }
       if (isTvStageProduceCall(toolName, args)) {
         touchedTvCanvasContext = true;
-        stageProduceAttempted = true;
       }
       await enforcePost402TvGuard(toolName, args);
       await enforceMidTurnTvAutoMediaGuard(toolName, args);
@@ -601,7 +587,10 @@ export function createTvStudioTurnPolicy(options: TvStudioTurnPolicyOptions): St
       }
       if (isTvStageProduceCall(toolName, args, output)) {
         touchedTvCanvasContext = true;
-        stageProduceAttempted = true;
+        const outRec = asRecord(output);
+        if (!ok || outRec?.ok === false) {
+          stageProduceFailed = true;
+        }
       }
       if (ok && isTvWriteToolCall(toolName, args, output)) {
         touchedTvProject = true;

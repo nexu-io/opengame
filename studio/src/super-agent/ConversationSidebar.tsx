@@ -2,6 +2,7 @@ import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeExternalMcpOrigin } from '../../../shared/external-mcp-origin';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -11,7 +12,6 @@ import type {
   SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
-import { SettingsDialog } from '../motion/settingsPrimitives';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
@@ -586,32 +586,24 @@ export function ConversationSidebar({
         </Button>
       </div>
       {pendingDeleteItem && (
-        <SettingsDialog
-          onClose={() => setPendingDeleteItem(null)}
+        <Modal
+          open
+          size="sm"
           title={t('Delete conversation')}
+          confirmVariant="danger"
+          labels={{ cancel: t('Cancel'), confirm: t('Delete'), close: t('Close') }}
+          onOpenChange={open => { if (!open) setPendingDeleteItem(null); }}
+          onConfirm={() => {
+            const targetId = pendingDeleteItem.id;
+            setPendingDeleteItem(null);
+            onDelete(targetId);
+            return false;
+          }}
         >
-          <div className="om-asset-action-dialog">
-            <p className="om-muted">
-              {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteItem.title })}
-            </p>
-            <div className="om-asset-action-dialog-foot">
-              <Button size="sm" type="button" variant="ghost" onClick={() => setPendingDeleteItem(null)}>
-                {t('Cancel')}
-              </Button>
-              <Button size="sm"
-                type="button"
-                variant="danger"
-                onClick={() => {
-                  const targetId = pendingDeleteItem.id;
-                  setPendingDeleteItem(null);
-                  onDelete(targetId);
-                }}
-              >
-                {t('Delete')}
-              </Button>
-            </div>
-          </div>
-        </SettingsDialog>
+          <p className="m-0 text-text-muted">
+            {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteItem.title })}
+          </p>
+        </Modal>
       )}
     </aside>
   );

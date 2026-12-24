@@ -323,7 +323,7 @@ test('GET /projects/templates merges built-in 4 workflow templates with Prism te
   // Cloud-adapted built-in templates replace legacy desktop model IDs with cloud opendesign:* IDs
   const templateModels = (shortDrama?.nodes ?? []).map(n => n.data?.model).filter(Boolean);
   assert.ok(templateModels.includes('opendesign:nano-banana-3'), 'image node should resolve to cloud nano-banana-3');
-  assert.ok(templateModels.includes('opendesign:minimax-h3'), 'video node should resolve to cloud minimax-h3');
+  assert.ok(templateModels.includes('opendesign:doubao-seedance-2-0-260128'), 'video node should resolve to cloud doubao-seedance-2-0-260128');
   assert.ok(templateModels.includes('opendesign:byteplus-tts-2'), 'legacy Gemini TTS should adapt to cloud TTS');
   assert.ok(!templateModels.includes('google/gemini-2.5-flash-tts'), 'legacy desktop Gemini TTS ID must not leak to cloud');
 

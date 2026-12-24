@@ -14,6 +14,7 @@ import {
   confirmTvStageQuote,
   fetchTvQuoteConfirmationStatus,
   formatTvQuoteNodeLabel,
+  inspectTvStageQuoteLiveState,
   isPartialTvStageQuote,
   isTvQuoteConfirmedCached,
   refreshTvStageQuote,
@@ -40,7 +41,7 @@ export interface TvStageQuoteCardProps {
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
 }
 
-type CardState = 'ready' | 'confirming' | 'confirmed' | 'dismissed';
+type CardState = 'ready' | 'confirming' | 'confirmed' | 'covered' | 'dismissed';
 
 const STAGE_LABEL_KEYS: Record<string, string> = {
   casting: 'Casting',
@@ -92,21 +93,53 @@ export function TvStageQuoteCard({
   }, [card, workspaceId]);
 
   // Verify live server confirmation state on mount for every visible card so historical cards
-  // remain accurate across follow-up turns and page reloads.
+  // remain accurate across follow-up turns and page reloads, downgrading already-completed cards
+  // (OPEND-8697) and proactively surfacing Refresh quote when the canvas changed (OPEND-8758).
   useEffect(() => {
     if (!activeCard.canConfirmInChat || !activeCard.quoteId || !workspaceId || state !== 'ready') return;
     let cancelled = false;
-    void fetchTvQuoteConfirmationStatus(activeCard.quoteId, workspaceId).then((status) => {
+    void fetchTvQuoteConfirmationStatus(activeCard.quoteId, workspaceId).then(async (status) => {
       if (cancelled) return;
       if (status === 'confirmed') {
         setState('confirmed');
         setErrorInfo(null);
+        return;
+      }
+      if (status === 'unconfirmed' && activeCard.projectId && activeCard.canvasId) {
+        const live = await inspectTvStageQuoteLiveState(activeCard, workspaceId);
+        if (cancelled) return;
+        if (live.kind === 'all_covered') {
+          setState('covered');
+          setErrorInfo(null);
+          return;
+        }
+        if (live.kind === 'revision_stale') {
+          if (live.activeNodeIds.length > 0 || live.completedNodeIds.length > 0) {
+            setActiveCard((prev) => ({
+              ...prev,
+              activeNodeIds: live.activeNodeIds,
+              completedNodeIds: live.completedNodeIds,
+            }));
+          }
+          setErrorInfo({
+            kind: 'expired_or_conflict',
+            message: t('The canvas changed or this quote expired. Refresh the quote to continue.'),
+          });
+          return;
+        }
+        if (live.kind === 'ready' && (live.activeNodeIds.length > 0 || live.completedNodeIds.length > 0)) {
+          setActiveCard((prev) => ({
+            ...prev,
+            activeNodeIds: live.activeNodeIds,
+            completedNodeIds: live.completedNodeIds,
+          }));
+        }
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeCard.canConfirmInChat, activeCard.quoteId, state, workspaceId]);
+  }, [activeCard.canConfirmInChat, activeCard.canvasId, activeCard.expectedRevision, activeCard.projectId, activeCard.quoteId, state, t, workspaceId]);
 
   const focusNodeIds = useMemo(() => {
     if (activeCard.nodeIds?.length) return activeCard.nodeIds;
@@ -226,13 +259,17 @@ export function TvStageQuoteCard({
   };
 
   const handleRefreshQuote = async () => {
-    if (!workspaceId || refreshing || state === 'confirming' || state === 'confirmed') return;
+    if (!workspaceId || refreshing || state === 'confirming' || state === 'confirmed' || state === 'covered') return;
     setRefreshing(true);
     const result = await refreshTvStageQuote(activeCard, workspaceId);
     setRefreshing(false);
     if (result.ok) {
       setActiveCard(result.card);
       setErrorInfo(null);
+      if (result.card.allCovered) {
+        setState('covered');
+        return;
+      }
       setState('ready');
       onNotify?.(t('Quote refreshed with latest canvas state. Review credits and confirm.'), 'info');
       return;
@@ -251,10 +288,16 @@ export function TvStageQuoteCard({
   };
 
   const isConfirmed = state === 'confirmed';
-  const heading = isConfirmed
-    ? t('TV canvas stage running')
-    : t('Confirm TV canvas stage');
-  const summaryText = isConfirmed
+  const isCovered = state === 'covered';
+  const isSettled = isConfirmed || isCovered;
+  const heading = isCovered
+    ? t('TV canvas stage already covered')
+    : isConfirmed
+      ? t('TV canvas stage running')
+      : t('Confirm TV canvas stage');
+  const summaryText = isCovered
+    ? t('All nodes in this quote are already running or completed on the canvas. No need to confirm again.')
+    : isConfirmed
     ? (isPartial
       ? (remainingNodes !== undefined && remainingNodes > 0
         ? t('Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.', {
@@ -306,12 +349,12 @@ export function TvStageQuoteCard({
   return (
     <section
       className="om-sa-approval om-sa-tv-quote"
-      data-tv-quote-state={isConfirmed ? 'confirmed' : errorInfo ? 'error' : 'ready'}
+      data-tv-quote-state={isCovered ? 'covered' : isConfirmed ? 'confirmed' : errorInfo ? 'error' : 'ready'}
       aria-label={heading}
     >
       <div className="om-sa-approval-head">
-        <span className="om-sa-approval-icon" data-kind={isConfirmed ? 'confirmed' : 'generation'}>
-          {isConfirmed ? <RiCheckLine size={16} aria-hidden="true" /> : <RiClapperboardLine size={17} aria-hidden="true" />}
+        <span className="om-sa-approval-icon" data-kind={isSettled ? 'confirmed' : 'generation'}>
+          {isSettled ? <RiCheckLine size={16} aria-hidden="true" /> : <RiClapperboardLine size={17} aria-hidden="true" />}
         </span>
         <div className="om-sa-approval-copy">
           <div className="om-sa-approval-title-row">
@@ -352,9 +395,9 @@ export function TvStageQuoteCard({
       )}
 
       <div className="om-sa-approval-actions">
-        {isConfirmed ? (
+        {isSettled ? (
           <>
-            {showContinueRemaining && (
+            {isConfirmed && showContinueRemaining && (
               <Button
                 variant="plain"
                 type="button"

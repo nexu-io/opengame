@@ -4206,6 +4206,26 @@ export function createApiApp(deps: CreateApiAppDeps): {
       }
       const claims = verifyDesignPreviewToken(token, previewTokenSecret, projectId);
       if (!claims) {
+        const reqUrl = new URL(c.req.url);
+        if (reqUrl.searchParams.get('thumb') === '1' && (method === 'GET' || method === 'HEAD')) {
+          // Sandboxed thumbnail iframes cannot read HTTP 401 JSON without rendering it visibly; return a
+          // transparent HTML sentinel that asks the parent frame to re-sign its preview token instead.
+          const thumbExpiredHtml = '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden}</style></head><body><script>try{if(window.parent&&window.parent!==window){window.parent.postMessage({type:"om:thumb-auth-expired"},"*");}}catch(e){}</script></body></html>';
+          return applyIsolatedPreviewHeaders(
+            new Response(method === 'HEAD' ? null : thumbExpiredHtml, {
+              status: 401,
+              headers: {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+                'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'",
+              },
+            }),
+            appOriginUrl.origin,
+            corsAllowedOriginSet,
+            requestOrigin,
+          );
+        }
         return applyIsolatedPreviewHeaders(
           c.json({ code: 'UNAUTHORIZED', error: 'A valid design preview token is required on the isolated preview origin.', applied: false }, 401),
           appOriginUrl.origin,

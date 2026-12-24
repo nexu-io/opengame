@@ -58,8 +58,12 @@ async function stitchSingleEditor(
     return true;
   }
   if (savedTimeline) {
-    const { timelineStitchOptions } = await import('../components/workbenches/videoeditor/timelinePreflight');
-    await state.stitchCanvas(timelineStitchOptions(editorId, savedTimeline));
+    const [{ timelineStitchOptions }, { reconcileSavedEditorTimeline }] = await Promise.all([
+      import('../components/workbenches/videoeditor/timelinePreflight'),
+      import('../components/workbenches/videoeditor/timelineUtils'),
+    ]);
+    const reconciled = reconcileSavedEditorTimeline(savedTimeline, targetNode, canvas);
+    await state.stitchCanvas(timelineStitchOptions(editorId, reconciled));
   } else {
     const connected = connectedSources(canvas, editorId);
     await state.stitchCanvas({

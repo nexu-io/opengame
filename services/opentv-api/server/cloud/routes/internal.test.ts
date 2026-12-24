@@ -2700,4 +2700,212 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.deepEqual(preserved[0].data.takeHistory, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
     assert.equal(preserved[0].data.activeTakeIndex, 0);
   });
+
+  it('OPEND-8872 / OPEND-8873 / OPEND-8874: strips bulky inline SVGs in tool responses, merges update nodes non-destructively, orders multi-story reads by updatedAt DESC, and preserves choiceTrigger/countdown fields', async () => {
+    const token = 'test-internal-token-interactive-b';
+    const stories = new Map<string, { story_id: string; project_id: string; draft: Record<string, unknown> }>();
+
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_interactive_stories') && sql.includes('FOR UPDATE')) {
+          const storyId = String(params[1]);
+          const row = stories.get(storyId);
+          return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+        }
+        if (sql.includes('INSERT INTO tv_interactive_stories') || sql.includes('UPDATE tv_interactive_stories SET draft')) {
+          const projectId = String(params[1]);
+          const storyId = String(params[2]);
+          const rawDraft = params[3];
+          const draft = (typeof rawDraft === 'string' ? JSON.parse(rawDraft) : structuredClone(rawDraft)) as Record<string, unknown>;
+          stories.set(storyId, { story_id: storyId, project_id: projectId, draft });
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_interactive_stories')) {
+          // Assert OPEND-8873: every multi-story read MUST order by draft->>'updatedAt' DESC NULLS LAST, story_id
+          assert.match(
+            sql,
+            /ORDER BY draft->>'updatedAt' DESC NULLS LAST, story_id/,
+            `Interactive story query must order by updatedAt DESC, got SQL: ${sql}`,
+          );
+          const requestedStoryId = params.length >= 3 && typeof params[2] === 'string' ? params[2] : null;
+          let rows = [...stories.values()].filter(r => r.project_id === String(params[1]));
+          if (requestedStoryId) {
+            rows = rows.filter(r => r.story_id === requestedStoryId);
+          }
+          rows.sort((a, b) => {
+            const ua = String(a.draft.updatedAt ?? '');
+            const ub = String(b.draft.updatedAt ?? '');
+            if (ua !== ub) return ub.localeCompare(ua);
+            return a.story_id.localeCompare(b.story_id);
+          });
+          if (sql.includes('LIMIT 1')) rows = rows.slice(0, 1);
+          return { rows, rowCount: rows.length };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+      },
+      release() {},
+    };
+    const mockPool = {
+      query: mockClient.query,
+      async connect() {
+        return mockClient;
+      },
+    } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token);
+
+    // 1. OPEND-8872: create template story -> response omits 248KB inline SVGs while PostgreSQL retains real SVG URLs
+    const createTplRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'create',
+        params: { mode: 'template', templateId: 'midnight-station', storyId: 'story-a-older' },
+      }),
+    });
+    assert.equal(createTplRes.status, 201);
+    const createTplText = await createTplRes.text();
+    assert.ok(createTplText.length < 30_000, `Template create response should be compact (<30KB), got ${createTplText.length} bytes`);
+    assert.equal(createTplText.includes('data:image/svg+xml'), false, 'Tool response must not embed raw inline SVGs');
+    const createTplJson = JSON.parse(createTplText) as {
+      story: { coverUrl?: string; nodes: Array<{ id: string; media: { kind: string; url?: string; posterUrl?: string } }> };
+    };
+    assert.equal(createTplJson.story.coverUrl, '[inline-media-omitted]');
+    assert.equal(createTplJson.story.nodes[0].media.url, '[inline-media-omitted]');
+
+    // Verify PostgreSQL still has the full intact template SVG URLs
+    const persistedBeforeUpdate = stories.get('story-a-older')!;
+    const persistedNodesBefore = persistedBeforeUpdate.draft.nodes as Array<{
+      id: string;
+      media: { kind: string; url?: string; posterUrl?: string };
+      position: { x: number; y: number };
+    }>;
+    assert.ok(persistedNodesBefore.length >= 6);
+    const firstNodeId = persistedNodesBefore[0].id;
+    const firstNodeSvgUrl = persistedNodesBefore[0].media.url!;
+    assert.ok(firstNodeSvgUrl.startsWith('data:image/svg+xml'));
+    const firstNodePosition = { ...persistedNodesBefore[0].position };
+
+    // 2. OPEND-8872 + OPEND-8874: partial `update` with `nodes: [{ id, title, countdownMs, timeoutChoiceId, triggerAtMs }]`
+    //    must preserve untouched template scenes, preserve existing storyboard media & position, AND hoist choiceTrigger!
+    const updateRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'update',
+        params: {
+          storyId: 'story-a-older',
+          nodes: [
+            {
+              id: firstNodeId,
+              title: 'Edited Opening Scene',
+              countdownMs: 6000,
+              triggerAtMs: 2500,
+              timeoutChoiceId: 'c-timeout',
+              timeoutTargetNodeId: persistedNodesBefore[1].id,
+              pauseOnPrompt: true,
+              media: { kind: 'placeholder', durationMs: 9000 },
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(updateRes.status, 200);
+    const updateBody = (await updateRes.json()) as {
+      story: { nodes: Array<{ id: string; title: string; choiceTrigger?: Record<string, unknown> }> };
+    };
+    assert.equal(updateBody.story.nodes.length, persistedNodesBefore.length, 'Partial update must not delete untouched template nodes');
+    assert.equal(updateBody.story.nodes[0].title, 'Edited Opening Scene');
+    assert.deepEqual(updateBody.story.nodes[0].choiceTrigger, {
+      mode: 'at_time',
+      triggerAtMs: 2500,
+      countdownMs: 6000,
+      timeoutChoiceId: 'c-timeout',
+      timeoutTargetNodeId: persistedNodesBefore[1].id,
+      pauseOnPrompt: true,
+    });
+
+    // Persisted DB node must still retain its original storyboard SVG media & position (and updated durationMs)
+    const persistedAfterUpdate = (stories.get('story-a-older')!.draft.nodes as Array<{
+      id: string;
+      media: { kind: string; url?: string; durationMs: number };
+      position: { x: number; y: number };
+      choiceTrigger?: Record<string, unknown>;
+    }>)[0];
+    assert.equal(persistedAfterUpdate.media.kind, 'storyboard');
+    assert.equal(persistedAfterUpdate.media.url, firstNodeSvgUrl);
+    assert.equal(persistedAfterUpdate.media.durationMs, 9000);
+    assert.deepEqual(persistedAfterUpdate.position, firstNodePosition);
+    assert.equal(persistedAfterUpdate.choiceTrigger?.countdownMs, 6000);
+
+    // 3. OPEND-8873: Create a second story whose ID sorts AFTER `story-a-older` alphabetically, with a newer updatedAt.
+    //    GET /interactive, POST subAction=get, and POST subAction=list MUST return `story-z-newer` first!
+    stories.get('story-a-older')!.draft.updatedAt = '2026-01-01T00:00:00.000Z';
+    const createSecondRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'create',
+        params: {
+          storyId: 'story-z-newer',
+          title: 'Newer Story',
+          story: {
+            startNodeId: 's1',
+            nodes: [
+              {
+                id: 's1',
+                title: 'Start',
+                role: 'branch',
+                countdownSec: 5,
+                timeoutTargetNodeId: 'e1',
+                choices: [{ id: 'c1', label: 'Go', targetNodeId: 'e1' }],
+              },
+              { id: 'e1', title: 'End', role: 'ending', ending: { id: 'end-1', title: 'Done', kind: 'good' } },
+            ],
+          },
+        },
+      }),
+    });
+    assert.equal(createSecondRes.status, 201);
+    const createdSecond = (await createSecondRes.json()) as {
+      story: { nodes: Array<{ choiceTrigger?: Record<string, unknown> }> };
+    };
+    assert.deepEqual(createdSecond.story.nodes[0].choiceTrigger, {
+      mode: 'at_end',
+      countdownMs: 5000,
+      timeoutTargetNodeId: 'e1',
+    });
+
+    const getDefaultRes = await app.request('/projects/p-int/interactive?workspaceId=ws-1&memberId=m-1', {
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token },
+    });
+    assert.equal(getDefaultRes.status, 200);
+    assert.equal(((await getDefaultRes.json()) as { id: string }).id, 'story-z-newer');
+
+    const postGetRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', memberId: 'm-1', subAction: 'get', params: {} }),
+    });
+    assert.equal(postGetRes.status, 200);
+    assert.equal(((await postGetRes.json()) as { id: string }).id, 'story-z-newer');
+
+    const postListRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-1', memberId: 'm-1', subAction: 'list', params: {} }),
+    });
+    assert.equal(postListRes.status, 200);
+    const listedStories = ((await postListRes.json()) as { stories: Array<{ id: string }> }).stories;
+    assert.deepEqual(listedStories.map(s => s.id), ['story-z-newer', 'story-a-older']);
+  });
 });

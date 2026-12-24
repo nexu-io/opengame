@@ -29,10 +29,8 @@ import {
 import {
   DESIGN_PREVIEW_RENEW_MARGIN_MS,
   designPreviewHref,
-  designPreviewLifetimeMs,
   designPreviewRenewAfterMs,
   designRoutes,
-  hasDesignPreviewToken,
   parseDesignPreviewTokenClaims,
   type DesignExportFormat,
 } from '../../../shared/design-project';
@@ -45,15 +43,17 @@ import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
+import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import { isMediaArtifact } from './assetPresentation';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { buildGamePublishOpenInput, resolveGameCloudTarget, resolvePublishableGameId } from './gamePublish/gamePublishEntry';
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { apiUrl } from '../../../shared/api-paths';
 import { assetImageCoverCandidateUrls, isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness';
 import {
@@ -475,23 +475,32 @@ export type ArtifactDeliverableCardProps = {
   onOpenInBrandKit?: (kitId?: string) => void;
 };
 
+const DESIGN_PREVIEW_FALLBACK_RENEW_MS = 45 * 60_000;
+const DESIGN_PREVIEW_MIN_RENEW_MS = 60_000;
+const DESIGN_PREVIEW_POLL_INTERVAL_MS = 60_000;
+const MAX_DESIGN_PREVIEW_AUTH_RETRIES = 2;
+/** A new expiry at least this long after the last recovery starts a fresh retry-burst budget. */
+const DESIGN_PREVIEW_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
+
 type CachedCloudDesignPreview = {
   previewBase: string;
   entry: string;
+  /** Local clock timestamp when the server freshly minted `previewBase` in this browser session. */
   receivedAt: number;
+  /** Duration after `receivedAt` before renewing (derived from `exp - iat` minus margin, clock-skew safe). */
   renewAfterMs: number;
-  lifetimeMs: number;
 };
 
-type ResolvedDesignPreview = {
-  url: string;
-  renewAt: number;
-  expiresAt: number;
-};
-
-const CLOUD_DESIGN_PREVIEW_RETRY_MS = 60_000;
-const CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS = 30_000;
 const cachedCloudDesignPreviewUrls = new Map<string, CachedCloudDesignPreview>();
+let designPreviewCacheInvalidationBound = false;
+
+function ensureDesignPreviewCacheInvalidation(): void {
+  if (designPreviewCacheInvalidationBound) return;
+  designPreviewCacheInvalidationBound = true;
+  subscribePrivateCacheInvalidation(() => {
+    cachedCloudDesignPreviewUrls.clear();
+  });
+}
 
 /** Clears the module-level cloud design preview cache (test-only helper). */
 export function clearCachedCloudDesignPreviewUrlsForTest(): void {
@@ -505,210 +514,269 @@ function appendPreviewRev(baseUrl: string, revision?: string): string {
   return `${clean}${clean.includes('?') ? '&' : '?'}rev=${encodeURIComponent(revision)}`;
 }
 
-function resolveCloudPreviewFromSignedUrl(
-  url: string | undefined,
-  revision: string | undefined,
-  now: number,
-): ResolvedDesignPreview | null {
-  if (!url) return null;
-  const claims = parseDesignPreviewTokenClaims(url);
-  if (!claims) return null;
-  const expMs = claims.exp * 1000;
-  if (expMs <= now + DESIGN_PREVIEW_RENEW_MARGIN_MS) return null;
-  const lifetimeMs = (claims.exp - claims.iat) * 1000;
-  const renewAfterMs = Math.max(lifetimeMs - DESIGN_PREVIEW_RENEW_MARGIN_MS, CLOUD_DESIGN_PREVIEW_RETRY_MS);
-  return {
-    url: appendPreviewRev(url, revision),
-    renewAt: Math.min(expMs - DESIGN_PREVIEW_RENEW_MARGIN_MS, now + renewAfterMs),
-    expiresAt: Math.min(expMs, now + lifetimeMs),
-  };
+type ResolvedDesignPreviewState = {
+  url: string;
+  receivedAt: number;
+  renewAfterMs: number;
+};
+
+type PreviewResolutionState = {
+  scopeKey: string;
+  preview: ResolvedDesignPreviewState | null;
+  stopPolling: boolean;
+};
+
+function isPreviewEntryFresh(entry: ResolvedDesignPreviewState | null, now = Date.now()): boolean {
+  return Boolean(entry && now - entry.receivedAt < entry.renewAfterMs);
 }
 
-function resolveCloudPreviewFromCache(
-  projectId: string,
-  entry: string,
-  revision: string | undefined,
-  now: number,
-): ResolvedDesignPreview | null {
-  const cached = cachedCloudDesignPreviewUrls.get(projectId);
-  if (!cached) return null;
-  const expiresAt = cached.receivedAt + cached.lifetimeMs;
-  if (expiresAt <= now + CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS) {
-    cachedCloudDesignPreviewUrls.delete(projectId);
-    return null;
-  }
-  return {
-    url: appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision),
-    renewAt: cached.receivedAt + cached.renewAfterMs,
-    expiresAt,
-  };
+function isPermanentDesignPreviewError(error: unknown): boolean {
+  const status = error && typeof error === 'object' && 'status' in error
+    ? Number((error as { status?: unknown }).status)
+    : NaN;
+  return status === 401 || status === 403 || status === 404;
 }
 
 function useDesignArtifactPreviewUrl(
   artifact: SuperAgentArtifact,
   enabled: boolean,
   cloud: boolean,
-): string | null {
+): { url: string | null; onAuthExpired: () => void } {
+  ensureDesignPreviewCacheInvalidation();
+  const [cacheEpoch, setCacheEpoch] = useState(() => getPrivateCacheEpoch());
   const projectId = artifact.kind === 'design-project' ? artifact.projectId : undefined;
   const entry = artifact.entry || 'index.html';
   const revision = artifact.revision || (artifact.updatedAt ? String(artifact.updatedAt) : undefined);
+  const scopeKey = enabled && projectId
+    ? `${cloud ? 'cloud' : 'local'}:${cacheEpoch}:${projectId}:${entry}:${revision ?? ''}`
+    : '';
 
-  const computeSync = useCallback((): ResolvedDesignPreview | null => {
-    if (!enabled || !projectId) return null;
+  const rejectedUrlsRef = useRef<Set<string>>(new Set());
+  const authRetryStateRef = useRef({ count: 0, lastAttemptAt: 0 });
+  const inFlightRef = useRef<{ scopeKey: string; promise: Promise<void> } | null>(null);
+  const mountedRef = useRef(true);
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const artifactUrlRef = useRef(artifact.url);
+  artifactUrlRef.current = artifact.url;
+
+  const computeSync = useCallback((now = Date.now()): ResolvedDesignPreviewState | null => {
+    if (!enabled || !projectId || !scopeKey) return null;
     if (!cloud) {
       return {
         url: appendPreviewRev(designRoutes.raw(projectId, entry), revision),
-        renewAt: Infinity,
-        expiresAt: Infinity,
+        receivedAt: now,
+        renewAfterMs: Number.POSITIVE_INFINITY,
       };
     }
-    const now = Date.now();
-    const fromCache = resolveCloudPreviewFromCache(projectId, entry, revision, now);
-    const fromArtifact = resolveCloudPreviewFromSignedUrl(artifact.url, revision, now);
-    if (fromCache && fromArtifact) {
-      return fromCache.expiresAt >= fromArtifact.expiresAt ? fromCache : fromArtifact;
+    if (isKnownCloudGuest()) return null;
+    const cached = cachedCloudDesignPreviewUrls.get(projectId);
+    if (cached && now - cached.receivedAt < cached.renewAfterMs) {
+      const candidateUrl = appendPreviewRev(`${cached.previewBase}${entry || cached.entry}`, revision);
+      if (!rejectedUrlsRef.current.has(candidateUrl)) {
+        return {
+          url: candidateUrl,
+          receivedAt: cached.receivedAt,
+          renewAfterMs: cached.renewAfterMs,
+        };
+      }
     }
-    return fromCache ?? fromArtifact ?? null;
-  }, [enabled, projectId, cloud, artifact.url, entry, revision]);
+    if (artifact.url && !rejectedUrlsRef.current.has(artifact.url)) {
+      const claims = parseDesignPreviewTokenClaims(artifact.url);
+      const expMs = claims ? claims.exp * 1000 : null;
+      if (expMs !== null && expMs > now + DESIGN_PREVIEW_RENEW_MARGIN_MS) {
+        const candidateUrl = appendPreviewRev(artifact.url, revision);
+        if (!rejectedUrlsRef.current.has(candidateUrl)) {
+          const lifetimeRenewMs = designPreviewRenewAfterMs(artifact.url) ?? DESIGN_PREVIEW_FALLBACK_RENEW_MS;
+          const remainingRenewMs = expMs - now - DESIGN_PREVIEW_RENEW_MARGIN_MS;
+          return {
+            url: candidateUrl,
+            receivedAt: now,
+            renewAfterMs: Math.max(Math.min(lifetimeRenewMs, remainingRenewMs), DESIGN_PREVIEW_MIN_RENEW_MS),
+          };
+        }
+      }
+    }
+    return null;
+  }, [enabled, projectId, scopeKey, cloud, artifact.url, entry, revision]);
 
-  const [resolved, setResolved] = useState<ResolvedDesignPreview | null>(computeSync);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  const inflightSeqRef = useRef<number | null>(null);
-  const requestSeqRef = useRef(0);
-  const unmountedRef = useRef(false);
-  const resolvedRef = useRef<ResolvedDesignPreview | null>(resolved);
-  resolvedRef.current = resolved;
+  const [resolution, setResolution] = useState<PreviewResolutionState>(() => ({
+    scopeKey,
+    preview: computeSync(),
+    stopPolling: false,
+  }));
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
+
+  const commitResolution = useCallback((next: PreviewResolutionState) => {
+    resolutionRef.current = next;
+    setResolution(next);
+  }, []);
 
   useEffect(() => {
-    unmountedRef.current = false;
+    mountedRef.current = true;
     return () => {
-      unmountedRef.current = true;
-      requestSeqRef.current += 1;
-      inflightSeqRef.current = null;
+      mountedRef.current = false;
     };
   }, []);
 
-  const refreshSignedPreview = useCallback(() => {
-    if (!enabled || !projectId || !cloud) return;
-    const seq = requestSeqRef.current;
-    if (inflightSeqRef.current === seq) return;
-    inflightSeqRef.current = seq;
-    void designClient.getProject(projectId)
-      .then(res => {
-        if (unmountedRef.current || requestSeqRef.current !== seq || !res?.project) return;
+  const fetchFreshPreview = useCallback(async (
+    expectedScopeKey: string,
+    options: { rethrowTransient?: boolean; resetAuthRetries?: boolean } = {},
+  ) => {
+    if (!enabled || !projectId || !cloud || !expectedScopeKey) return;
+    if (isKnownCloudGuest()) {
+      if (resolutionRef.current.scopeKey === expectedScopeKey) {
+        commitResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
+      }
+      return;
+    }
+    if (inFlightRef.current?.scopeKey === expectedScopeKey) {
+      return inFlightRef.current.promise;
+    }
+    let transientError: unknown = null;
+    let succeeded = false;
+    const run = (async () => {
+      try {
+        const res = await designClient.getProject(projectId);
+        // Check active scope BEFORE writing the module cache so an in-flight response from a
+        // previous account/workspace or project cannot poison the new scope.
+        if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey || !res?.project) return;
         const nextHref = designPreviewHref(res.project, entry || res.project.entry || 'index.html');
         if (!nextHref) return;
         const receivedAt = Date.now();
-        const signedTarget = res.project.previewBase ?? nextHref;
-        const hasToken = hasDesignPreviewToken(signedTarget);
-        const lifetimeMs = designPreviewLifetimeMs(signedTarget);
-        const renewAfterMs = designPreviewRenewAfterMs(signedTarget);
-        const effectiveLifetimeMs = hasToken ? (lifetimeMs ?? 60 * 60_000) : Infinity;
-        const effectiveRenewAfterMs = hasToken
-          ? (renewAfterMs ?? Math.max(effectiveLifetimeMs - DESIGN_PREVIEW_RENEW_MARGIN_MS, CLOUD_DESIGN_PREVIEW_RETRY_MS))
-          : Infinity;
-        if (res.project.previewBase && Number.isFinite(effectiveLifetimeMs)) {
+        const renewAfterMs = designPreviewRenewAfterMs(res.project.previewBase ?? nextHref) ?? DESIGN_PREVIEW_FALLBACK_RENEW_MS;
+        if (res.project.previewBase) {
           cachedCloudDesignPreviewUrls.set(projectId, {
             previewBase: res.project.previewBase,
             entry: res.project.entry || 'index.html',
             receivedAt,
-            renewAfterMs: effectiveRenewAfterMs,
-            lifetimeMs: effectiveLifetimeMs,
+            renewAfterMs,
           });
         }
-        setResolved({
-          url: appendPreviewRev(nextHref, res.project.revision || revision),
-          renewAt: Number.isFinite(effectiveRenewAfterMs) ? receivedAt + effectiveRenewAfterMs : Infinity,
-          expiresAt: Number.isFinite(effectiveLifetimeMs) ? receivedAt + effectiveLifetimeMs : Infinity,
+        const nextUrl = appendPreviewRev(nextHref, res.project.revision || revision);
+        rejectedUrlsRef.current.delete(nextUrl);
+        commitResolution({
+          scopeKey: expectedScopeKey,
+          preview: {
+            url: nextUrl,
+            receivedAt,
+            renewAfterMs,
+          },
+          stopPolling: false,
         });
-      })
-      .catch(() => {
-        // fail-open: transient preview token refresh failures keep compact fallback and schedule next retry
-        if (!unmountedRef.current && requestSeqRef.current === seq) {
-          setRefreshNonce(count => count + 1);
+        succeeded = true;
+      } catch (error) {
+        if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey) return;
+        if (isPermanentDesignPreviewError(error)) {
+          commitResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
+          return;
         }
-      })
-      .finally(() => {
-        if (inflightSeqRef.current === seq) {
-          inflightSeqRef.current = null;
-        }
-      });
-  }, [enabled, projectId, cloud, entry, revision]);
+        // fail-open: transient errors keep card compact without mounting an expired URL; polling applies backoff
+        transientError = error;
+      }
+    })();
+    inFlightRef.current = { scopeKey: expectedScopeKey, promise: run };
+    try {
+      await run;
+    } finally {
+      if (inFlightRef.current?.promise === run) inFlightRef.current = null;
+    }
+    // Only a scheduled proactive renewal clears the burst budget; reactive recoveries keep counting
+    // so a preview host that rejects every newly minted token cannot trigger an infinite retry loop.
+    if (succeeded && options.resetAuthRetries) {
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+    }
+    if (options.rethrowTransient && transientError) {
+      throw transientError;
+    }
+  }, [enabled, projectId, cloud, entry, revision, commitResolution]);
 
-  // Sync on prop/mode changes and immediately mint a fresh token when persisted `artifact.url` is stale/missing.
   useEffect(() => {
-    requestSeqRef.current += 1;
-    inflightSeqRef.current = null;
+    authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
     const sync = computeSync();
-    setResolved(sync);
-    if (!enabled || !projectId || !cloud) return undefined;
-    if (!sync || Date.now() >= sync.renewAt) {
-      refreshSignedPreview();
-    }
-    return () => {
-      requestSeqRef.current += 1;
-      inflightSeqRef.current = null;
-    };
-  }, [computeSync, enabled, projectId, cloud, refreshSignedPreview]);
+    const guest = cloud && isKnownCloudGuest();
+    commitResolution({ scopeKey, preview: sync, stopPolling: guest });
+    if (!enabled || !projectId || !cloud || sync || guest) return;
+    void fetchFreshPreview(scopeKey);
+  }, [enabled, projectId, cloud, scopeKey, computeSync, commitResolution, fetchFreshPreview]);
 
-  // Proactively renew cloud `om_dpt_` tokens before their 1h TTL expires and guard tab wakeups (OPEND-8724).
   useEffect(() => {
-    if (!enabled || !projectId || !cloud) return undefined;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (!enabled || !cloud) return;
+    return subscribePrivateCacheInvalidation(() => {
+      // Reject the pre-switch artifact URL so an old-workspace token is never resurrected synchronously.
+      const prevArtifactUrl = artifactUrlRef.current;
+      rejectedUrlsRef.current = prevArtifactUrl ? new Set([prevArtifactUrl]) : new Set();
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+      setCacheEpoch(prev => Math.max(prev + 1, getPrivateCacheEpoch()));
+    });
+  }, [enabled, cloud]);
 
-    const current = resolved;
-    if (current && Number.isFinite(current.renewAt)) {
-      const now = Date.now();
-      const delay = now >= current.renewAt
-        ? CLOUD_DESIGN_PREVIEW_RETRY_MS
-        : Math.max(current.renewAt - now, 0);
-      timer = setTimeout(() => {
-        if (cancelled) return;
-        const latest = resolvedRef.current;
-        if (latest && Date.now() >= latest.expiresAt - CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS) {
-          setResolved(null);
-        }
-        refreshSignedPreview();
-      }, delay);
+  const pollingEnabled = Boolean(
+    enabled
+    && projectId
+    && cloud
+    && scopeKey
+    && !resolution.stopPolling
+    && !isKnownCloudGuest(),
+  );
+
+  useVisibilityPolling(
+    async () => {
+      if (!enabled || !projectId || !cloud || !scopeKey) return;
+      const current = resolutionRef.current;
+      if (current.scopeKey === scopeKey && isPreviewEntryFresh(current.preview)) return;
+      cachedCloudDesignPreviewUrls.delete(projectId);
+      if (current.scopeKey === scopeKey && !isPreviewEntryFresh(current.preview)) {
+        commitResolution({ ...current, preview: null });
+      }
+      await fetchFreshPreview(scopeKey, { rethrowTransient: true, resetAuthRetries: true });
+    },
+    {
+      enabled: pollingEnabled,
+      intervalMs: DESIGN_PREVIEW_POLL_INTERVAL_MS,
+      immediate: false,
+      resetKey: scopeKey,
+    },
+  );
+
+  const handleAuthExpired = useCallback(() => {
+    if (!enabled || !projectId || !cloud || !scopeKey) return;
+    const currentUrl = resolutionRef.current.scopeKey === scopeKey ? resolutionRef.current.preview?.url : undefined;
+    if (currentUrl) rejectedUrlsRef.current.add(currentUrl);
+    if (artifactUrlRef.current) rejectedUrlsRef.current.add(artifactUrlRef.current);
+    cachedCloudDesignPreviewUrls.delete(projectId);
+    const now = Date.now();
+    if (
+      authRetryStateRef.current.count > 0
+      && now - authRetryStateRef.current.lastAttemptAt >= DESIGN_PREVIEW_AUTH_RETRY_WINDOW_MS
+    ) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
     }
-
-    const handleVisibilityChange = () => {
-      if (cancelled || typeof document === 'undefined' || document.hidden) return;
-      const latest = resolvedRef.current;
-      const now = Date.now();
-      if (!latest) {
-        refreshSignedPreview();
-        return;
-      }
-      if (!Number.isFinite(latest.expiresAt)) return;
-      if (now >= latest.expiresAt - CLOUD_DESIGN_PREVIEW_RETRY_MS) {
-        // Drop the expired URL before ScaledPreviewThumb can remount the iframe on tab wake.
-        cachedCloudDesignPreviewUrls.delete(projectId);
-        setResolved(null);
-        refreshSignedPreview();
-      } else if (now >= latest.renewAt) {
-        refreshSignedPreview();
-      }
-    };
-
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (authRetryStateRef.current.count >= MAX_DESIGN_PREVIEW_AUTH_RETRIES) {
+      commitResolution({ scopeKey, preview: null, stopPolling: true });
+      return;
     }
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-      }
+    authRetryStateRef.current = {
+      count: authRetryStateRef.current.count + 1,
+      lastAttemptAt: now,
     };
-  }, [enabled, projectId, cloud, resolved, refreshNonce, refreshSignedPreview]);
+    commitResolution({ scopeKey, preview: null, stopPolling: false });
+    void fetchFreshPreview(scopeKey);
+  }, [enabled, projectId, cloud, scopeKey, commitResolution, fetchFreshPreview]);
 
-  if (!resolved) return null;
-  if (cloud && Number.isFinite(resolved.expiresAt) && Date.now() >= resolved.expiresAt - CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS) {
-    return null;
-  }
-  return resolved.url;
+  // Never render a stale URL from a previous scope, and never fall back to computeSync() once
+  // the current scope has already expired or been invalidated (prevents clock-skew resurrection).
+  const activeUrl = !scopeKey
+    ? null
+    : !cloud
+      ? appendPreviewRev(designRoutes.raw(projectId!, entry), revision)
+      : resolution.scopeKey === scopeKey
+        ? (isPreviewEntryFresh(resolution.preview) ? resolution.preview!.url : null)
+        : (computeSync()?.url ?? null);
+
+  return { url: activeUrl, onAuthExpired: handleAuthExpired };
 }
 
 /**
@@ -865,7 +933,7 @@ export function ArtifactDeliverableCard({
 
   const uncommittedMidTurnMedia = isUncommittedMidTurnPilotMedia(artifact, generating);
   const thumbUrl = unfinishedGame || uncommittedMidTurnMedia ? null : buildCoverCandidates(artifact)[coverIdx] ?? null;
-  const designStageUrl = useDesignArtifactPreviewUrl(
+  const { url: designStageUrl, onAuthExpired: handleDesignPreviewAuthExpired } = useDesignArtifactPreviewUrl(
     artifact,
     isHero && artifact.kind === 'design-project',
     cloud,
@@ -1530,6 +1598,7 @@ export function ArtifactDeliverableCard({
                     title={artifact.title}
                     viewport={{ width: 1280, height: 720 }}
                     className="om-sa-deliverable-design-thumb"
+                    onAuthExpired={handleDesignPreviewAuthExpired}
                   />
                 ) : stageVideoUrl ? (
                   <video

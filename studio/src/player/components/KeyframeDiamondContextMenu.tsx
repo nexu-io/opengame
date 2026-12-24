@@ -1,11 +1,9 @@
 import { useI18n } from "../../i18n/I18n";
 import { useState } from "react";
-import { createPortal } from "react-dom";
-import { useContextMenuDismiss } from "../../hooks/useContextMenuDismiss";
-import { useMenuKeyboardNav } from "./menuKeyboardNav";
+import { ContextMenuItem, ContextMenuSeparator } from "open-design-ui/context-menu";
 import type { TimelineElement } from "../store/playerStore";
 import type { TimelineKeyframeTarget } from "./timelineKeyframeIdentity";
-import { menuClasses } from "../../components/ui/menuStyle";
+import { PositionedContextMenu } from "../../components/ui/PositionedContextMenu";
 
 export interface KeyframeDiamondContextMenuState {
   x: number;
@@ -41,9 +39,6 @@ interface KeyframeDiamondContextMenuProps {
   onMoveToPlayhead?: (element: TimelineElement, keyframe: TimelineKeyframeTarget) => void;
 }
 
-const ITEM_CLS = `${menuClasses.row} ${menuClasses.rowEnabled} flex items-center gap-2`;
-const DESTRUCTIVE_ITEM_CLS = `${menuClasses.row} text-danger-ink hover:bg-neutral-800 focus-visible:bg-neutral-800 cursor-pointer flex items-center gap-2`;
-
 export function KeyframeDiamondContextMenu({
   state,
   onClose,
@@ -54,7 +49,6 @@ export function KeyframeDiamondContextMenu({
   onMoveToPlayhead,
 }: KeyframeDiamondContextMenuProps) {
   const { t } = useI18n();
-  const menuRef = useContextMenuDismiss(onClose);
   // The clicked diamond's identity, built once: the menu's mutating entries
   // all act on it, and they must not disagree about which keyframe was clicked.
   const keyframe: TimelineKeyframeTarget = {
@@ -63,7 +57,6 @@ export function KeyframeDiamondContextMenu({
     propertyGroup: state.propertyGroup,
     animationId: state.animationId,
   };
-  useMenuKeyboardNav(menuRef);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   const handleCopyProperties = async () => {
@@ -92,19 +85,18 @@ export function KeyframeDiamondContextMenu({
   const adjustedX = state.x + menuWidth > window.innerWidth ? state.x - menuWidth : state.x;
   const adjustedY = Math.max(8, overflowY > 0 ? state.y - overflowY - 8 : state.y);
 
-  return createPortal(
-    <div
-      ref={menuRef}
-      role="menu"
+  return (
+    <PositionedContextMenu
+      left={adjustedX}
+      top={adjustedY}
+      onClose={onClose}
       aria-label={t("Keyframe actions")}
-      className={`${menuClasses.panel} fixed z-200 min-w-[180px] overflow-y-auto`}
-      style={{ left: adjustedX, top: adjustedY, maxHeight: `calc(100vh - ${adjustedY + 8}px)` }}
+      className="min-w-45 overflow-y-auto"
+      style={{ maxHeight: `calc(100vh - ${adjustedY + 8}px)` }}
     >
       {onMoveToPlayhead && (
-        <button
-          type="button"
-          role="menuitem"
-          className={ITEM_CLS}
+        <ContextMenuItem
+          closeOnClick={false}
           onClick={() => {
             // Pass clip-% — resolveKeyframeTarget keys the cache lookup on clip-%
             // and returns the tween-% for the mutation. Passing tween-% here would
@@ -113,29 +105,26 @@ export function KeyframeDiamondContextMenu({
             onClose();
           }}
         >
-          {t("Move to Playhead")}</button>
+          {t("Move to Playhead")}
+        </ContextMenuItem>
       )}
 
       {onEditEase && (
-        <button
-          type="button"
-          role="menuitem"
-          className={`${ITEM_CLS} justify-between`}
+        <ContextMenuItem
+          closeOnClick={false}
+          shortcut={state.currentEase ?? t("Default")}
           onClick={() => {
             onEditEase(state.elementId, keyframe);
             onClose();
           }}
         >
           <span>{t("Edit Ease…")}</span>
-          <span className="text-[10px] text-neutral-500">{state.currentEase ?? t("Default")}</span>
-        </button>
+        </ContextMenuItem>
       )}
 
       {onCopyProperties && (
-        <button
-          type="button"
-          role="menuitem"
-          className={ITEM_CLS}
+        <ContextMenuItem
+          closeOnClick={false}
           onClick={() => {
             void handleCopyProperties();
           }}
@@ -145,40 +134,39 @@ export function KeyframeDiamondContextMenu({
             : copyStatus === "failed"
               ? t("Copy failed. Check permissions")
               : t("Copy Properties")}
-        </button>
+        </ContextMenuItem>
       )}
 
       {/* Delete */}
       {onDelete && (
-        <button
-          type="button"
-          role="menuitem"
-          className={DESTRUCTIVE_ITEM_CLS}
+        <ContextMenuItem
+          tone="danger"
+          closeOnClick={false}
           onClick={() => {
             onDelete(state.elementId, keyframe);
             onClose();
           }}
         >
-          {t("Delete Keyframe")}</button>
+          {t("Delete Keyframe")}
+        </ContextMenuItem>
       )}
 
       {/* Deleting every keyframe sat adjacent to the single delete and styled
           identically. Separate and mark it so the two cannot be misread. */}
-      <div className={menuClasses.divider} role="separator" />
+      <ContextMenuSeparator className="my-0" />
       <div className="h-1" aria-hidden="true" />
-      <div className={menuClasses.divider} role="separator" />
+      <ContextMenuSeparator className="my-0" />
 
-      <button
-        type="button"
-        role="menuitem"
-        className={`${menuClasses.row} ${menuClasses.rowDanger} flex items-center gap-2`}
+      <ContextMenuItem
+        tone="danger"
+        closeOnClick={false}
         onClick={() => {
           onDeleteAll(state.element, state.animationId);
           onClose();
         }}
       >
-        {t("Delete All Keyframes")}</button>
-    </div>,
-    document.body,
+        {t("Delete All Keyframes")}
+      </ContextMenuItem>
+    </PositionedContextMenu>
   );
 }

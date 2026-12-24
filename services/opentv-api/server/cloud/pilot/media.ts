@@ -426,6 +426,14 @@ export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: Node
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
   const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
+  const extractedCaps = extractCloudModelCapabilities(row);
+  const mergedCapabilities = speechVoices && (speechVoices.voices.length > 0 || speechVoices.defaultVoice)
+    ? {
+        ...(extractedCaps ?? {}),
+        ...(speechVoices.voices.length > 0 ? { voices: speechVoices.voices } : {}),
+        ...(speechVoices.defaultVoice ? { defaultVoice: speechVoices.defaultVoice } : {}),
+      }
+    : extractedCaps;
   return {
     id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
@@ -438,7 +446,7 @@ export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: Node
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,
-    capabilities: extractCloudModelCapabilities(row),
+    capabilities: mergedCapabilities,
     source: 'live',
   };
 }

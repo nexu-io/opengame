@@ -1019,7 +1019,7 @@ export function TemplateDetailModal({
                         {previewNodes.map((node, idx) => {
                           const data = node.data as { label?: string; nodeType?: string; model?: string } | undefined;
                           const typeTag = formatNodeTypeTag(data?.nodeType || node.type || 'node', zh);
-                          const nodeLabel = sanitizeTemplateNodeLabel(data?.label, typeTag, idx);
+                          const nodeLabel = sanitizeTemplateNodeLabel(data?.label, typeTag, idx, zh);
                           const nodeModel = data?.model ? formatModelLabel(data.model, liveModels) : undefined;
                           return (
                             <div key={node.id || idx} className="otv-tpl-node-card">

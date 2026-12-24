@@ -1,14 +1,15 @@
 [
   {
     "id": "tpl-short-drama-9x16",
-    "name": "9:16 都市悬疑短剧模板",
-    "description": "从一句话梗概自动拆解 3 幕分镜，串联 Nano Banana 3 关键帧、MiniMax H3 1/10 价视频、Gemini TTS 对白与竖屏成片。",
+    "name": "霓虹雨夜 · 9:16 都市悬疑短剧模板",
+    "description": "霓虹雨夜都市悬疑短剧：从一句话梗概自动拆解 3 幕分镜，串联 Nano Banana 3 关键帧、Seedance 2.0 竖屏视频、BytePlus TTS 中文对白与竖屏成片。",
     "category": "short-drama",
     "aspectRatio": "9:16",
     "tags": [
+      "霓虹雨夜",
       "短剧",
-      "AI导演",
-      "1/10成本"
+      "悬疑",
+      "AI导演"
     ],
     "builtin": true,
     "createdAt": "2026-01-01T00:00:00.000Z",
@@ -92,10 +93,10 @@
           "y": 80
         },
         "data": {
-          "label": "分镜 1 视频 · H3",
+          "label": "分镜 1 视频",
           "nodeType": "video",
           "status": "idle",
-          "model": "minimax/h3-developer/image-to-video",
+          "model": "doubao-seedance-2-0",
           "aspectRatio": "9:16",
           "resolution": "720p",
           "durationSec": 5,
@@ -113,10 +114,10 @@
           "label": "角色对白配音",
           "nodeType": "audio",
           "status": "idle",
-          "model": "google/gemini-2.5-flash-tts",
+          "model": "byteplus-tts-2",
           "mode": "text-to-speech",
-          "voiceId": "Fenrir",
-          "speakerVoice": "Fenrir",
+          "voiceId": "zh_male_taocheng_uranus_bigtts",
+          "speakerVoice": "zh_male_taocheng_uranus_bigtts",
           "audioTrackKind": "voiceover",
           "dialogueText": "信号只有三十秒，告诉我芯片现在在谁手里。",
           "prompt": "信号只有三十秒，告诉我芯片现在在谁手里。"
@@ -188,11 +189,12 @@
   },
   {
     "id": "tpl-comic-changan-16x9",
-    "name": "16:9 国风赛博漫剧模板",
-    "description": "剧本分镜直出国风赛博漫画格（GPT Image 2.5 / Nano Banana 3），联动 MAGI-2 / H3 动效与 TTS 配音合成 16:9 漫剧。",
+    "name": "赛博长安 · 16:9 国风赛博漫剧模板",
+    "description": "赛博长安国风漫剧：剧本分镜直出国风赛博漫画格（Nano Banana 3），联动 Seedance 2.0 动效与 BytePlus TTS 中文配音合成 16:9 漫剧。",
     "category": "comic-drama",
     "aspectRatio": "16:9",
     "tags": [
+      "赛博长安",
       "漫剧",
       "国风赛博",
       "Toonflow"
@@ -282,7 +284,7 @@
           "label": "动态漫片段 1",
           "nodeType": "video",
           "status": "idle",
-          "model": "minimax/h3-developer/image-to-video",
+          "model": "doubao-seedance-2-0",
           "aspectRatio": "16:9",
           "durationSec": 5,
           "prompt": "Wind blowing robe and lanterns swaying, subtle parallax camera push-in."
@@ -296,10 +298,10 @@
           "y": 440
         },
         "data": {
-          "label": "动态漫片段 2 · MAGI-2",
+          "label": "动态漫片段 2",
           "nodeType": "video",
           "status": "idle",
-          "model": "sand-ai/magi-2/image-to-video",
+          "model": "doubao-seedance-2-0",
           "aspectRatio": "16:9",
           "durationSec": 5,
           "prompt": "Sword light arc sweeps across frame with glowing ember sparks."
@@ -316,10 +318,10 @@
           "label": "侠客旁白配音",
           "nodeType": "audio",
           "status": "idle",
-          "model": "google/gemini-2.5-flash-tts",
+          "model": "byteplus-tts-2",
           "mode": "text-to-speech",
-          "voiceId": "Puck",
-          "speakerVoice": "Puck",
+          "voiceId": "zh_male_taocheng_uranus_bigtts",
+          "speakerVoice": "zh_male_taocheng_uranus_bigtts",
           "audioTrackKind": "voiceover",
           "dialogueText": "千机城禁令再严，也锁不住长安夜里的这一剑。",
           "prompt": "千机城禁令再严，也锁不住长安夜里的这一剑。"
@@ -440,7 +442,7 @@
           "label": "自然动作底片",
           "nodeType": "video",
           "status": "idle",
-          "model": "minimax/h3-developer/image-to-video",
+          "model": "doubao-seedance-2-0",
           "aspectRatio": "9:16",
           "durationSec": 5,
           "prompt": "Natural subtle breathing, blinking, gentle head nod toward camera."
@@ -457,10 +459,10 @@
           "label": "口播台词 TTS",
           "nodeType": "audio",
           "status": "idle",
-          "model": "google/gemini-2.5-flash-tts",
+          "model": "byteplus-tts-2",
           "mode": "text-to-speech",
-          "voiceId": "Kore",
-          "speakerVoice": "Kore",
+          "voiceId": "zh_female_xiaohe_uranus_bigtts",
+          "speakerVoice": "zh_female_xiaohe_uranus_bigtts",
           "audioTrackKind": "voiceover",
           "dialogueText": "大家好，欢迎来到 OpenTV，用十分之一成本做出电影级短剧。",
           "prompt": "大家好，欢迎来到 OpenTV，用十分之一成本做出电影级短剧。"

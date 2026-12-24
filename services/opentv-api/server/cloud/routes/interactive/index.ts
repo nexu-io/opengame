@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { applyMediaSwap, fixOutOfBoundsEvents, revertMediaSwap } from '../../../../../../packages/opentv-shared/interactive-engine.ts';
-import { INTERACTIVE_TEMPLATES } from '../../../../../../packages/opentv-shared/interactive-templates.ts';
+import { getLocalizedInteractiveTemplates } from '../../../../../../packages/opentv-shared/interactive-templates.ts';
 import { simulateInteractiveStory, validateInteractiveStory } from '../../../../../../packages/opentv-shared/interactive-validator.ts';
 import { importExternalStoryManifest } from './importers.ts';
 import {
@@ -146,7 +146,7 @@ export function projectInteractive(db: Pool, origin: string) {
 export function interactive(db: Pool, origin: string) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
-  app.get('/templates', c => c.json({ templates: INTERACTIVE_TEMPLATES }));
+  app.get('/templates', c => c.json({ templates: getLocalizedInteractiveTemplates(c.req.query('locale')) }));
   app.on('GET', ['/stories', collection], c => list(db, c));
   app.on('POST', ['/stories', collection], c => createStory(c, 'create'));
   app.on('POST', ['/stories/import-canvas', collection + '/import-canvas'], c => createStory(c, 'canvas'));

@@ -88,6 +88,7 @@ import { buildWorkspacePath } from '@/router/paths';
 import { confirmCanvasLeave, isCanvasDraftChecking, previewDefaultNodeAspectRatio, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { useElementViewed } from '@/tracking/useElementViewed';
+import { getMaterialPresetPromptSnippet } from '@shared/material-presets';
 import { OPENTV_ASSET_MIME, OPENTV_NODE_TYPE_MIME, OPENTV_PRESET_MIME } from '@/utils/canvasDrop';
 import { isCrossStudioAsset } from '@shared/workspace-assets';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
@@ -1554,6 +1555,8 @@ const CanvasInner: React.FC = () => {
       if (rawPreset) {
         try {
           const preset = JSON.parse(rawPreset) as MaterialPreset;
+          const localizedSnippet = getMaterialPresetPromptSnippet(preset, locale);
+          const localizedName = isZh ? preset.name : preset.nameEn;
           const targetType: NodeType = preset.category === 'character' ? 'image' : 'text';
           const position = computeDropPositions(flowPos, 1)[0];
           addNode(targetType, {
@@ -1561,12 +1564,10 @@ const CanvasInner: React.FC = () => {
             data: {
               label:
                 preset.category === 'character'
-                  ? `${isZh ? '角色' : 'Character'}: ${preset.name}`
-                  : isZh
-                    ? preset.name
-                    : preset.nameEn,
-              prompt: preset.promptSnippet,
-              ...(targetType === 'text' ? { outputText: preset.promptSnippet, status: 'completed' } : {}),
+                  ? `${isZh ? '角色' : 'Character'}: ${localizedName}`
+                  : localizedName,
+              prompt: localizedSnippet,
+              ...(targetType === 'text' ? { outputText: localizedSnippet, status: 'completed' } : {}),
               aspectRatio: preset.aspectHint ?? '9:16',
               presets: addNodeStylePreset(undefined, preset.category, preset.id).presets,
             },

@@ -328,7 +328,7 @@ button, input, select, textarea { font-family: inherit; }
   line-height: 16px;
 }
 :root[data-motion-ui] .motion-context-menu [role="group"] { border-color: var(--motion-border); }
-:root[data-motion-ui] .motion-context-menu [role="menuitem"]:is(:hover, :focus-visible) { background: var(--motion-hover); }
+:root[data-motion-ui] .motion-context-menu [role="menuitem"]:not([data-tone="danger"]):is(:hover, :focus-visible) { background: var(--motion-hover); }
 
 /* Empty projects keep the preview mounted, but offer an actionable blank state. */
 .motion-preview-empty { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; overflow: auto; background: var(--motion-bg); color: var(--motion-text); padding: 20px; }

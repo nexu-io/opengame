@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ContextMenu, ContextMenuContent } from "open-design-ui/context-menu";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHappyDomRootHarness } from "./testRootHarness";
@@ -43,9 +44,13 @@ function render(part: "gain" | "duck") {
   const host = document.createElement("div");
   document.body.appendChild(host);
   act(() =>
-    harness
-      .mount(host)
-      .render(<ClipMenuAudioItems part={part} element={tour} onClose={() => {}} />),
+    harness.mount(host).render(
+      <ContextMenu open>
+        <ContextMenuContent portal={false} density="compact">
+          <ClipMenuAudioItems part={part} element={tour} onClose={() => {}} />
+        </ContextMenuContent>
+      </ContextMenu>,
+    ),
   );
   return host;
 }

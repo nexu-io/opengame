@@ -499,6 +499,7 @@ export function resolveTvQuoteWorkspaceId(
 
 const confirmedTvQuoteKeys = new Set<string>();
 const pendingTvQuoteStatusRequests = new Map<string, Promise<'confirmed' | 'unconfirmed' | 'unknown'>>();
+const pendingTvCanvasLiveRequests = new Map<string, Promise<Record<string, unknown> | null>>();
 
 function tvQuoteCacheKey(workspaceId: string, quoteId: string): string {
   return `${workspaceId}:${quoteId}`;
@@ -513,6 +514,129 @@ export function isTvQuoteConfirmedCached(quoteId: string, workspaceId?: string |
 export function resetTvQuoteConfirmationCacheForTest(): void {
   confirmedTvQuoteKeys.clear();
   pendingTvQuoteStatusRequests.clear();
+  pendingTvCanvasLiveRequests.clear();
+}
+
+export type TvQuoteLiveCanvasInspection =
+  | { kind: 'all_covered'; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision?: string }
+  | { kind: 'revision_stale'; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision: string }
+  | { kind: 'ready'; activeNodeIds: string[]; completedNodeIds: string[]; liveRevision?: string }
+  | { kind: 'unknown' };
+
+const BILLABLE_CANVAS_NODE_TYPES = new Set(['image', 'video', 'audio', 'text', 'script']);
+
+function isBillableLiveNode(node: Record<string, unknown>): boolean {
+  const data = asRecord(node.data);
+  if (!data || typeof data.model !== 'string' || !data.model.trim()) return false;
+  const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
+  return !rawKind || BILLABLE_CANVAS_NODE_TYPES.has(rawKind);
+}
+
+/**
+ * Inspects the live TV canvas state for an unconfirmed quote card so historical or stale cards
+ * immediately downgrade to `'all_covered'` (preventing double-billing, OPEND-8697) or
+ * `'revision_stale'` (surfacing the 1-click Refresh quote recovery button, OPEND-8758).
+ */
+export async function inspectTvStageQuoteLiveState(
+  card: Pick<TvStageQuoteCardData, 'projectId' | 'canvasId' | 'expectedRevision' | 'pricedNodeIds' | 'nodeId' | 'nodeIds'>,
+  workspaceId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<TvQuoteLiveCanvasInspection> {
+  const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  if (!validWorkspaceId || !card.projectId || !card.canvasId) return { kind: 'unknown' };
+  const cacheKey = `${validWorkspaceId}:${card.projectId}:${card.canvasId}`;
+  const useSharedCache = fetchImpl === fetch;
+
+  const loadCanvas = async (): Promise<Record<string, unknown> | null> => {
+    try {
+      const url = `/api/opentv/projects/${encodeURIComponent(card.projectId!)}/canvases/${encodeURIComponent(card.canvasId)}`;
+      const res = await fetchImpl(apiPath(url), {
+        method: 'GET',
+        credentials: 'include',
+        headers: { [TV_WORKSPACE_HEADER]: validWorkspaceId },
+      });
+      if (!res.ok) return null;
+      return asRecord(await res.json().catch(() => null));
+    } catch {
+      return null;
+    }
+  };
+
+  let canvasData: Record<string, unknown> | null;
+  if (useSharedCache) {
+    let inflight = pendingTvCanvasLiveRequests.get(cacheKey);
+    if (!inflight) {
+      inflight = loadCanvas().finally(() => {
+        pendingTvCanvasLiveRequests.delete(cacheKey);
+      });
+      pendingTvCanvasLiveRequests.set(cacheKey, inflight);
+    }
+    canvasData = await inflight;
+  } else {
+    canvasData = await loadCanvas();
+  }
+  if (!canvasData) return { kind: 'unknown' };
+
+  const liveRevision = readValidRevision(canvasData.revision);
+  const graph = asRecord(canvasData.graph);
+  const rawNodes = Array.isArray(graph?.nodes)
+    ? graph.nodes
+    : Array.isArray(canvasData.nodes)
+      ? canvasData.nodes
+      : [];
+  const byId = new Map<string, Record<string, unknown>>();
+  const billableIds: string[] = [];
+  for (const item of rawNodes) {
+    const rec = asRecord(item);
+    const id = typeof rec?.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
+    if (!id || !rec) continue;
+    byId.set(id, rec);
+    if (isBillableLiveNode(rec)) billableIds.push(id);
+  }
+
+  const targetIds = card.pricedNodeIds.length > 0
+    ? card.pricedNodeIds
+    : card.nodeIds?.length
+      ? card.nodeIds
+      : card.nodeId
+        ? [card.nodeId]
+        : billableIds;
+
+  const activeNodeIds: string[] = [];
+  const completedNodeIds: string[] = [];
+  let unfinishedCount = 0;
+  let matchedCount = 0;
+  for (const id of targetIds) {
+    const node = byId.get(id);
+    if (!node) continue;
+    matchedCount += 1;
+    const data = asRecord(node.data);
+    const status = typeof data?.status === 'string' ? data.status.toLowerCase() : '';
+    if (status === 'running' || status === 'queued') {
+      activeNodeIds.push(id);
+    } else if (
+      data?.stale !== true
+      && status !== 'error'
+      && (
+        status === 'completed'
+        || status === 'done'
+        || status === 'succeeded'
+        || (Array.isArray(data?.outputAssets) && data.outputAssets.length > 0)
+      )
+    ) {
+      completedNodeIds.push(id);
+    } else {
+      unfinishedCount += 1;
+    }
+  }
+
+  if (matchedCount > 0 && unfinishedCount === 0) {
+    return { kind: 'all_covered', activeNodeIds, completedNodeIds, liveRevision };
+  }
+  if (card.expectedRevision && liveRevision && liveRevision !== card.expectedRevision) {
+    return { kind: 'revision_stale', activeNodeIds, completedNodeIds, liveRevision };
+  }
+  return { kind: 'ready', activeNodeIds, completedNodeIds, liveRevision };
 }
 
 /** Checks server-side quote confirmation status via `GET /api/opentv/quotes/:quoteId`. */
@@ -774,8 +898,8 @@ export async function refreshTvStageQuote(
         ...(remainingUnfinishedNodeCount !== undefined ? { remainingUnfinishedNodeCount } : {}),
         activeNodeIds,
         completedNodeIds,
-        allCovered: undefined,
-        canConfirmInChat: true,
+        allCovered: payload.alreadyCovered === true ? true : undefined,
+        canConfirmInChat: payload.alreadyCovered === true ? false : true,
         alreadyExecutedInChat: false,
       },
     };

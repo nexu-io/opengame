@@ -551,10 +551,29 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
                 <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-6)', flexWrap: 'wrap' }}>
                   <span className="otv-badge">{tpl.aspectRatio}</span>
                   {tpl.tags
-                    .filter((tag) => tag !== tpl.aspectRatio)
-                    .map((tag) => (
-                      <span key={tag} className="otv-badge">{tag}</span>
-                    ))}
+                    .filter((tag) => {
+                      const trimmed = tag.trim();
+                      const lower = trimmed.toLowerCase();
+                      return (
+                        trimmed !== tpl.aspectRatio
+                        && trimmed !== '自定义'
+                        && trimmed !== '我的模板'
+                        && lower !== 'custom'
+                      );
+                    })
+                    .map((tag) => {
+                      const displayTag =
+                        locale === 'zh-CN'
+                          ? tag
+                          : tag === 'subgraph-snippet'
+                            ? 'Subgraph'
+                            : tag === 'agent-skill'
+                              ? 'Agent Skill'
+                              : tag;
+                      return (
+                        <span key={tag} className="otv-badge">{displayTag}</span>
+                      );
+                    })}
                   <span className="otv-badge otv-badge-accent">
                     {locale === 'zh-CN' ? '我的模板' : 'Custom'}
                   </span>
