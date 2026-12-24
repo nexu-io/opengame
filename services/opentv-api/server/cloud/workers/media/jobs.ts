@@ -174,8 +174,19 @@ const schema = z.discriminatedUnion('kind', [
 ]);
 export type MediaJob = z.input<typeof schema>;
 
+export type StitchStage = 'downloading' | 'probing' | 'encoding' | 'uploading' | 'finalizing';
+
+export interface StitchProgressUpdate {
+  progress: number;
+  stage: StitchStage;
+}
+
+export function stitchProgressKey(workspaceId: string, jobId: string): string {
+  return `tv:stitch:progress:${workspaceId}:${jobId}`;
+}
+
 export async function processMedia(db: Pool, store: MediaObjects, config: MediaConfig, input: MediaJob,
-  retry = false, fetchFile = download) {
+  retry = false, fetchFile = download, onProgress?: (update: StitchProgressUpdate) => void | Promise<void>) {
   const { workspaceId: ws, projectId, jobId } = envelope.parse(input);
   if (!!projectId !== !!jobId) throw new Error('Incomplete project job');
   const stitchMeta = input.kind === 'stitch' || input.kind === 'export'
@@ -248,6 +259,16 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
             ? job.audioTracks
             : job.audio.map(assetId => ({ assetId, startSec: 0, role: 'audio' as const }));
 
+          const reportProgress = async (stage: StitchStage, progress: number) => {
+            if (!onProgress) return;
+            const clamped = Math.max(1, Math.min(99, Math.round(progress)));
+            try {
+              await onProgress({ stage, progress: clamped });
+            } catch {
+              // Progress reporting is best-effort and must never fail media stitching.
+            }
+          };
+
           const prepConcurrency = config.stitchPrepConcurrency;
           const uniqueAssetIds = [
             ...new Set([
@@ -256,6 +277,8 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
             ]),
           ];
           const resolvedFiles = new Map<string, string>();
+          await reportProgress('downloading', 12);
+          let downloadedCount = 0;
           // Download inputs in a bounded concurrent pass before probing so scratch accounting stays consistent.
           await mapWithConcurrency(
             uniqueAssetIds,
@@ -263,17 +286,25 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
             s.signal,
             async assetId => {
               resolvedFiles.set(assetId, await asset(assetId));
+              downloadedCount += 1;
+              const pct = 12 + Math.round((downloadedCount / Math.max(1, uniqueAssetIds.length)) * 16);
+              await reportProgress('downloading', pct);
             },
             err => s.cancel?.(err),
           );
           const uniqueClipFiles = [...new Set(rawClipConfigs.map(cfg => resolvedFiles.get(cfg.assetId)!))];
           const probedFiles = new Map<string, Awaited<ReturnType<typeof probe>>>();
+          await reportProgress('probing', 28);
+          let probedCount = 0;
           await mapWithConcurrency(
             uniqueClipFiles,
             prepConcurrency,
             s.signal,
             async file => {
               probedFiles.set(file, await probe(s, file));
+              probedCount += 1;
+              const pct = 28 + Math.round((probedCount / Math.max(1, uniqueClipFiles.length)) * 6);
+              await reportProgress('probing', pct);
             },
             err => s.cancel?.(err),
           );
@@ -304,8 +335,10 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
             fadeOutSec: track.fadeOutSec,
             reverb: track.reverb,
           }));
+          await reportProgress('encoding', 40);
           const result = await stitch(s, clips, audioTracks, job.subtitles, job.packaging ?? {});
           metadata = result.info;
+          await reportProgress('uploading', 85);
           await output('video', result.file, 'video/mp4');
           // Make the film addressable after BullMQ expires its result.
           if (job.kind === 'stitch') {
@@ -316,6 +349,7 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
             }
           }
           await output('cover', result.cover, 'image/jpeg');
+          await reportProgress('finalizing', 95);
         }
       }
       s.signal.throwIfAborted();

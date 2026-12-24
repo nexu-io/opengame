@@ -67,6 +67,11 @@ export function extractStitchAssetIdFromRef(raw: unknown): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   const withoutQuery = trimmed.split(/[?#]/)[0] ?? trimmed;
+  // Preserve template placeholder paths like `remote/v-xxx.mp4` stored verbatim in tv_project_assets.asset_id.
+  const stripped = withoutQuery.replace(/^\/+/, '').replace(/^assets\//, '');
+  if (stripped.startsWith('remote/') && !stripped.includes('..')) {
+    return stripped;
+  }
   const leaf = withoutQuery.split('/').pop() ?? withoutQuery;
   const normalized = normalizeGeneratedAssetId(leaf);
   return normalized || null;

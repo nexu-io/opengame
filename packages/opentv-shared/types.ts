@@ -350,6 +350,7 @@ export interface EditorTimelineState {
   burnSubtitles?: boolean;
   keepClipAudio?: boolean;
   lastRenderedAssetPath?: string;
+  lastRenderedSignature?: string;
 }
 
 export interface AdaptProductionSettings {

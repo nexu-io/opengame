@@ -1003,3 +1003,92 @@ export function computeClipTargetTime(
   }
   return raw;
 }
+
+const BARE_UUID_MEDIA_EXT_RE = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|mov|webm|png|jpe?g|webp|mp3|wav|m4a|aac|ogg)$/i;
+
+/**
+ * Normalizes asset paths for export-signature comparison so bare UUIDs and `<uuid>.<ext>`
+ * resolve identically while preserving directory prefixes like `remote/v-xxx.mp4`.
+ */
+export function normalizeTimelineAssetPathForSignature(rawPath: string | undefined): string {
+  if (!rawPath) return '';
+  const trimmed = rawPath.trim().replace(/^\/+/, '').replace(/^assets\//, '');
+  if (!trimmed) return '';
+  const withoutQuery = trimmed.split(/[?#]/)[0] ?? trimmed;
+  if (withoutQuery.includes('/')) return withoutQuery;
+  return withoutQuery.replace(BARE_UUID_MEDIA_EXT_RE, '$1').toLowerCase();
+}
+
+/**
+ * Canonical, PG-JSONB key-order-independent signature of every timeline field
+ * that affects the stitched video output.
+ */
+export function computeExportSignature(t: EditorTimelineState): string {
+  return JSON.stringify({
+    v: 1,
+    aspectRatio: t.aspectRatio,
+    resolution: t.resolution,
+    fps: t.fps,
+    keepClipAudio: t.keepClipAudio !== false,
+    burnSubtitles: t.burnSubtitles !== false,
+    defaultSubtitleStyle: t.defaultSubtitleStyle ?? null,
+    clips: (t.clips ?? []).map((c) => ({
+      id: c.id,
+      track: c.track,
+      kind: c.kind,
+      assetPath: normalizeTimelineAssetPathForSignature(c.assetPath),
+      sourceProjectId: c.sourceProjectId ?? null,
+      startSec: c.startSec,
+      durationSec: c.durationSec,
+      trimStartSec: c.trimStartSec ?? null,
+      trimEndSec: c.trimEndSec ?? null,
+      speed: c.speed ?? null,
+      volume: c.volume ?? null,
+      muted: Boolean(c.muted),
+      brightness: c.brightness ?? null,
+      contrast: c.contrast ?? null,
+      saturation: c.saturation ?? null,
+      filterPreset: c.filterPreset ?? null,
+      transitionIn: c.transitionIn ?? null,
+      transitionDurationSec: c.transitionDurationSec ?? null,
+    })),
+    subtitles: (t.subtitles ?? []).map((s) => ({
+      id: s.id,
+      startSec: s.startSec,
+      endSec: s.endSec,
+      text: s.text,
+      style: s.style ?? null,
+    })),
+  });
+}
+
+export function resolveReusableExportAsset(
+  timeline: EditorTimelineState,
+  currentSignature: string,
+  latestRender: AssetRef | null | undefined,
+  editorNode: Pick<CanvasNode, 'data'> | null | undefined,
+  fallbackTitle: string,
+): AssetRef | undefined {
+  if (!timeline.lastRenderedSignature || timeline.lastRenderedSignature !== currentSignature) {
+    return undefined;
+  }
+  const targetPath = timeline.lastRenderedAssetPath?.trim();
+  if (!targetPath) return undefined;
+  const targetNorm = normalizeTimelineAssetPathForSignature(targetPath);
+
+  if (latestRender && normalizeTimelineAssetPathForSignature(latestRender.relativePath) === targetNorm) {
+    return latestRender;
+  }
+  const nodeOutput = editorNode?.data.outputAssets?.find(
+    (a) => normalizeTimelineAssetPathForSignature(a.relativePath) === targetNorm,
+  );
+  if (nodeOutput) return nodeOutput;
+
+  return {
+    id: targetPath,
+    relativePath: targetPath,
+    kind: 'video',
+    name: `${fallbackTitle || 'final'}.mp4`,
+    createdAt: '',
+  };
+}

@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import type { Pool } from 'pg';
 import { projectAssets } from './assets.ts';
 import { probe, stitch } from './ffmpeg.ts';
-import { mapWithConcurrency } from './jobs.ts';
+import { mapWithConcurrency, processMedia, stitchProgressKey, type StitchProgressUpdate } from './jobs.ts';
 import type { MediaObjects } from './objects.ts';
 import { mediaConfig, withSandbox, type Sandbox } from './runtime.ts';
 
@@ -393,5 +393,124 @@ describe('cloud media stitch preparation and encoding defaults', () => {
         { targetLufs: -14 },
       );
     });
+  });
+
+  it('OPEND-8763: processMedia reports monotonic staged stitch progress and ignores progress callback errors', async () => {
+    const bins = findFfmpegBins();
+    if (!bins) return;
+    assert.equal(stitchProgressKey('ws-1', 'job-9'), 'tv:stitch:progress:ws-1:job-9');
+
+    const config = {
+      ...mediaConfig({
+        OPENTV_FFMPEG_PRESET: 'ultrafast',
+        OPENTV_FFMPEG_THREADS: '2',
+      }),
+      ffmpeg: bins.ffmpeg,
+      ffprobe: bins.ffprobe,
+    };
+
+    // Generate two tiny real 1s clips inside a temporary sandbox so processMedia exercises all 5 stages end-to-end
+    const clipBuffers: Buffer[] = [];
+    await withSandbox(config, async s => {
+      const { readFile } = await import('node:fs/promises');
+      for (let i = 0; i < 2; i += 1) {
+        const out = join(s.dir, `src-${i}.mp4`);
+        await execFileAsync(bins.ffmpeg, [
+          '-y',
+          '-f', 'lavfi', '-i', `color=c=${i === 0 ? 'blue' : 'red'}:s=320x240:r=24:d=1`,
+          '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=1',
+          '-shortest',
+          '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
+          '-c:a', 'aac',
+          out,
+        ]);
+        clipBuffers.push(await readFile(out));
+      }
+    });
+
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    const blobBytes = new Map<string, Buffer>([
+      [shaA, clipBuffers[0]],
+      [shaB, clipBuffers[1]],
+    ]);
+
+    const queryFn = async (sql: string, params?: unknown[]) => {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text === 'BEGIN' || text === 'COMMIT' || text === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (text.includes("UPDATE tv_jobs SET status = 'running'")) return { rows: [{ job_id: 'job-progress-1' }], rowCount: 1 };
+      if (text.startsWith('UPDATE tv_jobs SET status =')) return { rows: [{ status: 'succeeded' }], rowCount: 1 };
+      if (text.includes('SELECT asset_id, blob_sha256, remote_cdn_url FROM tv_project_assets')) {
+        const candidates = (params?.[2] as string[]) ?? [];
+        if (candidates.includes('remote/clip-a.mp4')) {
+          return { rows: [{ asset_id: 'remote/clip-a.mp4', blob_sha256: shaA, remote_cdn_url: null }], rowCount: 1 };
+        }
+        if (candidates.includes('remote/clip-b.mp4')) {
+          return { rows: [{ asset_id: 'remote/clip-b.mp4', blob_sha256: shaB, remote_cdn_url: null }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 1 };
+    };
+    const db = {
+      query: queryFn,
+      async connect() {
+        return { query: queryFn, release() {} };
+      },
+    } as unknown as Pool;
+
+    const { writeFile, stat: fsStat } = await import('node:fs/promises');
+    const store: MediaObjects = {
+      async get(s, _ws, sha, name) {
+        const file = join(s.dir, name);
+        await writeFile(file, blobBytes.get(sha)!);
+        return file;
+      },
+      async put(_s, _ws, file, contentType) {
+        const st = await fsStat(file);
+        return { blobSha256: 'c'.repeat(64), contentType, sizeBytes: st.size };
+      },
+    };
+
+    const updates: StitchProgressUpdate[] = [];
+    let shouldThrowOnce = true;
+    const res = await processMedia(
+      db,
+      store,
+      config,
+      {
+        kind: 'stitch',
+        workspaceId: 'ws_1',
+        projectId: 'proj_1',
+        jobId: 'job-progress-1',
+        standaloneExport: true,
+        clips: ['remote/clip-a.mp4', 'remote/clip-b.mp4'],
+      },
+      false,
+      undefined,
+      async update => {
+        updates.push(update);
+        if (shouldThrowOnce) {
+          shouldThrowOnce = false;
+          throw new Error('transient redis failure');
+        }
+      },
+    );
+
+    assert.ok(res.outputs.video);
+    const stages = updates.map(u => u.stage);
+    assert.ok(stages.includes('downloading'));
+    assert.ok(stages.includes('probing'));
+    assert.ok(stages.includes('encoding'));
+    assert.ok(stages.includes('uploading'));
+    assert.ok(stages.includes('finalizing'));
+    for (let i = 1; i < updates.length; i += 1) {
+      assert.ok(
+        updates[i].progress >= updates[i - 1].progress,
+        `progress must be monotonic: ${JSON.stringify(updates)}`,
+      );
+    }
+    assert.equal(updates[0].progress, 12);
+    assert.equal(updates.at(-1)?.progress, 95);
   });
 });
