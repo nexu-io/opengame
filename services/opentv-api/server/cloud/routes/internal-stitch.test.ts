@@ -44,7 +44,19 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
   let revision = options.revision ?? '12';
   let graph = structuredClone(options.graph);
   const storedAssetSet = new Set(options.storedAssetIds ?? []);
-  const runs = new Map<string, { workspaceId: string; projectId: string; canvasId: string; runId: string; revision: string; status: string }>();
+  const runs = new Map<
+    string,
+    {
+      workspaceId: string;
+      projectId: string;
+      canvasId: string;
+      runId: string;
+      revision: string;
+      status: string;
+      createdSeq: number;
+    }
+  >();
+  let nextRunSeq = 1;
   const jobs: StoredJob[] = structuredClone(options.existingJobs ?? []);
   for (const job of jobs) {
     if (!runs.has(job.runId)) {
@@ -55,6 +67,7 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
         runId: job.runId,
         revision: job.revision ?? revision,
         status: job.status === 'failed' ? 'failed' : 'running',
+        createdSeq: nextRunSeq++,
       });
     }
   }
@@ -124,29 +137,60 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
         const activeNodes = [...new Set(jobs.filter(j => ['queued', 'running'].includes(j.status)).map(j => j.nodeId))];
         return { rows: activeNodes.map(node_id => ({ node_id })), rowCount: activeNodes.length } as unknown as QueryResult;
       }
-      if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status, r\.revision::text AS revision FROM tv_dag_runs r LEFT JOIN tv_jobs j/i.test(normalized)) {
-        const [ws, runId, proj, canv] = params as [string, string, string, string];
-        const run = runs.get(runId);
-        if (!run || run.workspaceId !== ws || run.projectId !== proj || run.canvasId !== canv) {
-          return { rows: [], rowCount: 0 } as unknown as QueryResult;
+      if (/SELECT j\.job_id, j\.run_id, j\.node_id, j\.status, r\.run_id AS attempt_run_id, r\.revision::text AS revision FROM tv_dag_runs r LEFT JOIN tv_jobs j/i.test(normalized)) {
+        const [ws, baseRunId, proj, canv, likePattern] = params as [string, string, string, string, string];
+        const likePrefix = likePattern.endsWith('%') ? likePattern.slice(0, -1) : likePattern;
+        const matchedRuns = [...runs.values()].filter(
+          run =>
+            run.workspaceId === ws
+            && run.projectId === proj
+            && run.canvasId === canv
+            && (run.runId === baseRunId || run.runId.startsWith(likePrefix)),
+        );
+        const rows: Array<{
+          job_id: string | null;
+          run_id: string | null;
+          node_id: string | null;
+          status: string | null;
+          attempt_run_id: string;
+          revision: string;
+        }> = [];
+        for (const run of matchedRuns) {
+          const matchedJobs = jobs.filter(
+            j => j.workspaceId === ws && j.runId === run.runId && j.projectId === proj && j.canvasId === canv,
+          );
+          if (matchedJobs.length === 0) {
+            rows.push({
+              job_id: null,
+              run_id: null,
+              node_id: null,
+              status: null,
+              attempt_run_id: run.runId,
+              revision: run.revision,
+            });
+          } else {
+            for (const j of matchedJobs) {
+              rows.push({
+                job_id: j.jobId,
+                run_id: j.runId,
+                node_id: j.nodeId,
+                status: j.status,
+                attempt_run_id: run.runId,
+                revision: run.revision,
+              });
+            }
+          }
         }
-        const matched = jobs.filter(j => j.runId === runId && j.projectId === proj && j.canvasId === canv);
-        if (matched.length === 0) {
-          return {
-            rows: [{ job_id: null, run_id: null, node_id: null, status: null, revision: run.revision }],
-            rowCount: 1,
-          } as unknown as QueryResult;
-        }
-        return {
-          rows: matched.map(j => ({
-            job_id: j.jobId,
-            run_id: j.runId,
-            node_id: j.nodeId,
-            status: j.status,
-            revision: run.revision,
-          })),
-          rowCount: matched.length,
-        } as unknown as QueryResult;
+        rows.sort((a, b) => {
+          if (a.node_id === null && b.node_id !== null) return 1;
+          if (a.node_id !== null && b.node_id === null) return -1;
+          const nodeCmp = (a.node_id ?? '').localeCompare(b.node_id ?? '');
+          if (nodeCmp !== 0) return nodeCmp;
+          if (a.job_id === null && b.job_id !== null) return 1;
+          if (a.job_id !== null && b.job_id === null) return -1;
+          return (a.job_id ?? '').localeCompare(b.job_id ?? '');
+        });
+        return { rows, rowCount: rows.length } as unknown as QueryResult;
       }
       if (/SELECT asset_id FROM tv_project_assets/i.test(normalized)) {
         const reqIds = (params?.[2] as string[] | undefined) ?? [];
@@ -167,7 +211,12 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
             if (activeOnly && !['queued', 'submitting', 'running', 'cancelling'].includes(j.status)) return false;
             return true;
           })
-          .sort((a, b) => statusRank(a.status) - statusRank(b.status) || a.jobId.localeCompare(b.jobId));
+          .sort(
+            (a, b) =>
+              statusRank(a.status) - statusRank(b.status)
+              || (runs.get(b.runId)?.createdSeq ?? 0) - (runs.get(a.runId)?.createdSeq ?? 0)
+              || a.jobId.localeCompare(b.jobId),
+          );
         return {
           rows: matched.map(j => ({ job_id: j.jobId, run_id: j.runId, node_id: j.nodeId, status: j.status })),
           rowCount: matched.length,
@@ -179,7 +228,15 @@ function createStitchTestHarness(options: StitchHarnessOptions) {
       if (/INSERT INTO tv_dag_runs/i.test(normalized)) {
         const [workspaceId, proj, canv, runId, rev] = params as [string, string, string, string, string];
         if (!runs.has(runId)) {
-          runs.set(runId, { workspaceId, projectId: proj, canvasId: canv, runId, revision: String(rev), status: 'running' });
+          runs.set(runId, {
+            workspaceId,
+            projectId: proj,
+            canvasId: canv,
+            runId,
+            revision: String(rev),
+            status: 'running',
+            createdSeq: nextRunSeq++,
+          });
           return { rows: [], rowCount: 1 } as unknown as QueryResult;
         }
         if (/ON CONFLICT \(workspace_id, run_id\) DO UPDATE/i.test(normalized) && !jobs.some(j => j.runId === runId)) {
@@ -1326,5 +1383,217 @@ describe('OPEND-8760 + OPEND-8745 Unified 0-Credit Editor Stitch & Quote Preview
     assert.equal(replayAfterRetryBody.status, 'succeeded');
     assert.equal(replayAfterRetryBody.jobs?.[0]?.reused, true);
     assert.equal(hAllReusedFail.enqueuedMedia.length, 1);
+  });
+
+  it('PR #1811 P1 Fix: persists retry attempt chain so failed -> retry succeeded -> replay returns retry job and partial retries preserve succeeded siblings', async () => {
+    const { graph, storedAssetIds } = build36NodeCompletedCanvas();
+
+    // 1. Single editor: failed -> retry succeeded -> replay same requestId (0 new jobs / 0 new enqueues),
+    //    and chained retry after a second cancelled attempt still enqueues cleanly then replays once succeeded.
+    const hSingle = createStitchTestHarness({ graph, storedAssetIds, revision: '12' });
+    const reqSingle = {
+      requestId: 'req-retry-chain-single',
+      workspaceId: hSingle.wsId,
+      memberId: 'm-1',
+      projectId: hSingle.projectId,
+      canvasId: hSingle.canvasId,
+      nodeId: 'ed_ep1',
+    };
+
+    const attempt0Res = await hSingle.app.request(`/projects/${hSingle.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hSingle.headers(),
+      body: JSON.stringify(reqSingle),
+    });
+    assert.equal(attempt0Res.status, 202);
+    const attempt0Body = (await attempt0Res.json()) as TvInternalEditorStitchResponse;
+    assert.equal(hSingle.jobs.length, 1);
+    assert.equal(hSingle.enqueuedMedia.length, 1);
+
+    // Attempt 0 fails -> retry with exact same requestId mints linked attempt 1
+    hSingle.jobs.find(j => j.jobId === attempt0Body.jobId)!.status = 'failed';
+    const attempt1Res = await hSingle.app.request(`/projects/${hSingle.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hSingle.headers(),
+      body: JSON.stringify(reqSingle),
+    });
+    assert.equal(attempt1Res.status, 202);
+    const attempt1Body = (await attempt1Res.json()) as TvInternalEditorStitchResponse;
+    assert.notEqual(attempt1Body.jobId, attempt0Body.jobId);
+    assert.equal(attempt1Body.runId, `${attempt0Body.runId}:retry:1`);
+    assert.equal(attempt1Body.executedRunId, `${attempt0Body.runId}:retry:1`);
+    assert.equal(attempt1Body.jobs?.[0]?.reused, false);
+    assert.equal(hSingle.jobs.length, 2);
+    assert.equal(hSingle.enqueuedMedia.length, 2);
+
+    // Attempt 1 succeeds -> replaying same requestId MUST return attempt 1's succeeded job (0 new jobs / 0 new enqueues)
+    hSingle.jobs.find(j => j.jobId === attempt1Body.jobId)!.status = 'succeeded';
+    const replayAfterSuccessRes = await hSingle.app.request(`/projects/${hSingle.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hSingle.headers(),
+      body: JSON.stringify(reqSingle),
+    });
+    assert.equal(replayAfterSuccessRes.status, 202);
+    const replayAfterSuccessBody = (await replayAfterSuccessRes.json()) as TvInternalEditorStitchResponse;
+    assert.equal(replayAfterSuccessBody.jobId, attempt1Body.jobId);
+    assert.equal(replayAfterSuccessBody.runId, attempt1Body.runId);
+    assert.equal(replayAfterSuccessBody.executedRunId, attempt1Body.executedRunId);
+    assert.equal(replayAfterSuccessBody.status, 'succeeded');
+    assert.equal(replayAfterSuccessBody.jobs?.length, 1);
+    assert.equal(replayAfterSuccessBody.jobs?.[0]?.reused, true);
+    assert.equal(hSingle.jobs.length, 2, 'Replay after retry succeeded must insert 0 new tv_jobs');
+    assert.equal(hSingle.enqueuedMedia.length, 2, 'Replay after retry succeeded must enqueue 0 new FFmpeg jobs');
+
+    // If the latest retry attempt instead becomes cancelled, retrying same requestId STILL mints attempt 2
+    hSingle.jobs.find(j => j.jobId === attempt1Body.jobId)!.status = 'cancelled';
+    const attempt2Res = await hSingle.app.request(`/projects/${hSingle.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hSingle.headers(),
+      body: JSON.stringify(reqSingle),
+    });
+    assert.equal(attempt2Res.status, 202);
+    const attempt2Body = (await attempt2Res.json()) as TvInternalEditorStitchResponse;
+    assert.notEqual(attempt2Body.jobId, attempt1Body.jobId);
+    assert.equal(attempt2Body.runId, `${attempt0Body.runId}:retry:2`);
+    assert.equal(attempt2Body.jobs?.[0]?.reused, false);
+    assert.equal(hSingle.jobs.length, 3);
+    assert.equal(hSingle.enqueuedMedia.length, 3);
+
+    // 2. Partial sibling failure (ed_ep1 succeeded, ed_ep2 failed) -> retry same requestId reuses ed_ep1
+    //    and ONLY enqueues a fresh job for ed_ep2; after ed_ep2 succeeds, replay returns both with 0 new enqueues.
+    const hPartial = createStitchTestHarness({ graph, storedAssetIds, revision: '12' });
+    const reqPartial = {
+      requestId: 'req-partial-sibling-retry',
+      workspaceId: hPartial.wsId,
+      memberId: 'm-1',
+      projectId: hPartial.projectId,
+      canvasId: hPartial.canvasId,
+      nodeIds: ['ed_ep1', 'ed_ep2'],
+    };
+
+    const initBatchRes = await hPartial.app.request(`/projects/${hPartial.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hPartial.headers(),
+      body: JSON.stringify(reqPartial),
+    });
+    assert.equal(initBatchRes.status, 202);
+    const initBatchBody = (await initBatchRes.json()) as TvInternalEditorStitchResponse;
+    const ep1Job0 = initBatchBody.jobs?.find(j => j.nodeId === 'ed_ep1')!;
+    const ep2Job0 = initBatchBody.jobs?.find(j => j.nodeId === 'ed_ep2')!;
+    assert.equal(hPartial.jobs.length, 2);
+    assert.equal(hPartial.enqueuedMedia.length, 2);
+
+    // ed_ep1 succeeds while ed_ep2 fails on the same canvas revision
+    hPartial.jobs.find(j => j.jobId === ep1Job0.jobId)!.status = 'succeeded';
+    hPartial.jobs.find(j => j.jobId === ep2Job0.jobId)!.status = 'failed';
+
+    const partialRetryRes = await hPartial.app.request(`/projects/${hPartial.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hPartial.headers(),
+      body: JSON.stringify(reqPartial),
+    });
+    assert.equal(partialRetryRes.status, 202);
+    const partialRetryBody = (await partialRetryRes.json()) as TvInternalEditorStitchResponse;
+    assert.deepEqual(partialRetryBody.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.equal(partialRetryBody.jobs?.length, 2);
+    const ep1AfterRetry = partialRetryBody.jobs?.find(j => j.nodeId === 'ed_ep1')!;
+    const ep2AfterRetry = partialRetryBody.jobs?.find(j => j.nodeId === 'ed_ep2')!;
+    assert.equal(ep1AfterRetry.jobId, ep1Job0.jobId, 'Must reuse already-succeeded ed_ep1 job');
+    assert.equal(ep1AfterRetry.runId, initBatchBody.executedRunId);
+    assert.equal(ep1AfterRetry.status, 'succeeded');
+    assert.equal(ep1AfterRetry.reused, true);
+    assert.notEqual(ep2AfterRetry.jobId, ep2Job0.jobId, 'Must create a fresh retry job for failed ed_ep2');
+    assert.equal(ep2AfterRetry.runId, `${initBatchBody.executedRunId}:retry:1`);
+    assert.equal(ep2AfterRetry.status, 'queued');
+    assert.equal(ep2AfterRetry.reused, false);
+    assert.equal(partialRetryBody.jobId, ep2AfterRetry.jobId);
+    assert.equal(partialRetryBody.nodeId, 'ed_ep2');
+    assert.equal(partialRetryBody.runId, ep2AfterRetry.runId);
+    assert.equal(partialRetryBody.executedRunId, ep2AfterRetry.runId);
+    assert.equal(hPartial.jobs.length, 3, 'Partial retry must insert ONLY 1 new job for failed ed_ep2');
+    assert.equal(hPartial.enqueuedMedia.length, 3, 'Partial retry must enqueue ONLY 1 new FFmpeg job');
+    assert.equal((hPartial.enqueuedMedia[2] as StitchMediaJob).nodeId, 'ed_ep2');
+
+    // ed_ep2 retry succeeds -> replaying same requestId returns both succeeded jobs with 0 new jobs / 0 enqueues
+    hPartial.jobs.find(j => j.jobId === ep2AfterRetry.jobId)!.status = 'succeeded';
+    const partialReplayRes = await hPartial.app.request(`/projects/${hPartial.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hPartial.headers(),
+      body: JSON.stringify(reqPartial),
+    });
+    assert.equal(partialReplayRes.status, 202);
+    const partialReplayBody = (await partialReplayRes.json()) as TvInternalEditorStitchResponse;
+    assert.deepEqual(partialReplayBody.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.deepEqual(partialReplayBody.jobIds, [ep1Job0.jobId, ep2AfterRetry.jobId]);
+    assert.equal(partialReplayBody.jobs?.find(j => j.nodeId === 'ed_ep1')?.status, 'succeeded');
+    assert.equal(partialReplayBody.jobs?.find(j => j.nodeId === 'ed_ep2')?.status, 'succeeded');
+    assert.equal(partialReplayBody.jobs?.every(j => j.reused === true), true);
+    assert.equal(partialReplayBody.jobId, ep2AfterRetry.jobId);
+    assert.equal(partialReplayBody.runId, ep2AfterRetry.runId);
+    assert.equal(partialReplayBody.executedRunId, ep2AfterRetry.runId);
+    assert.equal(hPartial.jobs.length, 3, 'Replay after partial retry succeeded must insert 0 new jobs');
+    assert.equal(hPartial.enqueuedMedia.length, 3, 'Replay after partial retry succeeded must enqueue 0 new jobs');
+
+    // 3. Failed deterministic run retried while an external active job is running -> persists retry marker so
+    //    replay after external job finishes returns that succeeded job instead of looping on the old failed job.
+    const hRetryAllReused = createStitchTestHarness({ graph, storedAssetIds, revision: '12' });
+    const reqExternalTakeover = {
+      requestId: 'req-retry-reuses-external',
+      workspaceId: hRetryAllReused.wsId,
+      memberId: 'm-1',
+      projectId: hRetryAllReused.projectId,
+      canvasId: hRetryAllReused.canvasId,
+      nodeId: 'ed_ep1',
+    };
+    const failInitRes = await hRetryAllReused.app.request(`/projects/${hRetryAllReused.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hRetryAllReused.headers(),
+      body: JSON.stringify(reqExternalTakeover),
+    });
+    assert.equal(failInitRes.status, 202);
+    const failInitBody = (await failInitRes.json()) as TvInternalEditorStitchResponse;
+    hRetryAllReused.jobs.find(j => j.jobId === failInitBody.jobId)!.status = 'failed';
+
+    // Another request starts an active stitch for ed_ep1 on revision 12
+    const externalRes = await hRetryAllReused.app.request(`/projects/${hRetryAllReused.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hRetryAllReused.headers(),
+      body: JSON.stringify({
+        workspaceId: hRetryAllReused.wsId,
+        memberId: 'm-1',
+        projectId: hRetryAllReused.projectId,
+        canvasId: hRetryAllReused.canvasId,
+        nodeId: 'ed_ep1',
+      }),
+    });
+    assert.equal(externalRes.status, 202);
+    const externalBody = (await externalRes.json()) as TvInternalEditorStitchResponse;
+    assert.equal(hRetryAllReused.enqueuedMedia.length, 2);
+
+    // Retry the failed requestId -> reuses active external job and writes attempt-1 marker
+    const takeoverRetryRes = await hRetryAllReused.app.request(`/projects/${hRetryAllReused.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hRetryAllReused.headers(),
+      body: JSON.stringify(reqExternalTakeover),
+    });
+    assert.equal(takeoverRetryRes.status, 202);
+    const takeoverRetryBody = (await takeoverRetryRes.json()) as TvInternalEditorStitchResponse;
+    assert.equal(takeoverRetryBody.jobId, externalBody.jobId);
+    assert.equal(takeoverRetryBody.jobs?.[0]?.reused, true);
+    assert.equal(hRetryAllReused.enqueuedMedia.length, 2);
+
+    // External job finishes -> replay same requestId resolves the succeeded external job (0 new enqueues!)
+    hRetryAllReused.jobs.find(j => j.jobId === externalBody.jobId)!.status = 'succeeded';
+    const takeoverReplayRes = await hRetryAllReused.app.request(`/projects/${hRetryAllReused.projectId}/canvas/stitch`, {
+      method: 'POST',
+      headers: hRetryAllReused.headers(),
+      body: JSON.stringify(reqExternalTakeover),
+    });
+    assert.equal(takeoverReplayRes.status, 202);
+    const takeoverReplayBody = (await takeoverReplayRes.json()) as TvInternalEditorStitchResponse;
+    assert.equal(takeoverReplayBody.jobId, externalBody.jobId);
+    assert.equal(takeoverReplayBody.status, 'succeeded');
+    assert.equal(takeoverReplayBody.jobs?.[0]?.reused, true);
+    assert.equal(hRetryAllReused.enqueuedMedia.length, 2);
   });
 });
