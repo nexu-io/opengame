@@ -14,6 +14,7 @@ import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
 import { resolveCloudSelectionBatch } from './cloudBatchSelection';
 import { runInputTarget } from './runInputTarget';
+import { cloudVideoCheck, videoRecoveryNotice } from './videoRecovery';
 import type { WorkflowErrors } from './runPreflight';
 import { collectRetryableFailedNodeIds, projectCanvasTaskState } from './taskQueueEngine';
 import { canvasKey, isCloudWorkspaceReadOnly, linkBilling, type AppState } from './useAppStore';
@@ -764,18 +765,25 @@ export async function recoverVideoOrder(
   const { store, applyRemoteCanvas, flushBeforeMutation } = ctx;
   const get = store.getState;
   const project = get().getActiveProject();
-  const order = project?.videoOrders?.find(o => o.id === orderId);
-  if (!project || !order || !await flushBeforeMutation(project.id, order.canvasId)) return;
+  if (!project) return;
+  const order = project.videoOrders?.find(o => o.id === orderId)
+    ?? cloudVideoCheck(get().jobs.find(job => job.projectId === project.id && job.id === orderId));
+  if (!order || !await flushBeforeMutation(project.id, order.canvasId)) return;
   const copy = (await import('../i18n/video-orders')).videoOrders[get().locale];
   try {
     const result = await api.recoverVideoOrder(project.id, orderId);
+    const notice = videoRecoveryNotice(getTranslations(get().locale).videoRecovery, result, order);
+    if (notice) {
+      get().pushToast(notice, 'warning');
+      return;
+    }
     if (result.canvas) {
       applyRemoteCanvas(project.id, order.canvasId, result.canvas);
       void get().refreshProjectAssets(project.id);
     }
     if (result.status === 'pending') {
-      get().pushToast(result.waitTimedOut === 'needs_reconciliation' ? copy.reconciling : copy.processing, 'info');
-    } else if (result.status === 'failed') {
+      get().pushToast(copy.processing, 'info');
+    } else if (result.status === 'failed' || result.status === 'cancelled') {
       get().pushToast(copy.failed, 'warning');
     } else {
       get().pushToast(copy.recovered, 'success');

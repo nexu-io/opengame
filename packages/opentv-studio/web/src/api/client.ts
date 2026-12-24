@@ -128,6 +128,17 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   return request<T>(path, init);
 }
 
+export interface VideoRecoveryResult {
+  status: string;
+  waitTimedOut?: boolean | 'needs_reconciliation';
+  canvas?: CanvasDocument;
+  errorCode?: string | null;
+  upstreamTaskId?: string | null;
+  upstreamStatus?: string | null;
+  upstreamPhase?: string | null;
+  safeToRetry?: boolean;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const scope = cloudSignal();
   const surface = detectClientSurface();
@@ -140,7 +151,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(surface === 'desktop' ? { 'X-OpenTV-Surface': 'desktop' } : {}),
       ...(suppressTracking ? { 'X-OpenTV-DNT': '1' } : {}),
       ...trackingHeaders,
-      ...(init?.headers ?? {}),
+      ...init?.headers,
     },
   });
 
@@ -809,7 +820,7 @@ export const api = {
     return unwrap<WorkflowJob[]>(data, 'jobs');
   },
 
-  async recoverVideoOrder(projectId: string, orderId: string): Promise<{ status: string; waitTimedOut?: boolean | 'needs_reconciliation'; canvas?: CanvasDocument }> {
+  async recoverVideoOrder(projectId: string, orderId: string): Promise<VideoRecoveryResult> {
     return request(`/projects/${encodeURIComponent(projectId)}/video-orders/${encodeURIComponent(orderId)}/recover`, {
       method: 'POST', body: '{}',
     });
@@ -1016,9 +1027,7 @@ export const api = {
         edges: CanvasEdge[];
       }>(`/templates/${encodeURIComponent(templateId)}/prepare-insert`, {
         method: 'POST',
-        body: JSON.stringify({
-          ...(targetProjectId ? { targetProjectId } : {}),
-        }),
+        body: JSON.stringify(targetProjectId ? { targetProjectId } : {}),
       });
       if (targetProjectId && res.nodes.length > 0) {
         const nowIso = new Date().toISOString();

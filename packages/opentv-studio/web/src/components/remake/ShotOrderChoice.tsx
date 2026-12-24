@@ -1,7 +1,8 @@
 import { Button } from 'open-design-ui/button';
 import VideoGenerate from 'open-design-ui/icons/video-on-ai-line';
 import { applyNodeOverrides } from '@shared/node-validation';
-import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from '@shared/types';
+import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder, WorkflowJob } from '@shared/types';
+import { cloudVideoCheck } from '../../store/videoRecovery';
 import { outstandingVideoOrder, videoOrderInputsChanged } from '@shared/video-order-inputs';
 import { api, ApiError } from '../../api/client';
 import { videoOrders } from '../../i18n/video-orders';
@@ -13,7 +14,9 @@ export interface ShotRecovery {
   jobId: string;
   label: string;
   pending: boolean;
-  order: VideoOrder;
+  order?: VideoOrder;
+  taskId: string;
+  errorCode?: string | null;
   project: Pick<ProjectMetadata, 'aspectRatio' | 'entities'>;
 }
 
@@ -30,12 +33,18 @@ export function nodePrimaryAssetUrl(projectId: string, node?: CanvasNode): strin
 }
 
 /** The order each shot would check on its next run, as the server decides it. */
-export function shotRecoveries(project: ProjectMetadata, canvasId: string, nodes: CanvasNode[]): ShotRecovery[] {
-  return nodes.flatMap(node => {
+export function shotRecoveries(project: ProjectMetadata, canvasId: string, nodes: CanvasNode[], jobs: WorkflowJob[]): ShotRecovery[] {
+  return nodes.flatMap<ShotRecovery>(node => {
+    const check = cloudVideoCheck(jobs.find(j => j.id === node.data.lastJobId && j.projectId === project.id
+      && j.canvasId === canvasId && j.nodeId === node.id));
+    if (check) return [{
+      id: check.id, nodeId: node.id, jobId: node.data.lastJobId ?? check.id, label: node.data.label, pending: true,
+      taskId: check.taskId, errorCode: check.errorCode, project,
+    }];
     const order = outstandingVideoOrder(project, canvasId, node.id);
     return order ? [{
       id: order.id, nodeId: node.id, jobId: order.jobId ?? order.id, label: node.data.label, pending: order.status === 'pending',
-      order, project: { aspectRatio: project.aspectRatio, entities: project.entities },
+      order, taskId: order.taskId, project: { aspectRatio: project.aspectRatio, entities: project.entities },
     }] : [];
   });
 }
@@ -43,10 +52,10 @@ export function shotRecoveries(project: ProjectMetadata, canvasId: string, nodes
 /** The production model or shot settings differ from the shot's unconfirmed order. */
 export function switchedShotOrder(original: ShotRecovery | undefined, video: CanvasNode | undefined,
   canvas: CanvasDocument | null | undefined, model: string | undefined) {
-  if (!original?.pending || !video || !canvas) return undefined;
+  if (!original?.pending || !original.order || !video || !canvas) return undefined;
   const overrides = model && model !== video.data.model ? { model } : undefined;
   const node = applyNodeOverrides(video, overrides);
-  return videoOrderInputsChanged(original.order, original.project, canvas, node) ? { ...original, overrides } : undefined;
+  return videoOrderInputsChanged(original.order, original.project, canvas, node) ? { ...original, order: original.order, overrides } : undefined;
 }
 
 /** A run with changed settings only checked the original order, which is still unconfirmed. */

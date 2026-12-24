@@ -10,6 +10,12 @@ import { zhStageActors, zhStageRecording } from './stage3d.ts';
 import { openskydiveZh, voiceCompanionZh, voiceLauncherZh } from './openskydive.ts';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 export const zh = {
+  videoRecovery: {
+    uncertain: (id: string) => `原订单（${id}）结果待核查，仍可能扣费。请勿重复下单。`,
+    check: (id: string) => `请先核查原订单（${id}），避免重复下单扣费。`,
+    ended: (id: string) => `云端任务（${id}）已结束，未成功生成视频。请先核查原订单再决定是否重拍。`,
+    succeeded: (id: string) => `原任务（${id}）已在云端成功生成视频。请先核查原视频，避免重复下单扣费。`,
+  },
   quoteSpec: quoteSpec['zh-CN'],
   review: { captions: '字幕', version: '版本', download: '下载' },
   exportTask: zhExportTask, editorSave: zhEditorSave, stageActors: zhStageActors,

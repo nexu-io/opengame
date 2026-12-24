@@ -18,7 +18,7 @@ export interface BlobInfo {
 }
 
 export interface Media {
-  cancel(actor: Attribution, taskId: string): Promise<void>;
+  cancel(actor: Attribution, taskId: string): Promise<'cancelled' | 'not_found' | 'not_cancellable' | 'failed'>;
   save(actor: Attribution, taskId: string): Promise<BlobInfo>;
   saveUrl?(actor: Attribution, url: string, contentType: string): Promise<BlobInfo>;
   saveBytes?(actor: Attribution, bytes: Uint8Array, contentType: string): Promise<BlobInfo>;
@@ -104,9 +104,10 @@ async function download(location: string, signal: AbortSignal): Promise<import('
 
 export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, external = download): Media {
   function call(actor: Attribution, id: string, action: 'cancel' | 'content', signal: AbortSignal) {
-    const path = standaloneApiPrefix + '/v1/media/videos/tasks/' + encodeURIComponent(id) + '/' + action;
+    const path = standaloneApiPrefix + '/v1/media/videos/tasks/' + encodeURIComponent(id)
+      + (action === 'content' ? '/content' : '');
     return request(new URL(path, env.AMR_API_INTERNAL_URL), {
-      method: action === 'cancel' ? 'POST' : 'GET', redirect: 'manual', signal,
+      method: action === 'cancel' ? 'DELETE' : 'GET', redirect: 'manual', signal,
       headers: {
         'x-internal-token': env.AMR_INTERNAL_TOKEN!,
         'x-workspace-team-id': actor.workspaceId,
@@ -141,9 +142,21 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
   }
   return {
     async cancel(actor, taskId) {
-      const result = await call(actor, taskId, 'cancel', AbortSignal.timeout(5000));
-      // Only the subsequent task inspection can confirm cancellation.
-      await result.body?.cancel();
+      let response: Response;
+      try {
+        response = await call(actor, taskId, 'cancel', AbortSignal.timeout(5000));
+      } catch (error) {
+        console.warn('[opentv-video-cancel]', { taskId, outcome: 'failed', error: error instanceof Error ? error.name : 'unknown' });
+        return 'failed';
+      }
+      const { status } = response;
+      await response.body?.cancel().catch(() => {
+        console.warn('[opentv-video-cancel]', { taskId, status, outcome: 'body_cleanup_failed' });
+      });
+      if (response.ok) return 'cancelled';
+      const outcome = status === 404 ? 'not_found' : status === 409 ? 'not_cancellable' : 'failed';
+      console.warn('[opentv-video-cancel]', { taskId, status, outcome });
+      return outcome;
     },
     async save(actor, taskId) {
       const signal = AbortSignal.timeout(120000);

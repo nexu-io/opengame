@@ -1190,7 +1190,7 @@ describe('OPEND-8891: confirmed quote snapshot, post-confirm drift detection, an
           async close() {},
         } as unknown as Transport,
         media: {
-          cancel: async () => {},
+          cancel: async () => 'cancelled' as const,
           save: async () => ({ sha: shaA, size: 8 }),
           readAsset: async (_db: Pool, _ws: string, _proj: string, assetId: string) => {
             if (assetId === 'asset-a') return { bytes: validBytesA, contentType: 'image/png' };

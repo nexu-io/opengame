@@ -115,7 +115,7 @@ async function readBoundedErrorBody(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: unknown; rawMessage: string }> {
+export async function parseUpstreamErrorBody(response: Response): Promise<{ rawCode: unknown; rawMessage: string; payload: Record<string, unknown> | null }> {
   const rawText = await readBoundedErrorBody(response);
   let parsed: Record<string, unknown> | null = null;
   if (rawText.trim().startsWith('{')) {
@@ -147,7 +147,7 @@ export async function parseUpstreamErrorBody(response: Response): Promise<{ rawC
     || (Array.isArray(parsed?.issues) && typeof parsed.issues[0]?.message === 'string' && parsed.issues[0].message)
     || (typeof parsed?.error === 'string' && parsed.error)
     || (!parsed && rawText && !isRawStructuredOrHtml ? rawText : '');
-  return { rawCode, rawMessage };
+  return { rawCode, rawMessage, payload: parsed };
 }
 
 async function parseUpstreamClientError(response: Response): Promise<Denied> {
@@ -429,7 +429,7 @@ export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: Node
   const extractedCaps = extractCloudModelCapabilities(row);
   const mergedCapabilities = speechVoices && (speechVoices.voices.length > 0 || speechVoices.defaultVoice)
     ? {
-        ...(extractedCaps ?? {}),
+        ...extractedCaps,
         ...(speechVoices.voices.length > 0 ? { voices: speechVoices.voices } : {}),
         ...(speechVoices.defaultVoice ? { defaultVoice: speechVoices.defaultVoice } : {}),
       }

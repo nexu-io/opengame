@@ -19,7 +19,7 @@ import Wand2 from 'open-design-ui/icons/magic-line';
 import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import type { AdaptWorkflowResult } from '@shared/remake-types';
-import type { AdaptProductionSettings, CanvasDocument, CanvasNode } from '@shared/types';
+import type { AdaptProductionSettings, CanvasDocument, CanvasNode, WorkflowJob } from '@shared/types';
 import { audioModeLocked, configureProduction, editedPortraitRisk, readProduction, directVideoLocked, supportsDirectVideo } from '@shared/adapt-production';
 import { episodeLimitWarning, planShotTiming } from '@shared/adapt-timing';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
@@ -33,6 +33,7 @@ import { useI18n } from '../../store/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { formatQuoteError, isContentSafetyError } from '../../utils/errorDisplay';
 import { videoOrders } from '../../i18n/video-orders';
+import { videoRecoveryNotice } from '../../store/videoRecovery';
 import { ProductionSettings, useProductionModels } from './ProductionSettings';
 import { isNodeDone, nodePrimaryAssetUrl, ShotOrderChoice, shotRecoveries, switchedOrderError, switchedShotOrder, type ShotRecovery } from './ShotOrderChoice';
 
@@ -120,7 +121,7 @@ export function AdaptProductionStage({
   onAdaptAgain,
 }: AdaptProductionStageProps) {
   const catalog = useProductionModels();
-  const t = useI18n().remake.studio;
+  const { remake: { studio: t }, videoRecovery } = useI18n();
   const pushToast = useAppStore((s) => s.pushToast);
   const displayedAccount = useAppStore(s => s.accountStatus);
   const resolveScope = async () => {
@@ -142,6 +143,7 @@ export function AdaptProductionStage({
   const [frameEdits, setFrameEdits] = useState<Record<string, string>>({});
   const [jobStarted, setJobStarted] = useState<number>();
   const [recoveries, setRecoveries] = useState<ShotRecovery[]>([]);
+  const [videoJobs, setVideoJobs] = useState<WorkflowJob[]>([]);
   const recovery = recoveries[0];
   const [retrieving, setRetrieving] = useState(false);
   const [nodeProgress, setNodeProgress] = useState<string>();
@@ -183,6 +185,7 @@ export function AdaptProductionStage({
         const starts = activeJobs.map(job => Date.parse(job.startedAt)).filter(Number.isFinite);
         setJobStarted(starts.length ? Math.min(...starts) : undefined);
         setCanvas(next);
+        setVideoJobs(jobs);
         setServerRunning(hasActiveJob);
         setBatchId(activeJobs.find(j => j.kind === 'workflow')?.id);
         const nodeJobs = activeJobs.filter(j => j.kind === 'node' && j.nodeId);
@@ -236,29 +239,34 @@ export function AdaptProductionStage({
     if (!candidates.length) return;
     void api.getProject(workflow.projectId).then(({ project }) => {
       if (!current) return;
-      setRecoveries(shotRecoveries(project, workflow.canvasId, candidates));
+      setRecoveries(shotRecoveries(project, workflow.canvasId, candidates, videoJobs));
     }).catch(() => {});
     return () => { current = false; };
-  }, [canvas, isGenerating, workflow.projectId, workflow.canvasId]);
+  }, [canvas, videoJobs, isGenerating, workflow.projectId, workflow.canvasId]);
 
-  const retrieveOriginal = async (orderId: string) => {
+  const retrieveOriginal = async (original: ShotRecovery) => {
     if (busy) return;
     setRetrieving(true);
     setStageError(null);
     try {
       await resolveScope();
-      const result = await api.recoverVideoOrder(workflow.projectId, orderId);
+      const result = await api.recoverVideoOrder(workflow.projectId, original.id);
       await refreshCanvas();
-      if (result.status === 'failed') {
-        if (mountedRef.current) setStageError('云端确认原订单未完成，可重新拍摄这一镜。');
+      const notice = videoRecoveryNotice(videoRecovery, result, original);
+      if (notice) {
+        if (mountedRef.current) pushToast(notice, 'warning');
+        return;
+      }
+      const copy = videoOrders[useAppStore.getState().locale];
+      if (result.status === 'failed' || result.status === 'cancelled') {
+        if (mountedRef.current) setStageError(copy.failed);
         return;
       }
       if (result.status !== 'saved') {
-        const unconfirmed = result.waitTimedOut === 'needs_reconciliation' ? videoOrders[useAppStore.getState().locale].reconciling : undefined;
-        if (mountedRef.current) pushToast(unconfirmed ?? '原订单尚未完成，请稍后再查。本次没有重新下单。', 'info');
+        if (mountedRef.current) pushToast(copy.processing, 'info');
         return;
       }
-      if (mountedRef.current) pushToast('已取回原视频，可继续拍摄。', 'success');
+      if (mountedRef.current) pushToast(copy.recovered, 'success');
     } catch (error) {
       if (mountedRef.current) setStageError(error instanceof ApiError && error.status === 403
         ? '请切回提交原订单的账号和工作区再取回视频。' : submissionError(error));
@@ -695,6 +703,7 @@ export function AdaptProductionStage({
   const formatNums = (nums: number[]) => (nums.length ? `（第 ${nums.map((n) => `#${n}`).join('、')} 镜）` : '');
 
   const activeStepSummary = (() => {
+    if (recovery?.errorCode && !isGenerating) return videoRecovery.check(recovery.taskId);
     if (retrieving) return '正在核对原订单并取回已完成的视频…';
     if (recovery?.pending && !isGenerating) return recovery.label + ' 已提交，结果待确认。请先查询原订单，避免重复下单。';
     if (recovery && !isGenerating) return recovery.label + ' 已在云端生成，可取回原视频，无需重新下单。';
@@ -823,7 +832,7 @@ export function AdaptProductionStage({
             {retrieving ? (
               <Button type="button" size="lg" disabled loading>正在核对原订单</Button>
             ) : !busy && recovery ? (
-              <Button type="button" variant="primary" size="lg" onClick={() => retrieveOriginal(recovery.id)}
+              <Button type="button" variant="primary" size="lg" onClick={() => retrieveOriginal(recovery)}
                 data-testid="adapt-recover-video" icon={<Download size={14} aria-hidden="true" />}>
                 {recovery.pending ? '查询原订单' : '取回原视频'}
               </Button>
@@ -1227,7 +1236,8 @@ export function AdaptProductionStage({
                   ) : checkingOrder ? (
                     <p className="adp-note">本轮结束后可查询原订单，暂时无需重拍。</p>
                   ) : switched ? null : original ? (
-                    <p className="adp-note">{original.pending ? '订单待确认，查询后可取回已生成的视频。' : '云端已生成，取回原视频即可继续。'}</p>
+                    <p className="adp-note">{original.errorCode ? videoRecovery.check(original.taskId)
+                      : original.pending ? '订单待确认，查询后可取回已生成的视频。' : '云端已生成，取回原视频即可继续。'}</p>
                   ) : !redrawn && errNode ? (
                     <p className="adp-prod-shot-err">{humanizeNodeError(errNode.data.errorMessage, errNode.data.errorCode)}</p>
                   ) : review?.status === 'unavailable' ? (
@@ -1278,13 +1288,13 @@ export function AdaptProductionStage({
                         onClick={() => setRevision({ number: num, note: '' })}>导演调整这一镜</Button>
                     )}
                     {checkingOrder ? null : switched && vidNode ? (
-                      <ShotOrderChoice number={num} order={switched.order} busy={busy} onCheck={() => retrieveOriginal(switched.id)}
+                      <ShotOrderChoice number={num} order={switched.order} busy={busy} onCheck={() => retrieveOriginal(switched)}
                         onConfirmNew={() => void handleRunSingleNode(vidNode.id, switched.overrides, undefined, switched.id)} />
                     ) : original ? (
                       <Button type="button" variant="secondary" size="sm" disabled={busy}
                         data-testid={'adapt-recover-video-' + num}
                         aria-label={'第 ' + num + ' 镜' + (original.pending ? '查询原订单' : '取回原视频')}
-                        onClick={() => retrieveOriginal(original.id)}>
+                        onClick={() => retrieveOriginal(original)}>
                         {original.pending ? '查询原订单' : '取回原视频'}
                       </Button>
                     ) : policyHold && (!adjustable || errNode !== vidNode) ? (

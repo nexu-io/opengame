@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { Pool } from 'pg';
+import { isInspectableVideoFailure } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import type { Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { browserCanvas } from '../../failure-response.ts';
@@ -7,28 +8,20 @@ import { readCanvas } from '../../db/index.ts';
 import { checkTvProjectAccess } from './common.ts';
 
 type VideoOrderRow = {
-  workspaceId: string;
-  jobId: string;
-  projectId: string;
   canvasId: string;
-  nodeId: string;
   idempotencyKey: string;
-  requestBodySha256: string;
+  errorCode: string | null;
   taskId: string | null;
   modality: string | null;
   orderStatus: string;
   jobStatus: string;
 };
 
-/**
- * Cloud recovery & idempotent reconciliation handler for
- * `POST /api/opentv/projects/:project/video-orders/:orderId/recover` (OPEND-8424 / OTVC-57).
- *
- * Matches the desktop `recoverVideoOrder` response contract
- * (`{ status, waitTimedOut?, canvas? }`) while safely reconciling `submitting` /
- * `request_state_unknown` orders against AMR's idempotent receipt/inspect endpoints
- * and accelerating worker inspection via `inspect_at = now()`.
- */
+function diagnosticToken(value: unknown) {
+  const token = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return /^[a-z0-9_-]{1,80}$/.test(token) ? token : null;
+}
+
 export async function recoverCloudVideoOrder(
   c: Context<CloudEnv>,
   db: Pool,
@@ -47,13 +40,9 @@ export async function recoverCloudVideoOrder(
   }
 
   const { rows } = await db.query<VideoOrderRow>(
-    `SELECT o.workspace_id AS "workspaceId",
-            o.job_id AS "jobId",
-            r.project_id AS "projectId",
-            r.canvas_id AS "canvasId",
-            j.node_id AS "nodeId",
+    `SELECT r.canvas_id AS "canvasId",
             o.idempotency_key AS "idempotencyKey",
-            o.request_body_sha256 AS "requestBodySha256",
+            j.error_code AS "errorCode",
             o.task_id AS "taskId",
             o.modality, o.status AS "orderStatus",
             j.status AS "jobStatus"
@@ -80,105 +69,63 @@ export async function recoverCloudVideoOrder(
   if (row.orderStatus === 'succeeded' || row.jobStatus === 'succeeded') {
     return c.json({ status: 'saved', canvas: await loadCanvas() });
   }
-  if (row.orderStatus === 'failed' || row.orderStatus === 'cancelled') {
+  const failed = row.orderStatus === 'failed';
+  const taskId = row.taskId?.trim();
+  const uncertain = failed && isInspectableVideoFailure(row.errorCode);
+  if (row.orderStatus === 'cancelled' || (failed && !uncertain)) {
     return c.json({ status: row.orderStatus, canvas: await loadCanvas() });
   }
-
   if (row.modality && row.modality !== 'video') {
     return c.json({ error: 'Not a video order' }, 400);
   }
 
-  // Wake the generation worker immediately for active/uncertain orders.
-  await db.query(
-    `UPDATE tv_video_orders
-     SET inspect_at = now()
-     WHERE workspace_id = $1 AND idempotency_key = $2
-       AND status IN ('submitting', 'queued', 'running', 'cancelling')`,
-    [actor.workspaceId, row.idempotencyKey],
-  );
-
-  if (amr) {
-    try {
-      const upstream = row.taskId
-        ? await amr.inspect(actor, row.taskId, 'video')
-        : await amr.receipt(actor, row.idempotencyKey, row.requestBodySha256, 'video');
-
-      if (upstream.status === 404 && row.orderStatus === 'submitting' && !row.taskId) {
-        await db.query(
-          `UPDATE tv_video_orders SET status = 'failed' WHERE workspace_id = $1 AND idempotency_key = $2 AND status = 'submitting'`,
-          [actor.workspaceId, row.idempotencyKey],
-        );
-        await db.query(
-          `UPDATE tv_jobs SET status = 'failed', error_code = 'ORDER_NOT_FOUND_UPSTREAM',
-             error_message = 'Upstream video task was not found during recovery reconciliation.'
-           WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued', 'submitting')`,
-          [actor.workspaceId, row.jobId],
-        );
-        return c.json({ status: 'failed', canvas: await loadCanvas() });
-      }
-
-      if (upstream.ok) {
-        const data = (await upstream.json().catch(() => ({}))) as {
-          task_id?: unknown;
-          status?: unknown;
-        };
-        const upstreamTaskId = typeof data.task_id === 'string' && data.task_id.trim()
-          ? data.task_id.trim()
-          : row.taskId;
-        const rawState = typeof data.status === 'string' ? data.status.trim().toLowerCase() : '';
-        if (rawState === 'failed' || rawState === 'expired') {
-          await db.query(
-            `UPDATE tv_video_orders SET status = 'failed', task_id = COALESCE(task_id, $3)
-             WHERE workspace_id = $1 AND idempotency_key = $2 AND status IN ('submitting', 'queued', 'running', 'cancelling')`,
-            [actor.workspaceId, row.idempotencyKey, upstreamTaskId],
-          );
-          await db.query(
-            `UPDATE tv_jobs SET status = 'failed', error_code = 'UPSTREAM_VIDEO_FAILED',
-               error_message = 'Upstream video generation failed.'
-             WHERE workspace_id = $1 AND job_id = $2 AND status NOT IN ('succeeded', 'failed', 'cancelled')`,
-            [actor.workspaceId, row.jobId],
-          );
-          return c.json({ status: 'failed', canvas: await loadCanvas() });
-        }
-        if (rawState === 'cancelled' || rawState === 'canceled') {
-          await db.query(
-            `UPDATE tv_video_orders SET status = 'cancelled', task_id = COALESCE(task_id, $3)
-             WHERE workspace_id = $1 AND idempotency_key = $2 AND status IN ('submitting', 'queued', 'running', 'cancelling')`,
-            [actor.workspaceId, row.idempotencyKey, upstreamTaskId],
-          );
-          await db.query(
-            `UPDATE tv_jobs SET status = 'cancelled'
-             WHERE workspace_id = $1 AND job_id = $2 AND status NOT IN ('succeeded', 'failed', 'cancelled')`,
-            [actor.workspaceId, row.jobId],
-          );
-          return c.json({ status: 'cancelled', canvas: await loadCanvas() });
-        }
-        if (upstreamTaskId && (rawState === 'queued' || rawState === 'running' || rawState === 'processing' || rawState === 'pending' || rawState === 'succeeded')) {
-          const nextOrderStatus = rawState === 'queued' || rawState === 'pending' ? 'queued' : 'running';
-          await db.query(
-            `UPDATE tv_video_orders SET task_id = COALESCE(task_id, $3), status = $4, inspect_at = now()
-             WHERE workspace_id = $1 AND idempotency_key = $2 AND status IN ('submitting', 'queued', 'running')`,
-            [actor.workspaceId, row.idempotencyKey, upstreamTaskId, nextOrderStatus],
-          );
-          await db.query(
-            `UPDATE tv_jobs SET status = 'running'
-             WHERE workspace_id = $1 AND job_id = $2 AND status IN ('queued', 'submitting')`,
-            [actor.workspaceId, row.jobId],
-          );
-          return c.json({
-            status: nextOrderStatus,
-            waitTimedOut: false,
-            ...(rawState === 'succeeded' ? { recovering: true } : {}),
-          });
-        }
-      }
-    } catch {
-      // Fall through: inspect_at = now() already scheduled worker reconciliation.
+  // Only the worker has the outbound fingerprint and knows when the submission lease expires.
+  if (!taskId) {
+    if (uncertain) {
+      return c.json({ status: 'failed', errorCode: row.errorCode, safeToRetry: false, upstreamTaskId: null,
+        waitTimedOut: 'needs_reconciliation', canvas: await loadCanvas() });
     }
+    return c.json({ status: 'pending', safeToRetry: false, waitTimedOut: row.orderStatus === 'submitting' ? 'needs_reconciliation' : false });
+  }
+  if (taskId === '.' || taskId === '..') return c.json({ error: 'Invalid video task ID' }, 502);
+  if (!failed) {
+    // Expedite only the normal poll interval, never a worker's inspection or download lease.
+    await db.query(
+      `UPDATE tv_video_orders SET inspect_at = now()
+       WHERE workspace_id = $1 AND idempotency_key = $2 AND task_id = $3
+         AND inspect_at <= now() + interval '2.5 seconds'
+         AND status IN ('submitting', 'queued', 'running', 'cancelling')`,
+      [actor.workspaceId, row.idempotencyKey, taskId],
+    );
   }
 
+  // A late upstream success is diagnostic only. The worker owns writeback, slot release and DAG advancement.
+  if (!amr) return c.json({ error: 'Video task inspection unavailable' }, 503);
+  let upstream: Response;
+  try {
+    upstream = await amr.inspect(actor, taskId, 'video');
+  } catch (error) {
+    console.warn('[opentv-video-inspect]', { taskId, error: error instanceof Error ? error.name : 'unknown' });
+    return c.json({ error: 'Video task inspection failed' }, 502);
+  }
+  if (!upstream.ok) {
+    await upstream.body?.cancel();
+    return c.json({ error: 'Video task inspection failed', upstreamHttpStatus: upstream.status }, 502);
+  }
+  const data = await upstream.json().catch(() => null);
+  const upstreamStatus = diagnosticToken(data?.status);
+  const upstreamPhase = diagnosticToken(data?.phase);
+  const returnedId = typeof data?.task_id === 'string' ? data.task_id.trim() : '';
+  if (!upstreamStatus || (returnedId && returnedId !== taskId)) {
+    return c.json({ error: 'Invalid upstream video task response' }, 502);
+  }
   return c.json({
-    status: row.orderStatus,
-    waitTimedOut: row.orderStatus === 'submitting' ? 'needs_reconciliation' : false,
+    status: failed ? 'failed' : 'pending',
+    safeToRetry: false,
+    ...(uncertain ? { errorCode: row.errorCode } : {}),
+    upstreamTaskId: taskId,
+    upstreamStatus,
+    upstreamPhase,
+    waitTimedOut: upstreamPhase === 'needs_reconciliation' ? 'needs_reconciliation' : false,
   });
 }

@@ -214,26 +214,18 @@ async function loadReceiptRef(
   return fallback;
 }
 
-function extractTaskIdFromUnknown409Text(rawText: string): string | null {
-  let parsed: Record<string, unknown> | undefined;
-  try {
-    const json = JSON.parse(rawText);
-    if (json && typeof json === 'object' && !Array.isArray(json)) {
-      parsed = json as Record<string, unknown>;
-    }
-  } catch {
-    // plain text
-  }
+function responseTaskId(parsed: Record<string, unknown> | null): string | null {
   const nestedData = parsed?.data && typeof parsed.data === 'object' ? (parsed.data as Record<string, unknown>) : undefined;
   const nestedErr = parsed?.error && typeof parsed.error === 'object' ? (parsed.error as Record<string, unknown>) : undefined;
   const rawTaskId =
-    parsed?.task_id
+    parsed?.original_task_id
+    ?? parsed?.task_id
     ?? parsed?.taskId
     ?? nestedData?.task_id
     ?? nestedData?.taskId
+    ?? nestedErr?.original_task_id
     ?? nestedErr?.task_id
-    ?? nestedErr?.taskId
-    ?? rawText.match(/\b(?:vwt|iwt|awt)_[A-Za-z0-9_-]+\b/)?.[0];
+    ?? nestedErr?.taskId;
   if (typeof rawTaskId !== 'string') return null;
   const trimmed = rawTaskId.trim();
   return trimmed && trimmed !== '.' && trimmed !== '..' ? trimmed : null;
@@ -680,7 +672,6 @@ async function requeueTransientOrder(
   order: Order,
   failedTaskId: string | null,
   services: Services,
-  maxAttempts = MAX_TRANSIENT_ORDER_ATTEMPTS,
 ): Promise<boolean> {
   const { workspaceId: ws, job_id: job } = order;
   const scheduled = await transaction(db, async (cx) => {
@@ -696,7 +687,7 @@ async function requeueTransientOrder(
       [ws, job],
     );
     const attempts = Number(countRow?.attempts ?? 1);
-    if (!Number.isFinite(attempts) || attempts >= maxAttempts) {
+    if (!Number.isFinite(attempts) || attempts >= MAX_TRANSIENT_ORDER_ATTEMPTS) {
       return null;
     }
     const failed = await cx.query<{
@@ -900,6 +891,21 @@ function completionText(payload: Record<string, unknown>): string {
   return content.map(part => part?.type === 'text' && typeof part.text === 'string' ? part.text : '').join('');
 }
 
+const reusedKeyFailure = {
+  code: 'UPSTREAM_IDEMPOTENCY_KEY_REUSED',
+  message: 'A different request already used this key. No new request was submitted. Check the original task before retrying.',
+};
+
+async function finishUnknownRequest(
+  db: Pool, order: Order, services: Services | undefined, modality: AmrMediaModality, task: string | null,
+) {
+  // ADR 0005: an unknown submission may have been billed, even when AMR returns a task ID.
+  await finish(db, order, 'failed', task, services, { modality }, {
+    code: 'UPSTREAM_REQUEST_STATE_UNKNOWN',
+    message: 'OpenDesign could not confirm whether this request ran, so it was not resubmitted. Inspect the original task before retrying.',
+  });
+}
+
 async function persist(
   db: Pool,
   order: Order,
@@ -909,52 +915,23 @@ async function persist(
   phase: 'submit' | 'poll',
 ) {
   if (!response.ok) {
-    // On HTTP 409 request_state_unknown during submit, AMR may already include a created task_id
-    // in the body. Bind it immediately so the 2.5s poller tracks the live task instead of losing it.
-    let recovered409TaskId: string | null = null;
-    if (phase === 'submit' && response.status === 409 && !order.task_id && modality !== 'text') {
-      try {
-        const clonedText = await response.clone().text();
-        recovered409TaskId = extractTaskIdFromUnknown409Text(clonedText);
-      } catch {
-        recovered409TaskId = null;
+    const { rawCode, rawMessage, payload } = await parseUpstreamErrorBody(response);
+    const failure = upstreamFailure(response.status, rawCode, rawMessage);
+    if (response.status === 409) {
+      const code = failure.code.trim().toLowerCase();
+      const task = order.task_id ?? responseTaskId(payload);
+      if (code === 'request_state_unknown' || payload?.error === 'request_state_unknown') {
+        return finishUnknownRequest(db, order, services, modality, task);
       }
-    }
-    const failure = await extractAmrError(response);
-    if (recovered409TaskId && /request_state_unknown/i.test(failure.code)) {
-      await db.query(`WITH locked AS (
-        SELECT j.workspace_id, j.job_id FROM tv_jobs j JOIN tv_video_orders o USING (workspace_id,job_id)
-        WHERE o.idempotency_key=$1 FOR UPDATE OF j
-      ), changed AS (
-        UPDATE tv_video_orders o SET task_id=$2, status=CASE WHEN o.status='cancelling' THEN o.status ELSE 'running' END,
-          uncertain_since=NULL, inspect_at=now()+interval '2.5 seconds'
-        FROM locked l WHERE o.workspace_id=l.workspace_id AND o.job_id=l.job_id AND o.idempotency_key=$1
-          AND (o.status=$3 OR o.status='cancelling') AND (o.task_id IS NULL OR o.task_id=$2)
-        RETURNING o.workspace_id,o.job_id
-      )
-      UPDATE tv_jobs j SET status='running', error_code=NULL, error_message=NULL FROM changed c
-        WHERE j.workspace_id=c.workspace_id AND j.job_id=c.job_id
-          AND (j.status='submitting' OR (j.status='running' AND j.error_code IS NOT NULL))`,
-        [order.idempotency_key, recovered409TaskId, order.status]);
-      if (services) await advance(db, services.bus, order.workspaceId, order.run_id);
-      return;
-    }
-    // Receipt poll 404 with explicit AMR `*_submission_not_found`: AMR definitively confirmed no
-    // task or charge exists for this idempotency key. Requeue once on transient pre-receipt drops
-    // (never blindly on request_state_unknown), or fail cleanly instead of hanging 15 minutes.
-    if (
-      phase === 'poll'
-      && !order.task_id
-      && response.status === 404
-      && /submission_not_found|order_not_found/i.test(failure.code)
-    ) {
-      const priorWasUnknownState = /request_state_unknown/i.test(order.prior_error_code ?? '');
-      if (!priorWasUnknownState && services && await requeueTransientOrder(db, order, null, services, 2)) {
-        return;
+      if (code === 'idempotency_key_reused') {
+        // A different fingerprint owns the original result. Keep its ID for read-only inspection.
+        return finish(db, order, 'failed', task, services, { modality }, reusedKeyFailure);
       }
-      if (!priorWasUnknownState || (order.uncertain_ms ?? 0) >= 45_000) {
-        await finish(db, order, 'failed', null, services, { modality }, failure);
-        return;
+      if (code === 'request_in_progress' || code === 'output_recovery_pending') {
+        if (task && !order.task_id && modality !== 'text') return trackTask(db, order, services, task, 'running');
+        return recordUncertainOutcome(db, order, services, modality, failure, phase, {
+          code: 'GENERATION_RESULT_UNCONFIRMED', message: 'The original request is still pending. Check it before retrying.',
+        });
       }
     }
     // Initial submission 4xx rejections (except 404/408/409/429) are guaranteed non-billed permanent failures.
@@ -967,8 +944,7 @@ async function persist(
       && Boolean(order.task_id)
       && response.status >= 400 && response.status < 500
       && ![401, 403, 408, 429].includes(response.status);
-    // A failed lookup says nothing about the result of an accepted task. Keep the
-    // original code while reconciling (notably request_state_unknown above).
+    // A receipt 404 can mean a fingerprint mismatch. It never authorizes a fresh submission.
     const unconfirmed = { code: 'GENERATION_RESULT_UNCONFIRMED', message: failure.message };
     if (terminalSubmit4xx || terminalPoll4xx) {
       await finish(db, order, 'failed', order.task_id, services, { modality }, terminalSubmit4xx ? failure : unconfirmed, phase);
@@ -1021,6 +997,24 @@ async function persist(
     return;
   }
 
+  const returnedId = typeof payload.task_id === 'string' ? payload.task_id.trim() : '';
+  const mismatched = order.task_id && returnedId && returnedId !== order.task_id;
+  if (typeof payload.phase === 'string' && payload.phase.trim().toLowerCase() === 'needs_reconciliation') {
+    // A conflicting ID must never replace the order's binding or keep an ambiguous task polling.
+    if (mismatched) {
+      return finish(db, order, 'failed', order.task_id, services, { modality }, {
+        code: 'UPSTREAM_REQUEST_STATE_UNKNOWN',
+        message: 'The task ID did not match the original request. It was not resubmitted. Inspect the original task before retrying.',
+      });
+    }
+    return finishUnknownRequest(db, order, services, modality, order.task_id ?? responseTaskId(payload));
+  }
+  if (mismatched) {
+    return recordUncertainOutcome(db, order, services, modality, {
+      code: 'INVALID_UPSTREAM_TASK', message: 'Generation returned a mismatched task ID.',
+    });
+  }
+
   const assets = Array.isArray(payload.assets)
     ? (payload.assets as Array<{ url?: string; content_type?: string }>)
     : Array.isArray(payload.data)
@@ -1040,7 +1034,7 @@ async function persist(
     return;
   }
 
-  const id = (typeof payload.task_id === 'string' ? payload.task_id : undefined) ?? order.task_id;
+  const id = returnedId || order.task_id;
   const status = typeof payload.status === 'string' ? payload.status.trim().toLowerCase() : undefined;
   const state = status === 'expired' ? 'failed' : status === 'canceled' ? 'cancelled' : status ?? 'queued';
   if (!id && (state === 'failed' || payload.error)) {
@@ -1051,7 +1045,7 @@ async function persist(
     await finish(db, order, 'failed', null, services, { modality }, failure, phase);
     return;
   }
-  if (!id || id === '.' || id === '..' || (order.task_id && order.task_id !== id)) {
+  if (!id || id === '.' || id === '..') {
     await recordUncertainOutcome(db, order, services, modality, {
       code: 'INVALID_UPSTREAM_TASK', message: 'Generation returned a missing or mismatched task ID.',
     });
@@ -1087,15 +1081,16 @@ async function persist(
     && Number.isFinite(order.run_age_ms)
     && order.run_age_ms >= resolveMaxAsyncTaskRuntimeMs()
   ) {
-    if (services) {
-      await services.media.cancel(order, id).catch(() => {
-        // fail-open: best-effort upstream cancel when watchdog times out a stuck task
-      });
+    const cancelling = order.status === 'cancelling';
+    let cancelled = cancelling && modality !== 'video';
+    if (services && modality === 'video' && !(cancelling && order.task_id)) {
+      const outcome = await services.media.cancel(order, id);
+      cancelled = cancelling && outcome === 'cancelled';
     }
     await finish(
       db,
       order,
-      order.status === 'cancelling' ? 'cancelled' : 'failed',
+      cancelled ? 'cancelled' : 'failed',
       id,
       services,
       { modality },
@@ -1107,6 +1102,10 @@ async function persist(
     return;
   }
 
+  await trackTask(db, order, services, id, normalizedState);
+}
+
+async function trackTask(db: Pool, order: Order, services: Services | undefined, id: string, normalizedState: 'queued' | 'running') {
   // Keep a late task ID even if cancel raced the POST. Never revive a cancelled job.
   await db.query(`WITH locked AS (
     SELECT j.workspace_id, j.job_id FROM tv_jobs j JOIN tv_video_orders o USING (workspace_id,job_id)
@@ -1683,14 +1682,20 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
         });
         return;
       }
-      let cancelError: unknown;
-      if (order.task_id && order.status === 'cancelling' && services) {
-        // A cancellation transport error must not hide an already paid result.
-        try {
-          await services.media.cancel(order, order.task_id);
-        } catch (error) {
-          cancelError = error;
+      // Older workers left these conflicts active. Never turn them into a new paid order.
+      const prior = order.prior_error_code?.toLowerCase();
+      if (prior === 'request_state_unknown' || prior === 'upstream_request_state_unknown') {
+        return finishUnknownRequest(db, order, services, modality, order.task_id);
+      }
+      if (prior === 'idempotency_key_reused' || prior === 'upstream_idempotency_key_reused') {
+        return finish(db, order, 'failed', order.task_id, services, { modality }, reusedKeyFailure);
+      }
+      if (modality === 'video' && order.task_id && order.status === 'cancelling' && services) {
+        const outcome = await services.media.cancel(order, order.task_id);
+        if (outcome === 'cancelled') {
+          return finish(db, order, 'cancelled', order.task_id, services, { modality });
         }
+        // A rejected or failed cancellation can still have a paid result.
       }
       let response: Response;
       try {
@@ -1705,7 +1710,6 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
         throw error;
       }
       await persistResponse(db, order, response, services, modality, 'poll');
-      if (cancelError) throw cancelError;
     };
     const runTracked = async () => {
       try {

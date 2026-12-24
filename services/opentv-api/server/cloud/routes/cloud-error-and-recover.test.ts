@@ -77,7 +77,7 @@ test('OPEND-8431: classifyCloudRouteError & handleCloudRouteError log structured
   assert.equal(logs[1].level, 'warn');
 });
 
-test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles submitting order via AMR receipt and handles saved/not-found', async () => {
+test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover preserves worker ownership and reports the original task without changing terminal orders', async () => {
   const executedSql: string[] = [];
   let currentOrder = {
     workspaceId: 'ws-1',
@@ -87,7 +87,7 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
     nodeId: 'vid-1',
     modality: 'video',
     idempotencyKey: 'idem-1',
-    requestBodySha256: 'a'.repeat(64),
+    errorCode: null as string | null,
     taskId: null as string | null,
     orderStatus: 'submitting',
     jobStatus: 'submitting',
@@ -114,7 +114,7 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
   const fakeAmr = {
     async receipt() {
       receiptCalled += 1;
-      return new Response(JSON.stringify({ task_id: 'amr-task-77', status: 'running' }), { status: 200 });
+      return Response.json({ error: 'video_submission_not_found' }, { status: 404 });
     },
     async inspect() {
       return new Response(JSON.stringify({ task_id: 'amr-task-77', status: 'succeeded' }), { status: 200 });
@@ -136,14 +136,56 @@ test('OPEND-8424: POST /projects/:id/video-orders/:orderId/recover reconciles su
   assert.ok(!executedSql.some(sql => sql.includes('UPDATE tv_video_orders')));
   currentOrder.modality = 'video';
 
-  // 2. Submitting order reconciled via AMR receipt -> 200 running + task_id bound
-  const recRes = await app.request('/projects/proj-1/video-orders/idem-1/recover', { method: 'POST', body: '{}' });
-  assert.equal(recRes.status, 200);
-  const recJson = (await recRes.json()) as { status: string; waitTimedOut: boolean };
-  assert.equal(recJson.status, 'running');
-  assert.equal(recJson.waitTimedOut, false);
-  assert.equal(receiptCalled, 1);
-  assert.ok(executedSql.some(s => s.includes('SET task_id = COALESCE(task_id, $3)')));
+  const recover = () => app.request('/projects/proj-1/video-orders/job-1/recover', { method: 'POST', body: '{}' });
+  const submitting = await recover();
+  assert.deepEqual(await submitting.json(), { status: 'pending', safeToRetry: false, waitTimedOut: 'needs_reconciliation' });
+  assert.equal(receiptCalled, 0);
+  assert.ok(!executedSql.some(sql => sql.includes('UPDATE')));
+
+  currentOrder.taskId = 'amr-task-77';
+  const inspected: string[] = [];
+  let payload = { task_id: 'amr-task-77', status: 'running', phase: 'needs_reconciliation' };
+  fakeAmr.inspect = async (_actor, id) => {
+    inspected.push(id);
+    return Response.json({ ...payload, content: { url: 'https://private.test' } });
+  };
+  const pending = await recover();
+  assert.deepEqual(await pending.json(), {
+    status: 'pending', safeToRetry: false, waitTimedOut: 'needs_reconciliation', upstreamTaskId: 'amr-task-77',
+    upstreamStatus: 'running', upstreamPhase: 'needs_reconciliation',
+  });
+  assert.ok(executedSql.some(sql => sql.includes('SET inspect_at = now()')));
+  assert.ok(!executedSql.some(sql => sql.includes('UPDATE tv_jobs') || sql.includes('SET task_id')));
+
+  currentOrder = { ...currentOrder, orderStatus: 'failed', jobStatus: 'failed', errorCode: 'UPSTREAM_REQUEST_STATE_UNKNOWN' };
+  executedSql.length = 0;
+  for (const [status, phase] of [['running', 'needs_reconciliation'], ['succeeded', 'completed']]) {
+    payload = { task_id: 'amr-task-77', status, phase };
+    const result = await recover();
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), {
+      status: 'failed', upstreamTaskId: 'amr-task-77', upstreamStatus: status, upstreamPhase: phase,
+      errorCode: 'UPSTREAM_REQUEST_STATE_UNKNOWN', safeToRetry: false,
+      waitTimedOut: phase === 'needs_reconciliation' ? phase : false,
+    });
+  }
+  payload.task_id = 'another-task';
+  assert.equal((await recover()).status, 502);
+  for (const error of [new DOMException('private transport details', 'TimeoutError'), new TypeError('fetch failed')]) {
+    fakeAmr.inspect = async () => { throw error; };
+    const unavailable = await recover();
+    assert.equal(unavailable.status, 502);
+    assert.deepEqual(await unavailable.json(), { error: 'Video task inspection failed' });
+  }
+  currentOrder.taskId = null;
+  assert.partialDeepStrictEqual(await (await recover()).json(), {
+    status: 'failed', upstreamTaskId: null, safeToRetry: false, errorCode: 'UPSTREAM_REQUEST_STATE_UNKNOWN',
+  });
+  currentOrder.errorCode = 'UPSTREAM_TASK_FAILED';
+  assert.equal((await (await recover()).json()).status, 'failed');
+  assert.deepEqual(inspected, Array(4).fill('amr-task-77'));
+  assert.ok(!executedSql.some(sql => /UPDATE|INSERT|DELETE/.test(sql)));
+  assert.equal(receiptCalled, 0);
 
   // 3. Already succeeded order -> 200 saved with canvas snapshot
   currentOrder = { ...currentOrder, orderStatus: 'succeeded', jobStatus: 'succeeded', taskId: 'amr-task-77' };

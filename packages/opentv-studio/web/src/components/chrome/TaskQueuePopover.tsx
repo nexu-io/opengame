@@ -19,6 +19,7 @@ import { mediaLimitMessage } from '@shared/media-limit';
 import type { AgentTaskSummary, CanvasDocument, CanvasNode, ProjectMetadata, WorkflowJob } from '@shared/types';
 import { getTaskQueueCopy } from '@/i18n/task-queue';
 import { formatQueuedReason, pendingOrderNotice, queueCopy, videoOrders } from '@/i18n/video-orders';
+import { cloudVideoCheck } from '@/store/videoRecovery';
 import type { Locale } from '@/i18n/locale';
 import {
   buildQueueDisplayModel,
@@ -136,16 +137,17 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
     () => projectJobs.filter((j) => j.kind === 'workflow' && !j.finishedAt && (j.status === 'running' || j.status === 'queued')),
     [projectJobs],
   );
-  const recoverable = useMemo(
-    () =>
-      project.videoOrders?.filter(
-        (o) =>
-          o.canvasId === activeCanvasId &&
-          (o.status === 'pending' || o.status === 'succeeded') &&
-          !activeJobs.some((job) => job.id === (o.jobId ?? o.id)),
-      ) ?? [],
-    [project.videoOrders, activeCanvasId, activeJobs],
-  );
+  const recoverable = useMemo(() => {
+    const local = project.videoOrders?.filter(o => o.canvasId === activeCanvasId &&
+      (o.status === 'pending' || o.status === 'succeeded') &&
+      !activeJobs.some(job => job.id === (o.jobId ?? o.id))) ?? [];
+    const cloud = projectJobs.flatMap(job => {
+      const order = cloudVideoCheck(job);
+      return order && order.canvasId === activeCanvasId && activeCanvas?.nodes.some(n => n.id === order.nodeId && n.type === 'video')
+        && !local.some(o => (o.jobId ?? o.id) === order.id) ? [order] : [];
+    });
+    return [...local, ...cloud];
+  }, [project.videoOrders, activeCanvasId, activeCanvas, activeJobs, projectJobs]);
 
   const localizeJobKind = (kind: WorkflowJob['kind']): string => qCopy.jobKind[kind] ?? kind;
 
@@ -406,7 +408,8 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
               {order.workspaceId || videoCopy.original} · {order.taskId}
             </div>
             <div className="otv-muted otv-tq-row-sub">
-              {order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
+              {order.status === 'failed' ? t.videoRecovery.check(order.taskId)
+                : order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
               {order.actualCostUsd !== undefined && ` · $${order.actualCostUsd}`}
               {order.supersededBy && ` · ${videoCopy.superseded}`}
             </div>
@@ -426,7 +429,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
                 }
               }}
             >
-              {order.status === 'pending' ? videoCopy.query : videoCopy.recover}
+              {order.status === 'failed' ? videoCopy.checkOriginal : order.status === 'pending' ? videoCopy.query : videoCopy.recover}
             </Button>
           </div>
         ))}

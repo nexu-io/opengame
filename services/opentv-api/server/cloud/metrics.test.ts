@@ -270,7 +270,7 @@ test('cloudApp propagates W3C traceparent to session resolve, AMR, and worker in
   } as unknown as Transport;
   await inspectDue(inspectDb, amrClient, {
     bus: stubBus,
-    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => {} },
+    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => 'cancelled' },
     withTrace: (carrier, fn, spanName) => monitor.withCarrier(carrier, fn, { spanName }),
   }, true);
 
@@ -550,7 +550,7 @@ test('pilot sub-router, malformed AMR responses, synthetic multimodal suppressio
   } as unknown as Transport;
   await inspectDue(failingInspectDb, failingInspectAmr, {
     bus: synBus,
-    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => {} },
+    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => 'cancelled' },
     withTrace: (carrier, fn, spanName) => monitor.withCarrier(carrier, fn, { spanName, disableSpan: true }),
     onError: (err, feature) => monitor.captureError(err, { area: 'worker-gen', feature, failureCode: 'service_unavailable' }),
   }, true);
@@ -1019,14 +1019,14 @@ test('content_policy_violation maps to dedicated content_policy failure_code acr
 
   await inspectDue(makeInspectDb('job-policy-1', 'img-task-1'), pollAmr, {
     bus: makeBus(false),
-    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => {} },
+    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => 'cancelled' },
     withTrace: (carrier, fn, spanName) => monitor.withCarrier(carrier, fn, { spanName, disableSpan: true }),
     recordMultimodalAsyncContentPolicy: monitor.recordMultimodalAsyncContentPolicy,
   }, true);
   // Synthetic async poll must NOT increment counters.
   await inspectDue(makeInspectDb('job-policy-syn', 'img-task-2'), pollAmr, {
     bus: makeBus(true),
-    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => {} },
+    media: { save: async () => ({ key: 'k', assetId: 'a', sha: 's', size: 1 }), cancel: async () => 'cancelled' },
     withTrace: (carrier, fn, spanName) => monitor.withCarrier(carrier, fn, { spanName, disableSpan: true }),
     recordMultimodalAsyncContentPolicy: monitor.recordMultimodalAsyncContentPolicy,
   }, true);

@@ -116,7 +116,9 @@ export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.
   r.canvas_id AS "canvasId", j.node_id AS "nodeId", j.status,
   j.error_code AS "errorCode", j.error_message AS "errorMessage",
   r.created_at AS "createdAt", r.created_at AS "runCreatedAt",
-  lo.task_id AS "upstreamTaskId", lo.status AS "upstreamStatus"
+  lo.task_id AS "upstreamTaskId",
+  CASE WHEN j.status = 'failed' AND j.error_code IN ('UPSTREAM_REQUEST_STATE_UNKNOWN', 'request_state_unknown')
+    THEN 'needs_reconciliation' ELSE lo.status END AS "upstreamStatus"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
   LEFT JOIN LATERAL (
     SELECT o.task_id, o.status FROM tv_video_orders o
@@ -154,8 +156,6 @@ export async function publishJobSnapshots(db: Pool, events: Pick<Redis, 'publish
   const { rows } = await db.query<JobView>(jobView + ' AND j.job_id = ANY($2::text[])', [ws, ids]);
   await Promise.all(rows.map(job => publishProgress(events, ws, job)));
 }
-
-const blocked = new Set(['failed', 'cancelled', 'cancelling', 'skipped_upstream_failed']);
 
 // A run lock serializes fan-in. Replaying this after a queue outage is safe:
 // BullMQ coalesces pending tickets and only a queued -> submitting CAS can authorize a POST.
