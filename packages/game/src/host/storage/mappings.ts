@@ -1,7 +1,7 @@
 import type { HostMapping } from "../../../build/resolve-host.ts";
 
 export default [
-  { from: "studio/src/motion/privateAccountStorage.ts", to: "./keys.ts", exports: ["READ_TASK_RESULT_PREFIX"] },
+  { from: "studio/src/motion/privateAccountStorage.ts", to: "./keys.ts", exports: ["READ_TASK_RESULT_PREFIX", "HANDOFF_PRODUCTS_STORAGE_KEY"] },
   {
     from: "studio/src/utils/studioUiPreferences.ts",
     to: "./preferences.ts",
@@ -18,7 +18,7 @@ export default [
     exports: [
       "getPrivateAccountLeaveEpoch", "getPrivateStorageEpoch", "isCurrentPrivateStorageEpoch", "subscribePrivateStorageInvalidation",
       "getPrivateCacheEpoch", "getPrivateSwrIdentity", "subscribePrivateCacheInvalidation",
-      "subscribePrivateAccountChanged", "readSwrCache", "writeSwrCache",
+      "subscribePrivateAccountChanged", "subscribePrivateSwrIdentity", "readSwrCache", "writeSwrCache",
     ],
   },
 ] satisfies HostMapping[];

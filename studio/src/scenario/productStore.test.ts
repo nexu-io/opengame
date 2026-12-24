@@ -5,7 +5,16 @@ import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from '../motion/
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { readProducts, restoreHandoffProducts, saveProduct } from './productLibrary';
-import { currentStudioProducts, refreshStudioProducts, saveStudioProduct, subscribeStudioProducts } from './productStore';
+import {
+  consumePendingAdsProductSelection,
+  currentStudioProducts,
+  deleteStudioProduct,
+  refreshStudioProducts,
+  saveStudioProduct,
+  setPendingAdsProductSelection,
+  subscribeStudioProducts,
+  updateStudioProduct,
+} from './productStore';
 
 const LOCAL_KEY = 'openmotion.studio.products.v1';
 
@@ -43,6 +52,19 @@ function stubLibrary(options: { failImport?: boolean; capacity?: number } = {}) 
     if (path === studioProductsApiPath() && method === 'POST') {
       rows.set((body as StudioProduct).id, body as StudioProduct);
       return Response.json({ product: body }, { status: 201 });
+    }
+    if (path.startsWith(`${studioProductsApiPath()}/`) && method === 'PUT') {
+      const id = decodeURIComponent(path.slice(studioProductsApiPath().length + 1));
+      const existing = rows.get(id);
+      if (!existing) return new Response('{}', { status: 404 });
+      const updated = { ...(body as StudioProduct), id, createdAt: existing.createdAt };
+      rows.set(id, updated);
+      return Response.json({ product: updated }, { status: 200 });
+    }
+    if (path.startsWith(`${studioProductsApiPath()}/`) && method === 'DELETE') {
+      const id = decodeURIComponent(path.slice(studioProductsApiPath().length + 1));
+      if (!rows.delete(id)) return new Response('{}', { status: 404 });
+      return new Response(null, { status: 204 });
     }
     if (path === studioProductsApiPath()) return Response.json({ products: list() });
     return new Response('{}', { status: 404 });
@@ -163,6 +185,46 @@ describe('My products storage', () => {
     setCloudAuthHint('guest');
     expect(currentStudioProducts()).toEqual([]);
     expect(await refreshStudioProducts()).toEqual([]);
+  });
+
+  it('updates and deletes products in both local browser storage and server library mode', async () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeStudioProducts(listener);
+
+    // Local mode: save, update, delete notify subscribers and preserve creation time.
+    await saveStudioProduct(product('local-1', 10));
+    await updateStudioProduct({ ...product('local-1', 99), name: 'Renamed local' });
+    expect(currentStudioProducts()).toMatchObject([{ id: 'local-1', name: 'Renamed local', createdAt: 10 }]);
+    await deleteStudioProduct('local-1');
+    expect(currentStudioProducts()).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    // Server mode: PUT and DELETE sync with the API and update the snapshot.
+    const { rows, calls } = stubLibrary();
+    enableServerLibrary();
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    rows.set('srv-1', product('srv-1', 20));
+    await refreshStudioProducts();
+    await updateStudioProduct({ ...product('srv-1', 99), name: 'Renamed server' });
+    expect(currentStudioProducts()).toMatchObject([{ id: 'srv-1', name: 'Renamed server', createdAt: 20 }]);
+    await deleteStudioProduct('srv-1');
+    expect(currentStudioProducts()).toEqual([]);
+    expect(rows.size).toBe(0);
+    expect(calls.some(call => call.method === 'PUT' && call.path === studioProductsApiPath('srv-1'))).toBe(true);
+    expect(calls.some(call => call.method === 'DELETE' && call.path === studioProductsApiPath('srv-1'))).toBe(true);
+    unsubscribe();
+  });
+
+  it('queues and consumes a single pending Marketing Studio product selection and drops it across account changes', () => {
+    const item = product('queued-1', 5);
+    setPendingAdsProductSelection(item);
+    expect(consumePendingAdsProductSelection()?.id).toBe('queued-1');
+    expect(consumePendingAdsProductSelection()).toBeNull();
+
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    setPendingAdsProductSelection(item);
+    setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
+    expect(consumePendingAdsProductSelection()).toBeNull();
   });
 });
 

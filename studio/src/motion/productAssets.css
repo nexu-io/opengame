@@ -1,0 +1,20 @@
+/* Saved products from Marketing Studio, integrated into Workspace Assets (ProductAssetsSection.tsx). */
+.om-asset-product-tile { position: relative; }
+.om-asset-preview[data-kind="product"] { aspect-ratio: 1; }
+.om-asset-preview[data-kind="product"] > img { width: 100%; height: 100%; object-fit: cover; }
+.om-asset-product-count { position: absolute; bottom: var(--motion-space-8); inset-inline-start: var(--motion-space-8); display: inline-flex; align-items: center; padding: var(--motion-space-2) var(--motion-space-8); border-radius: var(--motion-radius-full); background: var(--motion-media-action-bg); color: var(--motion-overlay-ink); font-size: var(--motion-text-xs); }
+.om-asset-product-actions { position: absolute; top: var(--motion-space-8); inset-inline-end: var(--motion-space-8); z-index: 2; display: inline-flex; align-items: center; gap: var(--motion-space-4); opacity: 0; pointer-events: none; transition: opacity var(--motion-duration-fast, 140ms) var(--motion-ease-out, ease-out); }
+.om-asset-product-tile:hover .om-asset-product-actions,
+.om-asset-product-tile:focus-within .om-asset-product-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .om-asset-product-actions { opacity: 1; pointer-events: auto; }
+}
+.om-asset-product-action { background: var(--motion-media-action-bg); color: var(--motion-overlay-ink); }
+.om-asset-product-action:hover { background: color-mix(in srgb, var(--motion-overlay-ink) 14%, var(--motion-media-action-bg)); color: var(--motion-overlay-ink); }
+.om-asset-product-add { display: flex; flex-direction: column; width: 100%; padding: 0; border: 1px dashed var(--motion-border); border-radius: var(--motion-radius-lg); background: var(--motion-panel); color: var(--motion-text); text-align: left; cursor: pointer; }
+.om-asset-product-add:hover { border-color: var(--motion-border-strong); background: var(--motion-hover); }
+.om-asset-product-add-surface { display: grid; place-items: center; background: transparent; }
+.om-asset-product-add-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--motion-radius-full); background: var(--motion-inset); color: var(--motion-strong); }
+@media (prefers-reduced-motion: reduce) {
+  .om-asset-product-actions { transition: none; }
+}

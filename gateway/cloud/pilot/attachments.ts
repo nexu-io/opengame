@@ -29,6 +29,11 @@ import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
 import {
+  renderProductAttachmentEntry,
+  resolveProductAttachment,
+  type ResolvedProductAttachment,
+} from './product-attachments.ts';
+import {
   buildPilotWorkflowContext,
   buildPilotWorkflowTemplateContext,
   prioritizeWorkflowPoolAssets,
@@ -46,7 +51,7 @@ const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'imag
 
 /** The attachment kinds a cloud turn accepts; a game attachment only picks the turn's game. */
 const CLOUD_ATTACHMENT_KINDS = new Set([
-  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'skill', 'motion-template',
+  'file', 'folder', 'browser-annotation', 'game-project', 'design-project', 'motion-project', 'asset', 'product', 'skill', 'motion-template',
   'design-template', 'design-skill', 'brand-kit', 'workflow',
 ]);
 
@@ -315,6 +320,7 @@ type ResolvedWorkflowPoolFile = {
 type Resolved =
   | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
+  | ResolvedProductAttachment
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
   | { kind: 'annotation'; attachment: SuperAgentResourceAttachment; screenshot: Stored | null; gameId?: string; motionProjectId?: string }
@@ -458,6 +464,11 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       resolved.push({ kind: 'catalog', type: catalog.kind, id: catalog.id, ...entry });
       continue;
     }
+    if (attachment.kind === 'product') {
+      if (!attachment.id) throw unsupported();
+      resolved.push(await resolveProductAttachment(attachment, sources, libraryAttachmentPath));
+      continue;
+    }
     if (attachment.kind === 'asset') {
       if (!attachment.versionId || !sources.libraryVersion) throw unsupported();
       const version = await sources.libraryVersion(attachment.id, attachment.versionId);
@@ -530,6 +541,9 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
         ...placedFields(item.file, placed),
       };
     }
+    if (item.kind === 'product') {
+      return renderProductAttachmentEntry(item, file => placedFields(file, placed), clip, max);
+    }
     if (item.kind === 'project') return { type: item.type, gameId: item.gameId, path: item.path };
     if (item.kind === 'motion-project') {
       return { type: 'motion-project', studio: 'motion', projectId: item.projectId, ...(item.title ? { title: clip(item.title, 200) } : {}) };
@@ -585,11 +599,13 @@ export async function preparePilotAttachments(
   const stored = resolved.flatMap(item =>
     item.kind === 'upload' || item.kind === 'asset'
       ? [item.file]
-      : item.kind === 'annotation' && item.screenshot
-        ? [item.screenshot]
-        : item.kind === 'workflow'
-          ? item.poolFiles.map(entry => entry.file)
-          : []);
+      : item.kind === 'product'
+        ? item.images.map(image => image.file)
+        : item.kind === 'annotation' && item.screenshot
+          ? [item.screenshot]
+          : item.kind === 'workflow'
+            ? item.poolFiles.map(entry => entry.file)
+            : []);
   const workflowItem = resolved.find((item): item is Extract<Resolved, { kind: 'workflow' }> => item.kind === 'workflow');
   const workflowTemplateItem = resolved.find((item): item is Extract<Resolved, { kind: 'workflow-template' }> => item.kind === 'workflow-template');
   return {

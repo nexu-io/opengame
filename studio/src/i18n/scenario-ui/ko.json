@@ -1713,5 +1713,12 @@
   "Interior slow push-in": "인테리어 슬로우 푸시인",
   "Warm window light product shot": "따뜻한 창가 빛 제품 샷",
   "Product light reveal": "제품 라이트 리빌",
-  "Could not save the product. Please try again.": "상품을 저장하지 못했습니다. 다시 시도해 주세요."
+  "Could not save the product. Please try again.": "상품을 저장하지 못했습니다. 다시 시도해 주세요.",
+  "Edit product": "제품 편집",
+  "Delete product": "제품 삭제",
+  "Product deleted": "제품이 삭제되었습니다",
+  "Product updated": "제품이 업데이트되었습니다",
+  "Could not delete the product. Please try again.": "제품을 삭제하지 못했습니다. 다시 시도해 주세요.",
+  "Untitled product": "이름 없는 제품",
+  "Create a \"{channel}\" marketing kit for {product}": "{product}의 \"{channel}\" 마케팅 키트 생성"
 }

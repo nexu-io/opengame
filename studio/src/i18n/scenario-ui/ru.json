@@ -1713,5 +1713,12 @@
   "Interior slow push-in": "Плавный наезд в интерьере",
   "Warm window light product shot": "Съёмка продукта в тёплом свете окна",
   "Product light reveal": "Световое раскрытие продукта",
-  "Could not save the product. Please try again.": "Не удалось сохранить товар. Попробуйте ещё раз."
+  "Could not save the product. Please try again.": "Не удалось сохранить товар. Попробуйте ещё раз.",
+  "Edit product": "Редактировать товар",
+  "Delete product": "Удалить товар",
+  "Product deleted": "Товар удалён",
+  "Product updated": "Товар обновлён",
+  "Could not delete the product. Please try again.": "Не удалось удалить товар. Повторите попытку.",
+  "Untitled product": "Товар без названия",
+  "Create a \"{channel}\" marketing kit for {product}": "Создать маркетинговый набор «{channel}» для {product}"
 }

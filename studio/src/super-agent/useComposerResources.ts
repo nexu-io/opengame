@@ -4,6 +4,7 @@ import { designRoutes } from '../../../shared/design-project';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
 import { designSkillToAttachment, loadCloudMotionTemplatesForMention, loadPublicDesignTemplates, motionTemplateToAttachment } from './composerCatalog';
+import { loadProductAttachmentsForComposer } from './composerProductMentions';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { designClient } from '../design/designClient';
@@ -39,10 +40,11 @@ async function loadReferenceProjects() {
   return { items, failed: results.some(result => result.status === 'rejected') };
 }
 
-type CatalogKind = 'projects' | 'skills' | 'templates';
+type CatalogKind = 'projects' | 'products' | 'skills' | 'templates';
 export type ComposerSubmenuKind = CatalogKind | 'asset' | 'brand-kit';
 
 async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, guest: boolean, query: string) {
+  if (kind === 'products') return { items: await loadProductAttachmentsForComposer(), failed: false };
   if (guest && kind === 'projects') return { items: [], failed: false };
   if (embeddedEditors && cloud && kind === 'templates') {
     const lists = await Promise.allSettled([

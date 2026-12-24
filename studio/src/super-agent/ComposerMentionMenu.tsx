@@ -33,6 +33,7 @@ import { fetchSuperAgentWorkspaceFiles, fetchWorkspaceResources } from './superA
 import { isMediaArtifact, mediaArtifactAttachment } from './assetPresentation';
 import type { ComposerSubmenuKind } from './useComposerResources';
 import { ComposerSubmenu } from './ComposerSubmenu';
+import { loadProductAttachmentsForComposer } from './composerProductMentions';
 
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 
@@ -283,21 +284,7 @@ async function enrichCloudMentionCatalog(
     designTemplatesRes.value.items.map(designTemplateToAttachment).forEach(pushUnique);
   }
 
-  const baseCounts = base?.counts ?? {
-    assets: 0,
-    brandKits: 0,
-    officialBrandKits: 0,
-    motionTemplates: 0,
-    designTemplates: 0,
-    skills: 0,
-    designSkills: 0,
-    designProjects: 0,
-    motionProjects: 0,
-    mediaProvidersAvailable: 0,
-    workflows: 0,
-    models: 0,
-    games: 0,
-  };
+  const baseCounts = base?.counts ?? { assets: 0, brandKits: 0, officialBrandKits: 0, motionTemplates: 0, designTemplates: 0, skills: 0, designSkills: 0, designProjects: 0, motionProjects: 0, mediaProvidersAvailable: 0, workflows: 0, models: 0, games: 0 };
   return {
     generatedAt: base?.generatedAt ?? Date.now(),
     items: merged,
@@ -527,11 +514,15 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
       })));
       void Promise.all([
         Promise.allSettled(requests),
+        category === 'all' || category === 'asset' ? loadProductAttachmentsForComposer() : Promise.resolve([]),
         /\p{Script=Han}/u.test(searchQuery) ? ensureLocaleLoaded('zh-CN').catch(() => {}) : undefined,
       ])
-        .then(([results]) => {
+        .then(([results, productItems]) => {
           if (cancelled) return;
-          const items = results.flatMap(result => result.status === 'fulfilled' ? result.value?.items ?? [] : []);
+          const items = [
+            ...results.flatMap(result => result.status === 'fulfilled' ? result.value?.items ?? [] : []),
+            ...productItems,
+          ];
           setCatalog(items);
         })
         .finally(() => {
@@ -560,6 +551,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         { entryType: 'action', id: 'asset', label: t('From asset library'), icon: 'image-line' },
         { entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' },
         { entryType: 'action', id: 'projects', label: t('Reference other projects'), icon: 'folder-line' },
+        { entryType: 'action', id: 'products', label: t('Products'), icon: 'box-3-line' },
         { entryType: 'action', id: 'skills', label: t('Skills & Workflows'), icon: 'sparkling-line' },
         { entryType: 'action', id: 'templates', label: t('Templates'), icon: 'layout-grid-line' },
       ];
@@ -740,6 +732,11 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         item, terms, matchChineseTitles ? resourceDisplayTitle(item, title => translate('zh-CN', title)) : undefined,
       ),
     );
+
+    if (category === 'all') {
+      const productsSec = toResourceSection('products', t('Products'), 'product', catalogItems.filter(item => item.kind === 'product'), hasSearch ? 30 : 20);
+      if (productsSec) built.push(productsSec);
+    }
 
     if (category === 'all' || category === 'skills') {
       const skills = catalogItems.filter(item => item.kind === 'skill' || item.kind === 'design-skill' || item.kind === 'workflow');

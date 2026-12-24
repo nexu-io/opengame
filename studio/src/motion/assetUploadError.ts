@@ -2,7 +2,11 @@ export type AssetUploadReason = 'size' | 'unreadable' | 'unsupported';
 
 /** Only explicit pre-commit refusals establish that an upload was not saved. */
 export class AssetUploadError extends Error {
-  constructor(public readonly outcome: 'rejected' | 'unknown', public readonly reason?: AssetUploadReason) {
+  constructor(
+    public readonly outcome: 'rejected' | 'unknown',
+    public readonly reason?: AssetUploadReason,
+    public readonly httpStatus?: number,
+  ) {
     super(outcome === 'unknown' ? 'Upload result could not be confirmed.' : 'File was not uploaded.');
   }
 }
@@ -18,12 +22,14 @@ const mediaTicketFailures = new Map<string, AssetUploadReason>([
 ]);
 
 export function uploadPollError(status: number, data: { error?: string; applied?: boolean }) {
+  if (status === 401) return new AssetUploadError('unknown', undefined, 401);
   const reason = status === 400 && data.applied === false && data.error
     ? mediaTicketFailures.get(data.error) : undefined;
   return reason ? new AssetUploadError('rejected', reason) : new AssetUploadError('unknown');
 }
 
 export function uploadResponseError(status: number, data?: { error?: unknown; applied?: unknown }) {
+  if (status === 401) return new AssetUploadError('rejected', undefined, 401);
   const message = typeof data?.error === 'string' ? data.error : '';
   const reason = status === 400 ? mediaTicketFailures.get(message) : undefined;
   if (reason) return new AssetUploadError('rejected', reason);

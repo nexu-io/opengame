@@ -38,6 +38,7 @@ export function ComposerSubmenu({
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const placeholder = {
     projects: t('Search projects…'),
+    products: t('Search products…'),
     skills: t('Search skills and workflows…'),
     templates: t('Search templates…'),
     asset: t('Search assets…'),
@@ -45,6 +46,7 @@ export function ComposerSubmenu({
   }[kind];
   const emptyLabel = query.trim() ? (isProject ? t('No matching projects') : t('No matches'))
     : isProject ? t('No projects to reference yet.')
+    : kind === 'products' ? t('No products yet')
     : kind === 'asset' ? t('No assets found')
     : kind === 'brand-kit' ? t('No Brand Kits found')
     : t('No matches');
@@ -62,7 +64,7 @@ export function ComposerSubmenu({
       if (isProject && selectedKeys.has(resourceKey(item))) return false;
       if (!query.trim()) return true;
       const text = [
-        item.title, item.id, item.subtitle, item.scenario, resourceDisplayTitle(item, t),
+        item.title, item.id, item.subtitle, item.scenario, item.productUrl, item.productDescription, resourceDisplayTitle(item, t),
         matchChineseTitles && chineseReady ? resourceDisplayTitle(item, title => translate('zh-CN', title)) : '',
         resourceDisplaySubtitle(item, t), ...(item.tags ?? []),
       ].join(' ').toLowerCase();

@@ -1713,5 +1713,12 @@
   "Interior slow push-in": "室内首帧缓推",
   "Warm window light product shot": "暖窗光产品镜头",
   "Product light reveal": "产品光影揭示",
-  "Could not save the product. Please try again.": "产品没有保存成功，请重试。"
+  "Could not save the product. Please try again.": "产品没有保存成功，请重试。",
+  "Edit product": "编辑产品",
+  "Delete product": "删除产品",
+  "Product deleted": "已删除产品",
+  "Product updated": "产品已更新",
+  "Could not delete the product. Please try again.": "删除产品失败，请重试。",
+  "Untitled product": "未命名产品",
+  "Create a \"{channel}\" marketing kit for {product}": "为「{product}」生成「{channel}」营销素材"
 }

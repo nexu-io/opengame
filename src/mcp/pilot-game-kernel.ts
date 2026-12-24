@@ -168,13 +168,17 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
     {},
     { studios: ['motion'], projectIdRequired: true },
   ),
-  buildScopedKernelTool(
-    'opendesign_asset_read',
-    'Read workspace library assets, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets (source=upload|generated|game|render); action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
-    ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'],
-    { action: ['list', 'get', 'read', 'brand_kit_list', 'brand_kit_get'] },
-    { includeProjectId: false },
-  ),
+  (() => {
+    const tool = buildScopedKernelTool(
+      'opendesign_asset_read',
+      'Read workspace library assets, saved Marketing Studio products, pinned asset versions, and read-only Brand Kit listings. action=list searches workspace assets (source=upload|generated|game|render); action=products lists or inspects saved products (name, URL, selling points, pinned product image assetId/versionId) by optional query or productId; action=get reads metadata and versions; action=read returns native image/audio preview blocks (or video contact sheets) at assetId/versionId.',
+      ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'],
+      { action: ['list', 'get', 'read', 'products', 'brand_kit_list', 'brand_kit_get'] },
+      { includeProjectId: false },
+    );
+    (tool.inputSchema.properties as Args).productId = { type: 'string', minLength: 1, maxLength: 64 };
+    return tool;
+  })(),
   buildScopedKernelTool(
     'opendesign_verify',
     'Validate or inspect a project. Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks.',

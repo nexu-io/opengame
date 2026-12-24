@@ -35,6 +35,7 @@ export function mentionToneForKind(kind: SuperAgentResourceKind): string {
     case 'chat':
       return 'chat';
     case 'brand-kit':
+    case 'product':
       return 'brand';
     case 'skill':
     case 'design-skill':

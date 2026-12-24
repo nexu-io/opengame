@@ -13,6 +13,7 @@ import { createPageRollout } from './legacy-page-rollout.ts';
 import { buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, registerScenarioBundleRoutes } from './cloud-scenarios.ts';
+import { runCloudProductsTool } from '../mcp/studio-product-tool.ts';
 import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
 export { cloudDesignStudioEnabled, isolatedPreviewOrigin, resolveApiCorsAllowedOrigins };
@@ -2464,10 +2465,8 @@ export function createMcpDomainPorts(deps: {
     assets: {
       async handleAssetsUse(auth, args, options) {
         const action = String(args.action ?? '');
-
-        if (action === 'scenario') {
-          return runCloudScenario(deps, auth, args.scenario, input => this.handleAssetsUse(auth, input, options), buildProjectPreviewHandoff);
-        }
+        if (action === 'products') return runCloudProductsTool(deps.db, auth, args);
+        if (action === 'scenario') return runCloudScenario(deps, auth, args.scenario, input => this.handleAssetsUse(auth, input, options), buildProjectPreviewHandoff);
 
         if (action === 'transcript') {
           const transcript = (args.transcript ?? {}) as Record<string, unknown>;

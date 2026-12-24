@@ -48,13 +48,14 @@ const sameKitList = (previous: BrandKit[] | undefined, next: BrandKit[]) => Bool
 }));
 
 type BrandCollection = "official" | "mine";
-export type BrandLibraryTab = "all" | "image" | "video" | "audio" | "games" | "trash";
+export type BrandLibraryTab = "all" | "image" | "video" | "audio" | "products" | "games" | "trash";
 
 const libraryNavTabs: ReadonlyArray<{ id: Exclude<BrandLibraryTab, "trash">; label: string }> = [
   { id: "all", label: "All" },
   { id: "image", label: "Images" },
   { id: "video", label: "Videos" },
   { id: "audio", label: "Audio" },
+  { id: "products", label: "Products" },
   { id: "games", label: "Games" },
 ];
 

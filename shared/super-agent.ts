@@ -256,7 +256,7 @@ export function resolvePaidGenerationPolicy(
 }
 
 export type SuperAgentResourceKind =
-  | 'asset'
+  | 'asset' | 'product'
   | 'file'
   | 'folder'
   | 'chat'
@@ -357,8 +357,8 @@ export type SuperAgentResourceAttachment = {
   subtitle?: string;
   playableAd?: boolean;
   modality?: 'image' | 'video' | 'audio' | '3d';
-  assetId?: string;
-  versionId?: string;
+  assetId?: string; versionId?: string;
+  productUrl?: string; productDescription?: string; productImages?: Array<{ assetId: string; versionId: string; name: string }>;
   scenario?: string;
   previewUrl?: string;
   swatches?: string[];
@@ -1515,7 +1515,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
       case 'opendesign_file_read':
         return 'Read project source file';
       case 'opendesign_asset_read':
-        return action === 'read' ? 'Inspected workspace asset' : action.startsWith('brand_kit') ? 'Read brand kit' : 'Listed workspace assets';
+        return action === 'read' ? 'Inspected workspace asset' : action === 'products' ? 'Read saved products' : action.startsWith('brand_kit') ? 'Read brand kit' : 'Listed workspace assets';
       case 'opendesign_verify':
         return verifier === 'playtest'
           ? 'Playtested game in headless browser'

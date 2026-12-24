@@ -8,10 +8,10 @@
  */
 import { useEffect, useRef } from 'react';
 import { SERVER_PRODUCT_LIBRARY_META_NAME, STUDIO_PRODUCT_LIMITS, studioProductsApiPath, type StudioProduct } from '../../../shared/studio-products';
-import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, subscribePrivateSwrIdentity } from '../motion/swrCache';
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation, subscribePrivateSwrIdentity } from '../motion/swrCache';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { studioApiFetch } from '../utils/studioApiFetch';
-import { clearCarriedProducts, markProductsImported, productsToImport, readProducts, saveProduct } from './productLibrary';
+import { clearCarriedProducts, markProductsImported, productsToImport, readProducts, removeProduct, saveProduct } from './productLibrary';
 
 type ProductList = { products: StudioProduct[] };
 type ImportResult = ProductList & { overLimit?: number };
@@ -28,8 +28,10 @@ function libraryScope(): string | null {
 
 let snapshot: { scope: string; products: StudioProduct[] } | null = null;
 let loading: { scope: string; promise: Promise<StudioProduct[]> } | null = null;
+let mutationVersion = 0;
 const listeners = new Set<() => void>();
 let identityUnsubscribe: (() => void) | null = null;
+let invalidationUnsubscribe: (() => void) | null = null;
 
 function notify(): void {
   for (const listener of listeners) listener();
@@ -91,8 +93,17 @@ async function loadLibrary(scope: string): Promise<StudioProduct[]> {
 
 function watchIdentity(): void {
   identityUnsubscribe ??= subscribePrivateSwrIdentity(() => {
+    mutationVersion += 1;
     snapshot = null;
     loading = null;
+    pendingAdsProduct = null;
+    notify();
+  });
+  invalidationUnsubscribe ??= subscribePrivateStorageInvalidation(() => {
+    mutationVersion += 1;
+    snapshot = null;
+    loading = null;
+    pendingAdsProduct = null;
     notify();
   });
 }
@@ -116,9 +127,13 @@ export function refreshStudioProducts(): Promise<StudioProduct[]> {
   if (!scope) return Promise.resolve(readProducts());
   watchIdentity();
   if (loading?.scope === scope) return loading.promise;
+  const startedVersion = mutationVersion;
   const promise = loadLibrary(scope).then((products) => {
-    setSnapshot(scope, products);
-    return products;
+    if (mutationVersion === startedVersion) {
+      setSnapshot(scope, products);
+      return products;
+    }
+    return snapshot?.scope === scope ? snapshot.products : products;
   }).finally(() => {
     if (loading?.promise === promise) loading = null;
   });
@@ -129,12 +144,82 @@ export function refreshStudioProducts(): Promise<StudioProduct[]> {
 /** Saves a new product and returns the list, newest first. */
 export async function saveStudioProduct(product: StudioProduct): Promise<StudioProduct[]> {
   const scope = libraryScope();
-  if (!scope) return saveProduct(product);
+  if (!scope) {
+    const products = saveProduct(product);
+    notify();
+    return products;
+  }
   await requestLibrary<{ product: StudioProduct }>(undefined, { method: 'POST', body: JSON.stringify(product) });
+  mutationVersion += 1;
   const known = snapshot?.scope === scope ? snapshot.products : [];
   const products = [product, ...known.filter(item => item.id !== product.id)];
   setSnapshot(scope, products);
   return products;
+}
+
+/** Updates an existing product and returns the list, newest first. */
+export async function updateStudioProduct(product: StudioProduct): Promise<StudioProduct[]> {
+  const scope = libraryScope();
+  if (!scope) {
+    const existing = readProducts();
+    const index = existing.findIndex(item => item.id === product.id);
+    const updated = index >= 0 ? { ...product, createdAt: existing[index].createdAt } : product;
+    const products = saveProduct(updated).sort((a, b) => b.createdAt - a.createdAt);
+    notify();
+    return products;
+  }
+  const result = await requestLibrary<{ product: StudioProduct }>(product.id, {
+    method: 'PUT',
+    body: JSON.stringify(product),
+  });
+  mutationVersion += 1;
+  const saved = result.product ?? product;
+  const known = snapshot?.scope === scope ? snapshot.products : [];
+  const products = known.some(item => item.id === saved.id)
+    ? known.map(item => (item.id === saved.id ? saved : item))
+    : [saved, ...known];
+  setSnapshot(scope, products);
+  return products;
+}
+
+/** Deletes a saved product and returns the remaining list. */
+export async function deleteStudioProduct(productId: string): Promise<StudioProduct[]> {
+  const scope = libraryScope();
+  if (!scope) {
+    const products = removeProduct(productId);
+    notify();
+    return products;
+  }
+  const response = await studioApiFetch(studioProductsApiPath(productId), {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`Product library request failed with status ${response.status}`);
+  }
+  mutationVersion += 1;
+  // Also purge any matching local browser entry so an earlier over-limit import cannot resurrect it.
+  removeProduct(productId);
+  const known = snapshot?.scope === scope ? snapshot.products : [];
+  const products = known.filter(item => item.id !== productId);
+  setSnapshot(scope, products);
+  return products;
+}
+
+let pendingAdsProduct: { product: StudioProduct; epoch: number } | null = null;
+
+/** Queues a saved product to be pre-selected when opening Marketing Studio from Workspace Assets. */
+export function setPendingAdsProductSelection(product: StudioProduct | null): void {
+  watchIdentity();
+  pendingAdsProduct = product ? { product, epoch: getPrivateStorageEpoch() } : null;
+}
+
+/** Consumes any product queued for Marketing Studio so it is applied once for the same account epoch. */
+export function consumePendingAdsProductSelection(): StudioProduct | null {
+  const next = pendingAdsProduct;
+  pendingAdsProduct = null;
+  if (!next || !isCurrentPrivateStorageEpoch(next.epoch)) return null;
+  return next.product;
 }
 
 /** The saved product with this name, from the list as currently known. */

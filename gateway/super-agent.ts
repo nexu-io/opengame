@@ -1509,7 +1509,7 @@ function sanitizePromptSegments(raw: unknown): SuperAgentPromptSegment[] | undef
     'file',
     'folder',
     'chat',
-    'brand-kit',
+    'brand-kit', 'product',
     'motion-template',
     'design-template',
     'skill',

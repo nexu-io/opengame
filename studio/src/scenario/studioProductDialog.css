@@ -1,0 +1,346 @@
+/* Shared "My products" dialog styles used by Marketing Studio, scenario workflows, and Workspace Assets. */
+.om-studio-product-dialog {
+  position: fixed;
+  top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
+  left: 50%;
+  z-index: 221;
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+  width: min(960px, calc(100vw - 32px));
+  height: min(640px, calc(100dvh - var(--om-desktop-safe-top, 0px) - 64px));
+  padding: var(--motion-space-16);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--motion-border);
+  border-radius: var(--motion-radius-step-20);
+  background: light-dark(var(--motion-bg), var(--motion-floating-surface));
+  box-shadow: var(--motion-shadow-lg);
+}
+
+.om-studio-product-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: var(--motion-space-8);
+}
+
+.om-studio-product-dialog-head .om-subtitle {
+  flex: 1;
+  margin: 0;
+}
+
+.om-studio-product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-auto-rows: max-content;
+  gap: var(--motion-space-12);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--motion-space-12);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+}
+
+.om-studio-product-card-shell {
+  position: relative;
+  min-width: 0;
+}
+
+.om-studio-product-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-6);
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--motion-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.om-studio-product-card-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--motion-border-subtle);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-raised);
+  color: var(--motion-dim);
+}
+
+.om-studio-product-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.om-studio-product-card:hover .om-studio-product-card-art,
+.om-studio-product-card-shell:hover .om-studio-product-card-art {
+  border-color: var(--motion-border-strong);
+}
+
+.om-studio-product-card[aria-pressed="true"] .om-studio-product-card-art {
+  border-color: var(--motion-accent);
+  box-shadow: 0 0 0 1px var(--motion-accent);
+}
+
+.om-studio-product-card-add .om-studio-product-card-art {
+  border: 1px dashed var(--motion-border);
+  background: color-mix(in srgb, var(--motion-strong) 4%, var(--motion-raised));
+}
+
+.om-studio-product-card-add:hover .om-studio-product-card-art {
+  border-color: var(--motion-border-strong);
+  background: var(--motion-hover);
+}
+
+.om-studio-product-card strong {
+  overflow: hidden;
+  font-size: var(--motion-text-sm);
+  font-weight: var(--motion-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-studio-product-card-add strong {
+  text-align: center;
+}
+
+.om-studio-product-card-count {
+  position: absolute;
+  bottom: var(--motion-space-6);
+  inset-inline-start: var(--motion-space-6);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-2);
+  padding: var(--motion-space-2) var(--motion-space-6);
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-media-action-bg);
+  color: var(--motion-overlay-ink);
+  font-size: var(--motion-text-xs);
+  line-height: 1.2;
+}
+
+.om-studio-product-card-actions {
+  position: absolute;
+  top: var(--motion-space-6);
+  inset-inline-end: var(--motion-space-6);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--motion-space-4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-fast, 140ms) var(--motion-ease-out, ease-out);
+}
+
+.om-studio-product-card-shell:hover .om-studio-product-card-actions,
+.om-studio-product-card-shell:focus-within .om-studio-product-card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .om-studio-product-card-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.om-studio-product-card-action {
+  background: var(--motion-media-action-bg);
+  color: var(--motion-overlay-ink);
+}
+
+.om-studio-product-card-action:hover {
+  background: color-mix(in srgb, var(--motion-overlay-ink) 14%, var(--motion-media-action-bg));
+  color: var(--motion-overlay-ink);
+}
+
+.om-studio-product-entry-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--motion-radius-full);
+  background: var(--motion-inset);
+  color: var(--motion-strong);
+}
+
+.om-studio-product-empty {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: center;
+  gap: var(--motion-space-4);
+  padding: var(--motion-space-48) var(--motion-space-16);
+  color: var(--motion-muted);
+  font-size: var(--motion-text-sm);
+  text-align: center;
+}
+
+.om-studio-product-empty strong {
+  color: var(--motion-strong);
+}
+
+.om-studio-product-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--motion-space-16);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.om-studio-product-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-8);
+  min-width: 0;
+}
+
+.om-studio-product-drop {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  width: 100%;
+  max-height: 420px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px dashed var(--motion-border);
+  border-radius: var(--motion-radius-lg);
+  background: var(--motion-panel);
+  color: var(--motion-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.om-studio-product-drop[data-has-image="true"] {
+  border-style: solid;
+}
+
+.om-studio-product-drop:hover,
+.om-studio-product-drop[data-dragging="true"] {
+  border-color: var(--motion-accent);
+}
+
+.om-studio-product-drop img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.om-studio-product-drop-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--motion-space-6);
+  font-size: var(--motion-text-xs);
+}
+
+.om-studio-product-drop-empty strong {
+  color: var(--motion-strong);
+  font-size: var(--motion-text-sm);
+}
+
+.om-studio-product-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--motion-space-6);
+}
+
+.om-studio-product-strip-item,
+.om-studio-product-strip-add {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--motion-radius-md);
+}
+
+.om-studio-product-strip-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.om-studio-product-strip-remove {
+  position: absolute;
+  top: var(--motion-space-2);
+  right: var(--motion-space-2);
+}
+
+.om-studio-product-strip-add {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--motion-border);
+  background: var(--motion-panel);
+  color: var(--motion-muted);
+  cursor: pointer;
+}
+
+.om-studio-product-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--motion-space-12);
+  min-width: 0;
+}
+
+.om-studio-product-fields label {
+  display: grid;
+  gap: var(--motion-space-6);
+  color: var(--motion-muted);
+  font-size: var(--motion-text-xs);
+}
+
+.om-studio-product-fields input[data-form-control],
+.om-studio-product-fields textarea[data-form-control] {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--motion-radius-md);
+  font: inherit;
+  font-size: var(--motion-text-sm);
+}
+
+.om-studio-product-fields input[data-form-control] {
+  min-height: 38px;
+  padding: var(--motion-space-8) var(--motion-space-12);
+}
+
+.om-studio-product-fields textarea[data-form-control] {
+  min-height: 112px;
+  padding: var(--motion-space-10) var(--motion-space-12);
+  line-height: var(--motion-leading-body);
+  resize: none;
+}
+
+.om-studio-product-upload-error {
+  margin: 0;
+  color: var(--motion-danger);
+  font-size: var(--motion-text-xs);
+  line-height: var(--motion-leading-body);
+}
+
+.om-studio-product-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--motion-space-6);
+  margin-top: auto;
+}
+
+@media (max-width: 767px) {
+  .om-studio-product-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .om-studio-product-card-actions {
+    transition: none;
+  }
+}

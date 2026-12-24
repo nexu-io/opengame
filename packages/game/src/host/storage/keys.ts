@@ -4,6 +4,7 @@ import type { Area, GameHost } from "../types.ts";
 import manifest from "./manifest.json" with { type: "json" };
 
 export const READ_TASK_RESULT_PREFIX = "motion.super-agent.read-result.";
+export const HANDOFF_PRODUCTS_STORAGE_KEY = "om.studio.products.handoff.v1";
 
 export const gameStorageConfig = {
   schemaVersion: manifest.schemaVersion,

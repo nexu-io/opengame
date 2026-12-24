@@ -9,9 +9,8 @@ import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { Skeleton } from '../../components/ui/Skeleton';
 import {
-  ASSET_WORKSPACE_NARROW_MAX_WIDTH,
-  contentInlineSize,
-  resolveAssetGridLayout,
+  estimateAssetRowColumns,
+  useAssetRowColumns,
 } from '../../hooks/useVirtualGridRows';
 import { isClientCacheEnabled } from '../../utils/clientCacheMode';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -163,7 +162,7 @@ export function GameAssetsGrid({ data, query }: { data: MyGames; query: string }
     [data.games, query, title, t],
   );
   if (data.error && !data.games) return <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load games')}</p><Button variant="ghost" className="om-button h-auto" onClick={data.retry}>{t('Retry')}</Button></div>;
-  if (!data.games) return <div className="om-asset-grid">{Array.from({ length: estimateGameRowColumns() }, (_, i) => <GameAssetTileSkeleton key={i} />)}</div>;
+  if (!data.games) return <div className="om-asset-grid">{Array.from({ length: estimateAssetRowColumns() }, (_, i) => <GameAssetTileSkeleton key={i} />)}</div>;
   if (!data.games.length) return <div className="om-empty om-asset-empty"><RemixIcon name="gamepad-line" size={40} /><h2 className="om-subtitle">{t('No games yet')}</h2>
     <p className="om-muted">{t('Games you make in Game Studio appear here, including drafts your Agent is still building.')}</p>
     <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameAssetClick('open_game_studio'); openGameStudio(); }}><RemixIcon name="gamepad-line" size={16} />{t('Go to Game Studio')}</Button></div>;
@@ -171,54 +170,14 @@ export function GameAssetsGrid({ data, query }: { data: MyGames; query: string }
   return <div className="om-asset-grid">{shown.map(game => <GameAssetTile key={game.id} game={game} />)}</div>;
 }
 
-export function estimateGameRowColumns(): number {
-  if (typeof window === 'undefined') return 4;
-  // Approximate .om-assets-host (workspace) and .om-assets-main (gallery) content widths.
-  const sidebarWidth = window.innerWidth >= 768 ? 232 : 0;
-  const workspaceWidth = Math.max(0, window.innerWidth - sidebarWidth);
-  const galleryPadding = workspaceWidth <= ASSET_WORKSPACE_NARROW_MAX_WIDTH ? 32 : 48;
-  const galleryWidth = Math.max(1, workspaceWidth - galleryPadding);
-  return resolveAssetGridLayout({
-    galleryWidth,
-    workspaceWidth,
-    inAssetsMain: true,
-    compact: false,
-  }).columns;
-}
-
 /** The All category: one row of the newest games above the library, hidden when there are none. */
 export function GameAssetsRow({ data, onViewAll }: { data: MyGames; onViewAll: () => void }) {
   const { t } = useI18n();
   const row = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = useState(estimateGameRowColumns);
   const loadingSkeleton = data.games === null && !data.error && readCachedHasMyGames();
   const count = data.games?.length ?? 0;
   const visible = loadingSkeleton || count > 0;
-  useLayoutEffect(() => {
-    const element = row.current;
-    if (!element) return;
-    const main = element.closest<HTMLElement>('.om-assets-main');
-    const workspace = element.closest<HTMLElement>('.om-assets-host');
-    const measure = () => {
-      const mainWidth = main ? contentInlineSize(main) : 0;
-      const galleryWidth = mainWidth > 0 ? mainWidth : Math.round(element.clientWidth);
-      const workspaceWidth = workspace ? contentInlineSize(workspace) : 0;
-      if (galleryWidth <= 0 && workspaceWidth <= 0) return;
-      const next = resolveAssetGridLayout({
-        galleryWidth,
-        workspaceWidth,
-        inAssetsMain: Boolean(main) || galleryWidth > 0,
-        compact: false,
-      }).columns;
-      setColumns(prev => (prev === next ? prev : next));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (main && main !== element) observer.observe(main);
-    if (workspace && workspace !== element && workspace !== main) observer.observe(workspace);
-    return () => observer.disconnect();
-  }, [visible]);
+  const columns = useAssetRowColumns(row, visible);
   if (!visible) return null;
   if (loadingSkeleton) {
     return <section className="om-asset-games om-asset-games-skeleton" aria-busy="true" aria-label={t('Games')}>

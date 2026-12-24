@@ -22,6 +22,7 @@ import { AssetBrowserContent, useAssetBrowser, AssetPicker, type AssetKind } fro
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
+import { ProductAssetsDialog, ProductAssetsGrid, ProductAssetsRow, useProductAssetsController } from './ProductAssetsSection';
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
@@ -78,7 +79,7 @@ const LazyStudioCommunityShowcase = lazy(() => Promise.all([
   import('./StudioCommunityShowcase'),
   ensureActiveLocaleNamespaces(['model-hub']),
 ]).then(([mod]) => ({ default: mod.StudioCommunityShowcase })));
-export type LibraryAssetTab = AssetKind | 'games';
+export type LibraryAssetTab = AssetKind | 'products' | 'games';
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
   const { t } = useI18n(), toast = useToast();
@@ -177,31 +178,24 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   browserDataRef.current = browser.settledData;
   const kindRef = useRef(kind);
   kindRef.current = kind;
-  // Games made in Game Studio appear in the library view only, never inside a Studio form.
+  // Products and Games appear in the library view only, never inside a Studio form.
   const [gamesView, setGamesView] = useState(false);
+  const [productsView, setProductsView] = useState(false);
   const lastRequestedTabEpoch = useRef(0);
   useEffect(() => {
     if (studio || !requestedTab || requestedTab.epoch === lastRequestedTabEpoch.current) return;
     lastRequestedTabEpoch.current = requestedTab.epoch;
-    if (requestedTab.kind === 'games') {
-      if (!gameStudioEnabled) return;
-      setGamesView(true);
-      setKind(current => (current === 'trash' ? 'all' : current));
-    } else {
-      setGamesView(false);
-      setKind(requestedTab.kind);
-    }
+    if (requestedTab.kind === 'games' && !gameStudioEnabled) return;
+    setGamesView(requestedTab.kind === 'games');
+    setProductsView(requestedTab.kind === 'products');
+    setKind(current => (requestedTab.kind === 'games' || requestedTab.kind === 'products' ? (current === 'trash' ? 'all' : current) : requestedTab.kind));
     if (selectedAsset.current) {
-      selectionRequest.current++;
-      assetReadRequest.current++;
-      selectedAsset.current = undefined;
-      setSelectingTask(false);
-      setSelected(undefined);
-      setVersionId('');
-      setCreating(false);
+      selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = undefined;
+      setSelectingTask(false); setSelected(undefined); setVersionId(''); setCreating(false);
     }
   }, [studio, requestedTab, gameStudioEnabled]);
   const myGames = useMyGames(active && !studio && gameStudioEnabled);
+  const productCtrl = useProductAssetsController(active && !studio && !hostedGuest, toast);
   // One page view each time the library is shown; the page stays mounted while hidden. Inside a Design, Cinema or
   // Sound Studio the same page is that Studio's form, so it reports the Studio and scene instead of the library.
   useEffect(() => {
@@ -1018,13 +1012,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       selectionRequest.current++; setSelectingTask(false); setCreating(false); setPromptAppliedToken(0);
     }} />;
   const signedOutLibrary = !studio && account?.state === 'signed-out';
-  const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView
+  const localGuestEntry = signedOutLibrary && !cloudWeb && kind === 'all' && !gamesView && !productsView
     && !browser.query && browser.source === 'all' && !browser.stale && browser.data?.total === 0
-    && !leadingPlaceholderTiles && myGames.games?.length === 0;
+    && !leadingPlaceholderTiles && myGames.games?.length === 0 && productCtrl.data.products.length === 0;
   const openAccount = () => chrome?.openAccountSettings ? chrome.openAccountSettings() : window.location.assign(publicUrl(workspacePageHref(window.location.href, { settings: 'account', assets: false })));
-  const libraryToolbar = <AssetGalleryToolbar browser={browser} games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => { setGamesView(true); if (kind === 'trash') setKind('all'); } : undefined} onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined} onKindChange={next => {
-    if (next !== kind || gamesView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
-    setGamesView(false); setKind(next);
+  const libraryToolbar = <AssetGalleryToolbar browser={browser} products={!studio && productsView} onProducts={!studio ? () => { setProductsView(true); setGamesView(false); if (kind === 'trash') setKind('all'); } : undefined} games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => { setGamesView(true); setProductsView(false); if (kind === 'trash') setKind('all'); } : undefined} onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined} onKindChange={next => {
+    if (next !== kind || gamesView || productsView) tracking.reportAssetsClick('assets_library', next === 'trash' ? 'trash_view' : 'kind_filter', { asset_kind: next });
+    setGamesView(false); setProductsView(false); setKind(next);
   }} />;
   const detailModels = studio?.catalog.catalog?.models;
   const detailAudioKind = selected?.modality === 'audio' && version ? classifyAudioTrackTab(version.model, detailModels, version.source, version.audioKind) : undefined;
@@ -1315,7 +1309,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           onDismissJob={dismissJob}
           onDownload={() => { tracking.reportAssetsClick('assets_library', 'download_asset', { modality: studio.destination.scene.modality }); toast.showToast(t('Download started'), 'info'); }}
         />
-      ) : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section> : <>{showGalleryPlaceholders && <ConcurrencyQueueUpgradeBar jobs={placeholderJobs} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id} />}<AssetBrowserContent browser={browser} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}{gameStudioEnabled && kind === 'all' && !browser.query && browser.source === 'all' && <GameAssetsRow data={myGames} onViewAll={() => setGamesView(true)} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
+      ) : !studio && productsView ? <section aria-label={t('Products')}>{libraryToolbar}<div className="om-asset-results"><ProductAssetsGrid data={productCtrl.data} query={browser.query} deletingId={productCtrl.deletingId} onAdd={productCtrl.openAdd} onEdit={productCtrl.openEdit} onDelete={productCtrl.remove} onUseInAds={productCtrl.useInAds} /></div></section>
+      : !studio && gameStudioEnabled && gamesView ? <section aria-label={t('Games')}>{libraryToolbar}<div className="om-asset-results"><GameAssetsGrid data={myGames} query={browser.query} /></div></section> : <>{showGalleryPlaceholders && <ConcurrencyQueueUpgradeBar jobs={placeholderJobs} pageName={studio ? 'creative_studio' : 'assets'} studioId={studio?.destination.studio.id} />}<AssetBrowserContent browser={browser} hoverPreview={active} leadingTiles={leadingPlaceholderTiles} emptyContent={studioEmpty} toolbar={studio ? (blankCanvas ? <></> : undefined) : <>{libraryToolbar}{kind === 'all' && !browser.query && browser.source === 'all' && <ProductAssetsRow data={productCtrl.data} deletingId={productCtrl.deletingId} onViewAll={() => { setProductsView(true); setGamesView(false); }} onEdit={productCtrl.openEdit} onDelete={productCtrl.remove} onUseInAds={productCtrl.useInAds} />}{gameStudioEnabled && kind === 'all' && !browser.query && browser.source === 'all' && <GameAssetsRow data={myGames} onViewAll={() => { setGamesView(true); setProductsView(false); }} />}</>} onOpen={asset => { tracking.reportAssetsClick('assets_library', 'open_asset', { modality: asset.modality }); open(asset); }} onOpenGame={studio ? undefined : game => openGameStudio(game.id)} onCreate={studio ? undefined : modality => { tracking.reportAssetsClick('assets_library', 'create_asset', { modality }); startDraft({ modality, prompt: '', references: [] }); }} /></>}
       </>;
       })()}
     </main>
@@ -1429,6 +1424,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         }}
       />;
     })()}
+    {!studio && <ProductAssetsDialog controller={productCtrl} onSaved={refresh} toast={toast} />}
     <StudioToastViewport {...toast} />
   </div>;
 }

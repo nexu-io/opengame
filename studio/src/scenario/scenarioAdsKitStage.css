@@ -231,6 +231,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+button.om-sume-file-chip-name {
+  cursor: pointer;
 }
 
 .om-sume-file-chip-remove {

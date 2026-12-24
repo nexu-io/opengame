@@ -74,6 +74,7 @@ export function resourceImagePreviewUrl(
     case 'game-project':
     case 'design-skill':
     case 'browser-annotation':
+    case 'product':
       return raw;
     case 'asset':
       return item.modality === 'image' ? raw : null;
@@ -151,6 +152,7 @@ export function resourceIcon(
     return item.kind === 'model' ? 'robot-line' : 'image-line';
   }
   if (item.kind === 'brand-kit') return 'palette-line';
+  if (item.kind === 'product') return 'box-3-line';
   if (item.kind === 'motion-template') return 'film-line';
   if (item.kind === 'design-template' || item.kind === 'design-project') {
     return findDesignScenario(item.scenario)?.icon ?? (item.kind === 'design-template' ? 'layout-line' : 'code-s-slash-line');
@@ -165,6 +167,7 @@ export function resourceIcon(
 export function resourceKindLabel(kind: SuperAgentResourceKind): string {
   switch (kind) {
     case 'asset': return 'Asset';
+    case 'product': return 'Product';
     case 'file': return 'File';
     case 'folder': return 'Folder';
     case 'chat': return 'Conversation';

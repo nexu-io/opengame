@@ -1713,5 +1713,12 @@
   "Interior slow push-in": "İç Mekân Yavaş Yaklaşma",
   "Warm window light product shot": "Sıcak Pencere Işığında Ürün Çekimi",
   "Product light reveal": "Ürün Işıkla Ortaya Çıkışı",
-  "Could not save the product. Please try again.": "Ürün kaydedilemedi. Lütfen tekrar deneyin."
+  "Could not save the product. Please try again.": "Ürün kaydedilemedi. Lütfen tekrar deneyin.",
+  "Edit product": "Ürünü düzenle",
+  "Delete product": "Ürünü sil",
+  "Product deleted": "Ürün silindi",
+  "Product updated": "Ürün güncellendi",
+  "Could not delete the product. Please try again.": "Ürün silinemedi. Lütfen tekrar dene.",
+  "Untitled product": "Adsız ürün",
+  "Create a \"{channel}\" marketing kit for {product}": "{product} için \"{channel}\" pazarlama kiti oluştur"
 }

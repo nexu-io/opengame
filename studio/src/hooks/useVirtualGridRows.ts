@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   defaultRangeExtractor,
   useVirtualizer,
@@ -79,7 +79,7 @@ export const ASSET_GRID_NARROW_GAP = 12;
 export const ASSET_GRID_FILMSTRIP_COLUMNS = 1;
 export const ASSET_GRID_FILMSTRIP_GAP = 8;
 /** `@container asset-workspace (max-width: 700px)`. */
-export const ASSET_WORKSPACE_NARROW_MAX_WIDTH = 700;
+const ASSET_WORKSPACE_NARROW_MAX_WIDTH = 700;
 /** `@container asset-gallery (max-width: 520px)`. */
 export const ASSET_GALLERY_NARROW_MAX_WIDTH = 520;
 
@@ -279,7 +279,7 @@ function computeScrollMargin(listEl: HTMLElement, scrollEl: HTMLElement): number
 }
 
 /** Content-box inline size, the size a CSS `@container` query compares against its breakpoint. */
-export function contentInlineSize(element: HTMLElement): number {
+function contentInlineSize(element: HTMLElement): number {
   const style = typeof window === 'undefined' ? null : window.getComputedStyle(element);
   const paddingStart = style ? Number.parseFloat(style.paddingLeft) || 0 : 0;
   const paddingEnd = style ? Number.parseFloat(style.paddingRight) || 0 : 0;
@@ -562,4 +562,53 @@ export function useVirtualRows({
     measureElement: virtualizer.measureElement,
     scrollToIndex,
   };
+}
+
+/** Estimates initial column count for single-row asset showcase strips before ResizeObserver fires. */
+export function estimateAssetRowColumns(): number {
+  if (typeof window === 'undefined') return 4;
+  const sidebarWidth = window.innerWidth >= 768 ? 232 : 0;
+  const workspaceWidth = Math.max(0, window.innerWidth - sidebarWidth);
+  const galleryPadding = workspaceWidth <= ASSET_WORKSPACE_NARROW_MAX_WIDTH ? 32 : 48;
+  const galleryWidth = Math.max(1, workspaceWidth - galleryPadding);
+  return resolveAssetGridLayout({
+    galleryWidth,
+    workspaceWidth,
+    inAssetsMain: true,
+    compact: false,
+  }).columns;
+}
+
+/** Tracks live grid column count for a single-row strip inside `.om-assets-main`. */
+export function useAssetRowColumns(rowRef: RefObject<HTMLDivElement | null>, visible: boolean): number {
+  const [columns, setColumns] = useState(estimateAssetRowColumns);
+
+  useLayoutEffect(() => {
+    const element = rowRef.current;
+    if (!element) return;
+    const main = element.closest<HTMLElement>('.om-assets-main');
+    const workspace = element.closest<HTMLElement>('.om-assets-host');
+    const measure = () => {
+      const mainWidth = main ? contentInlineSize(main) : 0;
+      const galleryWidth = mainWidth > 0 ? mainWidth : Math.round(element.clientWidth);
+      const workspaceWidth = workspace ? contentInlineSize(workspace) : 0;
+      if (galleryWidth <= 0 && workspaceWidth <= 0) return;
+      const next = resolveAssetGridLayout({
+        galleryWidth,
+        workspaceWidth,
+        inAssetsMain: Boolean(main) || galleryWidth > 0,
+        compact: false,
+      }).columns;
+      setColumns(prev => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (main && main !== element) observer.observe(main);
+    if (workspace && workspace !== element && workspace !== main) observer.observe(workspace);
+    return () => observer.disconnect();
+  }, [rowRef, visible]);
+
+  return columns;
 }

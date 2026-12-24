@@ -1514,7 +1514,6 @@ export class McpToolDispatcher {
       return installMotionComponent(auth, this.ports.componentFiles, String(args.projectId), String(args.name), { requestId: String(args.requestId), hostFile: args.hostFile });
     }
 
-    // P2 explicit gating for headless Brand Kit website capture.
     if (action === 'brand_kit') {
       const brandKit = (args.brandKit ?? {}) as Record<string, unknown>;
       const operation = String(brandKit.operation ?? brandKit.command ?? '');
@@ -1524,11 +1523,7 @@ export class McpToolDispatcher {
       }
       requireToolScopes(auth, ['assets:read']);
       if (operation === 'catalog' || operation === 'list') {
-        return {
-          items: [],
-          total: 0,
-          cloudMode: 'p1_readonly',
-        };
+        return { items: [], total: 0, cloudMode: 'p1_readonly' };
       }
     }
 
@@ -1565,7 +1560,7 @@ export class McpToolDispatcher {
           ? ['projects:read']
           : ['projects:write'],
       );
-    } else if (['list', 'get', 'jobs', 'status', 'read'].includes(action)) {
+    } else if (['list', 'get', 'jobs', 'status', 'read', 'products'].includes(action)) {
       requireToolScopes(auth, ['assets:read']);
     } else if (['generate', 'cancel', 'resume', 'retry_save'].includes(action)) {
       requireToolScopes(auth, ['media:generate']);

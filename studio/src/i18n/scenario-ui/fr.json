@@ -1713,5 +1713,12 @@
   "Interior slow push-in": "Travelling avant lent intérieur",
   "Warm window light product shot": "Plan produit lumière fenêtre chaude",
   "Product light reveal": "Révélation lumineuse du produit",
-  "Could not save the product. Please try again.": "Impossible d’enregistrer le produit. Veuillez réessayer."
+  "Could not save the product. Please try again.": "Impossible d’enregistrer le produit. Veuillez réessayer.",
+  "Edit product": "Modifier le produit",
+  "Delete product": "Supprimer le produit",
+  "Product deleted": "Produit supprimé",
+  "Product updated": "Produit mis à jour",
+  "Could not delete the product. Please try again.": "Impossible de supprimer le produit. Veuillez réessayer.",
+  "Untitled product": "Produit sans titre",
+  "Create a \"{channel}\" marketing kit for {product}": "Créer un kit marketing « {channel} » pour {product}"
 }

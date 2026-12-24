@@ -1713,5 +1713,12 @@
   "Interior slow push-in": "インテリア・スロープッシュイン",
   "Warm window light product shot": "暖かい窓光プロダクトショット",
   "Product light reveal": "プロダクト・ライトリビール",
-  "Could not save the product. Please try again.": "商品を保存できませんでした。もう一度お試しください。"
+  "Could not save the product. Please try again.": "商品を保存できませんでした。もう一度お試しください。",
+  "Edit product": "商品を編集",
+  "Delete product": "商品を削除",
+  "Product deleted": "商品を削除しました",
+  "Product updated": "商品を更新しました",
+  "Could not delete the product. Please try again.": "商品を削除できませんでした。もう一度お試しください。",
+  "Untitled product": "名称未設定の商品",
+  "Create a \"{channel}\" marketing kit for {product}": "「{product}」の「{channel}」マーケティングキットを作成"
 }

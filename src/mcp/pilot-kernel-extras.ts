@@ -372,22 +372,22 @@ export async function handlePilotAssetRead(
   requireScopes(ctx.auth, ['assets:read']);
 
   const action = String(args.action);
-  if (action === 'brand_kit_list') {
-    return { result: { items: [], total: 0, cloudMode: 'p1_readonly' } };
-  }
+  if (action === 'brand_kit_list') return { result: { items: [], total: 0, cloudMode: 'p1_readonly' } };
   if (action === 'brand_kit_get') {
     const kitId = typeof args.kitId === 'string' && args.kitId.trim() ? args.kitId.trim() : undefined;
-    if (!kitId) {
-      throw new ToolInputError('kitId is required for action="brand_kit_get".', 'kitId', 'missing');
-    }
-    throw new CloudError('NOT_FOUND', `Brand kit '${kitId}' not found (Brand Kits are unavailable in cloud).`, {
-      status: 404,
-      applied: false,
-    });
+    if (!kitId) throw new ToolInputError('kitId is required for action="brand_kit_get".', 'kitId', 'missing');
+    throw new CloudError('NOT_FOUND', `Brand kit '${kitId}' not found (Brand Kits are unavailable in cloud).`, { status: 404, applied: false });
   }
-
-  if (!ports.assets) {
-    throw new CloudError('SERVICE_UNAVAILABLE', 'Asset library service is not wired', { status: 503, applied: false });
+  if (!ports.assets) throw new CloudError('SERVICE_UNAVAILABLE', 'Asset library service is not wired', { status: 503, applied: false });
+  if (action === 'products') {
+    const result = await ports.assets.handleAssetsUse(ctx.auth, {
+      action: 'products',
+      ...(typeof args.productId === 'string' ? { productId: args.productId } : {}),
+      ...(typeof args.query === 'string' ? { query: args.query } : {}),
+      ...(typeof args.offset === 'number' ? { offset: args.offset } : {}),
+      ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+    }, { compatAlias: false, entrySurface: 'studio' });
+    return { result };
   }
 
   if (action === 'list') {

@@ -17,7 +17,7 @@ const CATALOG_QUERY_ALIASES = ['q', 'search', 'keyword'] as const;
 const CATALOG_PARAM_KEYS = ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'] as const;
 
 const VALID_ASSET_STUDIOS = new Set(['game', 'design', 'motion']);
-const ASSET_READ_PARAM_KEYS = ['assetId', 'versionId', 'kitId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'] as const;
+const ASSET_READ_PARAM_KEYS = ['assetId', 'versionId', 'kitId', 'productId', 'modality', 'source', 'query', 'timestamps', 'offset', 'limit'] as const;
 const ASSET_WRITE_TOP_LEVEL_KEYS = ['requestId', 'assetId', 'catalogId', 'name'] as const;
 const ASSET_WRITE_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
   import: ['projectId', 'gameId', 'versionId', 'path', 'paths', 'url', 'sourceUrl', 'source', 'checkJobId', 'expectedModality', 'targetProjectId', 'parentVersionId'],
@@ -153,6 +153,9 @@ export function normalizePilotAssetReadArgs(rawArgs: Args): Args {
     delete out.id;
   } else if (out.action === 'brand_kit_get' && out.kitId === undefined && typeof out.id === 'string' && out.id.trim()) {
     out.kitId = out.id.trim();
+    delete out.id;
+  } else if (out.action === 'products' && out.productId === undefined && typeof out.id === 'string' && out.id.trim()) {
+    out.productId = out.id.trim();
     delete out.id;
   }
   if (out.query === undefined && typeof out.q === 'string') {

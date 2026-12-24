@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import {
   findScenario,
@@ -7,9 +7,8 @@ import {
   type ScenarioId,
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
-import { assetMediaUrl } from '../../../shared/asset-library';
 import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentContextTag } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
@@ -21,7 +20,7 @@ import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntim
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
-import { uploadLibraryAsset } from '../motion/assetClient';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import {
   creativeStudios,
   mediaEditorDestination,
@@ -40,7 +39,6 @@ import {
 import {
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
-  type UploadedSeedReference,
 } from './adsStudioSeed';
 import {
   AdsTemplateCollection,
@@ -51,6 +49,8 @@ import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
 import { scenarioClient } from './scenarioClient';
 import type { StudioSceneId } from './scenarioStudios';
+import { StudioProductDialog } from './StudioProductPicker';
+import { buildHeroProductAttachments, resolveHeroProductImages, useAdsHubProduct } from './useAdsHubProduct';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
 import '../design/design.css';
@@ -180,106 +180,31 @@ export function ScenarioHub({
     }
   }, []);
   const [heroSubmitting, setHeroSubmitting] = useState(false);
-  const [heroDragOver, setHeroDragOver] = useState(false);
-  const [heroPhoto, setHeroPhoto] = useState<{
-    previewUrl: string;
-    uploaded: UploadedSeedReference | null;
-    uploading: boolean;
-    name: string;
-  } | null>(null);
-  const heroPhotoInputRef = useRef<HTMLInputElement>(null);
   const heroInputRef = useRef<HTMLTextAreaElement>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
+  const {
+    heroDragOver,
+    productDialogOpen,
+    setProductDialogOpen,
+    selectedProduct,
+    heroPhoto,
+    handleSelectProduct,
+    clearSelectedProduct,
+    handleHeroPaste,
+    handleHeroDragOver,
+    handleHeroDragLeave,
+    handleHeroDrop,
+  } = useAdsHubProduct({ active, heroUrl, toast });
 
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
-
-  useEffect(() => {
-    return () => {
-      if (heroPhoto?.previewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(heroPhoto.previewUrl);
-      }
-    };
-  }, [heroPhoto?.previewUrl]);
 
   useEffect(() => {
     if (category === 'campaign') setScene('ecommerce');
     else if (category === 'role') setScene('social');
     else if (category === null && !draft) setScene('all');
   }, [category, draft]);
-
-  const uploadHeroPhotoFile = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      toast.showToast(
-        t('Please drop or paste an image file (JPG, PNG, WebP)'),
-        'error',
-        'feedback',
-      );
-      return;
-    }
-    if (heroPhoto?.previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(heroPhoto.previewUrl);
-    }
-    const displayName = file.name?.trim() || t('pasted-product.png');
-    const previewUrl = URL.createObjectURL(file);
-    setHeroPhoto({ previewUrl, uploaded: null, uploading: true, name: displayName });
-    try {
-      const asset = await uploadLibraryAsset(file);
-      setHeroPhoto(prev =>
-        prev && prev.previewUrl === previewUrl
-          ? {
-              ...prev,
-              uploading: false,
-              uploaded: {
-                reference: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
-                name: asset.name || displayName,
-              },
-            }
-          : prev,
-      );
-    } catch {
-      setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
-      toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
-    }
-  };
-
-  const handleHeroPhotoChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    await uploadHeroPhotoFile(file);
-  };
-
-  const handleHeroPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = Array.from(event.clipboardData?.items ?? []);
-    const imageItem = items.find(item => item.kind === 'file' && item.type.startsWith('image/'));
-    const pastedFile = imageItem?.getAsFile()
-      ?? Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'));
-    if (!pastedFile) return;
-    event.preventDefault();
-    void uploadHeroPhotoFile(pastedFile);
-  };
-
-  const handleHeroDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-    if (!heroDragOver) setHeroDragOver(true);
-  };
-
-  const handleHeroDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-      setHeroDragOver(false);
-    }
-  };
-
-  const handleHeroDrop = (event: DragEvent<HTMLDivElement>) => {
-    setHeroDragOver(false);
-    const file = Array.from(event.dataTransfer?.files ?? []).find(item => item.type.startsWith('image/'))
-      ?? event.dataTransfer?.files?.[0];
-    if (!file) return;
-    event.preventDefault();
-    void uploadHeroPhotoFile(file);
-  };
 
   const handleHeroStart = async (overrideBrief?: string) => {
     if (heroSubmitting) return;
@@ -292,8 +217,10 @@ export function ScenarioHub({
       return;
     }
     const raw = overrideBrief ?? heroUrl;
-    const hasPhoto = Boolean(heroPhoto?.uploaded);
-    if (overrideBrief === undefined && raw.trim().length === 0 && !hasPhoto) {
+    const productImages = resolveHeroProductImages(selectedProduct, heroPhoto);
+    const hasPhoto = productImages.length > 0;
+    const hasProductContext = Boolean(selectedProduct || hasPhoto);
+    if (overrideBrief === undefined && raw.trim().length === 0 && !hasProductContext) {
       toast.showToast(t('Please enter a product link or brief first'), 'error', 'feedback');
       heroInputRef.current?.focus();
       return;
@@ -303,8 +230,11 @@ export function ScenarioHub({
       activeHeroChannel.id === 'launch-x' ? 'design-full-chain' : 'black-friday';
 
     const urlMatch = trimmed.match(/https?:\/\/\S+|www\.\S+/i);
-    const urlPart = urlMatch ? urlMatch[0] : undefined;
-    const ideaPart = urlPart ? trimmed.replace(urlPart, '').replace(/^[\s·—-]+/, '').trim() : trimmed;
+    const urlPart = urlMatch ? urlMatch[0] : (selectedProduct?.url?.trim() || undefined);
+    const ideaPart = urlMatch
+      ? trimmed.replace(urlMatch[0], '').replace(/^[\s·—-]+/, '').trim()
+      : trimmed;
+    const effectiveIdea = ideaPart || selectedProduct?.description?.trim() || '';
     const activeChannelLabel = t(activeHeroChannel.labelKey);
     const activeChannelTrigger = t(activeHeroChannel.triggerKey);
     const activeChannelSub = t(activeHeroChannel.subKey);
@@ -313,18 +243,27 @@ export function ScenarioHub({
 
     reportAdsClick('ads_hero', 'try_prompt', {
       sceneId: targetId,
-      promptEdited: Boolean(trimmed || hasPhoto),
+      promptEdited: Boolean(trimmed || hasProductContext),
     });
 
     if (chrome?.openInSuperAgent) {
+      const submitEpoch = getPrivateStorageEpoch();
+      const stillCurrent = () => mountedRef.current && isCurrentPrivateStorageEpoch(submitEpoch);
       setHeroSubmitting(true);
       chrome.preloadSurface?.('agent');
       preloadSuperAgentHandoffTargets();
       try {
         const scenarioDef = findScenario(targetId);
-        const visiblePrompt = trimmed || t('Create a "{channel}" marketing kit based on this product photo', { channel: activeChannelLabel });
+        const visiblePrompt = trimmed
+          || (selectedProduct?.name
+            ? t('Create a "{channel}" marketing kit for {product}', { channel: activeChannelLabel, product: selectedProduct.name })
+            : t('Create a "{channel}" marketing kit based on this product photo', { channel: activeChannelLabel }));
         const cleanPhotoLabel = sanitizePhotoTitle(heroPhoto?.name);
-        const chatTitleSource = ideaPart || (urlPart ? urlPart.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] : '') || cleanPhotoLabel || activeChannelLabel;
+        const chatTitleSource = ideaPart
+          || selectedProduct?.name
+          || (urlPart ? urlPart.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] : '')
+          || cleanPhotoLabel
+          || activeChannelLabel;
         const chatTitle = chatTitleSource.slice(0, 60);
         const requestToken = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -333,10 +272,15 @@ export function ScenarioHub({
         let ensuredRun: ScenarioRun | null = null;
         if (workflowsEnabled && !cloudGuest && scenarioDef) {
           try {
+            const productDesc = selectedProduct?.description?.trim();
+            const briefIdea = productDesc && effectiveIdea && effectiveIdea !== productDesc
+              ? `${effectiveIdea}\n${productDesc}`
+              : (effectiveIdea || visiblePrompt);
             const briefPayload: Record<string, string | string[]> = {
-              idea: ideaPart || visiblePrompt,
+              idea: briefIdea,
               aspect: activeHeroChannel.aspect,
               language: locale,
+              ...(selectedProduct?.name ? { productName: selectedProduct.name } : {}),
               ...(urlPart ? { pageUrl: urlPart } : {}),
               ...(activeHeroStyle.id !== 'auto'
                 ? { visualStyle: `${activeStyleLabel} — ${activeStyleSub}` }
@@ -349,31 +293,35 @@ export function ScenarioHub({
               brief: briefPayload,
               locale,
             });
+            if (!stillCurrent()) return;
             ensuredRun = created.run;
           } catch (err) {
+            if (!stillCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
             console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
             ensuredRun = null;
           }
 
-          if (heroPhoto?.uploaded && ensuredRun) {
+          if (productImages.length > 0 && ensuredRun) {
             try {
               const added = await scenarioClient.addPool({
                 runId: ensuredRun.id,
                 expectedRevision: ensuredRun.revision,
                 requestId: `ads-hub-pool-${requestToken}`,
-                items: [{
+                items: productImages.map(item => ({
                   ref: {
-                    type: 'asset',
-                    assetId: heroPhoto.uploaded.reference.assetId,
-                    versionId: heroPhoto.uploaded.reference.versionId,
+                    type: 'asset' as const,
+                    assetId: item.reference.assetId,
+                    versionId: item.reference.versionId,
                   },
-                  label: heroPhoto.uploaded.name,
+                  label: item.name,
                   tags: ['product', 'product-photo'],
-                  source: 'upload',
-                }],
+                  source: 'upload' as const,
+                })),
               });
+              if (!stillCurrent()) return;
               ensuredRun = added.run;
             } catch (err) {
+              if (!stillCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
               console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
             }
           }
@@ -388,30 +336,22 @@ export function ScenarioHub({
                 stepId,
                 status: 'skipped',
               });
+              if (!stillCurrent()) return;
               ensuredRun = updated.run;
             } catch (err) {
+              if (!stillCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
               console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
             }
           }
 
+          if (!stillCurrent()) return;
           if (ensuredRun) {
             writeSavedOutputsPanelPref(ensuredRun.id, true);
           }
         }
+        if (!stillCurrent()) return;
 
-        const extraAttachments: SuperAgentResourceAttachment[] = [];
-        if (heroPhoto?.uploaded) {
-          const ref = heroPhoto.uploaded.reference;
-          extraAttachments.push({
-            id: ref.assetId,
-            kind: 'asset',
-            title: heroPhoto.uploaded.name,
-            subtitle: t('Product reference'),
-            modality: 'image',
-            versionId: ref.versionId,
-            previewUrl: assetMediaUrl(ref.assetId, ref.versionId),
-          });
-        }
+        const extraAttachments = buildHeroProductAttachments(selectedProduct, productImages, t('Product reference'));
 
         const styleRefTitle = heroStyleTemplate ? t(heroStyleTemplate.titleEn) : null;
         const styleRefPrompt = heroStyleTemplate
@@ -451,11 +391,14 @@ export function ScenarioHub({
             : activeHeroStyle.id === 'auto'
               ? '- Visual style direction: Auto-match palette, lighting, and typography to the product category and brand tone.'
               : `- Visual style direction: ${activeStyleLabel} — ${activeStyleSub}.`,
+          selectedProduct
+            ? `- Saved library product: "${selectedProduct.name}"${selectedProduct.description ? ` — ${selectedProduct.description}` : ''}.`
+            : null,
           urlPart
             ? `- Product URL guidance: Inspect ${urlPart} using available web/browser tools to ground the exact product name, appearance, selling points, price, and official product photos (import useful product photos into the asset library for visual consistency). If the site hits an anti-bot wall, login wall, or CAPTCHA, do not fabricate product details — stop concisely and ask the user for a product screenshot or photo.`
             : null,
-          heroPhoto?.uploaded
-            ? `- Product reference locked: assetId="${heroPhoto.uploaded.reference.assetId}", versionId="${heroPhoto.uploaded.reference.versionId}" ("${heroPhoto.uploaded.name}"). Preserve exact product shape, color, packaging, and branding across every generated image and video.`
+          productImages.length > 0
+            ? `- Product references locked (${productImages.length}): ${productImages.map(item => `assetId="${item.reference.assetId}", versionId="${item.reference.versionId}" ("${item.name}")`).join('; ')}. Preserve exact product shape, color, packaging, and branding across every generated image and video.`
             : null,
           '- Execution: Proceed directly with the active pipeline steps (respecting any skipped steps) and write deliverables back to the workflow asset pool when a runId is bound. Do not ask redundant intake-form questions.',
         ].filter(Boolean).join('\n');
@@ -503,7 +446,7 @@ export function ScenarioHub({
         chrome.openInSuperAgent(payload);
         if (overrideBrief === undefined) {
           setHeroUrl('');
-          setHeroPhoto(null);
+          clearSelectedProduct();
           setHeroStyleTemplate(null);
         }
         return;
@@ -515,7 +458,8 @@ export function ScenarioHub({
     setAdsStudioSeed({
       targetScenarioId: targetId,
       url: urlPart,
-      idea: ideaPart || undefined,
+      brand: selectedProduct?.name || undefined,
+      idea: effectiveIdea || undefined,
       aspect: activeHeroChannel.aspect,
       sizePack: activeHeroChannel.sizePack,
       channelPack: activeHeroChannel.id,
@@ -525,7 +469,7 @@ export function ScenarioHub({
       commerceGoal: activeHeroChannel.commerceGoal,
       preferredSourceMode: hasPhoto && !urlPart ? 'upload' : 'url',
       customProductPreview: heroPhoto?.previewUrl ?? null,
-      uploadedReference: heroPhoto?.uploaded ?? null,
+      uploadedReference: productImages[0] ?? null,
       sourceTemplateTitle: t('Marketing Studio Quick Start'),
       sourceTemplatePoster: heroPhoto?.previewUrl ?? curatedAdArtwork.ambrePerfumeImg,
     });
@@ -628,23 +572,37 @@ export function ScenarioHub({
                 onDragLeave={handleHeroDragLeave}
                 onDrop={handleHeroDrop}
               >
-                {(heroPhoto || heroStyleTemplate) && (
+                {(selectedProduct || heroPhoto || heroStyleTemplate) && (
                   <div className="om-sume-composer-top">
-                    {heroPhoto && (
-                      <span className="om-sume-file-chip">
-                        <img
-                          src={heroPhoto.previewUrl}
-                          alt={heroPhoto.name}
-                          className="om-sume-file-chip-thumb"
-                          draggable={false}
-                        />
-                        <span className="om-sume-file-chip-name">{heroPhoto.name}</span>
+                    {(selectedProduct || heroPhoto) && (
+                      <span className="om-sume-file-chip" data-product-chip={selectedProduct?.id ?? 'photo'}>
+                        {heroPhoto ? (
+                          <img
+                            src={heroPhoto.previewUrl}
+                            alt={selectedProduct?.name ?? heroPhoto.name}
+                            className="om-sume-file-chip-thumb"
+                            draggable={false}
+                          />
+                        ) : (
+                          <RemixIcon name="box-3-line" size={14} aria-hidden="true" />
+                        )}
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sume-file-chip-name"
+                          onClick={() => setProductDialogOpen(true)}
+                        >
+                          {selectedProduct?.name ?? heroPhoto?.name}
+                          {selectedProduct && selectedProduct.images.length > 1
+                            ? ` · ${t('{count} photos', { count: selectedProduct.images.length })}`
+                            : ''}
+                        </Button>
                         <Button
                           variant="plain"
                           type="button"
                           className="om-sume-file-chip-remove"
                           aria-label={t('Remove product photo')}
-                          onClick={() => setHeroPhoto(null)}
+                          onClick={clearSelectedProduct}
                         >
                           <RemixIcon name="close-line" size={11} aria-hidden="true" />
                         </Button>
@@ -784,20 +742,14 @@ export function ScenarioHub({
                       variant="plain"
                       type="button"
                       className="om-sume-tool-btn"
-                      data-filled={heroPhoto ? 'true' : undefined}
+                      data-hero-product-trigger=""
+                      data-filled={selectedProduct || heroPhoto ? 'true' : undefined}
                       aria-label={t('Product')}
-                      onClick={() => heroPhotoInputRef.current?.click()}
+                      onClick={() => setProductDialogOpen(true)}
                     >
-                      <RemixIcon name={heroPhoto ? 'image-line' : 'add-line'} size={14} aria-hidden="true" />
+                      <RemixIcon name={selectedProduct || heroPhoto ? 'box-3-line' : 'add-line'} size={14} aria-hidden="true" />
                       <span>{t('Product')}</span>
                     </Button>
-                    <input
-                      ref={heroPhotoInputRef}
-                      type="file"
-                      accept="image/*"
-                      hidden
-                      onChange={event => void handleHeroPhotoChange(event)}
-                    />
                     <Button
                       type="button"
                       size="sm"
@@ -877,6 +829,16 @@ export function ScenarioHub({
           />
         </Suspense>
       )}
+      <StudioProductDialog
+        open={productDialogOpen}
+        onOpenChange={setProductDialogOpen}
+        selected={selectedProduct}
+        onSelect={handleSelectProduct}
+        onDeleted={deletedId => {
+          if (selectedProduct?.id === deletedId) clearSelectedProduct();
+        }}
+        toast={toast}
+      />
       <StudioToastViewport {...toast} />
     </div>
   );
