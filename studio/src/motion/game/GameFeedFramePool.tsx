@@ -16,7 +16,6 @@ import { IconButton } from 'open-design-ui/icon-button';
 import type { GameCard } from '../../../../shared/game-contract';
 import { OpenDesignLoadingMark } from '../../components/ui/OpenDesignLoadingMark';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { warmExternalGameOrigins } from './externalPlayableGames';
 import { postGameAudioState, type GameAudioPref } from './gameAudioPref';
@@ -36,6 +35,7 @@ import {
   type GameLoadStatus,
 } from './gameCatalog';
 import type { FeedTransitionDirection } from './gameFeedEngine';
+import { RiAlertLine, RiArrowDownSLine, RiCloseLine, RiExternalLinkLine, RiRefreshLine } from 'open-design-ui/icons';
 
 const POSTER_PROGRESS_DELAY_MS = 220;
 const POSTER_FADE_OUT_MS = 180;
@@ -764,7 +764,7 @@ function GameFeedWarmSlot({
           className="om-gf-recovery-btn"
           onClick={handleRetry}
         >
-          <RemixIcon name="refresh-line" size={12} />
+          <RiRefreshLine size={12} />
           <span>{t('Retry')}</span>
         </Button>
       )}
@@ -775,7 +775,7 @@ function GameFeedWarmSlot({
           target="_blank"
           rel="noopener noreferrer"
         >
-          <RemixIcon name="external-link-line" size={12} />
+          <RiExternalLinkLine size={12} />
           <span>{t('Open original')}</span>
         </a>
       )}
@@ -787,7 +787,7 @@ function GameFeedWarmSlot({
           data-primary="true"
           onClick={onNext}
         >
-          <RemixIcon name="arrow-down-s-line" size={13} />
+          <RiArrowDownSLine size={13} />
           <span>{t('Next game')}</span>
         </Button>
       )}
@@ -870,7 +870,7 @@ function GameFeedWarmSlot({
 
           {isFailed ? (
             <div className="om-gf-poster-failed" role="alert">
-              <RemixIcon name="alert-line" size={18} />
+              <RiAlertLine size={18} />
               <span>{t('This game could not be loaded.')}</span>
               <div className="om-gf-poster-failed-actions">
                 {renderRecoveryActions()}
@@ -884,7 +884,7 @@ function GameFeedWarmSlot({
               >
                 <div className="om-gf-loading-head">
                   {loadingView.effectiveStalled ? (
-                    <RemixIcon name="alert-line" size={13} className="om-gf-slow-bar-warn" />
+                    <RiAlertLine size={13} className="om-gf-slow-bar-warn" />
                   ) : (
                     <span className="om-gf-poster-spinner" aria-hidden="true" />
                   )}
@@ -915,7 +915,7 @@ function GameFeedWarmSlot({
         <div className="om-gf-slow-bar" data-stalled={loadingView.effectiveStalled || undefined}>
           <div className="om-gf-slow-bar-status">
             {loadingView.effectiveStalled ? (
-              <RemixIcon name="alert-line" size={14} className="om-gf-slow-bar-warn" />
+              <RiAlertLine size={14} className="om-gf-slow-bar-warn" />
             ) : (
               <span className="om-gf-poster-spinner" aria-hidden="true" />
             )}
@@ -934,7 +934,7 @@ function GameFeedWarmSlot({
                 className="om-gf-slow-bar-close"
                 aria-label={t('Dismiss')}
                 onClick={() => setDismissedSlowBarAttempt(attemptIdentity)}
-                icon={<RemixIcon name="close-line" size={13} />}
+                icon={<RiCloseLine size={13} />}
               />
             ),
           })}

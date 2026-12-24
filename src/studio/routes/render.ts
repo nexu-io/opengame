@@ -31,6 +31,15 @@ import {
 } from '../etag.ts';
 import { assertValidUuid, loadProjectOrThrow } from '../../services/project-files-service.ts';
 import { loadExportArchives, type ExportArchiveStatus } from '../../services/export-archive.ts';
+import {
+  isJobInputSynthetic,
+  mergeCancelReasonIntoResultJson,
+  motionExportCancelOutcome,
+  normalizeMotionExportCancelReason,
+  normalizeStabilitySurface,
+  recordMotionExportOutcome,
+  resolvePersistedCancelReason,
+} from '../../observability/metrics.ts';
 
 type RenderFormat = 'mp4' | 'mov' | 'webm' | 'gif';
 
@@ -176,10 +185,12 @@ function resolveRenderArtifactMeta(
 
 export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Variables: StudioVariables }> {
   const app = new Hono<{ Variables: StudioVariables }>();
+  const surface = normalizeStabilitySurface(deps.surface);
 
   // POST /api/projects/:id/render — Create export job in PG & enqueue to render-export queue.
   app.post('/api/projects/:id/render', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'exports:write', minRole: 'editor' });
+    const synthetic = deps.isSynthetic?.(c) === true;
     const projectId = c.req.param('id');
     const body = ((await c.req.json().catch(() => ({}))) ?? {}) as EncoderOptionsBody & {
       format?: string;
@@ -303,6 +314,17 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
             ),
           )
           .returning({ id: jobs.id });
+        if (reconciled.length > 0) {
+          const outcome =
+            nextTerminalState === 'cancelled'
+              ? motionExportCancelOutcome(resolvePersistedCancelReason(activeRow.resultJson, 'user_cancelled'))
+              : 'failed';
+          recordMotionExportOutcome({
+            outcome,
+            surface,
+            synthetic: isJobInputSynthetic(activeRow.inputPayload),
+          });
+        }
         if (reconciled.length > 0 && deps.eventBus) {
           void deps.eventBus
             .publish(jobChannel(activeRow.id), {
@@ -398,6 +420,7 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
             workType: 'motion',
             traceId,
             ...(telemetryOptOut ? { telemetryOptOut: true } : {}),
+            ...(synthetic ? { isSynthetic: true } : {}),
             exportRoute: 'studio',
             ...(variables ? { variables } : {}),
             settings,
@@ -441,12 +464,13 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
           traceId,
           ...(workId ? { workId } : {}),
           ...(telemetryOptOut ? { telemetryOptOut: true } : {}),
+          ...(synthetic ? { isSynthetic: true } : {}),
           exportRoute: 'studio',
           settings,
         });
       } catch (err) {
         const failNow = new Date();
-        await deps.db
+        const failedRows = await deps.db
           .update(jobs)
           .set(
             asUpdate(jobs, {
@@ -458,7 +482,11 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
               updatedAt: failNow,
             }),
           )
-          .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId)));
+          .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'queued')))
+          .returning({ id: jobs.id });
+        if (!Array.isArray(failedRows) || failedRows.length > 0) {
+          recordMotionExportOutcome({ outcome: 'failed', surface, synthetic });
+        }
         const v2Format: V2ExportFormat = format === 'webm' || format === 'gif' ? format : 'mp4';
         deps.cloudTracking?.trackExportFinished(
           {
@@ -724,14 +752,30 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
     const auth = await getAuthContext(c, deps, { scope: 'exports:write', minRole: 'editor' });
     const jobId = c.req.param('jobId');
     assertValidUuid(jobId, 'jobId');
+    const cancelContentType = c.req.header('content-type') ?? '';
+    const cancelBody = cancelContentType.includes('application/json') && c.req.header('content-length') !== '0'
+      ? (((await c.req.json().catch(() => {
+          // fail-open: optional cancel body stays backward-compatible with empty or non-JSON cancel requests
+          return {};
+        })) ?? {}) as Record<string, unknown>)
+      : {};
+    const cancelReason = normalizeMotionExportCancelReason(cancelBody.cancel_reason ?? cancelBody.cancelReason);
 
     const rows = await deps.db
       .select()
       .from(jobs)
-      .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), isNull(jobs.deletedAt)));
+      .where(
+        and(
+          eq(jobs.workspaceId, auth.workspaceId),
+          eq(jobs.id, jobId),
+          eq(jobs.kind, 'export_render'),
+          isNull(jobs.deletedAt),
+        ),
+      );
     const job = rows[0];
     if (!job) return c.notFound();
 
+    const synthetic = deps.isSynthetic?.(c) === true || isJobInputSynthetic(job.inputPayload);
     const aliveWorkers =
       job.state === 'running' || job.state === 'cancelling'
         ? await readAliveRenderWorkers(deps)
@@ -742,40 +786,142 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
     let finalizedCancelled = false;
     const now = new Date();
     if (job.state === 'queued') {
-      nextState = 'cancelled';
-      finalizedCancelled = true;
-      await deps.db
+      const updated = await deps.db
         .update(jobs)
-        .set(asUpdate(jobs, { state: 'cancelled', stage: 'cancelled', terminalAt: now, updatedAt: now }))
-        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'queued')));
+        .set(
+          asUpdate(jobs, {
+            state: 'cancelled',
+            stage: 'cancelled',
+            resultJson: mergeCancelReasonIntoResultJson(job.resultJson, cancelReason),
+            terminalAt: now,
+            updatedAt: now,
+          }),
+        )
+        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'queued')))
+        .returning({ id: jobs.id });
+      if (updated.length > 0) {
+        nextState = 'cancelled';
+        finalizedCancelled = true;
+        recordMotionExportOutcome({
+          outcome: motionExportCancelOutcome(cancelReason),
+          surface,
+          synthetic,
+        });
+      } else {
+        // Concurrent worker claim or duplicate cancel won the queued CAS; avoid double-counting.
+        const latestRows = await deps.db
+          .select()
+          .from(jobs)
+          .where(
+            and(
+              eq(jobs.workspaceId, auth.workspaceId),
+              eq(jobs.id, jobId),
+              eq(jobs.kind, 'export_render'),
+              isNull(jobs.deletedAt),
+            ),
+          );
+        const latest = latestRows[0];
+        if (latest?.state === 'running') {
+          const moved = await deps.db
+            .update(jobs)
+            .set(
+              asUpdate(jobs, {
+                state: 'cancelling',
+                resultJson: mergeCancelReasonIntoResultJson(latest.resultJson, cancelReason),
+                updatedAt: now,
+              }),
+            )
+            .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'running')))
+            .returning({ id: jobs.id });
+          nextState = moved.length > 0 ? 'cancelling' : latest.state;
+        } else if (latest) {
+          nextState = latest.state;
+        }
+      }
     } else if ((job.state === 'running' || job.state === 'cancelling') && workerActive === false) {
       // No live worker holds this render job; finalize cancellation immediately so re-export is unblocked.
-      nextState = 'cancelled';
-      finalizedCancelled = true;
-      await deps.db
+      const resolvedReason =
+        job.state === 'cancelling'
+          ? resolvePersistedCancelReason(job.resultJson, cancelReason)
+          : cancelReason;
+      const updated = await deps.db
         .update(jobs)
-        .set(asUpdate(jobs, { state: 'cancelled', stage: 'cancelled', terminalAt: now, updatedAt: now }))
+        .set(
+          asUpdate(jobs, {
+            state: 'cancelled',
+            stage: 'cancelled',
+            resultJson: mergeCancelReasonIntoResultJson(job.resultJson, resolvedReason),
+            terminalAt: now,
+            updatedAt: now,
+          }),
+        )
         .where(
           and(
             eq(jobs.workspaceId, auth.workspaceId),
             eq(jobs.id, jobId),
             inArray(jobs.state, ['running', 'cancelling']),
           ),
-        );
+        )
+        .returning({ id: jobs.id });
+      if (updated.length > 0) {
+        nextState = 'cancelled';
+        finalizedCancelled = true;
+        recordMotionExportOutcome({
+          outcome: motionExportCancelOutcome(resolvedReason),
+          surface,
+          synthetic,
+        });
+      } else {
+        const latestRows = await deps.db
+          .select()
+          .from(jobs)
+          .where(
+            and(
+              eq(jobs.workspaceId, auth.workspaceId),
+              eq(jobs.id, jobId),
+              eq(jobs.kind, 'export_render'),
+              isNull(jobs.deletedAt),
+            ),
+          );
+        if (latestRows[0]) nextState = latestRows[0].state;
+      }
     } else if (job.state === 'running') {
-      nextState = 'cancelling';
-      await deps.db
+      const updated = await deps.db
         .update(jobs)
-        .set(asUpdate(jobs, { state: 'cancelling', updatedAt: now }))
-        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'running')));
+        .set(
+          asUpdate(jobs, {
+            state: 'cancelling',
+            resultJson: mergeCancelReasonIntoResultJson(job.resultJson, cancelReason),
+            updatedAt: now,
+          }),
+        )
+        .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), eq(jobs.state, 'running')))
+        .returning({ id: jobs.id });
+      if (updated.length > 0) {
+        nextState = 'cancelling';
+      } else {
+        const latestRows = await deps.db
+          .select()
+          .from(jobs)
+          .where(
+            and(
+              eq(jobs.workspaceId, auth.workspaceId),
+              eq(jobs.id, jobId),
+              eq(jobs.kind, 'export_render'),
+              isNull(jobs.deletedAt),
+            ),
+          );
+        if (latestRows[0]) nextState = latestRows[0].state;
+      }
     }
 
-    if (deps.eventBus && (job.state === 'queued' || job.state === 'running' || finalizedCancelled)) {
+    if (deps.eventBus && (finalizedCancelled || nextState === 'cancelling')) {
       void deps.eventBus
         .publish(cancelChannel(jobId), {
           jobId,
           workspaceId: auth.workspaceId,
           requestedAt: Date.now(),
+          cancelReason,
         })
         .catch(() => {});
       if (finalizedCancelled) {

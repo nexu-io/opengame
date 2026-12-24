@@ -1,6 +1,14 @@
 {
   "size": {
-    "ignore": ["**/vendor/**", "library/**", "templates/**", "template-library/**"]
+    "ignore": [
+      "**/vendor/**",
+      "library/**",
+      "templates/**",
+      "template-library/**",
+      "services/opentv-api/**",
+      "packages/opentv-studio/**",
+      "packages/opentv-shared/**"
+    ]
   },
   "clones": {
     "ignore": [
@@ -24,7 +32,10 @@
       "**/*.generated.*",
       "**/.github/**",
       "**/template-library/**",
-      "**/templates/**"
+      "**/templates/**",
+      "services/opentv-api/**",
+      "packages/opentv-studio/**",
+      "packages/opentv-shared/**"
     ]
   },
   "verify": {

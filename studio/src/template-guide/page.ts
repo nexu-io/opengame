@@ -2,6 +2,8 @@ import { parseTemplateGuideDraft, type TemplateGuideDraft, type TemplateGuidePag
 import labels from '../../../shared/template-guide-ui.json';
 import { handleGuideAction, type GuideAction } from './actions';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
+import { isLocale } from '../i18n/manifest';
+import { readLocale } from '../i18n/localePreference';
 import { installPublicBaseRouting, publicUrl } from '../utils/publicBase';
 
 // A guide document served under the merged-site prefix translates its own requests and links; otherwise a no-op.
@@ -16,9 +18,8 @@ function report(action: TemplateGuideEvent['action'], details: Partial<Omit<Temp
   if (parent !== window) parent.postMessage({ type: 'openmotion:guide-event', templateId: config.id, event }, '*');
   else return import('../motion/tracking').then(({ trackMotion }) => trackMotion('template_guide_interaction', { page_name: 'studio', template_id: config.id, ...event })).catch(() => {});
 }
-let locale = 'zh-CN';
-try { locale = localStorage.getItem('motion.studio.locale') || locale; } catch {}
-locale = document.documentElement.dataset.guideLocale || locale;
+const guideLocale = document.documentElement.dataset.guideLocale;
+const locale = isLocale(guideLocale) ? guideLocale : readLocale();
 const messages = labels as Record<string, Record<string, string>>;
 const t = (key: Label) => messages[locale]?.[key] || messages.en[key];
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
@@ -55,6 +56,7 @@ function host(action: GuideAction, value?: TemplateGuideDraft): Promise<any> {
 
 async function mount() {
   const root = document.documentElement;
+  root.lang = locale;
   root.dataset.motionUi = ''; root.dataset.templateGuide = config.id;
   const syncTheme = () => {
     const theme = readStudioUiPreferences().theme || 'light';

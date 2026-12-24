@@ -8,22 +8,35 @@ import * as icons from "./RemixIcons";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it("bundles a real vector for every exported Remix editor icon and its filled state", () => {
-  const sprite = new DOMParser().parseFromString(readFileSync(path.resolve(import.meta.dirname, "../../../packages/design-system/icons.svg"), "utf8"), "image/svg+xml");
+const CUSTOM_EXPORTS = new Set([
+  "RemixIcon",
+  "Magnet",
+  "MagnetStraight",
+  "RiAdsStudioLine",
+  "RiAdsStudioFill",
+  "RiRemoveBackgroundLine",
+  "RiSparklingSquareLine",
+  "RiSparklingSquareFill",
+]);
+
+it("renders every exported Studio icon alias via open-design-ui/icons in both line and fill states", () => {
   const host = document.createElement("div");
   const root = createRoot(host);
-  // Magnet is a deliberately custom stroked SVG rather than a Remix glyph.
-  // Keep it in its own contract below instead of treating it as a sprite entry.
-  const components = Object.entries(icons).filter(([name]) => !["RemixIcon", "Magnet", "MagnetStraight"].includes(name));
+  const components = Object.entries(icons).filter(([name]) => !CUSTOM_EXPORTS.has(name));
   try {
     for (const weight of ["regular", "fill"] as const) {
-      act(() => root.render(<>{components.map(([name, Component]) => <Component key={name} weight={weight} />)}</>));
-      expect(host.querySelectorAll('svg')).toHaveLength(components.length);
-      expect(host.querySelector('use')).toBeNull();
-      for (const svg of host.querySelectorAll('svg')) {
-        const id = `ri-${svg.dataset.remixIcon}`;
-        expect(svg.querySelector('path')?.getAttribute('d'), id).toBe(sprite.getElementById(id)?.querySelector('path')?.getAttribute('d'));
-        expect(svg.getAttribute('fill')).toBe('currentColor');
+      act(() => root.render(<>{components.map(([name, Component]) => {
+        const IconComp = Component as icons.Icon;
+        return <IconComp key={name} weight={weight} />;
+      })}</>));
+      const svgs = host.querySelectorAll("svg");
+      expect(svgs).toHaveLength(components.length);
+      expect(host.querySelector("use")).toBeNull();
+      for (const svg of svgs) {
+        expect(svg.getAttribute("data-odui-component")).toBe("icon");
+        expect(svg.dataset.oduiIcon).toBeTruthy();
+        expect(svg.querySelector("path")?.getAttribute("d")).toBeTruthy();
+        expect(svg.getAttribute("fill")).toBe("currentColor");
       }
     }
   } finally { act(() => root.unmount()); }
@@ -39,7 +52,7 @@ it("keeps the custom snapping magnet as a stroked vector", () => {
     expect(svg?.getAttribute("fill")).toBe("none");
     expect(svg?.getAttribute("stroke")).toBe("currentColor");
     expect(svg?.querySelectorAll("path")).toHaveLength(2);
-    expect(svg?.dataset.remixIcon).toBeUndefined();
+    expect(svg?.dataset.oduiIcon).toBeUndefined();
   } finally { act(() => root.unmount()); }
 });
 
@@ -51,45 +64,25 @@ it("preserves refs, accessible labels, sizing, and distinct visibility states", 
     act(() => root.render(<icons.Eye ref={ref} size={20} alt="Show layer" />));
     expect(ref.current?.getAttribute("width")).toBe("20");
     expect(ref.current?.getAttribute("aria-label")).toBe("Show layer");
-    expect(ref.current?.getAttribute("data-remix-icon")).toContain("eye-line");
+    expect(ref.current?.getAttribute("data-odui-icon")).toContain("eye-line");
     act(() => root.render(<icons.EyeSlash ref={ref} />));
     expect(ref.current?.getAttribute("aria-hidden")).toBe("true");
-    expect(ref.current?.getAttribute("data-remix-icon")).toContain("eye-off-line");
+    expect(ref.current?.getAttribute("data-odui-icon")).toContain("eye-off-line");
   } finally { act(() => root.unmount()); }
 });
 
-it("renders every Motion alias without an external SVG request, including dialog navigation", async () => {
-  const { MotionIcon } = await import('../motion/icons');
-  const source = readFileSync(path.resolve(import.meta.dirname, '../../../packages/design-system/icons.svg'), 'utf8');
-  const sprite = new DOMParser().parseFromString(source, 'image/svg+xml');
-  const names = Array.from(source.matchAll(/id="icon-([^"\s]+)"/g), match => match[1]);
-  const host = document.createElement('div');
+it("renders every Motion alias through open-design-ui/icons without external SVG requests", async () => {
+  const { MotionIcon, MOTION_ODUI_ICONS } = await import("../motion/icons");
+  const host = document.createElement("div");
   const root = createRoot(host);
   try {
-    for (const name of names) {
+    for (const name of Object.keys(MOTION_ODUI_ICONS)) {
       act(() => root.render(<MotionIcon name={name} size={20} />));
-      const svg = host.querySelector('svg')!;
-      expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
-      expect(svg.getAttribute('fill')).toBe('currentColor');
-      expect(svg.querySelector('use')).toBeNull();
-      const expectedSymbol = sprite.getElementById(`icon-${name}`)!;
-      const readPathAttrs = (el: Element) => ({
-        d: el.getAttribute('d'),
-        transform: el.getAttribute('transform'),
-        fill: el.getAttribute('fill'),
-        stroke: el.getAttribute('stroke'),
-        strokeWidth: el.getAttribute('stroke-width'),
-        strokeLinecap: el.getAttribute('stroke-linecap'),
-        strokeLinejoin: el.getAttribute('stroke-linejoin'),
-        fillRule: el.getAttribute('fill-rule'),
-        clipRule: el.getAttribute('clip-rule'),
-        opacity: el.getAttribute('opacity'),
-      });
-      const actualPaths = Array.from(svg.querySelectorAll('path'), readPathAttrs);
-      const expectedPaths = Array.from(expectedSymbol.querySelectorAll('path'), readPathAttrs);
-      expect(actualPaths, `icon-${name} paths`).toEqual(expectedPaths);
-      expect(svg.querySelector('g')?.getAttribute('transform') ?? null, `icon-${name} group transform`)
-        .toBe(expectedSymbol.querySelector('g')?.getAttribute('transform') ?? null);
+      const svg = host.querySelector("svg")!;
+      expect(svg.getAttribute("data-odui-component")).toBe("icon");
+      expect(svg.getAttribute("fill")).toBe("currentColor");
+      expect(svg.querySelector("use")).toBeNull();
+      expect(svg.querySelectorAll("path").length).toBeGreaterThan(0);
     }
   } finally { act(() => root.unmount()); }
 });
@@ -124,15 +117,36 @@ it("renders multi-path stroked Remix symbols faithfully from precompiled glyphs"
   } finally { act(() => root.unmount()); }
 });
 
-it("uses precompiled icon path modules without runtime icons.svg?raw parsing or dangerouslySetInnerHTML", () => {
+it.each(["ads-studio-line", "ads-studio-fill", "drama-slate-line", "drama-slate-fill"])("renders %s through the open-design-ui createIcon contract", (name) => {
+  const sprite = new DOMParser().parseFromString(
+    readFileSync(path.resolve(import.meta.dirname, "../../../packages/design-system/icons.svg"), "utf8"),
+    "image/svg+xml",
+  );
+  const expectedSymbol = sprite.getElementById(`ri-${name}`)!;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<icons.RemixIcon name={name} size={18} />));
+    const svg = host.querySelector("svg")!;
+    expect(svg.getAttribute("data-odui-component")).toBe("icon");
+    expect(svg.getAttribute("data-odui-icon")).toBe(name);
+    const expectedPaths = Array.from(expectedSymbol.querySelectorAll("path"), (el) => el.getAttribute("d"));
+    const actualPaths = Array.from(svg.querySelectorAll("path"), (el) => el.getAttribute("d"));
+    expect(actualPaths).toEqual(expectedPaths);
+  } finally { act(() => root.unmount()); }
+});
+
+it("backs Studio icon adapters with open-design-ui/icons instead of legacy generated path tables", () => {
   const files = [
-    path.resolve(import.meta.dirname, "../../../packages/design-system/react/IconGlyph.tsx"),
-    path.resolve(import.meta.dirname, "../../../packages/design-system/react/renderGlyphNodes.tsx"),
-    path.resolve(import.meta.dirname, "../../../packages/design-system/react/RemixIcons.tsx"),
+    path.resolve(import.meta.dirname, "./RemixIcons.tsx"),
+    path.resolve(import.meta.dirname, "./SystemIcons.tsx"),
     path.resolve(import.meta.dirname, "../motion/icons.tsx"),
   ];
   for (const file of files) {
     const content = readFileSync(file, "utf8");
+    expect(content, file).toContain("open-design-ui/icons");
+    expect(content, file).not.toContain("remixIconPaths.generated");
+    expect(content, file).not.toContain("motionIconPaths.generated");
     expect(content, file).not.toContain("icons.svg?raw");
     expect(content, file).not.toContain("dangerouslySetInnerHTML");
     expect(content, file).not.toContain("@phosphor-icons/react");

@@ -10,11 +10,18 @@ import {
 } from '../../shared/desktop-auth-handoff.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
+import {
+  amrPilotAuthFromConfig,
+  amrPilotIdentitySchema,
+  type AmrPilotAuthClient,
+  type AmrPilotIdentity,
+} from './amr-pilot-auth.ts';
 import type { AuthEnv, AuthMiddlewareDeps } from './middleware.ts';
 import {
   DEFAULT_SESSION_TTL_SEC,
   DESKTOP_OIDC_CTX_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  amrPilotSessionCacheKey,
   readBrowserSessionToken,
   clearCookie,
   createBrowserSession,
@@ -23,6 +30,7 @@ import {
   oidcIdTokenCacheKey,
   parseCookies,
   resolveBrowserSession,
+  revokeBrowserSession,
   serializeCookie,
   verifyCsrfOrigin,
 } from './session.ts';
@@ -189,6 +197,16 @@ export function isSafeOpenDesignHandoffUrl(rawUrl: string, config: AppConfig): b
         // Ignore an unparseable configured URL.
       }
     }
+    if (config.AMR_EMBEDDED_AUTH_ORIGIN) {
+      try {
+        const embedded = new URL(config.AMR_EMBEDDED_AUTH_ORIGIN);
+        if (embedded.protocol === 'https:') {
+          allowedOrigins.add(embedded.origin);
+        }
+      } catch {
+        // Ignore an unparseable configured embedded auth origin.
+      }
+    }
     if (parsed.protocol !== 'https:' && !(allowHttp && parsed.protocol === 'http:')) {
       return false;
     }
@@ -221,6 +239,8 @@ export interface DesktopHandoffOptions {
   oidcProvenanceStore?: DesktopOidcProvenanceStore;
   /** Stores the verified AMR session proof on the exchanged browser session so billing can use it. */
   saveSessionProof?: (tokenHash: string, proof: string) => Promise<void>;
+  /** Resolves AMR Pilot identity for exchanged browser sessions, matching `/auth/callback` and One Tap. */
+  amrPilotAuth?: Pick<AmrPilotAuthClient, 'resolveIdentity'>;
 }
 
 class DesktopHandoffCodeStore {
@@ -439,6 +459,7 @@ export function mountDesktopHandoffRoutes(
   const codeStore = new DesktopHandoffCodeStore(deps.cache, options);
   const oidcProvenanceStore =
     options.oidcProvenanceStore ?? new DesktopOidcProvenanceStore(deps.cache, { now: options.now });
+  const amrPilotAuth = options.amrPilotAuth ?? amrPilotAuthFromConfig(deps.config);
   const secureCookie = isHttpsOrigin(deps.config.APP_PUBLIC_ORIGIN);
 
   app.get(DESKTOP_HANDOFF_START_PATH, async (c) => {
@@ -648,11 +669,46 @@ export function mountDesktopHandoffRoutes(
       );
     }
 
+    const resolvedAuthUserId = record.authUserId ?? membership.user.oidcSub ?? null;
+    let amrPilotIdentity: AmrPilotIdentity | undefined;
+    if (deps.config.AUTH_MODE === 'oidc' && amrPilotAuth) {
+      if (!resolvedAuthUserId) {
+        return c.json({ code: 'UNAUTHORIZED', error: 'User AMR identity is missing' }, 401);
+      }
+      if (!deps.cache) {
+        return c.json({ code: 'AUTH_UNAVAILABLE', error: 'Unable to save your AMR session.' }, 503);
+      }
+      try {
+        const resolved = await amrPilotAuth.resolveIdentity(resolvedAuthUserId);
+        const aligned = membership.workspace.externalWorkspaceId
+          ? amrPilotIdentitySchema.safeParse({ ...resolved, workspace: membership.workspace.externalWorkspaceId })
+          : null;
+        amrPilotIdentity = aligned?.success ? aligned.data : resolved;
+      } catch (error) {
+        if (isCloudError(error)) {
+          return c.json(error.toJSON(), error.status as 403 | 503);
+        }
+        return c.json({ code: 'AUTH_UNAVAILABLE', error: 'Unable to verify your AMR account.' }, 503);
+      }
+    }
+
     const session = await createBrowserSession(deps.store, {
       userId: membership.user.id,
       workspaceId: membership.workspace.id,
       ttlSec: DEFAULT_SESSION_TTL_SEC,
     });
+    if (amrPilotIdentity) {
+      try {
+        await deps.cache!.set(
+          amrPilotSessionCacheKey(session.tokenHash),
+          JSON.stringify(amrPilotIdentity),
+          DEFAULT_SESSION_TTL_SEC,
+        );
+      } catch {
+        await revokeBrowserSession(deps.store, { sessionId: session.sessionId });
+        return c.json({ code: 'AUTH_UNAVAILABLE', error: 'Unable to save your AMR session.' }, 503);
+      }
+    }
     if (record.idToken) {
       await deps.cache?.set(oidcIdTokenCacheKey(session.token), record.idToken, DEFAULT_SESSION_TTL_SEC).catch(() => {});
       await deps.cache?.set(oidcEndSessionOnLogoutCacheKey(session.token), '1', DEFAULT_SESSION_TTL_SEC).catch(() => {});
@@ -666,7 +722,6 @@ export function mountDesktopHandoffRoutes(
     let pricingHandoffUrl: string | null | undefined;
     const resolvedAppUserId = record.appUserId ?? membership.user.appUserId ?? null;
     if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity) {
-      const resolvedAuthUserId = record.authUserId ?? membership.user.oidcSub ?? null;
       if (resolvedAppUserId) {
         planTier = await deps.amrIdentity.lookupBillingPlanTier(resolvedAppUserId);
       }

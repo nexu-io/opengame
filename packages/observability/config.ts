@@ -1,12 +1,14 @@
 export const RUNTIME_CONFIG_GLOBAL_KEY = '__OPENMOTION_OBSERVABILITY__' as const;
 export const RUNTIME_CONFIG_PLACEHOLDER = '<!-- openmotion:observability-config -->' as const;
-export const DEFAULT_TRACES_SAMPLE_RATE = 0.1;
+export const DEFAULT_TRACES_SAMPLE_RATE = 0;
+export const DEFAULT_PROD_ERROR_SAMPLE_RATE = 0.1;
 
 export interface BrowserObservabilityConfig {
   readonly dsn: string;
   readonly environment: string;
   readonly release?: string;
   readonly tracesSampleRate: number;
+  readonly errorSampleRate?: number;
   readonly tracePropagationTargets?: readonly string[];
   readonly previewOrigin?: string | null;
   readonly appVersion?: string;
@@ -18,6 +20,7 @@ export interface BrowserObservabilityInput {
   readonly environment?: string | null;
   readonly release?: string | null;
   readonly tracesSampleRate?: number | string | null;
+  readonly errorSampleRate?: number | string | null;
   readonly tracePropagationTargets?: readonly string[];
   readonly previewOrigin?: string | null;
   readonly appVersion?: string | null;
@@ -51,7 +54,7 @@ export function parseSentryDsn(raw: unknown): string | null {
   const isHttps = parsed.protocol === 'https:';
   const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
   if (!isHttps && !isLoopbackHttp) return null;
-  if (!parsed.username || parsed.search || parsed.hash) return null;
+  if (!parsed.username || parsed.password || parsed.search || parsed.hash) return null;
 
   const segments = parsed.pathname.split('/').filter(Boolean);
   const projectId = segments.at(-1);
@@ -102,6 +105,10 @@ export function buildBrowserObservabilityConfig(
   const environment = trimOptional(input.environment) ?? 'production';
   const release = trimOptional(input.release);
   const tracesSampleRate = normalizeSampleRate(input.tracesSampleRate, DEFAULT_TRACES_SAMPLE_RATE);
+  const errorSampleRate =
+    input.errorSampleRate !== undefined && input.errorSampleRate !== null && input.errorSampleRate !== ''
+      ? normalizeSampleRate(input.errorSampleRate, 1)
+      : undefined;
   const tracePropagationTargets = normalizePropagationTargets(input.tracePropagationTargets);
   const previewOrigin = normalizeOrigin(input.previewOrigin);
   const appVersion = trimOptional(input.appVersion);
@@ -112,6 +119,7 @@ export function buildBrowserObservabilityConfig(
     environment,
     ...(release ? { release } : {}),
     tracesSampleRate,
+    ...(errorSampleRate !== undefined ? { errorSampleRate } : {}),
     ...(tracePropagationTargets ? { tracePropagationTargets } : {}),
     ...(previewOrigin ? { previewOrigin } : {}),
     ...(appVersion ? { appVersion } : {}),
@@ -162,6 +170,10 @@ export function readBrowserObservabilityConfig(
     tracesSampleRate:
       typeof record.tracesSampleRate === 'number' || typeof record.tracesSampleRate === 'string'
         ? record.tracesSampleRate
+        : null,
+    errorSampleRate:
+      typeof record.errorSampleRate === 'number' || typeof record.errorSampleRate === 'string'
+        ? record.errorSampleRate
         : null,
     tracePropagationTargets: Array.isArray(record.tracePropagationTargets)
       ? record.tracePropagationTargets.filter((item): item is string => typeof item === 'string')

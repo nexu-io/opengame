@@ -10,7 +10,7 @@ import {
 import { Select } from '../components/ui/Select';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiDeleteBinLine, RiFileCopyLine, RiPlugLine, RiShieldCheckLine, RiTerminalBoxLine } from 'open-design-ui/icons';
 import { useAccountSummary } from './AccountSettings';
 import { McpPostCopyUpsellCard } from './monetization/McpPostCopyUpsellCard';
 
@@ -140,12 +140,12 @@ export function AgentMcpTokensCard({
           </span>
         </div>
         {status?.publicEndpoint && (
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button"
             onClick={() => void copyText(status.publicEndpoint)}
           >
-            <RemixIcon name="file-copy-line" size={14} />
+            <RiFileCopyLine size={14} />
             {t('Copy MCP URL')}
           </Button>
         )}
@@ -159,7 +159,7 @@ export function AgentMcpTokensCard({
 
       <div className="om-runtime-inline-form">
         <label className="om-field om-runtime-label-input">
-          <RemixIcon name="shield-check-line" size={15} />
+          <RiShieldCheckLine size={15} />
           <input
             type="text"
             maxLength={80}
@@ -179,14 +179,14 @@ export function AgentMcpTokensCard({
             { value: 'admin', label: t('Admin') },
           ]}
         />
-        <Button
+        <Button size="sm"
           variant="ghost"
           className="om-button"
           data-primary
           disabled={creating || !status}
           onClick={() => void handleCreateToken()}
         >
-          <RemixIcon name="plug-line" size={14} />
+          <RiPlugLine size={14} />
           {t(creating ? 'Creating…' : 'Issue MCP token')}
         </Button>
       </div>
@@ -196,21 +196,21 @@ export function AgentMcpTokensCard({
           <div className="om-runtime-card-head">
             <span className="om-muted">{t('Token created ({label})', { label: created.summary.label })}</span>
             <div className="om-runtime-row-actions">
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button"
                 data-primary
                 onClick={() => void copyText(created.configs.streamableHttpJson)}
               >
-                <RemixIcon name="file-copy-line" size={14} />
+                <RiFileCopyLine size={14} />
                 {t('Copy MCP JSON')}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button"
                 onClick={() => void copyText(created.configs.claudeCli)}
               >
-                <RemixIcon name="terminal-box-line" size={14} />
+                <RiTerminalBoxLine size={14} />
                 {t('Copy Claude CLI')}
               </Button>
             </div>
@@ -227,7 +227,7 @@ export function AgentMcpTokensCard({
             <div key={token.id} className="om-runtime-row">
               <div className="om-runtime-row-lead">
                 <span className="om-runtime-row-icon" aria-hidden="true">
-                  <RemixIcon name="shield-check-line" size={15} />
+                  <RiShieldCheckLine size={15} />
                 </span>
                 <div className="om-runtime-row-main">
                   <div className="om-runtime-row-title">
@@ -238,13 +238,13 @@ export function AgentMcpTokensCard({
                 </div>
               </div>
               <div className="om-runtime-row-actions">
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   disabled={revokingId === token.id}
                   onClick={() => void handleRevokeToken(token.id)}
                 >
-                  <RemixIcon name="delete-bin-line" size={14} />
+                  <RiDeleteBinLine size={14} />
                   {t('Revoke token')}
                 </Button>
               </div>

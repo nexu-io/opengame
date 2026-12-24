@@ -60,9 +60,9 @@ it.each([false, true])('retires the kept-alive /assets composer on account chang
     expect(field?.isConnected).toBe(false);
     props.templatesPage = false;
     await act(async () => refresh());
-    const create = container.querySelector<HTMLButtonElement>('.om-assets-heading [data-primary]')!;
-    await act(async () => create.click());
-    expect(container.querySelector('.om-assets-host textarea')?.textContent).toBe('');
+    expect(container.querySelector('.om-assets-page')).not.toBeNull();
+    expect(container.querySelector('.om-assets-host textarea')).toBeNull();
+    expect(container.textContent).not.toContain('private A');
   } finally {
     await act(async () => root.unmount());
     router.dispose();

@@ -18,6 +18,7 @@ import {
 import { resolveArtifactMediaUrl } from './MediaPreviewLightbox';
 import { SupportingAssetsSection } from './SupportingAssetsSection';
 import './deliverableKitBundle.css';
+import { RiArrowRightUpLine, RiDownload2Line, RiPlayFill } from 'open-design-ui/icons';
 
 function isZipBundleArtifact(artifact: SuperAgentArtifact): boolean {
   if (artifact.kind !== 'workspace-file' || !artifact.downloadUrl) return false;
@@ -250,7 +251,7 @@ function DeliverableKitBundleCard({
               disabled={downloadingZip}
               onClick={() => void handleDownloadZip()}
             >
-              <RemixIcon name="download-2-line" size={13} aria-hidden="true" />
+              <RiDownload2Line size={13} aria-hidden="true" />
               <span className="om-sa-kit-bundle-cta-full">
                 {downloadingZip ? t('Downloading…') : t('Download ZIP')}
               </span>
@@ -268,7 +269,7 @@ function DeliverableKitBundleCard({
             >
               <span className="om-sa-kit-bundle-cta-full">{t('Open editor')}</span>
               <span className="om-sa-kit-bundle-cta-short">{t('Edit')}</span>
-              <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+              <RiArrowRightUpLine size={13} aria-hidden="true" />
             </Button>
           ) : null}
         </header>
@@ -293,7 +294,7 @@ function DeliverableKitBundleCard({
                   )}
                   {entry.isVideo && !extraCount && (
                     <span className="om-sa-kit-bundle-thumb-play" aria-hidden="true">
-                      <RemixIcon name="play-fill" size={10} />
+                      <RiPlayFill size={10} />
                     </span>
                   )}
                   {extraCount > 0 && (
@@ -348,7 +349,7 @@ function DeliverableKitBundleCard({
                     aria-label={`${t('Open editor')}: ${artifact.title}`}
                     onClick={() => handleOpenEditor(artifact)}
                   >
-                    <RemixIcon name="arrow-right-up-line" size={13} aria-hidden="true" />
+                    <RiArrowRightUpLine size={13} aria-hidden="true" />
                   </Button>
                 ) : canRowDownload ? (
                   <Button
@@ -378,6 +379,7 @@ export function DeliverablesTurnGroup({
   supportingAssets,
   heroPreviewGallery,
   useHeroSingleLayout,
+  generating,
   preserveIndividualCards = false,
   chatId,
   chatTitle,
@@ -425,6 +427,7 @@ export function DeliverablesTurnGroup({
               previewGallery={heroPreviewGallery}
               chatId={chatId}
               layout={useHeroSingleLayout ? 'hero' : 'default'}
+              generating={generating}
               isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
               onOpenArtifactId={onOpenArtifactId}
               onCopyText={onCopyText}

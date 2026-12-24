@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   YEAR_END_UNLIMITED_FLAGSHIP_COUNT,
   YEAR_END_UNLIMITED_MODELS,
+  isUltraPlanTier,
   isYearEndUnlimitedModel,
+  normalizePlanTier,
 } from './yearEndFlagships';
 
 describe('yearEndFlagships', () => {
@@ -74,5 +76,13 @@ describe('yearEndFlagships', () => {
     ]) {
       expect(isYearEndUnlimitedModel(excluded), `excluded=${excluded}`).toBe(false);
     }
+  });
+
+  it('normalizes credit-suffixed tier slugs like ultra_400 and max_200 (OPEND-8286)', () => {
+    expect(normalizePlanTier('ultra_400')).toBe('ultra');
+    expect(normalizePlanTier('ultra-400-annual')).toBe('ultra');
+    expect(isUltraPlanTier('ultra_400')).toBe(true);
+    expect(normalizePlanTier('max_200')).toBe('max');
+    expect(normalizePlanTier('pro_100_monthly')).toBe('pro');
   });
 });

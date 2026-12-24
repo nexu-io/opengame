@@ -63,7 +63,7 @@ export function ThemeToggle() {
 
   return (
     <Tooltip label={label} side="bottom">
-      <IconButton
+      <IconButton size="xs"
         onClick={toggle}
         aria-label={label}
         icon={

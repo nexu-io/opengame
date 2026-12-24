@@ -4,12 +4,13 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tooltip } from '../components/ui/Tooltip';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { createFeedbackContext, reportFeedback, submitFeedback, type FeedbackSubmissionPayload } from './feedbackClient';
 import { getFeedbackCopy, type FeedbackSourceId } from './feedbackCopy';
 import styles from './FeedbackPopover.module.css';
+import { RiChat1Line, RiCheckboxCircleFill, RiCloseLine } from 'open-design-ui/icons';
 
 const MAX_MESSAGE_LENGTH = 1000;
 
@@ -167,13 +168,13 @@ export function FeedbackPopover({
               <>
                 <div className={styles.header}>
                   <h2 id={titleId} className={styles.title}>{copy.title}</h2>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     type="button"
                     className="motion-icon-button"
                     aria-label={copy.closeLabel}
                     onClick={closeDialog}
-                    icon={<RemixIcon name="close-line" size={16} />}
+                    icon={<RiCloseLine size={16} />}
                   />
                 </div>
 
@@ -230,15 +231,16 @@ export function FeedbackPopover({
                       })}
                     </div>
                     {source === 'other' && (
-                      <input
+                      <Input
+                        size="default"
                         type="text"
-                        className={`${styles.input} ${styles.otherInput}`}
+                        className={styles.otherInput}
                         disabled={submitting}
                         aria-label={copy.otherPlaceholder}
                         value={sourceOther}
                         maxLength={120}
                         placeholder={copy.otherPlaceholder}
-                        onChange={event => setSourceOther(event.target.value)}
+                        onValueChange={setSourceOther}
                       />
                     )}
                   </div>
@@ -250,15 +252,15 @@ export function FeedbackPopover({
                       </label>
                       <span className={styles.optional}>{copy.optionalTag}</span>
                     </div>
-                    <input
+                    <Input
                       id={contactId}
+                      size="default"
                       type="text"
-                      className={styles.input}
                       disabled={submitting}
                       value={contact}
                       maxLength={120}
                       placeholder={copy.contactPlaceholder}
-                      onChange={event => setContact(event.target.value)}
+                      onValueChange={setContact}
                     />
                   </div>
 
@@ -266,7 +268,7 @@ export function FeedbackPopover({
                 </form>
 
                 <div className={styles.footer}>
-                  <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={closeDialog}>
+                  <Button size="sm" variant="ghost" type="button" className={styles.cancelBtn} onClick={closeDialog}>
                     {copy.cancelLabel}
                   </Button>
                   <Button
@@ -283,12 +285,12 @@ export function FeedbackPopover({
             ) : (
               <div className={styles.successBody} role="status" aria-live="polite">
                 <div className={styles.successIcon} aria-hidden="true">
-                  <RemixIcon name="checkbox-circle-fill" size={24} />
+                  <RiCheckboxCircleFill size={24} />
                 </div>
                 <h2 id={titleId} className={styles.successTitle}>{copy.successTitle}</h2>
                 <p className={styles.successText}>{copy.successBody}</p>
                 <div className={styles.successActions}>
-                  <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={resetForm}>
+                  <Button size="sm" variant="ghost" type="button" className={styles.cancelBtn} onClick={resetForm}>
                     {copy.anotherLabel}
                   </Button>
                   <Button variant="plain" type="button" className={styles.primaryBtn} onClick={closeDialog}>
@@ -317,11 +319,11 @@ export function FeedbackPopover({
               aria-expanded={open}
               onClick={openDialog}
             >
-              <RemixIcon name="chat-1-line" size={14} />
+              <RiChat1Line size={14} />
               <span className={styles.pillLabel}>{copy.pillLabel}</span>
             </Button>
           ) : (
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               type="button"
               className={`motion-icon-button ${styles.trigger}`}
@@ -329,7 +331,7 @@ export function FeedbackPopover({
               aria-haspopup="dialog"
               aria-expanded={open}
               onClick={openDialog}
-              icon={<RemixIcon name="chat-1-line" size={16} />}
+              icon={<RiChat1Line size={16} />}
             />
           )}
         </Tooltip>

@@ -13,6 +13,7 @@ import { durationUnitsPerSecond, requestParameters, type ParameterDraft } from '
 import { DURATION_PRESETS, SFX_DURATION_PRESETS, SPEED_PRESETS, parseVoiceChoice, voiceCharacterDetail } from './soundPresets';
 import type { SoundLiveTabId } from './soundTabs';
 import { voicePreviewTrackId, type VoicePreviewController } from './voicePreviews';
+import { RiAddLine, RiArrowDownSLine, RiCloseLine, RiEqualizerLine } from 'open-design-ui/icons';
 
 const PRIMARY_AUDIO_KEYS = new Set(['voice', 'speed', 'duration', 'duration_seconds', 'music_length_ms', 'instrumental', 'vocal_gender', 'loop']);
 
@@ -247,7 +248,7 @@ export function SoundParameters({
                     setCustomVoiceInput('');
                     if (isCustomVoice) setField(field, undefined);
                   }}
-                  icon={<RemixIcon name="close-line" size={13} />}
+                  icon={<RiCloseLine size={13} />}
                 />
               </div>
               <label className="om-field">
@@ -278,7 +279,7 @@ export function SoundParameters({
                 setCustomVoiceOpen(true);
               }}
             >
-              <RemixIcon name="add-line" size={13} />
+              <RiAddLine size={13} />
               <span>{t('Custom voice ID')}</span>
             </Button>
           )
@@ -523,10 +524,10 @@ export function SoundAdvancedParameters({
   return (
     <details className="om-sound-block om-sound-advanced om-creation-options">
       <summary className="om-nav-item om-sound-advanced-summary">
-        <RemixIcon name="equalizer-line" size={14} />
+        <RiEqualizerLine size={14} />
         <span>{t('Advanced')}</span>
         {hasOverrides && <span className="om-sound-override-dot" aria-label={t('Customized')} />}
-        <RemixIcon name="arrow-down-s-line" size={14} />
+        <RiArrowDownSLine size={14} />
       </summary>
       <div className="om-sound-advanced-body">
         {hasOverrides && (

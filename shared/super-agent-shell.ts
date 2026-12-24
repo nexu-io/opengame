@@ -51,6 +51,8 @@ export function superAgentIntentMeta(
       return isGeneratedVideo
         ? { icon: 'clapperboard-line', tone: 'video', label: 'Make a video' }
         : { icon: 'movie-line', tone: 'video', label: 'Video' };
+    case 'tv':
+      return { icon: 'clapperboard-line', tone: 'video', label: 'Short Drama Studio' };
     case 'audio':
       return { icon: 'music-2-line', tone: 'audio', label: 'Audio' };
     case 'game':

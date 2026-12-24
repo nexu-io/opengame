@@ -2,7 +2,6 @@ import { Button } from 'open-design-ui/button';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { Select } from '../../components/ui/Select';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { gamePublishDevTool } from './devTools';
 import { downloadPackage, formatBytes, type GamePackageCheck } from './gamePackage';
 import { reportGamePublishClick } from './gamePublishTracking';
@@ -12,6 +11,7 @@ import { sessionPublishPlatform, type GamePublishPlatform, type GamePublishStep 
 import { useOpenDesignPublishSignIn } from './useOpenDesignPublishSignIn';
 import { CompactLink } from './WechatProgress';
 import './gamePublish.css';
+import { RiAlertFill, RiBox3Line, RiCheckLine, RiCheckboxCircleFill, RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFileCopyLine, RiInformationLine, RiLoader4Line, RiLoginBoxLine, RiRefreshLine, RiSparklingLine } from 'open-design-ui/icons';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
 
@@ -89,14 +89,14 @@ export function PlatformStepFlow({ session, accountState, onNotify }: {
                   onClick={() => gamePublishActions.editStep(session.artifactId, index)}
                 >
                   <span className="om-gp-stepper-node" aria-hidden="true">
-                    {isDone ? <RemixIcon name="check-line" size={13} /> : index + 1}
+                    {isDone ? <RiCheckLine size={13} /> : index + 1}
                   </span>
                   <span className="om-gp-stepper-label">{t(step.short)}</span>
                 </Button>
               ) : (
                 <div className="om-gp-stepper-static">
                   <span className="om-gp-stepper-node" aria-hidden="true">
-                    {isDone && !isCurrent ? <RemixIcon name="check-line" size={13} /> : index + 1}
+                    {isDone && !isCurrent ? <RiCheckLine size={13} /> : index + 1}
                   </span>
                   <span className="om-gp-stepper-label">{t(step.short)}</span>
                 </div>
@@ -116,7 +116,7 @@ export function PlatformStepFlow({ session, accountState, onNotify }: {
         <AgentOfferCard session={session} />
       ) : isResult ? (
         <div className="om-gp-result-card">
-          <RemixIcon name="checkbox-circle-fill" size={22} className="om-gp-result-icon" />
+          <RiCheckboxCircleFill size={22} className="om-gp-result-icon" />
           <strong>{t(platform.resultTitle)}</strong>
           <span className="om-gp-muted">{t(platform.resultDetail)}</span>
           <GamePublishResultAction action={platform.resultAction} href={platform.resultHref} />
@@ -137,7 +137,7 @@ export function PlatformStepFlow({ session, accountState, onNotify }: {
 
       {agentOffer === 'declined' && (
         <Button variant="plain" type="button" className="om-gp-help-btn" onClick={() => gamePublishActions.offerAgentHandoff(session.artifactId)}>
-          <RemixIcon name="sparkling-line" size={13} />
+          <RiSparklingLine size={13} />
           <span>{t('Let the Agent publish it for me')}</span>
         </Button>
       )}
@@ -165,7 +165,7 @@ export function OpenDesignLinkStrip({ session, accountState, onNotify }: {
   if (session.linkUrl) {
     return (
       <div className="om-gp-strip" data-state="done">
-        <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-strip-icon" />
+        <RiCheckboxCircleFill size={14} className="om-gp-strip-icon" />
         <span className="om-gp-strip-label">OpenDesign · {t('Play link')}</span>
         <CompactLink url={session.linkUrl} accountState={resolvedAccountState} onNotify={onNotify} />
       </div>
@@ -175,7 +175,7 @@ export function OpenDesignLinkStrip({ session, accountState, onNotify }: {
   if (session.linkPublishing) {
     return (
       <div className="om-gp-strip" data-state="running">
-        <RemixIcon name="loader-4-line" size={14} className="om-gp-strip-icon om-gp-spin" />
+        <RiLoader4Line size={14} className="om-gp-strip-icon om-gp-spin" />
         <span className="om-gp-strip-label">{t('Publishing on OpenDesign…')}</span>
       </div>
     );
@@ -186,7 +186,7 @@ export function OpenDesignLinkStrip({ session, accountState, onNotify }: {
     return (
       <div className="om-gp-strip om-gp-strip-stack" data-state="error">
         <div className="om-gp-strip-head">
-          <RemixIcon name="alert-fill" size={14} className="om-gp-strip-icon" />
+          <RiAlertFill size={14} className="om-gp-strip-icon" />
           <span className="om-gp-strip-label">
             {authRequired
               ? t('Sign in to OpenDesign to publish your play link.')
@@ -202,7 +202,7 @@ export function OpenDesignLinkStrip({ session, accountState, onNotify }: {
               disabled={signingIn || authorizing}
               onClick={() => void startSignIn()}
             >
-              <RemixIcon name={authorizing ? 'loader-4-line' : 'login-box-line'} size={13} className={authorizing ? 'om-gp-spin' : undefined} />
+              {authorizing ? <RiLoader4Line size={13} className={authorizing ? 'om-gp-spin' : undefined} /> : <RiLoginBoxLine size={13} className={authorizing ? 'om-gp-spin' : undefined} />}
               <span>{authorizing ? t('Waiting for sign-in…') : t('Sign in with OpenDesign')}</span>
             </Button>
           ) : (
@@ -240,16 +240,16 @@ function DevToolCard({ session, tool }: {
   return (
     <div className="om-gp-step-card">
       <div className="om-gp-step-head">
-        <RemixIcon name="error-warning-line" size={16} className="om-gp-warn-icon" />
+        <RiErrorWarningLine size={16} className="om-gp-warn-icon" />
         <strong>{t('Needed · {tool}', { tool: t(tool.name) })}</strong>
       </div>
       <p className="om-gp-step-desc">{t(tool.why)}</p>
       <div className="om-gp-card-stack-actions">
         <div className="om-gp-step-actions-row">
           <a className="om-gp-primary om-gp-btn-full" href={tool.downloadHref} target="_blank" rel="noopener noreferrer">
-            <RemixIcon name="download-2-line" size={14} />
+            <RiDownload2Line size={14} />
             <span>{t('Download {tool}', { tool: t(tool.name) })}</span>
-            <RemixIcon name="external-link-line" size={12} />
+            <RiExternalLinkLine size={12} />
           </a>
           <Button variant="plain" type="button" className="om-gp-secondary om-gp-btn-full" onClick={() => gamePublishActions.confirmDevTool(session.artifactId)}>
             {t('I installed it, continue')}
@@ -272,7 +272,7 @@ function AgentOfferCard({ session }: { session: GamePublishSession }) {
   return (
     <div className="om-gp-step-card" data-testid="game-publish-agent-offer">
       <div className="om-gp-step-head">
-        <RemixIcon name="sparkling-line" size={16} />
+        <RiSparklingLine size={16} />
         <strong>{t('Let the Agent publish this to TapTap?')}</strong>
       </div>
       <p className="om-gp-step-desc">
@@ -288,7 +288,7 @@ function AgentOfferCard({ session }: { session: GamePublishSession }) {
       <p className="om-gp-step-desc">{t('Developer verification, signing in and submitting for review stay with you.')}</p>
       <div className="om-gp-card-stack-actions">
         <Button variant="plain" type="button" className="om-gp-primary om-gp-btn-full" onClick={() => gamePublishActions.confirmAgentHandoff(session.artifactId)}>
-          <RemixIcon name="sparkling-line" size={14} />
+          <RiSparklingLine size={14} />
           <span>{t('Start with the Agent')}</span>
         </Button>
         <Button variant="plain" type="button" className="om-gp-text-button om-gp-btn-full" onClick={() => gamePublishActions.declineAgentHandoff(session.artifactId)}>
@@ -387,7 +387,7 @@ function ActiveStepCard({ session, platform, step, stepIndex, accountState, onNo
           {secondaryLinks.map(link => (
             <a key={link.label} className="om-gp-doc-link" href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => reportGamePublishClick('open_platform_link', platform.id)}>
               <span>{t(link.label)}</span>
-              <RemixIcon name="external-link-line" size={12} />
+              <RiExternalLinkLine size={12} />
             </a>
           ))}
         </div>
@@ -409,7 +409,7 @@ function ActiveStepCard({ session, platform, step, stepIndex, accountState, onNo
                 onClick={() => reportGamePublishClick('open_platform_link', platform.id)}
               >
                 <span>{t(primaryLink.label)}</span>
-                <RemixIcon name="external-link-line" size={14} />
+                <RiExternalLinkLine size={14} />
               </a>
               <Button
                 variant="plain"
@@ -439,7 +439,7 @@ function ActiveStepCard({ session, platform, step, stepIndex, accountState, onNo
               className="om-gp-help-btn"
               onClick={() => void copyGamePublishLink(reusableLink, onNotify, t, accountState)}
             >
-              <RemixIcon name="file-copy-line" size={13} />
+              <RiFileCopyLine size={13} />
               <span>{t('Copy link')}</span>
             </Button>
           )}
@@ -450,7 +450,7 @@ function ActiveStepCard({ session, platform, step, stepIndex, accountState, onNo
               className="om-gp-help-btn"
               onClick={() => gamePublishActions.askAgentForHelp(session.artifactId)}
             >
-              <RemixIcon name="sparkling-line" size={13} />
+              <RiSparklingLine size={13} />
               <span>{t('Need help? Ask Agent')}</span>
             </Button>
           )}
@@ -477,7 +477,7 @@ function PackageStepBody({ session, platform, stepRef }: {
   if (!pkg || pkg.state === 'building') {
     return (
       <div className="om-gp-pkg-building" role="status">
-        <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
+        <RiLoader4Line size={16} className="om-gp-spin" />
         <span>{t('Building the package')}</span>
       </div>
     );
@@ -490,7 +490,7 @@ function PackageStepBody({ session, platform, stepRef }: {
     return (
       <div className="om-gp-pkg-adapting" role="status">
         <div className="om-gp-pkg-adapting-head">
-          <RemixIcon name="loader-4-line" size={16} className="om-gp-spin" />
+          <RiLoader4Line size={16} className="om-gp-spin" />
           <strong>{t('Adapting for {name}…', { name: targetName })}</strong>
         </div>
         <p className="om-gp-step-desc">
@@ -505,7 +505,7 @@ function PackageStepBody({ session, platform, stepRef }: {
       <div className="om-gp-pkg-body">
         <div className="om-gp-error-card" role="alert">
           <div className="om-gp-error-card-head">
-            <RemixIcon name="alert-fill" size={15} />
+            <RiAlertFill size={15} />
             <strong>{t('Could not build the package')}</strong>
           </div>
           {pkg.error && <p className="om-gp-error-card-detail">{pkg.error}</p>}
@@ -519,7 +519,7 @@ function PackageStepBody({ session, platform, stepRef }: {
           className="om-gp-secondary om-gp-btn-full"
           onClick={() => void gamePublishActions.buildPackage(session.artifactId)}
         >
-          <RemixIcon name="refresh-line" size={14} />
+          <RiRefreshLine size={14} />
           <span>{t('Try again')}</span>
         </Button>
       </div>
@@ -545,14 +545,14 @@ function PackageStepBody({ session, platform, stepRef }: {
     return (
       <div className="om-gp-pkg-body">
         <div className="om-gp-file-card" data-failed>
-          <RemixIcon name="box-3-line" size={16} className="om-gp-file-icon" />
+          <RiBox3Line size={16} className="om-gp-file-icon" />
           <span className="om-gp-file-name" title={result.fileName}>{result.fileName}</span>
           <span className="om-gp-file-size">{formatBytes(result.bytes)}</span>
         </div>
 
         <div className="om-gp-error-card" role="alert">
           <div className="om-gp-error-card-head">
-            <RemixIcon name="alert-fill" size={15} />
+            <RiAlertFill size={15} />
             <strong>{t('{count} issue(s) need fixing before upload', { count: failedChecks.length })}</strong>
           </div>
           <ul className="om-gp-error-list">
@@ -575,7 +575,7 @@ function PackageStepBody({ session, platform, stepRef }: {
           className="om-gp-secondary om-gp-btn-full"
           onClick={() => void gamePublishActions.buildPackage(session.artifactId)}
         >
-          <RemixIcon name="refresh-line" size={14} />
+          <RiRefreshLine size={14} />
           <span>{t('Try again')}</span>
         </Button>
       </div>
@@ -585,17 +585,17 @@ function PackageStepBody({ session, platform, stepRef }: {
   return (
     <div className="om-gp-pkg-body">
       <div className="om-gp-file-card">
-        <RemixIcon name="box-3-line" size={16} className="om-gp-file-icon" />
+        <RiBox3Line size={16} className="om-gp-file-icon" />
         <span className="om-gp-file-name" title={result.fileName}>{result.fileName}</span>
         <span className="om-gp-file-size">{formatBytes(result.bytes)}</span>
-        <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />
+        <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />
       </div>
 
       {notices.length > 0 && (
         <ul className="om-gp-pkg-notes">
           {notices.map(check => (
             <li key={`${check.label}:${check.value}`} data-tone={check.tone}>
-              <RemixIcon name={check.tone === 'warn' ? 'error-warning-line' : 'information-line'} size={14} />
+              {check.tone === 'warn' ? <RiErrorWarningLine size={14} /> : <RiInformationLine size={14} />}
               <span><strong>{t(check.label)}</strong>: {t(check.value, check.vars)}</span>
             </li>
           ))}
@@ -610,7 +610,7 @@ function PackageStepBody({ session, platform, stepRef }: {
             className="om-gp-primary om-gp-btn-full"
             onClick={() => void download()}
           >
-            <RemixIcon name="download-2-line" size={14} />
+            <RiDownload2Line size={14} />
             <span className="om-gp-btn-truncate">{t('Download {file}', { file: result.fileName })}</span>
           </Button>
           <Button
@@ -629,7 +629,7 @@ function PackageStepBody({ session, platform, stepRef }: {
           className="om-gp-primary om-gp-btn-full"
           onClick={() => void download()}
         >
-          <RemixIcon name="download-2-line" size={14} />
+          <RiDownload2Line size={14} />
           <span className="om-gp-btn-truncate">{t('Download {file}', { file: result.fileName })}</span>
         </Button>
       )}
@@ -643,7 +643,7 @@ function PackageStepBody({ session, platform, stepRef }: {
       {network?.console.href && (
         <a className="om-gp-doc-link" href={network.console.href} target="_blank" rel="noopener noreferrer">
           <span>{t('Open {console}', { console: t(network.console.label) })}</span>
-          <RemixIcon name="external-link-line" size={12} />
+          <RiExternalLinkLine size={12} />
         </a>
       )}
 
@@ -654,7 +654,7 @@ function PackageStepBody({ session, platform, stepRef }: {
           className="om-gp-help-btn"
           onClick={() => gamePublishActions.startCrazyGamesAgent(session.artifactId, { focus: 'sdk' })}
         >
-          <RemixIcon name="sparkling-line" size={13} />
+          <RiSparklingLine size={13} />
           <span>{t(sdkIntegrated ? 'Ask Agent to review CrazyGames SDK v3' : 'Let Agent integrate CrazyGames SDK v3')}</span>
         </Button>
       )}
@@ -680,7 +680,7 @@ function LinkStepBody({ session, accountState, onNotify }: {
   if (session.linkUrl) {
     return (
       <div className="om-gp-surface-row" data-state="done">
-        <RemixIcon name="checkbox-circle-fill" size={14} className="om-gp-file-ok" />
+        <RiCheckboxCircleFill size={14} className="om-gp-file-ok" />
         <span className="om-gp-surface-row-label">{t('Live on OpenDesign')}</span>
         <CompactLink url={session.linkUrl} accountState={resolvedAccountState} onNotify={onNotify} />
       </div>
@@ -701,7 +701,7 @@ function LinkStepBody({ session, accountState, onNotify }: {
           disabled={signingIn || authorizing}
           onClick={() => void startSignIn()}
         >
-          <RemixIcon name={authorizing ? 'loader-4-line' : 'login-box-line'} size={14} className={authorizing ? 'om-gp-spin' : undefined} />
+          {authorizing ? <RiLoader4Line size={14} className={authorizing ? 'om-gp-spin' : undefined} /> : <RiLoginBoxLine size={14} className={authorizing ? 'om-gp-spin' : undefined} />}
           <span>{authorizing ? t('Waiting for sign-in…') : t('Sign in with OpenDesign')}</span>
         </Button>
       </div>
@@ -745,7 +745,7 @@ export function PostPublishSignInHook({ artifactId, onNotify }: { artifactId: st
         disabled={signingIn || authorizing}
         onClick={() => void startSignIn()}
       >
-        <RemixIcon name={authorizing ? 'loader-4-line' : 'login-box-line'} size={14} className={authorizing ? 'om-gp-spin' : undefined} />
+        {authorizing ? <RiLoader4Line size={14} className={authorizing ? 'om-gp-spin' : undefined} /> : <RiLoginBoxLine size={14} className={authorizing ? 'om-gp-spin' : undefined} />}
         <span>{authorizing ? t('Waiting for sign-in…') : t('Sign in & get play link')}</span>
       </Button>
     </div>
@@ -758,7 +758,7 @@ export function GamePublishResultAction({ action, href }: { action?: string; hre
   if (!action || !href) return null;
   return (
     <a className="om-gp-primary" href={href} target="_blank" rel="noopener noreferrer">
-      {t(action)} <RemixIcon name="external-link-line" size={12} />
+      {t(action)} <RiExternalLinkLine size={12} />
     </a>
   );
 }

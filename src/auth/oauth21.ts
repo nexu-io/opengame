@@ -6,6 +6,7 @@ import {
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
+import { recordOAuthTokenRevocation } from '../observability/metrics.ts';
 import { verifyPkceS256 } from './oidc.ts';
 import {
   intersectScopesWithRole,
@@ -676,7 +677,10 @@ async function revokeConnectionOnRefreshReuse(
   if (!prior?.revokedAt || prior.clientId !== clientId) return;
   if (!prior.refreshExpiresAt || prior.refreshExpiresAt.getTime() <= Date.now()) return;
   if (Date.now() - prior.revokedAt.getTime() < REFRESH_REUSE_GRACE_SEC * 1000) return;
-  await store.revokeOAuthClientForUser(prior.userId, prior.clientId);
+  const revokedCount = await store.revokeOAuthClientForUser(prior.userId, prior.clientId);
+  if (revokedCount > 0) {
+    recordOAuthTokenRevocation('refresh_reuse');
+  }
 }
 
 async function mintOAuthTokenPair(
@@ -718,7 +722,10 @@ async function mintOAuthTokenPair(
 
 export async function revokeOAuthToken(store: AuthStore, token: string): Promise<void> {
   if (!token) return;
-  await store.revokeOAuthTokenByHash(sha256Hex(token));
+  const revoked = await store.revokeOAuthTokenByHash(sha256Hex(token));
+  if (revoked) {
+    recordOAuthTokenRevocation('explicit_revoke');
+  }
 }
 
 /**
@@ -807,14 +814,14 @@ interface ConsentPermissionGroup {
   detail: string;
 }
 
-function summarizeConsentScopes(scopes: readonly string[], productName: 'OpenGame' | 'OpenMotion'): ConsentPermissionGroup[] {
+function summarizeConsentScopes(scopes: readonly string[], productName: 'OpenDesign' | 'OpenGame' | 'OpenMotion'): ConsentPermissionGroup[] {
   const remaining = new Set(scopes);
   const groups: ConsentPermissionGroup[] = [];
 
-  if (productName === 'OpenGame') {
-    if (remaining.delete('projects:read')) groups.push({ title: '读取我的游戏', detail: '查看游戏源码、分享状态和已分享的版本' });
-    if (remaining.delete('projects:write')) groups.push({ title: '创建和修改我的游戏', detail: '保存游戏，创建任何人可打开的链接，或停止分享和恢复分享' });
-    if (remaining.delete('mcp:tools')) groups.push({ title: '通过 MCP 连接 OpenGame', detail: '在当前 Agent 中调用云端创作工具' });
+  if (productName === 'OpenDesign' || productName === 'OpenGame') {
+    if (remaining.delete('projects:read')) groups.push({ title: '读取我的游戏与设计项目', detail: '查看游戏与设计项目源码、分享状态和已分享的版本' });
+    if (remaining.delete('projects:write')) groups.push({ title: '创建和修改我的游戏与设计项目', detail: '保存游戏与设计项目，创建任何人可打开的链接，或停止分享和恢复分享' });
+    if (remaining.delete('mcp:tools')) groups.push({ title: '通过 MCP 连接 OpenDesign', detail: '在当前 Agent 中调用云端创作工具' });
   } else if (remaining.has('projects:read') && remaining.has('projects:write')) {
     remaining.delete('projects:read');
     remaining.delete('projects:write');
@@ -859,7 +866,7 @@ const MCP_CLIENT_GLYPH_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="curre
 const CHECK_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
 
 export function renderOAuthConsentHtml(input: {
-  productName?: 'OpenGame' | 'OpenMotion';
+  productName?: 'OpenDesign' | 'OpenGame' | 'OpenMotion';
   clientName: string;
   redirectUri?: string;
   /** True when the HTTPS redirect host is on the verified platform list. */
@@ -1289,7 +1296,7 @@ export function renderOAuthConsentHtml(input: {
               ${avatarHtml}
               <div class="account-meta">
                 <div class="account-name">${escapeHtml(primaryAccountName)}</div>
-                ${secondaryAccountEmail ? `<div class="account-email">${escapeHtml(secondaryAccountEmail)}</div>` : ''}
+                ${secondaryAccountEmail ? `<div class="account-email"><!--email_off-->${escapeHtml(secondaryAccountEmail)}<!--/email_off--></div>` : ''}
               </div>
             </div>
             ${switchAccountHtml}
@@ -1299,14 +1306,14 @@ export function renderOAuthConsentHtml(input: {
         <div class="section-title">此应用将获得以下权限</div>
         <ul class="perm-list">${permissionItems}</ul>
         ${input.scopes.length > 0 ? `<details class="scope-details"><summary>查看详细权限标识 (${input.scopes.length})</summary><div class="scope-pills">${rawScopePills}</div></details>` : ''}
-        <div class="note">同意后即可返回 Agent 继续；新建项目自动可用，已有项目需单独授权，可随时在「设置 → 已连接的应用」撤销。</div>
+        <div class="note">同意后即可返回 Agent 继续；此应用将按所授权限访问你在当前工作区内的项目，可随时在「设置 → 已连接的应用」撤销。</div>
         <div class="actions">
           <button class="ui-button consent-action" type="submit" name="decision" value="deny">拒绝</button>
           <button class="ui-button ui-button--primary consent-action" type="submit" name="decision" value="approve">同意授权</button>
         </div>
       </form>
     </main>
-    <div class="foot-caption">OpenDesign · Cloud MCP OAuth 2.1</div>
+    <div class="foot-caption">${productName === 'OpenMotion' ? 'OpenMotion' : 'OpenDesign'} · Cloud MCP OAuth 2.1</div>
   </div>
 </body>
 </html>`;

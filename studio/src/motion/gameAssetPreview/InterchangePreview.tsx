@@ -44,7 +44,7 @@ export default function InterchangePreview({ path, url, resolveFileUrl, onSettle
     <div className="om-inspector-stage motion-asset-stage">
       <div ref={host} className="absolute inset-0" role="img" aria-label={path} title={t('Drag to orbit. Scroll or pinch to zoom.')} />
       {!stage && !error && <Skeleton className="absolute inset-0" />}
-      {error && <div className="om-empty absolute inset-0" role="status"><p>{t(error)}</p><Button variant="ghost" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button></div>}
+      {error && <div className="om-empty absolute inset-0" role="status"><p>{t(error)}</p><Button size="sm" variant="ghost" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button></div>}
     </div>
     {stage && <div className="om-inspector-footer">
       <div className="om-inspector-options">

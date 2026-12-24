@@ -543,13 +543,24 @@
   text-transform: none;
 }
 [data-motion-studio] .om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button {
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--motion-radius-md);
   background: transparent;
   color: var(--motion-muted);
 }
-[data-motion-studio] .om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button:is([aria-pressed="true"], [aria-selected="true"], :hover:enabled, :focus-visible:enabled) {
-  background: var(--motion-hover);
+[data-motion-studio] .om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button:not([aria-pressed="true"]):not([aria-selected="true"]):is(:hover:enabled, :focus-visible:enabled) {
+  background: light-dark(var(--motion-chrome-active), var(--motion-raised));
+  color: var(--motion-strong);
+}
+[data-motion-studio] .om-parameter-popover .om-parameter-choices > button[aria-pressed="true"] {
+  background: var(--motion-accent-soft);
+  border-color: color-mix(in srgb, var(--motion-accent) 42%, transparent);
+  color: var(--motion-accent);
+  font-weight: var(--motion-weight-semibold);
+}
+[data-motion-studio] .om-parameter-popover [role="listbox"] > button[aria-selected="true"] {
+  background: light-dark(var(--motion-raised), var(--motion-hover));
+  border-color: var(--motion-border);
   color: var(--motion-strong);
 }
 

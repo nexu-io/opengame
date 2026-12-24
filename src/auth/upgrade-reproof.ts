@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { AmrOneTapError } from './amr-identity.ts';
+import { syncAmrPilotSessionWorkspaceCache } from './amr-pilot-auth.ts';
 import { sessionCacheKey, type ResolvedBrowserSession } from './session.ts';
 import { sha256Hex, timingSafeStringEqual, type AuthKeyValueCache, type AuthStore } from './store.ts';
 
@@ -91,7 +92,9 @@ export async function restoreReproofWorkspace(input: {
   const workspace = await store.findWorkspaceByExternalId(expectedWorkspace);
   if (!workspace || !await store.findMembership(workspace.id, resolved.auth.userId)) return false;
   await store.updateSessionWorkspace(resolved.auth.sessionId, workspace.id);
-  await input.cache?.del(sessionCacheKey(sha256Hex(input.rawSession)));
+  const tokenHash = sha256Hex(input.rawSession);
+  await input.cache?.del(sessionCacheKey(tokenHash));
+  await syncAmrPilotSessionWorkspaceCache(input.cache, tokenHash, workspace.externalWorkspaceId);
   return true;
 }
 

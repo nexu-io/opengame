@@ -51,13 +51,15 @@ export function applyOAuthConsentSecurityHeaders(c: Context, validated: Validate
     "frame-ancestors 'none'",
     "base-uri 'none'",
   ].join('; '));
-  c.header('Cache-Control', 'no-store');
+  // Disable Cloudflare email obfuscation / HTML transforms on CSP-locked consent pages (OPEND-8206).
+  c.header('Cache-Control', 'no-store, no-transform');
   // no-referrer can turn the native form POST Origin into null.
   c.header('Referrer-Policy', 'same-origin');
 }
 
 export function applyOAuthRedirectSecurityHeaders(c: Context): void {
-  c.header('Cache-Control', 'no-store');
+  // Disable Cloudflare email obfuscation / HTML transforms on CSP-locked consent pages (OPEND-8206).
+  c.header('Cache-Control', 'no-store, no-transform');
   c.header('Referrer-Policy', 'no-referrer');
 }
 

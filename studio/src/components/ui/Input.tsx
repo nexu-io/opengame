@@ -1,9 +1,9 @@
 /**
- * Input: a boxed text field. Typing edits a local draft; Enter and blur commit it,
- * Escape abandons it. `onTrack` fires once per commit, never per keystroke.
+ * Input: a boxed text field backed by `open-design-ui/input`. Typing edits a local draft;
+ * Enter and blur commit it, Escape abandons it. `onTrack` fires once per commit, never per keystroke.
  */
 
-import { Input as BaseInput } from "@base-ui/react/input";
+import { Input as OduiInput } from "open-design-ui/input";
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import { cn } from "./cn";
 import type { PreviewState } from "open-design-ui/button";
@@ -35,7 +35,7 @@ export const fieldText = cn(
 
 export interface InputProps extends Omit<
   ComponentPropsWithoutRef<"input">,
-  "value" | "onChange" | "className"
+  "value" | "onChange" | "className" | "size" | "prefix"
 > {
   /** The committed value. A draft lives inside until Enter or blur. */
   value: string;
@@ -78,38 +78,36 @@ export function Input({
   };
 
   return (
-    <div
-      className={cn(fieldBase, className)}
+    <OduiInput
+      size="small"
+      status={invalid ? "error" : "default"}
+      value={draft}
+      disabled={disabled}
       aria-invalid={invalid || undefined}
       data-preview-state={previewState}
-    >
-      <BaseInput
-        value={draft}
-        disabled={disabled}
-        aria-invalid={invalid || undefined}
-        className={fieldText}
-        onValueChange={(next) => {
-          dirtyRef.current = true;
-          setDraft(next);
-        }}
-        onBlur={() => commit(draft)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            commit(draft);
-            return;
-          }
-          if (event.key === "Escape") {
-            // Abandon the draft rather than leave it for the blur commit.
-            event.preventDefault();
-            event.stopPropagation();
-            dirtyRef.current = false;
-            setDraft(valueRef.current);
-            event.currentTarget.blur();
-          }
-        }}
-        {...props}
-      />
-    </div>
+      className={cn(fieldBase, "focus-within:ring-0 data-[preview-state=focus]:ring-0", className)}
+      inputClassName={cn(fieldText, "px-0")}
+      onValueChange={(next) => {
+        dirtyRef.current = true;
+        setDraft(next);
+      }}
+      onBlur={() => commit(draft)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit(draft);
+          return;
+        }
+        if (event.key === "Escape") {
+          // Abandon the draft rather than leave it for the blur commit.
+          event.preventDefault();
+          event.stopPropagation();
+          dirtyRef.current = false;
+          setDraft(valueRef.current);
+          event.currentTarget.blur();
+        }
+      }}
+      {...props}
+    />
   );
 }

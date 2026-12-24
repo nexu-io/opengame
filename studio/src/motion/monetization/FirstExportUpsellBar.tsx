@@ -5,7 +5,6 @@ import { planMediaEntitlement } from '../../../../shared/account-plan';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { useAccountSummary } from '../AccountSettings';
@@ -15,6 +14,7 @@ import { templateTrackingIds } from '../entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTracking';
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { openBalanceGate } from './monetizationGateBus';
+import { RiCloseLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
 const dismissedAccountsInMemory = new Set<string>();
@@ -230,8 +230,8 @@ export function FirstExportUpsellBar({
         </span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-        <Button size="sm" variant="primary" type="button" onClick={handleUpgrade}>
-          <RemixIcon name="sparkling-line" size={13} />
+        <Button size="xs" variant="primary" type="button" onClick={handleUpgrade}>
+          <RiSparklingLine size={13} />
           {t('Upgrade to Plus')}
         </Button>
         <IconButton
@@ -240,7 +240,7 @@ export function FirstExportUpsellBar({
           type="button"
           aria-label={t('Dismiss')}
           onClick={handleDismiss}
-          icon={<RemixIcon name="close-line" size={14} />}
+          icon={<RiCloseLine size={14} />}
         />
       </div>
     </div>

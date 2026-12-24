@@ -17,6 +17,7 @@ import { resolveTemplateAttribution, templateTrackingIds } from '../motion/entit
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandoff';
+import { RiCheckboxCircleLine, RiFlashlightFill, RiFlashlightLine } from 'open-design-ui/icons';
 
 // Entries whose finished sign-in already opened the plans dialog by itself (survives remounts of the stream).
 const autoOpenedEntries = new Set<string>();
@@ -423,7 +424,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name="flashlight-line" size={15} />
+              <RiFlashlightLine size={15} />
             </span>
             <strong>{title}</strong>
           </div>
@@ -445,7 +446,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
             {campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed' && (
               <div className="om-sa-action-card-promo">
                 <span className="om-sa-action-card-promo-copy">
-                  <RemixIcon name="flashlight-fill" size={12} />
+                  <RiFlashlightFill size={12} />
                   <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
                 </span>
                 <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
@@ -469,7 +470,7 @@ export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpe
     return (
       <div className="om-sa-action-card om-sa-action-card-inline" data-kind={card.kind} data-state={state.status} role="status" aria-live="polite">
         <span className="om-sa-action-card-icon" aria-hidden="true">
-          <RemixIcon name="checkbox-circle-line" size={14} />
+          <RiCheckboxCircleLine size={14} />
         </span>
         <span className="om-sa-action-card-inline-text">{title}</span>
       </div>

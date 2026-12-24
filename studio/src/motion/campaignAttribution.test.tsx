@@ -354,20 +354,23 @@ it('keeps the Pricing entry plain without promo or Free credits badge before the
   expect(container.textContent).toContain('Pricing');
 });
 
-it('repeats a 12-hour countdown anchored at 2026-12-10 17:00 +08:00 and expires after 2027-01-01 23:59:59 +08:00', async () => {
+it('repeats a 12-hour countdown resetting at 06:00 and 18:00 +08:00 and expires after 2027-01-01 23:59:59 +08:00', async () => {
   expect(readBlackFridayCountdown(Date.parse('2026-12-10T17:00:00+08:00'))).toEqual({
+    hours: '00', minutes: '59', seconds: '59', datetime: 'PT00H59M59S',
+  });
+  expect(readBlackFridayCountdown(Date.parse('2026-12-10T18:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-10T23:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T00:00:00+08:00'))).toEqual({
     hours: '05', minutes: '59', seconds: '59', datetime: 'PT05H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T04:59:59+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T05:59:59+08:00'))).toEqual({
     hours: '00', minutes: '00', seconds: '00', datetime: 'PT00H00M00S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T05:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T06:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
-  expect(readBlackFridayCountdown(Date.parse('2026-12-11T17:00:00+08:00'))).toEqual({
+  expect(readBlackFridayCountdown(Date.parse('2026-12-11T18:00:00+08:00'))).toEqual({
     hours: '11', minutes: '59', seconds: '59', datetime: 'PT11H59M59S',
   });
   expect(readBlackFridayCountdown(Date.parse('2027-01-01T18:00:00+08:00'))).toEqual({
@@ -616,6 +619,23 @@ it('hides the Year-End top banner for Ultra subscribers', async () => {
   });
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
+});
+
+it('suppresses the Year-End top banner on Cloud Web while account hydration is still pending (OPEND-8532)', async () => {
+  setCachedCloudDisklessMode(true);
+  accountSummaryHook.account = null;
+  accountSummaryHook.error = false;
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="zh-CN"><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></I18nProvider>);
+  });
+  expect(container.querySelector('[data-bf-top-banner]')).toBeNull();
+
+  // Once account resolves as signed-out guest, the banner renders cleanly.
+  accountSummaryHook.account = { state: 'signed-out', authMode: 'oidc' };
+  await act(async () => {
+    root.render(<I18nProvider initialLocale="zh-CN"><BlackFridayTopBanner trackingPage="explore" onClose={() => {}} /></I18nProvider>);
+  });
+  expect(container.querySelector('[data-bf-top-banner]')).not.toBeNull();
 });
 
 it('persists TemplateAttributionContext in sessionStorage with 24h TTL, preserves specific hookId, and clears immediately on blank project switch', () => {

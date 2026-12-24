@@ -1,6 +1,7 @@
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
 import type { CatalogModel } from '../../../../shared/model-catalog';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useI18n } from '../../i18n/I18n';
@@ -11,6 +12,7 @@ import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
 import { isReportableGameSearchQuery } from './gameTracking';
 import './gameAssets3D.css';
 import { ChipRail } from './ChipRail';
+import { RiSearchLine } from 'open-design-ui/icons';
 
 /** Built-in 3D props from the model catalog (`opengame-kits:<category>/<name>`), with their category. */
 export interface GameAsset { id: string; title: string; thumbnailUrl: string; category: string }
@@ -53,10 +55,11 @@ export async function loadGameAssets(signal?: AbortSignal): Promise<GameAsset[]>
  */
 type GameAssetProps = {
   onUse: (prompt: string, asset: GameAsset) => void;
+  selectedIds?: ReadonlySet<string>;
   load?: typeof loadGameAssets;
 };
 
-export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
+export function GameAssets3D({ onUse, selectedIds, load = loadGameAssets }: GameAssetProps) {
   const { t } = useI18n();
   const useInChat = t('Use in chat');
   const [assets, setAssets] = useState<GameAsset[] | null>(null);
@@ -113,18 +116,25 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
   }, [assets, category, query]);
 
   if (failed) {
-    return <div className="om-game-assets-empty" role="alert">
-      <span>{t('Free assets could not be loaded.')}</span>
-      <Button type="button" variant="secondary" className="om-button" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button>
+    return <div className="om-game-assets-empty">
+      <Alert variant="error" compact action={<Button size="xs" type="button" variant="secondary" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button>}>
+        {t('Free assets could not be loaded.')}
+      </Alert>
     </div>;
   }
   return (
     <section className="om-game-assets" aria-label={t('Free assets')}>
-      <div className="om-field om-search-field">
-        <RemixIcon name="search-line" size={16} />
-        <input type="search" data-panel-search-input value={query} onChange={event => setQuery(event.target.value)}
-          aria-label={t('Search assets')} placeholder={t('Search assets')} />
-      </div>
+      <Input
+        size="default"
+        type="search"
+        data-panel-search-input="true"
+        className="om-search-field"
+        prefix={<RiSearchLine size={15} className="text-text-muted" />}
+        value={query}
+        onValueChange={setQuery}
+        aria-label={t('Search assets')}
+        placeholder={t('Search assets')}
+      />
       <div className="om-game-assets-bar">
         <ChipRail className="om-game-assets-chips" role="group" aria-label={t('Free asset categories')}>
           {['all', ...categories].map(id => (
@@ -149,9 +159,11 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
       {assets && !matches.length ? <p className="om-muted">{t(assets.length ? 'No assets found' : 'No free assets yet.')}</p> : (
         <ul className="om-game-assets-grid">
           {!assets && Array.from({ length: 10 }, (_, index) => <li key={index}><Skeleton /></li>)}
-          {matches.map((asset, index) => (
+          {matches.map((asset, index) => {
+            const isSelected = Boolean(selectedIds?.has(asset.id));
+            return (
             <li key={asset.id}>
-              <Button variant="plain" type="button" className="om-game-asset" title={asset.title} aria-label={`${useInChat} · ${asset.title}`} onClick={() => {
+              <Button variant="plain" type="button" className="om-game-asset" data-selected={isSelected || undefined} aria-pressed={selectedIds ? isSelected : undefined} title={asset.title} aria-label={`${useInChat} · ${asset.title}`} onClick={() => {
                 // `environment/brazier_pillar` reports as `environment-brazier-pillar` (tracking slugs allow letters, digits and hyphens).
                 send('ui_click', { ...track, element: 'open_asset', position: index + 1, ...slugField('resource_id', asset.id.replace(/^opengame-kits:/, '').replace(/[/_]/g, '-')) });
                 trackV2ElementClicked(
@@ -169,7 +181,7 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
               }}>
                 <span className="om-game-asset-preview">
                   <img src={asset.thumbnailUrl} alt="" loading="lazy" />
-                  <span className="om-game-asset-action">{useInChat}</span>
+                  <span className="om-game-asset-action">{isSelected ? t('Selected') : useInChat}</span>
                 </span>
                 <span className="om-game-asset-details">
                   <strong>{asset.title}</strong>
@@ -177,7 +189,8 @@ export function GameAssets3D({ onUse, load = loadGameAssets }: GameAssetProps) {
                 </span>
               </Button>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>

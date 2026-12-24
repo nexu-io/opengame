@@ -1,7 +1,7 @@
 import { localKitBundle } from '../gateway/game-prop-catalog.ts';
 import { GameProjects, gameProjectsFor } from '../game-projects.ts';
 import { DesignProjects, designScenarioToV2WorkType } from '../design-projects.ts';
-import { mapSuperAgentFeedbackReasonTag, resolveSuperAgentWorkContext, superAgentConversations } from '../gateway/super-agent.ts';
+import { mapSuperAgentFeedbackReasonTag, resolveSuperAgentWorkContext, SuperAgentConversations, superAgentConversations } from '../gateway/super-agent.ts';
 import { SUPER_AGENT_FEEDBACK_REASONS } from '../shared/super-agent.ts';
 import { V2_FEEDBACK_REASON_TAGS } from '../tracking/v2/enums.ts';
 import { WorkspaceStore } from '../workspace.ts';
@@ -1158,6 +1158,44 @@ describe('cloud bridge multi-replica HTTP & session coordination (OPEND-6159)', 
     } finally {
       installCloudTrackingBridgeHooks(null);
       clearCloudTrackingActorCacheForTests();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('sanitizes unexpected storage errors in readChatUploadBytes without leaking internal details (OPEND-8595)', async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'cloud-bridge-upload-err-'));
+    const bridge = await createCloudBridge({ dataDir: tmpDir, publicOrigin: PUBLIC_ORIGIN });
+    const readSpy = mock.method(
+      SuperAgentConversations.prototype,
+      'readChatUploadBytes',
+      async () => {
+        throw new Error('EACCES: permission denied, open /var/lib/internal-secret-bucket/uploads/u-1');
+      },
+    );
+    try {
+      await assert.rejects(
+        () =>
+          bridge.readChatUploadBytes(
+            {
+              workspaceId: WORKSPACE_A,
+              userId: USER_1,
+              chatId: 'chat-safe-1',
+              turnId: 'turn-safe-1',
+            },
+            { uploadId: 'upload-1' },
+          ),
+        (err: unknown) => {
+          assert.ok(isCloudError(err));
+          assert.equal(err.code, 'STORAGE_ERROR');
+          assert.equal(err.status, 503);
+          assert.equal(err.message, 'Failed to read chat upload from storage.');
+          assert.doesNotMatch(err.message, /internal-secret-bucket|EACCES|\/var\/lib/);
+          return true;
+        },
+      );
+    } finally {
+      readSpy.mock.restore();
+      await bridge.close();
       await rm(tmpDir, { recursive: true, force: true });
     }
   });

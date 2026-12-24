@@ -1,11 +1,11 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { useI18n } from "../../i18n/I18n";
-import { RemixIcon, X } from "../../icons/RemixIcons";
 import { usePlayerStore } from "../store/playerStore";
 import { dismissPendingAssetDrop } from "../store/pendingAssetDrops";
 import { CLIP_Y, TRACK_H } from "./timelineLayout";
 import { getTimelineAssetKind } from "../../utils/timelineAssetDrop";
 import { timelinePendingRows } from "./timelinePendingRows";
+import { RiCloseLine, RiLoader4Line } from "open-design-ui/icons";
 
 export function TimelinePendingAssetDrops({
   contentOrigin, pixelsPerSecond, trackOrder, rowTop,
@@ -56,7 +56,7 @@ export function TimelinePendingAssetDrops({
           pointerEvents: drop.failed ? "auto" : "none",
         }}
       >
-        {!drop.failed && <RemixIcon name="loader-4-line" size={14} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />}
+        {!drop.failed && <RiLoader4Line size={14} className="shrink-0 motion-safe:animate-spin" aria-hidden="true" />}
         {!compact && <span className="min-w-0 truncate">{drop.failed ? `${message} · ${name}` : name}</span>}
         {drop.failed && <IconButton variant="plain"
           type="button"
@@ -64,7 +64,7 @@ export function TimelinePendingAssetDrops({
           aria-label={t("Dismiss error")}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => { event.stopPropagation(); dismissPendingAssetDrop(drop.id); }}
-          icon={<X size={12} />}
+          icon={<RiCloseLine size={12} />}
         />}
       </div>
     );

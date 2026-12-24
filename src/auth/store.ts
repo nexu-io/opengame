@@ -1,9 +1,10 @@
 import { randomHex } from './crypto.ts';
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists, notInArray, or, sql } from 'drizzle-orm';
 import {
   DEFAULT_PAT_SCOPES,
   PAT_SCOPES,
+  type EffectiveWriteAccess,
   type PatScope,
   type WorkspaceRole,
 } from '../contracts/auth.ts';
@@ -115,6 +116,8 @@ export interface UserWorkspaceSummary {
   role: WorkspaceRole;
   externalWorkspaceId: string | null;
   workspaceType?: 'personal' | 'team';
+  lifecycleState?: string;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 }
 
 export interface MembershipResolution {
@@ -232,6 +235,7 @@ export interface AuthStore {
   // Users & workspaces
   findUserById(userId: string): Promise<UserRecord | null>;
   findUsersByAppUserId(appUserId: string, options: { limit: 2 }): Promise<UserRecord[]>;
+  findUsersByAppUserIds?(ids: readonly string[]): Promise<UserRecord[]>;
   findUserByOidcSub(oidcSub: string): Promise<UserRecord | null>;
   upsertOidcUserAndWorkspace(input: {
     oidcSub: string;
@@ -259,6 +263,7 @@ export interface AuthStore {
     displayName?: string;
   }): Promise<MembershipResolution>;
   listUserWorkspaces(userId: string): Promise<UserWorkspaceSummary[]>;
+  pruneStaleAmrMemberships?(userId: string, activeExternalWorkspaceIds: readonly string[]): Promise<number>;
   findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null>;
   findWorkspaceById(workspaceId: string): Promise<WorkspaceRecord | null>;
   updateWorkspaceDefaultModels(
@@ -276,7 +281,7 @@ export interface AuthStore {
   }): Promise<AuthSessionRecord>;
   findActiveSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
   touchSession(sessionId: string): Promise<void>;
-  updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean>;
+  updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
   readonly sessionLineage?: SessionLineageStore; // merged-site sign-in lineage; absent where sessions cannot be linked
@@ -459,6 +464,14 @@ export class InMemoryAuthStore implements AuthStore {
     return [...this.users.values()].filter(user => user.appUserId === appUserId).slice(0, limit);
   }
 
+  async findUsersByAppUserIds(ids: readonly string[]): Promise<UserRecord[]> {
+    const wanted = new Set(ids.map(id => id.trim()).filter(Boolean));
+    if (!wanted.size) return [];
+    return [...this.users.values()].filter(
+      user => wanted.has(user.id) || (user.appUserId ? wanted.has(user.appUserId) : false),
+    );
+  }
+
   async findUserByOidcSub(oidcSub: string): Promise<UserRecord | null> {
     for (const user of this.users.values()) {
       if (user.oidcSub === oidcSub) return user;
@@ -626,6 +639,33 @@ export class InMemoryAuthStore implements AuthStore {
     return out;
   }
 
+  async pruneStaleAmrMemberships(userId: string, activeExternalWorkspaceIds: readonly string[]): Promise<number> {
+    const allowed = new Set(activeExternalWorkspaceIds.map((id) => id.trim()).filter(Boolean));
+    if (allowed.size === 0) return 0;
+    const staleIds = new Set<string>();
+    for (const key of [...this.memberships.keys()]) {
+      const [wsId, uId] = key.split(':');
+      if (uId !== userId) continue;
+      const ws = this.workspaces.get(wsId);
+      if (ws?.externalWorkspaceId && !allowed.has(ws.externalWorkspaceId)) {
+        this.memberships.delete(key);
+        staleIds.add(wsId);
+      }
+    }
+    if (staleIds.size > 0) {
+      const remaining = await this.listUserWorkspaces(userId);
+      const fallback = remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0];
+      if (fallback) {
+        for (const sess of this.sessions.values()) {
+          if (sess.userId === userId && staleIds.has(sess.workspaceId)) {
+            sess.workspaceId = fallback.id;
+          }
+        }
+      }
+    }
+    return staleIds.size;
+  }
+
   async findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null> {
     const role = this.memberships.get(`${workspaceId}:${userId}`);
     if (!role) return null;
@@ -689,9 +729,16 @@ export class InMemoryAuthStore implements AuthStore {
     if (s) s.lastSeenAt = new Date();
   }
 
-  async updateSessionWorkspace(sessionId: string, workspaceId: string): Promise<boolean> {
+  async updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean> {
     const s = this.sessions.get(sessionId);
-    if (!s || s.revokedAt) return false;
+    if (
+      !s ||
+      s.revokedAt ||
+      s.expiresAt <= new Date() ||
+      (expectedWorkspaceId !== undefined && s.workspaceId !== expectedWorkspaceId)
+    ) {
+      return false;
+    }
     s.workspaceId = workspaceId;
     s.lastSeenAt = new Date();
     return true;
@@ -1118,6 +1165,17 @@ export function createPgAuthStore(db: Database): AuthStore {
       return db.select().from(users).where(eq(users.appUserId, appUserId)).limit(limit);
     },
 
+    async findUsersByAppUserIds(ids) {
+      const uniqueIds = [...new Set(ids.map(id => id.trim()).filter(Boolean))];
+      if (!uniqueIds.length) return [];
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const uuidIds = uniqueIds.filter(id => uuidRe.test(id));
+      const condition = uuidIds.length > 0
+        ? or(inArray(users.appUserId, uniqueIds), inArray(users.id, uuidIds))
+        : inArray(users.appUserId, uniqueIds);
+      return db.select().from(users).where(condition);
+    },
+
     async findUserByOidcSub(oidcSub) {
       const [row] = await db.select().from(users).where(eq(users.oidcSub, oidcSub)).limit(1);
       return row ?? null;
@@ -1377,6 +1435,49 @@ export function createPgAuthStore(db: Database): AuthStore {
       }));
     },
 
+    async pruneStaleAmrMemberships(userId, activeExternalWorkspaceIds) {
+      const allowed = [...new Set(activeExternalWorkspaceIds.map((id) => id.trim()).filter(Boolean))];
+      if (allowed.length === 0) return 0;
+      const staleRows = await db
+        .select({ workspaceId: workspaceMembers.workspaceId })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+        .where(
+          and(
+            eq(workspaceMembers.userId, userId),
+            isNotNull(workspaces.externalWorkspaceId),
+            notInArray(workspaces.externalWorkspaceId, allowed),
+          ),
+        );
+      if (staleRows.length === 0) return 0;
+      const staleIds = staleRows.map((row) => row.workspaceId);
+      const deleted = await db
+        .delete(workspaceMembers)
+        .where(
+          and(
+            eq(workspaceMembers.userId, userId),
+            inArray(workspaceMembers.workspaceId, staleIds),
+          ),
+        )
+        .returning({ workspaceId: workspaceMembers.workspaceId });
+      if (deleted.length > 0) {
+        const remaining = await this.listUserWorkspaces(userId);
+        const fallback = remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0];
+        if (fallback) {
+          await db
+            .update(authSessions)
+            .set(asUpdate(authSessions, { workspaceId: fallback.id }))
+            .where(
+              and(
+                eq(authSessions.userId, userId),
+                inArray(authSessions.workspaceId, staleIds),
+              ),
+            );
+        }
+      }
+      return deleted.length;
+    },
+
     async findMembership(workspaceId, userId) {
       const [row] = await db
         .select({
@@ -1452,11 +1553,18 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
     sessionLineage: pgSessionLineageStore(db),
 
-    async updateSessionWorkspace(sessionId, workspaceId) {
+    async updateSessionWorkspace(sessionId, workspaceId, expectedWorkspaceId) {
       const rows = await db
         .update(authSessions)
         .set(asUpdate(authSessions, { workspaceId, lastSeenAt: sql`now()` }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt)))
+        .where(
+          and(
+            eq(authSessions.id, sessionId),
+            isNull(authSessions.revokedAt),
+            gt(authSessions.expiresAt, sql`now()`),
+            expectedWorkspaceId === undefined ? undefined : eq(authSessions.workspaceId, expectedWorkspaceId),
+          ),
+        )
         .returning({ id: authSessions.id });
       return rows.length > 0;
     },

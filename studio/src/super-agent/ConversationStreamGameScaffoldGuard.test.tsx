@@ -240,7 +240,7 @@ it('preserves manual text and files, clearing the home remix when another exampl
     const chip = inlineTemplate();
     if (icon) {
       expect(chip?.textContent).toBe(label);
-      expect(chip?.querySelector('.om-sa-chip-main svg')?.getAttribute('data-remix-icon')).toBe(icon);
+      expect(chip?.querySelector('.om-sa-chip-main svg')?.getAttribute('data-odui-icon')).toBe(icon);
       expect(chip?.querySelector('img')).toBeNull();
       expect(chip?.querySelector('.om-sa-chip-remove')).toBeTruthy();
     } else {

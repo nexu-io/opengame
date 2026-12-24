@@ -631,7 +631,6 @@ it('keeps error details and the write guard for real write-blocking errors', () 
 
 it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps community and repository links out of the application sidebar (%s)', locale => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
-  localStorage.setItem('motion.studio.locale', locale);
   render();
   const appChrome = container.querySelector('.om-app-sidebar')!;
   expect(appChrome.querySelector('.om-app-sidebar-upgrade')).not.toBeNull();

@@ -3,13 +3,13 @@ import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { startSignupGrantLogin } from './accountLogin';
 import { reportEntitlementGateView } from './pageTracking';
 import { newTrackingId } from './reporting';
 import { signupImageFamilies } from './signupImageFamilies';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import styles from './SidebarLoginBonusCard.module.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: boolean; oneTapSettled: boolean; page: Parameters<typeof reportEntitlementGateView>[0] }) {
   const { t } = useI18n();
@@ -33,7 +33,7 @@ export function SidebarLoginBonusCard({ guest, oneTapSettled, page }: { guest: b
       </div>
       <Button variant="plain" type="button" className={styles.cta}
         onClick={() => void startSignupGrantLogin('explore_grant_float_card', page, entryId)}>
-        <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className={styles.ctaArrow} />
+        <span>{t('Go to sign in')}</span><RiArrowRightLine size={13} className={styles.ctaArrow} />
       </Button>
     </section>
   );

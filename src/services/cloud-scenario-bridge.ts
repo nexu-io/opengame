@@ -14,10 +14,19 @@ type CloudLibraryVersionFile = {
 };
 
 export type CloudLibraryBridge = {
-  index(workspaceId: string, input: CloudLibraryIndexInput): Promise<unknown>;
-  queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
-  versionFile(workspaceId: string, assetId: string, versionId: string): Promise<CloudLibraryVersionFile | null>;
-  resolveAsset(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<{
+  index(workspaceId: string, input: CloudLibraryIndexInput, ownerUserId?: string): Promise<unknown>;
+  queueCancelledOutputs(workspaceId: string, projectId: string, ownerUserId?: string): Promise<void>;
+  versionFile(
+    workspaceId: string,
+    assetId: string,
+    versionId: string,
+    userId?: string,
+  ): Promise<CloudLibraryVersionFile | null>;
+  resolveAsset(
+    workspaceId: string,
+    ref: { assetId: string; versionId?: string },
+    userId?: string,
+  ): Promise<{
     asset: LibraryAsset;
     version: AssetVersion;
   } | null>;
@@ -51,14 +60,20 @@ export function createCloudLibraryBridge(
   authMode: AuthContext['authMode'],
 ): CloudLibraryBridge {
   return {
-    index: async (workspaceId, input) => getIndexer()?.indexShelfFiles({ workspaceId, ...input }),
-    queueCancelledOutputs: async (workspaceId, projectId) => getIndexer()?.queueCancelledOutputs(workspaceId, projectId),
-    versionFile: async (workspaceId, assetId, versionId) => {
+    index: async (workspaceId, input, ownerUserId) =>
+      getIndexer()?.indexShelfFiles({
+        workspaceId,
+        ...(ownerUserId ? { ownerUserId } : {}),
+        ...input,
+      }),
+    queueCancelledOutputs: async (workspaceId, projectId, ownerUserId) =>
+      getIndexer()?.queueCancelledOutputs(workspaceId, projectId, ownerUserId),
+    versionFile: async (workspaceId, assetId, versionId, userId) => {
       const indexer = getIndexer();
-      if (!indexer) return null;
+      if (!indexer || !userId) return null;
       // A version still in S3 is moved to Shelf here, since Pilot reads attachments from Shelf only.
       const file = await indexer
-        .getAssetVersionShelfFile({ workspaceId }, { assetId, versionId })
+        .getAssetVersionShelfFile({ workspaceId, userId }, { assetId, versionId })
         .catch((error: unknown) => {
           if (error instanceof CloudError && error.status === 404) return null;
           throw error;
@@ -72,12 +87,12 @@ export function createCloudLibraryBridge(
         shelf: { projectId, path, revision, ...(etag ? { etag } : {}) },
       };
     },
-    resolveAsset: async (workspaceId, ref) => {
+    resolveAsset: async (workspaceId, ref, userId) => {
       const indexer = getIndexer();
-      if (!indexer) return null;
+      if (!indexer || !userId) return null;
       const readCtx: AuthContext = {
         workspaceId,
-        userId: 'system',
+        userId,
         role: 'editor',
         scopes: ['assets:read'],
         authMode,

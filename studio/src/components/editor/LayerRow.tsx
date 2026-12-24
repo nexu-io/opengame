@@ -1,11 +1,11 @@
 import type { PointerEventHandler } from "react";
 import { IconButton } from "open-design-ui/icon-button";
 import { Tooltip } from "../ui/Tooltip";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { Film, Folder, ImageIcon, Music, Square, Type, Vector } from "../../icons/SystemIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useMvpEditor } from "../../motion/StudioHost";
 import type { LayerKind } from "./layerKind";
+import { RiArrowRightSLine } from "open-design-ui/icons";
 
 const CHILD_INDENT = 16;
 const MAX_INDENT_DEPTH = 6;
@@ -78,7 +78,7 @@ export function LayerRow({ index, label, depth, childCount, kind, isCompHost, is
           aria-expanded={!isCollapsed}
           aria-label={isCollapsed ? t("Expand children") : t("Collapse children")}
           className="relative flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-neutral-500 hover:text-neutral-300 before:absolute before:-inset-1.5 before:content-['']"
-          icon={<RemixIcon name="arrow-right-s-line" size={12} className={`transition-transform ${isCollapsed ? "" : "rotate-90"}`} />}
+          icon={<RiArrowRightSLine size={12} className={`transition-transform ${isCollapsed ? "" : "rotate-90"}`} />}
         />
       ) : null}
       <Tooltip label={hint ? `${t(kindName)} · ${t(hint)}` : t(kindName)} wrap><span

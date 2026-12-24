@@ -8,7 +8,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Popover } from '../components/ui/Popover';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { captureStorageScope } from '../gameHostBoundary/storage';
 import type { AssetReference } from '../../../shared/asset-library';
@@ -20,6 +19,7 @@ import { composeThemeThumb, drawTheme, THEME_AI_SECONDS, ThemeDrawError, themeNa
 import { reportGameRemixClick, reportGameRemixResult } from '../motion/game/gameTracking';
 import { detectMonetizationGateFromError } from '../motion/monetization/monetizationGateBus';
 import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
+import { RiCheckLine, RiCloseLine, RiErrorWarningLine, RiInformationLine, RiLoader4Line, RiRefreshLine, RiSparklingFill } from 'open-design-ui/icons';
 
 /** How long the popover stays open after drawing starts; progress then shows in the panel. */
 export const THEME_POPOVER_AUTO_CLOSE_MS = 3000;
@@ -222,7 +222,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
             title={t('Draw a theme with AI')}
           >
             <span className="om-remix-skin-thumb" data-ai>
-              <RemixIcon name={drawing === 'busy' ? 'loader-4-line' : 'sparkling-fill'} size={20} />
+              {drawing === 'busy' ? <RiLoader4Line size={20} /> : <RiSparklingFill size={20} />}
               {drawing === 'busy' && progress && <small>{`${drawn}/${progress.total}`}</small>}
             </span>
             <span className="om-remix-skin-name">{t('Draw with AI')}</span>
@@ -232,7 +232,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
         <div className="om-remix-hero-ai" data-testid="remix-theme-ai-panel">
           <div className="om-remix-hero-ai-head">
             <strong>{t('Draw a theme with AI')}</strong>
-            <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-theme-ai-close" onClick={() => setOpen(false)} icon={<RemixIcon name="close-line" size={16} />} />
+            <IconButton variant="plain" className="om-nav-item" aria-label={t('Close')} data-testid="remix-theme-ai-close" onClick={() => setOpen(false)} icon={<RiCloseLine size={16} />} />
           </div>
           {gate ? (
             <div className="om-remix-hero-gate" data-testid="remix-theme-gate" data-gate={gate}>
@@ -260,7 +260,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
             </div>
           ) : drawing === 'busy' ? (
             <div className="om-remix-hero-progress" data-testid="remix-theme-drawing" role="status">
-              <p className="om-remix-notice"><RemixIcon name="loader-4-line" size={14} /><span>{progressLine}</span></p>
+              <p className="om-remix-notice"><RiLoader4Line size={14} /><span>{progressLine}</span></p>
               <p className="om-remix-hint">{waited}</p>
               <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-cancel" onClick={() => abortRef.current?.abort()}>
                 <span>{t('Stop drawing')}</span>
@@ -284,7 +284,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                   </Button>
                 ))}
               </div>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto om-remix-primary"
                 data-primary
@@ -301,7 +301,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                   void start(prompt.trim());
                 }}
               >
-                <RemixIcon name="sparkling-fill" size={15} /><span>{t('Draw this theme')}</span>
+                <RiSparklingFill size={15} /><span>{t('Draw this theme')}</span>
               </Button>
               <p className="om-remix-hint" data-testid="remix-theme-cost">
                 {onAskAgent
@@ -313,7 +313,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                   <span>{[failureText, kept].filter(Boolean).join(' ')}</span>
                   {partialRef.current && (
                     <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-retry-popover" onClick={retry}>
-                      <RemixIcon name="refresh-line" size={13} /><span>{t('Retry')}</span>
+                      <RiRefreshLine size={13} /><span>{t('Retry')}</span>
                     </Button>
                   )}
                 </div>
@@ -325,34 +325,34 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       {/* Progress, failures and the result also show in the panel, so a closed popover never hides them. */}
       {drawing === 'busy' && !open && (
         <p className="om-remix-notice om-remix-skins-note" data-testid="remix-theme-drawing-inline" role="status">
-          <RemixIcon name="loader-4-line" size={14} />
+          <RiLoader4Line size={14} />
           <span>{progressLine} {waited}</span>
         </p>
       )}
       {failure && drawing === 'idle' && !open && (
         <div className="om-remix-notice om-remix-skins-note" data-tone="error" role="alert" data-testid="remix-theme-failed-inline">
-          <RemixIcon name="error-warning-line" size={14} />
+          <RiErrorWarningLine size={14} />
           <span>{[failureText, kept].filter(Boolean).join(' ')}</span>
           <Button variant="plain" type="button" className="om-remix-link" data-testid="remix-theme-retry" onClick={retry}>
-            <RemixIcon name="refresh-line" size={13} /><span>{t('Retry')}</span>
+            <RiRefreshLine size={13} /><span>{t('Retry')}</span>
           </Button>
         </div>
       )}
       {gate && !open && (
         <p className="om-remix-notice om-remix-skins-note" role="alert" data-testid="remix-theme-missed">
-          <RemixIcon name="information-line" size={14} />
+          <RiInformationLine size={14} />
           <span>{t('One more step before your theme is drawn. Open Draw with AI to continue.')}</span>
         </p>
       )}
       {justDrawn && drawing === 'idle' && !failure && (
         <p className="om-remix-notice om-remix-skins-note" data-tone="success" data-testid="remix-theme-drawn">
-          <RemixIcon name="check-line" size={14} />
+          <RiCheckLine size={14} />
           <span>{t('“{name}” is in the game and stays among your themes.', { name: justDrawn })}</span>
         </p>
       )}
       {justDrawn && notStored && (
         <p className="om-remix-notice om-remix-skins-note" data-tone="error" role="alert" data-testid="remix-theme-not-stored">
-          <RemixIcon name="error-warning-line" size={14} />
+          <RiErrorWarningLine size={14} />
           <span>{t('This browser is out of room for more themes, so this one lasts until you close the page.')}</span>
         </p>
       )}

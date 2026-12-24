@@ -3,7 +3,6 @@ import { safeLocalStorage } from '../utils/safeStorage';
 import { Button } from 'open-design-ui/button';
 import { Fragment, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
@@ -33,6 +32,7 @@ import {
 } from './yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields, type YearEndTargetTier } from './yearEndTracking';
 import styles from './SidebarUpgradeCard.module.css';
+import { RiArrowDownSLine, RiFlashlightFill } from 'open-design-ui/icons';
 
 const STRATEGY_VARIANT = {
   'non-annual-free': 'non_annual_free',
@@ -86,8 +86,9 @@ export function SidebarUpgradeCard({
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
   const campaign = useBlackFridayActive();
-  const { account } = useAccountSummary();
+  const { account, error: accountError } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
+  const accountPending = cloudWeb && account === null && !accountError;
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const source = productCampaignSource('header_pricing');
 
@@ -104,7 +105,7 @@ export function SidebarUpgradeCard({
   const isPaidPlan = isGoOrPlusPlan || isProPlan || isMaxPlan || isUltraPlan;
 
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
-  const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
+  const hidden = accountPending || Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
   const isYearEndActive = campaign;
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
@@ -311,7 +312,7 @@ export function SidebarUpgradeCard({
           }}
         >
           <span className={styles.icon} aria-hidden="true">
-            <RemixIcon name="flashlight-fill" size={12} />
+            <RiFlashlightFill size={12} />
           </span>
           <span className={styles.title}>{heading}</span>
           {metaBadge}
@@ -326,7 +327,7 @@ export function SidebarUpgradeCard({
           title={t('Expand')}
           onClick={toggleCollapsed}
         >
-          <RemixIcon name="arrow-down-s-line" size={13} className={styles.toggleChevronUp} />
+          <RiArrowDownSLine size={13} className={styles.toggleChevronUp} />
         </Button>
       </section>
     );
@@ -344,7 +345,7 @@ export function SidebarUpgradeCard({
       <div className={styles.header}>
         <div className={styles.titleGroup}>
           <span className={styles.icon} aria-hidden="true">
-            <RemixIcon name="flashlight-fill" size={12} />
+            <RiFlashlightFill size={12} />
           </span>
           <h3 className={styles.title}>{heading}</h3>
         </div>
@@ -360,7 +361,7 @@ export function SidebarUpgradeCard({
             title={t('Collapse')}
             onClick={toggleCollapsed}
           >
-            <RemixIcon name="arrow-down-s-line" size={13} />
+            <RiArrowDownSLine size={13} />
           </Button>
         </div>
       </div>

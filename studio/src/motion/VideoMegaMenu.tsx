@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { defaultCapabilities, findCapability, listCapabilitiesForChannel, type CapabilityDefinition } from '../../../shared/capability-registry';
+import { hasFreeWalletMediaAccess } from '../../../shared/gateway';
 import { openDesignVideoModels } from '../../../shared/video-features';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -12,6 +13,7 @@ import { ModelAvatar } from './settingsPrimitives';
 import type { useMediaCatalog } from './useMediaCatalog';
 import speakerRoom from './scene-art/speaker-room.webp';
 import speakerStudio from './scene-art/speaker-studio.webp';
+import { RiArrowRightSFill, RiCameraLine, RiImageLine, RiPlayFill } from 'open-design-ui/icons';
 
 function MenuBadge({ label }: { label: string }) {
   const { t } = useI18n();
@@ -41,9 +43,9 @@ function VideoTileArt({ kind }: { kind: 'text' | 'first-frame' | 'camera' }) {
     : MEGA_MENU_DEMO_POSTERS['video-camera-control'];
   return <span className="om-scene-tile-art om-video-tile-art" aria-hidden="true">
     <img src={poster} alt="" />
-    {kind === 'text' && <span className="om-video-demo-play"><RemixIcon name="play-fill" size={14} /></span>}
-    {kind === 'first-frame' && <span className="om-video-demo-pill"><RemixIcon name="image-line" size={12} /><span>1st</span></span>}
-    {kind === 'camera' && <span className="om-video-demo-pill"><RemixIcon name="camera-line" size={12} /><span>360°</span></span>}
+    {kind === 'text' && <span className="om-video-demo-play"><RiPlayFill size={14} /></span>}
+    {kind === 'first-frame' && <span className="om-video-demo-pill"><RiImageLine size={12} /><span>1st</span></span>}
+    {kind === 'camera' && <span className="om-video-demo-pill"><RiCameraLine size={12} /><span>360°</span></span>}
   </span>;
 }
 
@@ -72,7 +74,9 @@ export function VideoMegaMenu({ catalog, destination, onNavigate }: {
   const liveVideoCaps = videoFeatureCaps.filter(cap => cap.status === 'live');
   const upcomingVideoCaps = videoFeatureCaps.filter(cap => cap.status === 'coming_soon');
 
-  const anyOpenDesignReady = providers.some(provider => isOpenDesignProvider(provider.id) && provider.available && provider.mediaEntitlement !== 'not-included');
+  const anyOpenDesignReady = providers.some(
+    provider => isOpenDesignProvider(provider.id) && provider.available && (provider.mediaEntitlement !== 'not-included' || hasFreeWalletMediaAccess(provider)),
+  );
   const presentModelIds = new Set(families.flatMap(family => family.variants.map(variant => variant.modelId)));
   const unifiedCloudEmpty = isUnifiedCloudGateway(providers) && !anyOpenDesignReady;
   const pendingOpenDesign = unifiedCloudEmpty ? [] : openDesignVideoModels.filter(entry => !presentModelIds.has(entry.modelId));
@@ -111,7 +115,7 @@ export function VideoMegaMenu({ catalog, destination, onNavigate }: {
           {!startEndLive && <MenuBadge label="Soon" />}
           <span className="om-video-keyframes-pair" aria-hidden="true">
             <img src={speakerStudio} alt="" />
-            <RemixIcon name="arrow-right-s-fill" size={14} />
+            <RiArrowRightSFill size={14} />
             <img src={speakerRoom} alt="" />
           </span>
           <span className="om-video-keyframes-caption" aria-hidden="true">{t('A → B transition')}</span>

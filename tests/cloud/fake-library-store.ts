@@ -50,6 +50,7 @@ export class FakeLibraryFileStore implements LibraryFileStore {
       filename: input.filename,
       body: await readFile(input.filePath),
       contentType: input.contentType,
+      ...(input.requestId ? { requestId: input.requestId } : {}),
     });
   }
 

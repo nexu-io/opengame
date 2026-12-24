@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { HomeModelGrid } from './HomeModelGrid';
 import {
@@ -35,6 +36,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
   resetTrackingV2ForTests();
+  resetAccountSummaryCacheForTest();
   resetBlackFridayImpression();
   setCachedCloudDisklessMode(true);
   captured = [];
@@ -74,6 +76,7 @@ afterEach(() => {
   container.remove();
   setCachedCloudDisklessMode(null);
   resetTrackingV2ForTests();
+  resetAccountSummaryCacheForTest();
   resetBlackFridayImpression();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -81,7 +84,7 @@ afterEach(() => {
 });
 
 it('emits paired v2 element_viewed and element_clicked for the HomeModelGrid campaign card without colliding with BlackFridayTopBanner', async () => {
-  act(() => {
+  await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
         <BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />

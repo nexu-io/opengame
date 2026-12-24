@@ -393,8 +393,8 @@
 .om-epm-mrow {
   white-space: nowrap;
   display: grid;
-  grid-template-columns: 72px 1fr auto;
-  gap: 8px;
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr) auto;
+  gap: var(--od-space-10);
   font-size: 12px;
   padding: 6px 0;
   border-top: 1px solid var(--motion-entitlement-border);
@@ -403,6 +403,7 @@
 }
 .om-epm-mrow:first-of-type { border-top: 0; }
 .om-epm-mrow > span:first-child { color: var(--motion-entitlement-ink-muted); }
+.om-epm-mrow > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .om-epm-st {
   font-size: 10.5px;
   font-weight: 700;
@@ -415,16 +416,16 @@
 
 .om-epm-card.is-res {
   display: grid;
-  grid-template-columns: 52px 1fr;
+  grid-template-columns: 44px minmax(0, 1fr);
   grid-template-rows: auto auto;
-  column-gap: 12px;
+  column-gap: var(--od-space-10);
   align-content: center;
   padding: 9px;
 }
 .om-epm-card.is-res .om-epm-vis { grid-row: 1 / 3; aspect-ratio: 1 / 1; border-radius: 8px; }
 .om-epm-card.is-res .om-epm-vis :is(video, img) { transform: scale(1.35); }
-.om-epm-card.is-res h4 { margin: 0; font-size: 13px; color: var(--motion-entitlement-ink-strong); align-self: end; overflow: visible; }
-.om-epm-card.is-res p { margin: 1px 0 0; font-size: 11.5px; align-self: start; overflow: visible; }
+.om-epm-card.is-res h4 { margin: 0; font-size: var(--od-text-md); color: var(--motion-entitlement-ink-strong); align-self: end; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.om-epm-card.is-res p { margin: var(--od-space-2) 0 0; font-size: var(--od-text-sm); align-self: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .om-epm-num { font-weight: 700; font-size: 16px; color: var(--motion-entitlement-accent); margin-right: 2px; }
 
 .om-epm-result {
@@ -536,6 +537,21 @@
   .om-epm-h1 {
     font-size: clamp(22px, 6.2vw, 28px);
     line-height: 1.22;
+  }
+  .om-epm-giftbar {
+    height: auto;
+    padding: var(--od-space-12) var(--od-space-16);
+    gap: var(--od-space-12);
+  }
+  .om-epm-gm {
+    min-width: 0;
+    flex: 1;
+  }
+  .om-epm-gm b {
+    font-size: var(--od-text-md);
+  }
+  .om-epm-fan {
+    display: none;
   }
   .om-epm-grid {
     grid-template-columns: 1fr;

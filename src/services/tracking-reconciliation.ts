@@ -280,6 +280,16 @@ export async function reconcileLostCloudTasks(
     if (!accountId) continue;
 
     const workId = sanitizeV2EntityId(job.projectId ?? readString(payload, 'workId') ?? undefined);
+    const isSynthetic =
+      payload.isSynthetic === true ||
+      payload.is_synthetic === true ||
+      payload.is_synthetic === 1 ||
+      payload.is_synthetic === '1';
+    const isInternal =
+      payload.isInternal === true ||
+      payload.is_internal === true ||
+      payload.is_internal === 1 ||
+      payload.is_internal === '1';
     const ok = options.cloudTracking.trackGenerationFinished(
       {
         accountId,
@@ -291,6 +301,8 @@ export async function reconcileLostCloudTasks(
         workType: normalizeWorkType(readString(payload, 'workType') ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: job.requestId ?? job.id,
+        ...(isSynthetic ? { isSynthetic: true } : {}),
+        ...(isInternal ? { isInternal: true } : {}),
       },
       {
         generation_id: job.id,

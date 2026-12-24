@@ -99,9 +99,10 @@ function checkRegistryAdoption(items: RegistryComponent[], renderedItems: Set<st
     if (mode === 'opt-in') {
       assert.ok(typeof item.adoption?.review === 'string' && item.adoption.review.trim(),
         `open-design-ui/registry.json: ${item.name} needs an adoption.review note describing when to revisit enforcement or why it stays opt-in.`);
+    } else {
+      assert.ok(renderedItems.has(item.name),
+        `open-design-ui/registry.json: ${item.name} needs at least one Studio consumer that renders ${item.export} from ${item.import}.`);
     }
-    assert.ok(renderedItems.has(item.name),
-      `open-design-ui/registry.json: ${item.name} needs at least one Studio consumer that renders ${item.export} from ${item.import}.`);
   }
 }
 

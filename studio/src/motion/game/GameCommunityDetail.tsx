@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import { gamePortalRoot, getGameRoot } from '../../gameHostBoundary/chrome';
 import type { GameCard } from '../../../../shared/game-contract';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { coverUrl, genreLabels } from './gameCatalogRuntime';
 import {
   communityGamePlatformLabels,
@@ -20,6 +19,7 @@ import { useTrialPlayIntent } from './useTrialPlayIntent';
 import { useCommunityText } from './gameCommunityText';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { reportCommunityRelatedGame, reportCommunitySourceClick } from './gameTracking';
+import { RiArrowLeftLine, RiChat1Line, RiExternalLinkLine, RiEyeLine, RiSparklingLine, RiThumbUpLine } from 'open-design-ui/icons';
 
 /**
  * Where the post's action bar sits: right above the floating prompt box at the bottom of the screen, moving with it,
@@ -120,7 +120,7 @@ export function GameCommunityDetail({ active = true, item, items, translations, 
       <article className="om-game-community-post">
         <div className="om-game-community-post-bar">
           <Button variant="plain" type="button" className="om-game-community-action" onClick={onBack}>
-            <RemixIcon name="arrow-left-line" size={14} />
+            <RiArrowLeftLine size={14} />
             <span>{t('Back to the feed')}</span>
           </Button>
           <span className="om-game-community-origin">
@@ -148,9 +148,9 @@ export function GameCommunityDetail({ active = true, item, items, translations, 
           {item.selfReported && <span className="om-game-community-tag">{t('Self-reported')}</span>}
           <span className="om-game-community-counts">
             {item.engagement && (item.engagement.views || item.engagement.comments || item.engagement.likes) ? <span>{t('On the original')}</span> : null}
-            {typeof item.engagement?.views === 'number' && item.engagement.views > 0 && <span><RemixIcon name="eye-line" size={13} />{formatCommunityCount(item.engagement.views, locale)}</span>}
-            {typeof item.engagement?.comments === 'number' && item.engagement.comments > 0 && <span><RemixIcon name="chat-1-line" size={13} />{formatCommunityCount(item.engagement.comments, locale)}</span>}
-            {typeof item.engagement?.likes === 'number' && item.engagement.likes > 0 && <span><RemixIcon name="thumb-up-line" size={13} />{formatCommunityCount(item.engagement.likes, locale)}</span>}
+            {typeof item.engagement?.views === 'number' && item.engagement.views > 0 && <span><RiEyeLine size={13} />{formatCommunityCount(item.engagement.views, locale)}</span>}
+            {typeof item.engagement?.comments === 'number' && item.engagement.comments > 0 && <span><RiChat1Line size={13} />{formatCommunityCount(item.engagement.comments, locale)}</span>}
+            {typeof item.engagement?.likes === 'number' && item.engagement.likes > 0 && <span><RiThumbUpLine size={13} />{formatCommunityCount(item.engagement.likes, locale)}</span>}
           </span>
         </div>
         <p className="om-game-community-post-body">{text.summary(item)}</p>
@@ -175,7 +175,7 @@ export function GameCommunityDetail({ active = true, item, items, translations, 
         >
           <span>{t('Read the original')}</span>
           <span className="om-game-community-post-source-name">{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: text.sourceName(item) })}</span>
-          <RemixIcon name="external-link-line" size={14} />
+          <RiExternalLinkLine size={14} />
         </a>
 
         {/* Like, reactions and Make one like this float at the bottom of the screen while the post is read. */}
@@ -185,7 +185,7 @@ export function GameCommunityDetail({ active = true, item, items, translations, 
           <GameCommunityReactions item={item} t={t} locale={locale} signedIn={signedIn} onRequireSignIn={onRequireSignIn} />
           {onCreate && (
             <Button variant="plain" type="button" className="om-game-community-action" data-tone="accent" onClick={onCreate}>
-              <RemixIcon name="sparkling-line" size={13} />
+              <RiSparklingLine size={13} />
               <span>{t('Make one like this')}</span>
             </Button>
           )}

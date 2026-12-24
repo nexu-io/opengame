@@ -18,8 +18,13 @@ import {
   hasMinRole,
   type AuthContext,
 } from '../contracts/auth.ts';
-import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
+import { CloudError, featureDeferredP2, isCloudError } from '../contracts/errors.ts';
 import { pilotDesignReadSchema, pilotTurnToolsByName } from './pilot-game-kernel.ts';
+import {
+  buildTvInteractiveEmbedPath,
+  readValidTvInteractiveStoryId,
+} from '../../shared/tv-studio-host.ts';
+import { buildTvEmbedPath, summarizeTvCanvasRecord, tvActorFromAuth } from './pilot-tv-kernel.ts';
 import type { CloudAssetIndexCall, McpDispatchContext, McpDomainPorts } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
@@ -29,6 +34,8 @@ const DESIGN_SYSTEM_CATALOG_PREFIX = 'design-system:';
 const SAFE_GAME_ASSET_PATH_RE = /^assets\/(?:[a-zA-Z0-9._-]+\/)*[a-zA-Z0-9._-]+$/;
 const WORKSPACE_SURFACE_FORBIDDEN_FIELDS = [
   'projectId',
+  'canvasId',
+  'storyId',
   'sessionId',
   'assetId',
   'versionId',
@@ -60,7 +67,7 @@ function resolveCoverPreviewUrl(gameId: string, cover: unknown): string | undefi
 
 function normalizeGameAssetPath(rawPath: unknown): string {
   if (typeof rawPath !== 'string' || !rawPath.trim()) {
-    throw new ToolInputError('Pass a game-relative asset path under assets/ (e.g. "assets/hero.png").', 'params', 'invalid_format');
+    throw new ToolInputError('Pass a project-relative asset path under assets/ (e.g. "assets/hero.png").', 'params', 'invalid_format');
   }
   const trimmed = rawPath.trim().replace(/\\/g, '/');
   const clean = trimmed.startsWith('./') ? trimmed.slice(2) : trimmed;
@@ -70,7 +77,7 @@ function normalizeGameAssetPath(rawPath: unknown): string {
     || !SAFE_GAME_ASSET_PATH_RE.test(clean)
   ) {
     throw new ToolInputError(
-      `Invalid game asset path "${rawPath}". Use a relative path under assets/ without "..".`,
+      `Invalid asset path "${rawPath}". Use a relative ASCII path under assets/ without "..".`,
       'params',
       'invalid_format',
     );
@@ -195,9 +202,158 @@ export async function handlePilotPresent(
 
   const studio = typeof input.studio === 'string' ? input.studio : sessionId && !projectId ? 'motion' : undefined;
   if (!studio) {
-    throw new ToolInputError('Explicit studio ("game" | "design" | "motion") is required with projectId.', 'studio', 'missing');
+    throw new ToolInputError('Explicit studio ("game" | "design" | "motion" | "tv") is required with projectId.', 'studio', 'missing');
   }
   requireScopes(ctx.auth, ['projects:read']);
+
+  if (studio === 'tv') {
+    if (!projectId) {
+      throw new ToolInputError('projectId is required for opendesign_present(target="artifact", studio="tv").', 'projectId', 'missing');
+    }
+    const requestedCanvasId = typeof input.canvasId === 'string' && input.canvasId.trim() ? input.canvasId.trim() : undefined;
+    const rawRequestedStoryId = typeof input.storyId === 'string' && input.storyId.trim() ? input.storyId.trim() : undefined;
+    const requestedStoryId = rawRequestedStoryId ? readValidTvInteractiveStoryId(rawRequestedStoryId) : undefined;
+    if (rawRequestedStoryId && !requestedStoryId) {
+      throw new ToolInputError(
+        `Invalid storyId "${rawRequestedStoryId}" for opendesign_present(target="artifact", studio="tv").`,
+        'storyId',
+        'invalid_format',
+      );
+    }
+
+    const presentInteractiveStory = (story: {
+      id: string;
+      title?: string;
+      revision?: string;
+      sourceCanvasId?: string;
+    }) => {
+      const storyCanvasId = requestedCanvasId || story.sourceCanvasId;
+      const finalEmbedPath = buildTvInteractiveEmbedPath(projectId, {
+        storyId: story.id,
+        ...(storyCanvasId ? { canvasId: storyCanvasId } : {}),
+        ...(story.revision ? { revision: story.revision } : {}),
+      });
+      const previewUrl = `${origin}${finalEmbedPath}`;
+      const storyTitle = story.title?.trim() || projectId;
+      const artifact: Args = {
+        id: `tv-interactive:${projectId}:${story.id}`,
+        kind: 'web',
+        title: storyTitle,
+        subtitle: 'TV Interactive Story',
+        projectId,
+        storyId: story.id,
+        ...(storyCanvasId ? { canvasId: storyCanvasId } : {}),
+        ...(story.revision ? { revision: story.revision } : {}),
+        url: previewUrl,
+        embedPath: finalEmbedPath,
+        createdAt: now,
+        updatedAt: now,
+      };
+      return {
+        workId: projectId,
+        result: {
+          presented: true,
+          target: 'artifact',
+          studio: 'tv',
+          projectId,
+          storyId: story.id,
+          ...(storyCanvasId ? { canvasId: storyCanvasId } : {}),
+          ...(story.revision ? { revision: story.revision } : {}),
+          embedPath: finalEmbedPath,
+          previewUrl,
+          artifact,
+        },
+      };
+    };
+
+    if (requestedStoryId) {
+      if (ports.pilotTv?.getInteractiveStory) {
+        const story = await ports.pilotTv.getInteractiveStory(tvActorFromAuth(ctx.auth), {
+          projectId,
+          storyId: requestedStoryId,
+        });
+        if (!story) {
+          throw new CloudError(
+            'NOT_FOUND',
+            `Interactive story "${requestedStoryId}" was not found for TV project "${projectId}".`,
+            { status: 404, applied: false },
+          );
+        }
+        return presentInteractiveStory(story);
+      }
+      throw new CloudError('SERVICE_UNAVAILABLE', 'TV interactive story bridge is not configured.', { status: 503, applied: false });
+    }
+
+    let resolvedCanvasId = requestedCanvasId;
+    let title = projectId;
+    let revision: string | undefined;
+    let compactSummary: string | undefined;
+    let embedPath: string | undefined;
+
+    if (ports.pilotTv) {
+      const record = await ports.pilotTv.getCanvas(tvActorFromAuth(ctx.auth), {
+        projectId,
+        ...(requestedCanvasId ? { canvasId: requestedCanvasId } : {}),
+      });
+      const canvasNodes = Array.isArray(record.graph?.nodes) ? record.graph.nodes : [];
+      const hasAuthoredCanvasNodes = canvasNodes.some(node => node?.id !== 'node-initial-prompt');
+      if (!requestedCanvasId && !hasAuthoredCanvasNodes && ports.pilotTv.listInteractiveStories) {
+        const listed = await ports.pilotTv.listInteractiveStories(tvActorFromAuth(ctx.auth), { projectId }).catch(() => {
+          // fail-open: fall back to presenting the TV canvas if interactive story listing fails
+          return null;
+        });
+        const latestStory = listed?.stories?.[0];
+        if (latestStory && readValidTvInteractiveStoryId(latestStory.id)) {
+          return presentInteractiveStory({
+            ...latestStory,
+            sourceCanvasId: latestStory.sourceCanvasId || record.canvasId,
+          });
+        }
+      }
+      resolvedCanvasId = record.canvasId;
+      title = record.name || projectId;
+      revision = record.revision;
+      embedPath = record.embedPath || buildTvEmbedPath(record.projectId, record.canvasId);
+      compactSummary = summarizeTvCanvasRecord(record).compactSummary;
+    } else if (requestedCanvasId) {
+      embedPath = buildTvEmbedPath(projectId, requestedCanvasId);
+    } else {
+      throw new CloudError('SERVICE_UNAVAILABLE', 'TV Studio service bridge is not configured.', { status: 503, applied: false });
+    }
+
+    const finalCanvasId = resolvedCanvasId!;
+    const finalEmbedPath = embedPath || buildTvEmbedPath(projectId, finalCanvasId);
+    const previewUrl = `${origin}${finalEmbedPath}`;
+    // Matches `isTvCanvasArtifact` (`kind === 'web'` + `/opentv-app/projects/.../canvas/...`) in Studio's TV canvas tab.
+    const artifact: Args = {
+      id: `tv:${projectId}:${finalCanvasId}`,
+      kind: 'web',
+      title,
+      subtitle: 'TV Studio',
+      projectId,
+      canvasId: finalCanvasId,
+      ...(revision ? { revision } : {}),
+      url: previewUrl,
+      embedPath: finalEmbedPath,
+      createdAt: now,
+      updatedAt: now,
+    };
+    return {
+      workId: projectId,
+      result: {
+        presented: true,
+        target: 'artifact',
+        studio: 'tv',
+        projectId,
+        canvasId: finalCanvasId,
+        ...(revision ? { revision } : {}),
+        ...(compactSummary ? { compactSummary } : {}),
+        embedPath: finalEmbedPath,
+        previewUrl,
+        artifact,
+      },
+    };
+  }
 
   if (studio === 'game') {
     if (!projectId) {
@@ -273,7 +429,7 @@ export async function handlePilotPresent(
     }
     let rawDesign: unknown;
     try {
-      rawDesign = await getDesign(claims, projectId);
+      rawDesign = await getDesign(claims, projectId, { syncAgentChange: true });
     } catch (error) {
       throw mapGameError(error);
     }
@@ -366,6 +522,60 @@ export async function handlePilotAssetRead(
   ports: McpDomainPorts,
   rawArgs: Args,
 ): Promise<{ result: Args; isMultimodalRead?: boolean }> {
+  const rawParams = isPlainRecord(rawArgs.params) ? rawArgs.params : undefined;
+  const tvProjectId =
+    (rawArgs.studio === 'tv' || rawParams?.studio === 'tv')
+      ? ((typeof rawArgs.projectId === 'string' && rawArgs.projectId.trim())
+          || (typeof rawParams?.projectId === 'string' && rawParams.projectId.trim())
+          || undefined)
+      : undefined;
+  if (tvProjectId && ports.pilotTv?.getCanvasOutputs) {
+    requireScopes(ctx.auth, ['assets:read']);
+    const canvasId =
+      (typeof rawArgs.canvasId === 'string' && rawArgs.canvasId.trim())
+      || (typeof rawParams?.canvasId === 'string' && rawParams.canvasId.trim())
+      || undefined;
+    const rawNodeId =
+      (typeof rawArgs.nodeId === 'string' && rawArgs.nodeId.trim())
+      || (typeof rawParams?.nodeId === 'string' && rawParams.nodeId.trim())
+      || undefined;
+    const rawNodeIds = Array.isArray(rawParams?.nodeIds)
+      ? rawParams.nodeIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : rawNodeId
+        ? [rawNodeId]
+        : undefined;
+    const tvOutputs = await ports.pilotTv.getCanvasOutputs(tvActorFromAuth(ctx.auth), {
+      projectId: tvProjectId,
+      ...(canvasId ? { canvasId } : {}),
+      ...(rawNodeIds?.length ? { nodeIds: rawNodeIds } : {}),
+    });
+    const assets = tvOutputs.outputs.flatMap(node =>
+      node.assets.map(asset => ({
+        assetId: asset.assetId,
+        nodeId: node.nodeId,
+        nodeLabel: node.label,
+        modality: asset.kind,
+        status: node.status,
+        model: node.model,
+        aspectRatio: node.aspectRatio,
+        name: asset.name ?? asset.assetId,
+        ...(asset.url ? { url: asset.url } : {}),
+        ...(asset.sizeBytes !== undefined ? { sizeBytes: asset.sizeBytes } : {}),
+      })),
+    );
+    return {
+      result: {
+        studio: 'tv',
+        projectId: tvOutputs.projectId,
+        canvasId: tvOutputs.canvasId,
+        revision: tvOutputs.revision,
+        assets,
+        outputs: tvOutputs.outputs,
+        total: assets.length,
+      },
+    };
+  }
+
   const def = pilotTurnToolsByName.get('opendesign_asset_read')!;
   const args = normalizePilotAssetReadArgs(rawArgs);
   validateInput(def.inputSchema, args);
@@ -588,17 +798,29 @@ export async function handlePilotAssetWrite(
           : typeof params.name === 'string' && params.name.trim()
             ? params.name.trim()
             : undefined;
-      const imported = await ports.importAssets.importItems(ctx.auth, {
-        projectId,
-        requestId,
-        items: [
-          {
-            itemId: `library-${assetId}-${versionId}`,
-            source: { kind: 'library_asset', assetId, versionId },
-            ...(name ? { name } : {}),
-          },
-        ],
-      });
+      let imported;
+      try {
+        imported = await ports.importAssets.importItems(ctx.auth, {
+          projectId,
+          requestId,
+          items: [
+            {
+              itemId: `library-${assetId}-${versionId}`,
+              source: { kind: 'library_asset', assetId, versionId },
+              ...(name ? { name } : {}),
+            },
+          ],
+        });
+      } catch (error) {
+        if (isCloudError(error) && (error.status === 404 || error.code === 'PROJECT_NOT_FOUND' || error.code === 'NOT_FOUND')) {
+          throw new CloudError(
+            error.code,
+            `${error.message} Note: opendesign_asset_write(action="import", assetId, params.projectId) imports into Motion projects; for TV canvas nodes, bind library assetId directly via opendesign_studio_action(studio="tv", action="bind_node_asset", projectId, params={ nodeId, assetId }).`,
+            { status: error.status, applied: error.applied, details: error.details },
+          );
+        }
+        throw error;
+      }
       return { result: imported as unknown as Args, workId: projectId };
     }
 
@@ -882,7 +1104,30 @@ export async function handlePilotProjectReadExtra(
   requireScopes(ctx.auth, ['projects:read']);
 
   if (design) {
-    const id = String(input.projectId).trim();
+    const designAction = String(input.action || 'get');
+    if (designAction === 'list') {
+      const listDesigns = ports.pilotGames?.listDesigns;
+      if (!listDesigns) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'Design listing is unavailable.', { status: 503, applied: false });
+      }
+      try {
+        const result = await listDesigns(claims, {
+          ...(typeof input.limit === 'number' ? { limit: input.limit } : {}),
+          ...(typeof input.cursor === 'string' ? { cursor: input.cursor } : {}),
+        });
+        return { result };
+      } catch (error) {
+        throw mapGameError(error);
+      }
+    }
+    if (input.limit !== undefined || input.cursor !== undefined) {
+      throw new ToolInputError(
+        'limit and cursor are only supported for action="list".',
+        input.limit !== undefined ? 'limit' : 'cursor',
+        'invalid_combination',
+      );
+    }
+    const id = typeof input.projectId === 'string' ? input.projectId.trim() : '';
     if (!id) throw new ToolInputError('A mounted design projectId is required.', 'projectId', 'missing');
     const getDesign = ports.pilotGames?.getDesign;
     if (!getDesign) {

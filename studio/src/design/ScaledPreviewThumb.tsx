@@ -166,8 +166,20 @@ function updateThumbSlotHover(id: string, hovered: boolean): void {
   }
 }
 
+function isDesignPreviewUrl(src: string): boolean {
+  if (src.startsWith('/motion-api/design/')) return true;
+  if (/^https?:\/\//i.test(src)) {
+    try {
+      return new URL(src).pathname.startsWith('/motion-api/design/');
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function withThumbParam(src: string): string {
-  if (!src.startsWith('/motion-api/design/') || /[?&]thumb=1(?:&|$)/.test(src)) return src;
+  if (!isDesignPreviewUrl(src) || /[?&]thumb=1(?:&|$)/.test(src)) return src;
   return src.includes('?') ? `${src}&thumb=1` : `${src}?thumb=1`;
 }
 
@@ -189,6 +201,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   crop,
   className = 'om-design-card-thumb',
   overlay,
+  onAuthExpired,
 }: {
   src: string;
   title: string;
@@ -203,12 +216,18 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   className?: string;
   /** Drawn over the page once it has loaded. */
   overlay?: ReactNode;
+  /** Called at most once per `src` when the isolated preview origin signals an expired preview token. */
+  onAuthExpired?: () => void;
 }) {
   const instanceId = useId();
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hoveredRef = useRef(false);
   const inViewRef = useRef(false);
+  const onAuthExpiredRef = useRef(onAuthExpired);
+  onAuthExpiredRef.current = onAuthExpired;
+  const authExpiredRef = useRef(false);
+  const authNotifiedSrcRef = useRef<string | null>(null);
   const [pageVisible, setPageVisible] = useState(() =>
     typeof document === 'undefined' ? true : !document.hidden,
   );
@@ -220,7 +239,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   // an `<Activity mode="hidden">` freeze), so React remounts a live frame instead
   // of reusing the preserved element whose animation frames and GL contexts stopped.
   const [iframeEpoch, setIframeEpoch] = useState(0);
-  const disposedRef = useRef(false);
+  const disposedForSrcRef = useRef<string | null>(null);
   const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearReadyFallback = useCallback(() => {
     if (readyFallbackTimerRef.current !== null) {
@@ -242,6 +261,8 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   // Another page loads in the same frame: it is not shown until it has loaded.
   useEffect(() => {
     clearReadyFallback();
+    authExpiredRef.current = false;
+    authNotifiedSrcRef.current = null;
     setLoaded(false);
     return clearReadyFallback;
   }, [thumbSrc, clearReadyFallback]);
@@ -344,41 +365,55 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
 
   useEffect(() => {
     if (!shouldMount) {
-      disposedRef.current = false;
+      disposedForSrcRef.current = null;
       return;
     }
-    if (disposedRef.current) {
-      // Effects re-attached while the preserved <iframe> is still disposed: remount
-      // a fresh frame so the thumbnail resumes instead of staying blank.
-      disposedRef.current = false;
+    if (disposedForSrcRef.current === thumbSrc) {
+      // Effects re-attached for the same src while the preserved <iframe> was disposed
+      // (e.g., returning from `<Activity mode="hidden">`): remount a fresh frame so the
+      // thumbnail resumes instead of staying blank.
+      disposedForSrcRef.current = null;
       setLoaded(false);
       setIframeEpoch(epoch => epoch + 1);
       return;
     }
+    disposedForSrcRef.current = null;
     const iframe = iframeRef.current;
+    const activeSrc = thumbSrc;
     return () => {
-      disposedRef.current = true;
+      disposedForSrcRef.current = activeSrc;
       disposeIframeResources(iframe);
     };
   }, [shouldMount, thumbSrc, iframeEpoch]);
 
   useEffect(() => {
-    if (!shouldMount || !waitForReady) {
+    if (!shouldMount) {
       clearReadyFallback();
       return;
     }
-    const receiveReady = (event: MessageEvent) => {
-      if (event.source === iframeRef.current?.contentWindow && event.data?.type === 'om:thumb-ready') {
+    const receiveMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.data?.type === 'om:thumb-auth-expired') {
+        authExpiredRef.current = true;
+        clearReadyFallback();
+        setLoaded(false);
+        if (authNotifiedSrcRef.current !== thumbSrc) {
+          authNotifiedSrcRef.current = thumbSrc;
+          onAuthExpiredRef.current?.();
+        }
+        return;
+      }
+      if (waitForReady && event.data?.type === 'om:thumb-ready' && !authExpiredRef.current) {
         clearReadyFallback();
         setLoaded(true);
       }
     };
-    window.addEventListener('message', receiveReady);
+    window.addEventListener('message', receiveMessage);
     return () => {
       clearReadyFallback();
-      window.removeEventListener('message', receiveReady);
+      window.removeEventListener('message', receiveMessage);
     };
-  }, [shouldMount, waitForReady, clearReadyFallback]);
+  }, [shouldMount, waitForReady, thumbSrc, clearReadyFallback]);
 
   const setPlaying = (play: boolean) => {
     hoveredRef.current = play;
@@ -399,19 +434,22 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
   };
 
   const handleIframeLoad = () => {
+    if (authExpiredRef.current) return;
     if (!waitForReady) {
       setLoaded(true);
     } else {
       clearReadyFallback();
       readyFallbackTimerRef.current = setTimeout(() => {
         readyFallbackTimerRef.current = null;
-        setLoaded(true);
+        if (!authExpiredRef.current) setLoaded(true);
       }, READY_FALLBACK_MS);
     }
     if (hoveredRef.current && playOnHover) {
       try {
         iframeRef.current?.contentWindow?.postMessage({ type: 'om:thumb-play', play: true }, '*');
-      } catch { /* ignore */ }
+      } catch {
+        // fail-open: sandboxed or detached iframe may reject postMessage
+      }
     }
   };
 
@@ -438,6 +476,7 @@ export const ScaledPreviewThumb = memo(function ScaledPreviewThumb({
               width: pageWidth,
               height: pageHeight,
               transform: crop ? `scale(${scale}) translate(${-crop.x}px, ${-crop.y}px)` : `scale(${scale})`,
+              transformOrigin: 'top left',
               opacity: loaded ? 1 : 0,
             }}
           />

@@ -100,11 +100,30 @@ export interface GatewayBillingSummary {
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
   readonly hasBalance?: boolean;
   readonly balanceUsd?: string | null;
+  /** Spendable wallet-pool balance after subtracting debt/arrears (excludes signup-grant-only credits). */
+  readonly walletBalanceUsd?: string | null;
+  readonly hasWalletBalance?: boolean;
   readonly billingInterval?: 'month' | 'year';
   readonly signupGrant?: SignupGrant | null;
   readonly signupGrantUsage?: SignupGrantUsage;
   readonly unavailable?: boolean;
   readonly errorStatus?: number;
+}
+
+/** True only when the workspace is entitled to platform media billing and has positive post-debt wallet balance. */
+export function hasSpendableWalletBalance(billing: GatewayBillingSummary | null | undefined): boolean {
+  if (!billing || billing.unavailable) return false;
+  if (billing.mediaEntitlement === 'not-included') return false;
+  if (billing.hasWalletBalance !== undefined) return billing.hasWalletBalance;
+  return billing.hasBalance === true;
+}
+
+/** True only when the workspace is entitled to platform media billing and confirmed to have <= 0 post-debt wallet balance. */
+export function isWalletBalanceDepleted(billing: GatewayBillingSummary | null | undefined): boolean {
+  if (!billing || billing.unavailable) return false;
+  if (billing.mediaEntitlement === 'not-included') return false;
+  if (billing.hasWalletBalance !== undefined) return billing.hasWalletBalance === false;
+  return billing.hasBalance === false;
 }
 
 export interface LinkModelEntry {
@@ -405,13 +424,22 @@ export function buildGatewayStatus(
     : billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
   const grantExpiry = usage ? usage.expiresAt : billing?.signupGrant?.expiresAt;
   const nonIncluded = billing?.mediaEntitlement === 'not-included';
+  const freeWalletUnlocked = Boolean(
+    nonIncluded
+    && billing?.plan?.trim().toLowerCase() === 'free'
+    && billing?.hasWalletBalance === true,
+  );
   const liteEntitled = billing?.plan === 'go'
     || (billing?.plan === 'free' && grantState === 'active' && signupGrantCoversLite);
   // Preserve Go's previously authorized Lite route, without unlocking the flagship.
+  // Free workspaces with positive spendable wallet balance unlock every live model served by AMR (ODC-144).
   // With unavailable billing, only an authenticated live flagship is evidence of paid model access.
-  const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modality === 'image'
-    && (signupGrantImageModel(activeSignupGrant(billing?.signupGrantUsage), model.modelId) || (nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
-      || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))).map(model => model.id);
+  const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live'
+    && (freeWalletUnlocked
+      || (model.modality === 'image'
+        && (signupGrantImageModel(activeSignupGrant(billing?.signupGrantUsage), model.modelId)
+          || (nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
+          || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))))).map(model => model.id);
   const reason =
     models.length > 0
       ? 'Unified OpenDesign platform gateway'
@@ -435,6 +463,7 @@ export function buildGatewayStatus(
               mediaEntitlement: billing.mediaEntitlement,
               ...(!billing.unavailable && billing.plan ? { plan: billing.plan } : {}),
               ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+              ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
               ...(nonIncluded ? {
                 signupGrantState: grantState,
                 ...(grantState === 'active' && signupGrantCoversLite !== undefined ? { signupGrantCoversLite } : {}),

@@ -8,7 +8,9 @@ export type NormalizedPlanTier = 'free' | 'go' | 'plus' | 'pro' | 'max' | 'ultra
 export function normalizePlanTier(plan: string | null | undefined): NormalizedPlanTier | undefined {
   const raw = plan?.trim().toLowerCase();
   if (!raw) return undefined;
-  const base = raw.replace(/[-_\s]*(annual|yearly|year|monthly|month)$/i, '');
+  const base = raw
+    .replace(/[-_\s]*(annual|yearly|year|monthly|month)$/i, '')
+    .replace(/[-_\s]+\d+$/i, '');
   if (base === 'free') return 'free';
   if (base === 'go') return 'go';
   if (base === 'plus' || base === 'go_plus' || base === 'go-plus') return 'plus';
@@ -89,4 +91,15 @@ const YEAR_END_UNLIMITED_PATTERNS: readonly RegExp[] = [
 export function isYearEndUnlimitedModel(identifier: string | undefined, label?: string): boolean {
   const candidates = [identifier, label].filter((value): value is string => Boolean(value && value.trim()));
   return candidates.some(value => YEAR_END_UNLIMITED_PATTERNS.some(pattern => pattern.test(value)));
+}
+
+/** Human-readable plan display name (e.g. `ultra_400` -> `Ultra 400`, `pro-annual` -> `Pro Annual`). */
+export function formatPlanDisplayName(plan: string): string {
+  return plan
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .map(part => (part ? part.charAt(0).toUpperCase() + part.slice(1) : part))
+    .join(' ');
 }

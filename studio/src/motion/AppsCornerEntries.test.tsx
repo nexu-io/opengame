@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { StageTopRightBar } from './AppsCornerEntries';
+import { useCommunityLink } from './CommunityLink';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -83,12 +84,15 @@ describe('StageTopRightBar single commercial entry', () => {
     mockAccount = null;
   });
 
-  it('keeps only the Router link and a single Upgrade pill with localized 4 折 in zh-CN', () => {
+  it('keeps only the Enterprise Token link and a single Upgrade pill with localized 4 折 in zh-CN', () => {
     const bar = renderTopRightBar(
       { state: 'signed-in', plan: 'pro', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
       'zh-CN',
     );
-    expect(bar.querySelector('[data-testid="topbar-router-link"]')).not.toBeNull();
+    const apiLink = bar.querySelector('[data-testid="topbar-router-link"]');
+    expect(apiLink?.textContent).toBe('企业Token');
+    expect(apiLink?.getAttribute('aria-label')).toBe('企业Token');
+    expect(apiLink?.querySelector('svg')).not.toBeNull();
     expect(bar.querySelector('[data-testid="topbar-yearend-gift"]')).toBeNull();
     expect(bar.querySelector('[data-testid="topbar-balance-upgrade"]')).toBeNull();
     const pricingLink = bar.querySelector<HTMLAnchorElement>('a[data-campaign="year-end"]');
@@ -98,11 +102,14 @@ describe('StageTopRightBar single commercial entry', () => {
     expect(pricingLink!.textContent).not.toContain('-60%');
   });
 
-  it('shows Upgrade and 60% off in English', () => {
+  it('shows Router, Upgrade and 60% off in English', () => {
     const bar = renderTopRightBar(
       { state: 'signed-in', plan: 'pro', balance: '100.00', consoleUrl: 'https://open-design.ai/cloud' },
       'en',
     );
+    const routerLink = bar.querySelector('[data-testid="topbar-router-link"]');
+    expect(routerLink?.textContent).toBe('Router');
+    expect(routerLink?.getAttribute('aria-label')).toBe('Router');
     const pricingLink = bar.querySelector<HTMLAnchorElement>('a[data-campaign="year-end"]');
     expect(pricingLink).not.toBeNull();
     expect(pricingLink!.textContent).toContain('Upgrade');
@@ -119,5 +126,51 @@ describe('StageTopRightBar single commercial entry', () => {
     expect(pricingLink).not.toBeNull();
     expect(pricingLink!.textContent).toBe('定价');
     expect(pricingLink!.textContent).not.toContain('4 折');
+  });
+});
+
+describe('OPEND-8792: useCommunityLink uses OpenDesign branding instead of OpenMotion', () => {
+  afterEach(() => {
+    if (root) {
+      act(() => {
+        root!.unmount();
+      });
+      root = null;
+    }
+    if (container) {
+      container.remove();
+      container = null;
+    }
+  });
+
+  function CommunityProbe() {
+    const community = useCommunityLink();
+    return <span data-testid="community-probe">{community.label}</span>;
+  }
+
+  function renderCommunityLabel(locale: Locale): string {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale={locale}>
+          <CommunityProbe />
+        </I18nProvider>,
+      );
+    });
+    return container.querySelector('[data-testid="community-probe"]')?.textContent ?? '';
+  }
+
+  it('uses OpenDesign Feishu branding in zh-CN without legacy OpenMotion text', () => {
+    const label = renderCommunityLabel('zh-CN');
+    expect(label).toBe('加入 OpenDesign 飞书群');
+    expect(label).not.toContain('OpenMotion');
+  });
+
+  it('uses OpenDesign Discord branding in English without legacy OpenMotion text', () => {
+    const label = renderCommunityLabel('en');
+    expect(label).toBe('Join OpenDesign on Discord');
+    expect(label).not.toContain('OpenMotion');
   });
 });

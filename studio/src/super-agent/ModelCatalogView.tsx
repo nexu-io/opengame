@@ -8,13 +8,13 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { newTrackingId } from '../motion/reporting';
 import { trackV2ElementClicked, trackV2SearchFinished } from '../motion/trackingV2';
 import { motionApi } from '../motion/useWorkspace';
 import { catalogDownloadPrompt, catalogUseInGamePrompt, type CatalogDimension, type CatalogModel } from '../../../shared/model-catalog';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import './modelCatalog.css';
+import { RiCloseLine, RiExternalLinkLine, RiPauseFill, RiPlayFill, RiSearchLine, RiStackLine } from 'open-design-ui/icons';
 
 export type { CatalogDimension };
 
@@ -86,14 +86,14 @@ function ModelThumbnail({ model, preview, audioPlaying, onToggleAudio }: {
         try { await image.decode?.(); setImageState('ready'); }
         catch { setImageState('failed'); }
       }} onError={() => setImageState('failed')} />
-    </> : <span className="om-model-image-fallback"><RemixIcon name="stack-line" size={24} />{t('Preview unavailable')}</span>}
-    {model.audioPreviewUrl && onToggleAudio && <Button type="button" variant="secondary" size="sm" className="om-model-preview-button"
+    </> : <span className="om-model-image-fallback"><RiStackLine size={24} />{t('Preview unavailable')}</span>}
+    {model.audioPreviewUrl && onToggleAudio && <Button type="button" variant="secondary" size="xs" className="om-model-preview-button"
       aria-pressed={Boolean(audioPlaying)} onClick={onToggleAudio}>
-      <RemixIcon name={audioPlaying ? 'pause-fill' : 'play-fill'} size={13} />
+      {audioPlaying ? <RiPauseFill size={13} /> : <RiPlayFill size={13} />}
       {audioPlaying ? t('Pause') : t('Listen')}
     </Button>}
     {preview && !model.audioPreviewUrl && ready && <Dialog.Root>
-      <Dialog.Trigger render={<Button variant="secondary" size="sm" className="om-model-preview-button" />}>
+      <Dialog.Trigger render={<Button variant="secondary" size="xs" className="om-model-preview-button" />}>
         {t('Preview image')}
       </Dialog.Trigger>
       <Dialog.Portal container={portalContainer}>
@@ -104,7 +104,7 @@ function ModelThumbnail({ model, preview, audioPlaying, onToggleAudio }: {
               <Dialog.Title className="om-sa-lightbox-heading">{model.title}</Dialog.Title>
               <span className="om-sa-lightbox-sub">{t('Preview image')} · {providerName(model)}</span>
             </div>
-            <Dialog.Close render={<IconButton variant="ghost" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} />} />
+            <Dialog.Close render={<IconButton size="xs" variant="ghost" aria-label={t('Close')} icon={<RiCloseLine size={16} />} />} />
           </div>
           <div className="om-sa-lightbox-stage"><img className="om-sa-lightbox-img" src={model.thumbnailUrl} alt={model.title} /></div>
         </Dialog.Popup>
@@ -352,7 +352,7 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
   const category = browseQueries.find(([, term]) => query === term);
   return <section className="om-model-catalog" aria-label={t('Game asset catalog')}>
     <header className="om-model-intro">
-      <span className="om-model-mark" aria-hidden="true"><RemixIcon name="stack-line" size={24} /></span>
+      <span className="om-model-mark" aria-hidden="true"><RiStackLine size={24} /></span>
       <div>
       <h2>{t('Game asset catalog')}</h2>
       <p className="om-model-sources">{t('Add supported assets directly or ask the Agent to download an item.')}</p>
@@ -380,11 +380,11 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
       event.preventDefault();
       search(draft);
     }}>
-      <div className="om-field om-search-field"><RemixIcon name="search-line" size={16} />
+      <div className="om-field om-search-field"><RiSearchLine size={16} />
         <input type="search" maxLength={200} value={draft} onChange={e => setDraft(e.target.value)} aria-label={t('Search assets')} placeholder={t('Search assets')} />
-        {(draft || query) && <IconButton type="button" variant="ghost" size="sm" aria-label={t('Clear search')} icon={<RemixIcon name="close-line" size={14} />} onClick={() => search('')} />}
+        {(draft || query) && <IconButton type="button" variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Clear search')} icon={<RiCloseLine size={14} />} onClick={() => search('')} />}
       </div>
-      <Button type="submit" variant="primary" size="lg" className="shrink-0">{t('Search')}</Button>
+      <Button type="submit" variant="primary" size="md" className="shrink-0">{t('Search')}</Button>
     </form>
     <div className="om-model-categories" role="group" aria-label={t('Browse by category')}>
       <Button type="button" variant="plain" className="om-button om-filter-pill" aria-pressed={!query} onClick={() => {
@@ -421,7 +421,7 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
         options={Object.entries(paletteLabels).map(([value, label]) => ({ value, label: t(label) }))} />}
     </div>}
     <span className="sr-only" role="status">{(results === 'loading' || more === 'loading') && t('Loading…')}</span>
-    {results === 'failed' ? <div role="status">{t('Could not load assets')} <Button type="button" variant="ghost" onClick={() => setAttempt(value => value + 1)}>{t('Retry')}</Button></div>
+    {results === 'failed' ? <div role="status">{t('Could not load assets')} <Button size="sm" type="button" variant="ghost" onClick={() => setAttempt(value => value + 1)}>{t('Retry')}</Button></div>
       : Array.isArray(results) && !results.length && more === 'end' ? <p role="status">{t('No assets found')}</p>
       : <ul ref={grid} className="om-model-grid" data-discovery={!query || undefined} aria-busy={results === 'loading' || more === 'loading'}>{Array.isArray(results) && results.map((model, index) => <li key={model.id}>
         <ModelThumbnail key={model.thumbnailUrl} model={model} preview={is2d || dimension === 'texture' || model.provider === 'opengame-kits'}
@@ -430,12 +430,12 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
         <div className="om-model-details">
         <strong>{model.title}</strong>
         <div className="om-model-credit">
-          {officialPage(model) ? <a href={officialPage(model)?.href} target="_blank" rel="noopener noreferrer">{providerName(model)} <RemixIcon name="external-link-line" size={12} /></a>
+          {officialPage(model) ? <a href={officialPage(model)?.href} target="_blank" rel="noopener noreferrer">{providerName(model)} <RiExternalLinkLine size={12} /></a>
             : providerName(model)}
           {' · '}{model.license || t('License not specified')}
         </div>
         <div className="om-model-actions">
-          {model.downloadable && <Button type="button" size="sm" variant="ghost" loading={adding === model.id} disabled={adding !== null} onClick={() => {
+          {model.downloadable && <Button type="button" size="xs" variant="ghost" loading={adding === model.id} disabled={adding !== null} onClick={() => {
             trackV2ElementClicked(
               {
                 page: 'studio',
@@ -448,7 +448,7 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
             );
             void add(model);
           }}>{t(model.provider === 'opengame-kits' && targetGame ? 'Add to game' : 'Add to workspace')}</Button>}
-          {(model.provider !== 'opengame-kits' && (!model.downloadable || failedImports.has(model.id))) && <Button type="button" variant="ghost" size="sm" disabled={!conversationId || !onAskAgent}
+          {(model.provider !== 'opengame-kits' && (!model.downloadable || failedImports.has(model.id))) && <Button type="button" variant="ghost" size="xs" disabled={!conversationId || !onAskAgent}
             onClick={() => {
               trackV2ElementClicked(
                 {
@@ -467,7 +467,7 @@ export function ModelCatalogView({ query, dimension, conversationId, onAskAgent,
       </li>)}<CatalogPlaceholders count={results === 'loading' ? 6 : appendCount} /></ul>}
     {Array.isArray(results) && more !== 'end' && <div ref={sentinel} className="om-control-row">
       {more === 'failed' && <span role="status">{t('Could not load assets')}</span>}
-      <Button type="button" variant="ghost" aria-disabled={more === 'loading'} onClick={() => {
+      <Button size="sm" type="button" variant="ghost" aria-disabled={more === 'loading'} onClick={() => {
         if (more !== 'loading') {
           trackV2ElementClicked(
             {

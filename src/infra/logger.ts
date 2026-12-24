@@ -8,8 +8,18 @@ const LEVEL_RANK: Readonly<Record<LogLevel, number>> = {
   error: 40,
 };
 
-const SENSITIVE_KEY_PATTERN =
-  /(password|secret|token|apikey|api_key|authorization|cookie|set-cookie|access_key|secret_key|private_key|client_secret|pat)/i;
+const SENSITIVE_KEY_SEGMENTS = new Set([
+  'password', 'passwords', 'passwd', 'pwd', 'secret', 'secrets', 'token', 'tokens', 'authorization',
+  'cookie', 'cookies', 'pat', 'apikey', 'accesskey', 'secretkey', 'privatekey', 'credential', 'credentials',
+]);
+const SENSITIVE_KEY_PAIRS = new Set(['api:key', 'access:key', 'secret:key', 'private:key', 'set:cookie']);
+
+/** Segment/word-boundary-aware matcher for credential-like field names across snake/kebab/dot/camelCase. */
+export function isSensitiveKey(key: string): boolean {
+  const segments = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (segments.some(segment => SENSITIVE_KEY_SEGMENTS.has(segment))) return true;
+  return segments.some((segment, index) => SENSITIVE_KEY_PAIRS.has(`${segment}:${segments[index + 1] ?? ''}`));
+}
 
 // Dashboard dimensions are registered route templates. Raw paths may carry
 // filenames or preview credentials and must still be redacted.
@@ -19,13 +29,44 @@ const projectIoTemplates = new Set([
 ]);
 
 const URL_CREDENTIALS_PATTERN = /([a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:)([^/\s@]+)(@)/gi;
+const SAFE_REJECTED_FIELD_PATTERN = /^[a-zA-Z0-9_.[\]-]{1,64}$/;
+const TOKEN_LIKE_FIELD_PATTERN = /(?:^|[_.-])(?:og_pt[tr]|om_[a-z]{2,4}|sk[-_]|vela|bearer)/i;
+const CREDENTIAL_TOKEN_PATTERN =
+  /(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43}|om_(?:pat|oat|ort|gpt|dpt|csec)_[\w.-]+|og_pt[tr]_[\w.-]+|sk-amr-[\w.-]+|sk_(?:live|test)_[\w-]+|vela_[\w.-]{8,}|Bearer\s+[A-Za-z0-9._~+/-]{8,}=*)/gi;
 
 // One-time AMR handoff tickets (`oth_…`) and any `ticket=` query value, e.g. a handoff URL in an error.
 const HANDOFF_TICKET_PATTERN = /([?&]ticket=)[^&#\s"'<>]+|\both_[\w-]{16,}/gi;
 
 export function redactString(input: string): string {
-  return input.replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3').replace(/(?:om_pt_[\w-]+\.[\w-]+|om_pl_[\w-]{43})/g, '[REDACTED]')
-    .replace(HANDOFF_TICKET_PATTERN, (match, queryPrefix?: string) => (queryPrefix ? `${queryPrefix}[REDACTED]` : '[REDACTED]'));
+  return input
+    .replace(URL_CREDENTIALS_PATTERN, '$1[REDACTED]$3')
+    .replace(CREDENTIAL_TOKEN_PATTERN, '[REDACTED]')
+    .replace(HANDOFF_TICKET_PATTERN, (_match, queryPrefix?: string) => (queryPrefix ? `${queryPrefix}[REDACTED]` : '[REDACTED]'));
+}
+
+export function extractRejectedField(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const rec = error as { invalid_field?: unknown; details?: Record<string, unknown> };
+  for (const raw of [rec.invalid_field, rec.details?.invalid_field, rec.details?.field, rec.details?.param]) {
+    if (typeof raw !== 'string') continue;
+    const field = raw.trim();
+    if (
+      SAFE_REJECTED_FIELD_PATTERN.test(field) &&
+      !isSensitiveKey(field) &&
+      !TOKEN_LIKE_FIELD_PATTERN.test(field) &&
+      redactString(field) === field
+    ) {
+      return field;
+    }
+  }
+  return undefined;
+}
+
+export function sanitizeLogErrorMessage(error: unknown, maxLen = 280): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unknown error';
+  const cleaned = redactString(raw).replace(/[\r\n\t]+/g, ' ').trim();
+  if (!cleaned) return 'Unknown error';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
 }
 
 export function redactValue(value: unknown, depth = 0): unknown {
@@ -48,7 +89,7 @@ export function redactValue(value: unknown, depth = 0): unknown {
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (key === 'path' && typeof entry === 'string' && projectIoTemplates.has(entry)) {
       output[key] = entry;
-    } else if (SENSITIVE_KEY_PATTERN.test(key)) {
+    } else if (key === 'path' || /(?:^|[._-])path$|[a-z0-9]Path$/.test(key) || isSensitiveKey(key)) {
       output[key] = '[REDACTED]';
     } else {
       output[key] = redactValue(entry, depth + 1);

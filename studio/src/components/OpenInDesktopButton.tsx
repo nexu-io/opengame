@@ -300,7 +300,7 @@ export function OpenInDesktopButton() {
       aria-label={t("Get the desktop app")}
       className="w-[360px] overflow-hidden p-0"
       trigger={
-        <Button
+        <Button size="sm"
           ref={trigger}
           variant="ghost"
           data-testid="header-open-in-desktop"

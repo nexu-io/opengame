@@ -180,7 +180,7 @@ test('version restore switches between distinct snapshots with identical files a
   } finally { await cleanup(); }
 });
 
-test('design comments support element/region/pen annotations and optimistic commentRevision', async () => {
+test('design comments support element/region/pen annotations and optimistic commentRevision', async t => {
   const { service, cleanup } = await tempService();
   try {
     const project = await service.create({ requestId: 'c-create', scenario: 'deck', title: 'Pitch Deck' });
@@ -214,6 +214,15 @@ test('design comments support element/region/pen annotations and optimistic comm
     await assert.rejects(
       () => service.updateComment(project.id, created.comment.id, { status: 'open', expectedCommentRevision: 1 }),
       (error: unknown) => error instanceof DesignError && error.code === 'COMMENT_CONFLICT',
+    );
+
+    // A second server can win the write after the initial revision check.
+    t.mock.method(service['records'], 'setComments', async () => {
+      throw Object.assign(new Error('Concurrent edit'), { code: 'COMMENT_CONFLICT', status: 409 });
+    });
+    await assert.rejects(
+      () => service.updateComment(project.id, created.comment.id, { text: 'Stale', expectedCommentRevision: 2 }),
+      (error: unknown) => error instanceof DesignError && error.code === 'COMMENT_CONFLICT' && error.status === 409,
     );
   } finally { await cleanup(); }
 });

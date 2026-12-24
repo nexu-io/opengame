@@ -23,7 +23,6 @@ import {
   useVirtualRows,
   useWindowViewportHeight,
 } from '../hooks/useVirtualGridRows';
-import { RemixIcon } from '../icons/RemixIcons';
 import { createMenuHandle, Menu, MenuItem, MenuRadioGroup, MenuRadioItem, SharedMenuRoot, SharedMenuTrigger } from '../components/ui/Menu';
 import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -37,8 +36,8 @@ import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
 import { reportSignInClick } from './pageTracking';
+import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl } from './AccountSettings';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import {
   dayKey,
   formatAspectTag,
@@ -51,6 +50,7 @@ import {
   parseRatioString,
   resolveLayoutAspect,
 } from './generationLabels';
+import { RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiClapperboardLine, RiCloseLine, RiDownload2Line, RiEqualizerLine, RiErrorWarningLine, RiFilmLine, RiFilter3Line, RiHistoryLine, RiImageLine, RiLoader4Line, RiLockLine, RiLoginBoxLine, RiMoreFill, RiRefreshLine, RiSearchLine } from 'open-design-ui/icons';
 
 type FeedDensity = 'compact' | 'large';
 type DateFilter = 'all' | 'today' | '7d' | '30d';
@@ -264,20 +264,20 @@ function GenerationLightbox({
           <div className="om-asset-actions">
             {asset.modality === 'image' && (
               <Button variant="plain" className="om-button" onClick={() => setZoomed(value => !value)}>
-                <RemixIcon name="search-line" size={15} />
+                <RiSearchLine size={15} />
                 {t(zoomed ? 'Fit to screen' : 'Zoom 100%')}
               </Button>
             )}
             <a ref={downloadRef} className="om-button" href={`${src}?download=1`} download={version.filename || asset.name} onClick={() => onDownload?.()}>
-              <RemixIcon name="download-2-line" size={15} />
+              <RiDownload2Line size={15} />
               {t('Download')}
             </a>
             <Button variant="plain" className="om-button" onClick={() => { onClose(); onOpenDetail(asset, version.id); }}>
-              <RemixIcon name="history-line" size={15} />
+              <RiHistoryLine size={15} />
               {t('Asset details')}
             </Button>
             <Button variant="plain" className="om-button" aria-label={t('Close')} onClick={onClose}>
-              <RemixIcon name="close-line" size={17} />
+              <RiCloseLine size={17} />
             </Button>
           </div>
         </header>
@@ -285,7 +285,7 @@ function GenerationLightbox({
         <div className="om-gen-lightbox-stage" data-zoomed={zoomed || undefined}>
           {index > 0 && (
             <Button variant="plain" className="om-button om-gen-lightbox-nav" data-side="prev" aria-label={t('Previous')} onClick={() => onSelectId(assets[index - 1].id)}>
-              <RemixIcon name="arrow-left-line" size={18} />
+              <RiArrowLeftLine size={18} />
             </Button>
           )}
           {asset.modality === 'video' ? (
@@ -301,7 +301,7 @@ function GenerationLightbox({
           )}
           {index < assets.length - 1 && (
             <Button variant="plain" className="om-button om-gen-lightbox-nav" data-side="next" aria-label={t('Next')} onClick={() => onSelectId(assets[index + 1].id)}>
-              <RemixIcon name="arrow-right-line" size={18} />
+              <RiArrowRightLine size={18} />
             </Button>
           )}
         </div>
@@ -324,45 +324,41 @@ function GenerationLightbox({
           </div>
           <div className="om-asset-actions">
             {promptText && (
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { onReusePrompt(promptText); onClose(); }}>
-                <RemixIcon name="refresh-line" size={15} />
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { onReusePrompt(promptText); onClose(); }}>
+                <RiRefreshLine size={15} />
                 {t('Reuse prompt')}
               </Button>
             )}
             {asset.modality === 'image' && onUseReference && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => { onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
               >
-                <RemixIcon name="image-line" size={15} />
+                <RiImageLine size={15} />
                 {t('Use as reference')}
               </Button>
             )}
             {asset.modality === 'image' && onUseFirstFrame && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
                 onClick={() => { onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name }); onClose(); }}
               >
-                <RemixIcon name="film-line" size={15} />
+                <RiFilmLine size={15} />
                 {t('Use as first frame')}
               </Button>
             )}
             {asset.modality === 'video' && onContinueFromLastFrame && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
                 disabled={extendingAssetId === asset.id}
                 onClick={() => { void Promise.resolve(onContinueFromLastFrame(asset, version.id)).then(() => onClose()); }}
               >
-                <RemixIcon
-                  name={extendingAssetId === asset.id ? 'loader-4-line' : 'clapperboard-line'}
-                  size={15}
-                  className={extendingAssetId === asset.id ? 'animate-spin motion-reduce:animate-none' : undefined}
-                />
+                {extendingAssetId === asset.id ? <RiLoader4Line size={15} className={extendingAssetId === asset.id ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiClapperboardLine size={15} className={extendingAssetId === asset.id ? 'animate-spin motion-reduce:animate-none' : undefined} />}
                 {t(extendingAssetId === asset.id ? 'Extracting last frame…' : 'Continue from last frame')}
               </Button>
             )}
@@ -852,24 +848,20 @@ export function MediaGenerationHistory({
                   disabled={extendingAssetId === asset.id}
                   onClick={() => { void onContinueFromLastFrame(asset, version.id); }}
                 >
-                  <RemixIcon
-                    name={extendingAssetId === asset.id ? 'loader-4-line' : 'clapperboard-line'}
-                    size={14}
-                    className={extendingAssetId === asset.id ? 'animate-spin motion-reduce:animate-none' : undefined}
-                  />
+                  {extendingAssetId === asset.id ? <RiLoader4Line size={14} className={extendingAssetId === asset.id ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiClapperboardLine size={14} className={extendingAssetId === asset.id ? 'animate-spin motion-reduce:animate-none' : undefined} />}
                 </Button>
               </Tooltip>
             )}
             {asset.modality === 'image' && (
               <Tooltip label={t('Zoom preview')} wrap>
                 <Button variant="plain" className="om-gen-icon-pill" aria-label={t('Zoom preview')} onClick={() => setLightboxAssetId(asset.id)}>
-                  <RemixIcon name="search-line" size={14} />
+                  <RiSearchLine size={14} />
                 </Button>
               </Tooltip>
             )}
             <Tooltip label={t('Download')} wrap>
               <a className="om-gen-icon-pill" href={`${fullSrc}?download=1`} download={version.filename || asset.name} aria-label={t('Download')} onClick={() => onDownload?.()}>
-                <RemixIcon name="download-2-line" size={14} />
+                <RiDownload2Line size={14} />
               </a>
             </Tooltip>
             <SharedMenuTrigger
@@ -877,7 +869,7 @@ export function MediaGenerationHistory({
               payload={asset}
               trigger={
                 <Button variant="plain" className="om-gen-icon-pill" aria-label={t('More actions')} data-asset-id={asset.id}>
-                  <RemixIcon name="more-fill" size={14} />
+                  <RiMoreFill size={14} />
                 </Button>
               }
             />
@@ -894,7 +886,7 @@ export function MediaGenerationHistory({
                   className="om-gen-animate-pill"
                   onClick={() => onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name })}
                 >
-                  <RemixIcon name="film-line" size={12} />
+                  <RiFilmLine size={12} />
                   <span>{t('Image to video')}</span>
                 </Button>
               )}
@@ -1026,9 +1018,9 @@ export function MediaGenerationHistory({
               <Tooltip label={t('Search assets')} wrap>
                 <IconButton
                   variant="ghost"
-                  size="lg"
+                  size="sm"
                   aria-label={t('Search assets')}
-                  icon={<RemixIcon name="search-line" size={15} />}
+                  icon={<RiSearchLine size={15} />}
                   onClick={() => setSearchOpen(true)}
                 />
               </Tooltip>
@@ -1043,7 +1035,7 @@ export function MediaGenerationHistory({
               className="om-gen-filter-popover"
               trigger={
                 <Button variant="plain" className="om-nav-item om-gen-filter-trigger" data-active={(modality === 'image' && activeFilterCount > 0) || undefined} aria-label={t('Filter')}>
-                  <RemixIcon name="filter-3-line" size={14} />
+                  <RiFilter3Line size={14} />
                   <span>{t('Filter')}</span>
                   {activeFilterCount > 0 && <span className="om-gen-filter-badge">{activeFilterCount}</span>}
                 </Button>
@@ -1109,9 +1101,9 @@ export function MediaGenerationHistory({
               aria-label={t('Sort')}
               trigger={
                 <Button variant="plain" className="om-nav-item om-gen-filter-trigger" aria-label={t('Sort')}>
-                  <RemixIcon name="equalizer-line" size={14} />
+                  <RiEqualizerLine size={14} />
                   <span>{t(sort === 'newest' ? 'Newest first' : sort === 'oldest' ? 'Oldest first' : 'Name')}</span>
-                  <RemixIcon name="arrow-down-s-line" size={14} />
+                  <RiArrowDownSLine size={14} />
                 </Button>
               }
             >
@@ -1147,31 +1139,27 @@ export function MediaGenerationHistory({
       <div className="om-asset-results" aria-busy={loading} inert={stale && !error && !browser.authRequired}>
         {browser.authRequired && !hasJobs ? (
           <div className="om-empty om-asset-empty" data-guest-auth-guide="true">
-            <RemixIcon name="lock-line" size={32} />
+            <RiLockLine size={32} />
             <h2 className="om-subtitle">{t('Sign in to view your assets')}</h2>
             <p className="om-muted">{t('Sign in with OpenDesign to view, upload, and manage your personal asset library.')}</p>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               data-primary
               onClick={() => {
                 const loginUrl = buildLoginUrl(undefined, reportSignInClick('assets_empty', 'assets_library'));
-                if (isDesktopApp()) {
-                  void startDesktopBrowserLogin({ loginUrl });
-                  return;
-                }
-                window.location.assign(loginUrl);
+                void navigateToHostedLogin(loginUrl, { hookId: 'assets_empty' });
               }}
             >
-              <RemixIcon name="login-box-line" size={16} />
+              <RiLoginBoxLine size={16} />
               {t('Sign in with OpenDesign')}
             </Button>
           </div>
         ) : error && !hasJobs ? (
           <div className="om-empty">
-            <RemixIcon name="error-warning-line" size={32} />
+            <RiErrorWarningLine size={32} />
             <p>{t('Could not load assets')}</p>
-            <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
           </div>
         ) : !data && !hasJobs ? (
           <div className="om-gen-flow">
@@ -1185,11 +1173,11 @@ export function MediaGenerationHistory({
           emptyContent
         ) : !hasItems ? (
           <div className="om-empty om-asset-empty">
-            <RemixIcon name={modality === 'video' ? 'film-line' : 'image-line'} size={40} />
+            {modality === 'video' ? <RiFilmLine size={40} /> : <RiImageLine size={40} />}
             <h2 className="om-subtitle">{t(hasFilters ? 'No matching assets' : 'Your next idea starts here')}</h2>
             <p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p>
             {hasFilters && (
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); resetLocalFilters(); }}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); resetLocalFilters(); }}>
                 {t('Clear filters')}
               </Button>
             )}
@@ -1258,9 +1246,9 @@ export function MediaGenerationHistory({
 
             {data && (page > 0 || data.nextOffset !== null) && (
               <div className="om-asset-pagination">
-                <Button variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={!page || loading} onClick={() => setPage(v => v - 1)}>{t('Previous')}</Button>
                 <span className="om-muted">{page + 1}</span>
-                <Button variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" disabled={data.nextOffset === null || loading} onClick={() => setPage(v => v + 1)}>{t('Next')}</Button>
               </div>
             )}
           </div>
@@ -1287,13 +1275,13 @@ export function MediaGenerationHistory({
           return (
             <>
               {promptText && (
-                <MenuItem icon={<RemixIcon name="refresh-line" size={14} />} onClick={() => onReusePrompt(promptText)}>
+                <MenuItem icon={<RiRefreshLine size={14} />} onClick={() => onReusePrompt(promptText)}>
                   {t('Reuse prompt')}
                 </MenuItem>
               )}
               {asset.modality === 'image' && onUseReference && (
                 <MenuItem
-                  icon={<RemixIcon name="image-line" size={14} />}
+                  icon={<RiImageLine size={14} />}
                   onClick={() => onUseReference({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name })}
                 >
                   {t('Use as reference')}
@@ -1301,7 +1289,7 @@ export function MediaGenerationHistory({
               )}
               {asset.modality === 'image' && onUseFirstFrame && (
                 <MenuItem
-                  icon={<RemixIcon name="film-line" size={14} />}
+                  icon={<RiFilmLine size={14} />}
                   onClick={() => onUseFirstFrame({ reference: { assetId: asset.id, versionId: version.id }, name: asset.name })}
                 >
                   {t('Use as first frame')}
@@ -1309,13 +1297,13 @@ export function MediaGenerationHistory({
               )}
               {asset.modality === 'video' && onContinueFromLastFrame && (
                 <MenuItem
-                  icon={<RemixIcon name="clapperboard-line" size={14} />}
+                  icon={<RiClapperboardLine size={14} />}
                   onClick={() => { void onContinueFromLastFrame(asset, version.id); }}
                 >
                   {t('Continue from last frame')}
                 </MenuItem>
               )}
-              <MenuItem icon={<RemixIcon name="history-line" size={14} />} onClick={() => onOpenDetail(asset, version.id)}>
+              <MenuItem icon={<RiHistoryLine size={14} />} onClick={() => onOpenDetail(asset, version.id)}>
                 {t('Asset details')}
               </MenuItem>
             </>

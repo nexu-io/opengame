@@ -1,6 +1,6 @@
+import { Avatar } from 'open-design-ui/avatar';
 import { useState, type MouseEvent } from 'react';
 import { MenuItem } from '../components/ui/Menu';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import type { CreativePage } from './exploreTracking';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -14,18 +14,19 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { formatPlanDisplayName, isUltraPlanTier } from './yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './BalanceEntry.module.css';
 import { formatBalance } from './balanceFormat';
+import { RiArrowRightSLine, RiFlashlightFill } from 'open-design-ui/icons';
 
 export { formatBalance };
 
-/** The plan's display name: `free` becomes the Free plan; other tiers are capitalised, as the account service names them. */
+/** The plan's display name: `free` becomes the Free plan; other tiers are capitalised, with slug separators cleaned up. */
 export function planLabel(plan: string, t: (message: string, values?: Record<string, string | number>) => string) {
   const name = plan.trim();
   if (!name || name.toLowerCase() === 'free') return t('Free plan');
-  return t('{plan} plan', { plan: name.charAt(0).toUpperCase() + name.slice(1) });
+  return t('{plan} plan', { plan: formatPlanDisplayName(name) });
 }
 
 /** Share of the Design Plan quota left, 0–1, from the account's tightest quota window; null when there is none. */
@@ -55,7 +56,7 @@ export function BalanceRing({ share }: { share: number }) {
 export function AccountAvatar({ initial, share }: { initial?: string; share: number | null }) {
   return <>
     {share !== null && <BalanceRing share={share} />}
-    <span className={styles.face}>{initial}</span>
+    <Avatar size="xs" variant="accent" className={styles.face} fallback={initial} aria-hidden="true" />
   </>;
 }
 
@@ -88,7 +89,7 @@ export function BalanceMenuItem({ balance, quota, trackingPage, openUsage }: { b
   return <MenuItem className={styles.item} onClick={open} aria-label={`${label} · ${t('Remaining')} ${left}${percent && wallet ? ` · ${t('Available balance')} ${wallet}` : ''}`}>
     <span className={styles.row}>
       <span>{label}</span>
-      <span className={styles.left} data-low={lowQuota || undefined}>{t('Remaining')} {left}<RemixIcon name="arrow-right-s-line" size={14} /></span>
+      <span className={styles.left} data-low={lowQuota || undefined}>{t('Remaining')} {left}<RiArrowRightSLine size={14} /></span>
     </span>
     {share !== null && <span className={styles.meter} aria-hidden="true"><span className={styles.fill} data-low={lowQuota || undefined} style={{ width: `${Math.round(share * 100)}%` }} /></span>}
     {percent && wallet && <span className={styles.wallet}>{t('Available balance')} {wallet}</span>}
@@ -186,7 +187,7 @@ export function YearEndAccountMenuItem({
     >
       <span className={styles.yearEndRow}>
         <span className={styles.yearEndMain}>
-          <RemixIcon name="flashlight-fill" size={16} className={styles.yearEndIcon} />
+          <RiFlashlightFill size={16} className={styles.yearEndIcon} />
           <span className={styles.yearEndCopy}>
             <strong>{lowQuota ? t('Quota running low · Up to 60% off') : t('Year-End · Up to 60% Off')}</strong>
             <span>{t('10 flagships up to 365 days unlimited')}</span>

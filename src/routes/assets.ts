@@ -127,6 +127,7 @@ export function createAssetRoutes(deps: AssetRoutesDeps): Hono {
       ...(query.source ? { source: query.source as 'upload' | 'generated' } : {}),
       ...(query.query !== undefined ? { query: query.query } : {}),
       ...(query.trash !== undefined ? { trash: query.trash === 'true' || query.trash === '1' } : {}),
+      ...(query.visibility !== undefined ? { visibility: query.visibility as AssetListInput['visibility'] } : {}),
       ...(query.sort ? { sort: query.sort as 'newest' | 'oldest' | 'name' } : {}),
       ...(query.offset !== undefined ? { offset: Number(query.offset) } : {}),
       ...(query.limit !== undefined ? { limit: Number(query.limit) } : {}),
@@ -266,8 +267,21 @@ export function createAssetRoutes(deps: AssetRoutesDeps): Hono {
       ...(body.name !== undefined ? { name: body.name as string } : {}),
       ...(body.trashed !== undefined ? { trashed: body.trashed as boolean } : {}),
       ...(body.currentVersionId !== undefined ? { currentVersionId: body.currentVersionId as string } : {}),
+      ...(body.visibility !== undefined ? { visibility: body.visibility as 'private' | 'team' } : {}),
     });
     return c.json({ asset }, 200);
+  });
+
+  // PATCH /:assetId/visibility — switch asset visibility (`private` | `team`)
+  app.patch('/:assetId/visibility', async (c) => {
+    const auth = resolveAuth(c, deps);
+    assertAuthorized(auth, 'assets:write', true);
+    const assetId = c.req.param('assetId');
+    const body = await readJsonBody(c);
+    const asset = await assetService.updateAsset(auth, assetId, {
+      visibility: body.visibility as 'private' | 'team',
+    });
+    return c.json({ ok: true, asset }, 200);
   });
 
   // DELETE /:assetId — soft delete by default, or permanent hard delete (?permanent=true) decrementing CAS refcounts

@@ -35,6 +35,9 @@
   justify-content: space-between;
   gap: var(--motion-space-8);
 }
+[data-game-home] .om-button {
+  border-radius: var(--motion-radius-full);
+}
 [data-game-home] .om-button:not([data-primary]) {
   border: 0;
   background: transparent;

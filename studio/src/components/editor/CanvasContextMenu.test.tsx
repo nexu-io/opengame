@@ -51,17 +51,17 @@ function renderMenu(props: {
   });
 }
 
-/** All menu buttons live in the portal under document.body. */
-function menuButtons(): HTMLButtonElement[] {
-  return [...document.body.querySelectorAll("button")];
+/** All menu items live in the portal under document.body. */
+function menuItems(): HTMLElement[] {
+  return [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 }
 
 function hasDeleteItem(): boolean {
-  return menuButtons().some((b) => b.textContent?.includes("Delete"));
+  return menuItems().some((b) => b.textContent?.includes("Delete"));
 }
 
-function zOrderButtons(): HTMLButtonElement[] {
-  return menuButtons().filter((b) => !b.textContent?.includes("Delete"));
+function zOrderItems(): HTMLElement[] {
+  return menuItems().filter((b) => !b.textContent?.includes("Delete"));
 }
 
 describe("CanvasContextMenu — handler gating", () => {
@@ -76,10 +76,10 @@ describe("CanvasContextMenu — handler gating", () => {
       onDelete: vi.fn(),
     });
 
-    expect(zOrderButtons()).toHaveLength(4);
+    expect(zOrderItems()).toHaveLength(4);
     expect(hasDeleteItem()).toBe(true);
     // The divider only appears between the two groups.
-    expect(document.body.querySelector(".border-t")).not.toBeNull();
+    expect(document.body.querySelector('[role="separator"]')).not.toBeNull();
   });
 
   it("hides every item and does NOT render the menu when no handlers are present", () => {
@@ -92,9 +92,9 @@ describe("CanvasContextMenu — handler gating", () => {
 
     renderMenu({ selection: makeSelection("Target", el) });
 
-    // No menu opened at all — no buttons, no dead-end items, no DOM mutation.
-    expect(menuButtons()).toHaveLength(0);
-    expect(document.body.querySelector(".fixed.z-\\[200\\]")).toBeNull();
+    // No menu opened at all — no items, no dead-end entries, no DOM mutation.
+    expect(menuItems()).toHaveLength(0);
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
     expect(el.style.zIndex).toBe("3");
   });
 
@@ -105,13 +105,13 @@ describe("CanvasContextMenu — handler gating", () => {
 
     renderMenu({ selection: makeSelection("Target", el), onApplyZIndex: vi.fn() });
 
-    const buttons = zOrderButtons();
-    expect(buttons).toHaveLength(4);
+    const items = zOrderItems();
+    expect(items).toHaveLength(4);
     expect(hasDeleteItem()).toBe(false);
-    expect(document.body.querySelector(".border-t")).toBeNull();
+    expect(document.body.querySelector('[role="separator"]')).toBeNull();
 
     // Labels stay the exact industry-standard names (the icons add no text)...
-    expect(buttons.map((b) => b.textContent)).toEqual([
+    expect(items.map((b) => b.textContent)).toEqual([
       "Bring to front",
       "Bring forward",
       "Send backward",
@@ -119,8 +119,8 @@ describe("CanvasContextMenu — handler gating", () => {
     ]);
     // ...and each item leads with a stroke icon that inherits the item's text
     // color (currentColor), so the disabled muted tone applies to it too.
-    for (const button of buttons) {
-      const svg = button.firstElementChild;
+    for (const item of items) {
+      const svg = item.querySelector("svg");
       expect(svg?.tagName.toLowerCase()).toBe("svg");
       expect(svg?.getAttribute("stroke")).toBe("currentColor");
       expect(svg?.getAttribute("aria-hidden")).toBe("true");
@@ -134,10 +134,10 @@ describe("CanvasContextMenu — handler gating", () => {
 
     renderMenu({ selection: makeSelection("Target", el), onDelete: vi.fn() });
 
-    expect(zOrderButtons()).toHaveLength(0);
+    expect(zOrderItems()).toHaveLength(0);
     expect(hasDeleteItem()).toBe(true);
-    expect(menuButtons()[0]?.textContent).toBe("Delete⌫");
-    expect(document.body.querySelector(".border-t")).toBeNull();
+    expect(menuItems()[0]?.textContent).toBe("Delete⌫");
+    expect(document.body.querySelector('[role="separator"]')).toBeNull();
   });
 
   it("updates the Delete shortcut hint when deleteSelectedAlt is remapped", () => {
@@ -148,17 +148,17 @@ describe("CanvasContextMenu — handler gating", () => {
 
     renderMenu({ selection: makeSelection("Target", el), onDelete: vi.fn() });
 
-    expect(menuButtons()[0]?.textContent).toBe("Delete⇧X");
+    expect(menuItems()[0]?.textContent).toBe("Delete⇧X");
   });
 });
 
 // ── Menu z-action → commit path (wired the way ConnectedDomEditOverlay wires the app) ──
 
 function pressMenuItem(label: string) {
-  const button = zOrderButtons().find((b) => b.textContent === label);
-  expect(button).toBeDefined();
+  const item = zOrderItems().find((b) => b.textContent === label);
+  expect(item).toBeDefined();
   act(() => {
-    button!.dispatchEvent(
+    item!.dispatchEvent(
       new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }),
     );
   });

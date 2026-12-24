@@ -1,5 +1,5 @@
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiCheckLine, RiCursorFill } from 'open-design-ui/icons';
 
 export function PlayableAdPreview() {
   const { t } = useI18n();
@@ -7,9 +7,9 @@ export function PlayableAdPreview() {
     <div className="om-sa-screw-preview">
       <div className="om-sa-screw-plank" />
       <div className="om-sa-screw-head" />
-      <span className="om-sa-screw-pointer"><RemixIcon name="cursor-fill" size={22} /></span>
+      <span className="om-sa-screw-pointer"><RiCursorFill size={22} /></span>
       <div className="om-sa-screw-result">
-        <RemixIcon name="check-line" size={24} />
+        <RiCheckLine size={24} />
         <span>{t('Play again')}</span>
         <strong>{t('Go to store')}</strong>
       </div>

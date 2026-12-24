@@ -1,7 +1,7 @@
 import { useFileManagerContextOptional } from '../../contexts/FileManagerContext';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { Select } from '../ui/Select';
+import { RiFilmLine } from 'open-design-ui/icons';
 
 function formatCompositionLabel(path: string): string {
   const stem = path.replace(/^compositions\//, '').replace(/\.html$/i, '');
@@ -24,7 +24,7 @@ export function ExportCompositionSelect({ value, onChange, disabled }: { value: 
   const options = compositions.map((path, index) => ({
     value: path,
     label: path !== 'index.html' && duplicates.has(labels[index]) ? path : labels[index],
-    icon: <RemixIcon name="film-line" size={14} />,
+    icon: <RiFilmLine size={14} />,
   }));
   return <div className="flex flex-col gap-1 px-3 pb-3">
     <span className="text-step-11 text-text-3">{t('Export scene')}</span>

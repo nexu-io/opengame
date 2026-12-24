@@ -2,12 +2,13 @@ import { isDeferredP2Error } from '../motion/p2Deferred';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../icons/RemixIcons';
 import {
   designPreviewHref, designPreviewRenewAfterMs, designScenarios, findDesignScenario,
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
 } from '../../../shared/design-project';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Modal } from 'open-design-ui/modal';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -25,9 +26,14 @@ import { trackV2ElementClicked } from '../motion/trackingV2';
 import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import './design.css';
+import { RiAddLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileCopyLine, RiMoreLine, RiTimeLine, RiUpload2Line } from 'open-design-ui/icons';
 
 const DESIGN_GRID_MIN_COL = 276;
 const DESIGN_GRID_GAP = 16;
+const MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES = 2;
+const DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS = 10_000;
+/** A new expiry at least this long after the last attempt starts a fresh retry-burst budget. */
+const DESIGN_THUMB_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
 
 type RenamingState = { id: string; draft: string; original: string } | null;
 
@@ -49,6 +55,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename,
   onRestore,
   onDelete,
+  onThumbAuthExpired,
 }: {
   filtered: DesignProject[];
   compact: boolean;
@@ -63,6 +70,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename: () => void;
   onRestore: (project: DesignProject) => void;
   onDelete: (project: DesignProject) => void;
+  onThumbAuthExpired?: () => void;
 }) {
   const { t } = useI18n();
   const shouldVirtualize = !compact && !loading && filtered.length > DEFAULT_VIRTUALIZE_THRESHOLD;
@@ -114,6 +122,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
           src={designPreviewHref(project, project.entry)}
           title={project.title}
           badge={scen ? t(scen.label) : project.scenario}
+          onAuthExpired={onThumbAuthExpired}
         />
         <div className="om-design-card-body">
           {isEditingTitle ? (
@@ -129,7 +138,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
                   if (e.key === 'Escape') onCancelRename();
                 }}
               />
-              <Button type="button" size="sm" variant="primary" onClick={onCommitRename}>{t('Save')}</Button>
+              <Button type="button" size="xs" variant="primary" onClick={onCommitRename}>{t('Save')}</Button>
             </div>
           ) : (
             <strong className="om-design-card-title">{project.title}</strong>
@@ -138,20 +147,20 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 'auto' }}>
             {trashed ? (
               <>
-                <Button type="button" size="sm" variant="secondary" onClick={() => onRestore(project)}>{t('Restore')}</Button>
-                <Button type="button" size="sm" variant="danger" onClick={() => onDelete(project)}>{t('Delete')}</Button>
+                <Button type="button" size="xs" variant="secondary" onClick={() => onRestore(project)}>{t('Restore')}</Button>
+                <Button type="button" size="xs" variant="danger" onClick={() => onDelete(project)}>{t('Delete')}</Button>
               </>
             ) : (
               <>
-                <Button type="button" size="sm" variant="primary" onClick={() => onOpen(project.id)}>{t('Open')}</Button>
+                <Button type="button" size="xs" variant="primary" onClick={() => onOpen(project.id)}>{t('Open')}</Button>
                 <Popover.Trigger
                   handle={actionsHandle}
                   payload={project}
                   render={
-                    <IconButton
+                    <IconButton size="xs"
                       aria-label={t('Project actions')}
                       data-project-id={project.id}
-                      icon={<RemixIcon name="more-line" size={16} />}
+                      icon={<RiMoreLine size={16} />}
                     />
                   }
                 />
@@ -239,6 +248,8 @@ export function DesignProjectList({
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; original: string; draft: string } | null>(null);
+  const [confirmProjectAction, setConfirmProjectAction] = useState<{ kind: 'trash' | 'delete'; project: DesignProject } | null>(null);
+  const [confirmingProjectAction, setConfirmingProjectAction] = useState(false);
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const actionsHandle = useMemo(() => Popover.createHandle<DesignProject>(), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -281,6 +292,11 @@ export function DesignProjectList({
     }
   }, [scenario, trashed, showToast, t]);
 
+  const thumbAuthRefreshRef = useRef({ count: 0, lastAt: 0 });
+  useEffect(() => {
+    thumbAuthRefreshRef.current = { count: 0, lastAt: 0 };
+  }, [scenario, trashed]);
+
   useEffect(() => { void load(); }, [load]);
   // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
   // before they end, so a thumbnail that mounts later (scrolling a virtualized grid, returning to the tab) still loads.
@@ -289,10 +305,28 @@ export function DesignProjectList({
   useVisibilityPolling(
     async () => {
       const renewAfter = Math.min(...projectsRef.current.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
-      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) await load(true);
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) {
+        // A scheduled proactive renewal starts a new cycle, clearing any earlier auth-refresh burst count.
+        thumbAuthRefreshRef.current = { count: 0, lastAt: Date.now() };
+        await load(true);
+      }
     },
     { enabled: !deferred && projects.some(project => project.previewBase), intervalMs: 60_000, immediate: true },
   );
+  const handleThumbAuthExpired = useCallback(() => {
+    const now = Date.now();
+    const current = thumbAuthRefreshRef.current;
+    if (current.count > 0 && now - current.lastAt >= DESIGN_THUMB_AUTH_RETRY_WINDOW_MS) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      thumbAuthRefreshRef.current = { count: 0, lastAt: 0 };
+    }
+    const state = thumbAuthRefreshRef.current;
+    if (state.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
+    if (now - state.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
+    thumbAuthRefreshRef.current = { count: state.count + 1, lastAt: now };
+    void load(true);
+  }, [load]);
+
   useEffect(() => {
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);
@@ -394,16 +428,28 @@ export function DesignProjectList({
   }, [showToast, t, load]);
 
   const handleDelete = useCallback((project: DesignProject) => {
-    void (async () => {
-      try {
+    setConfirmProjectAction({ kind: 'delete', project });
+  }, []);
+
+  const executeConfirmedProjectAction = async () => {
+    if (!confirmProjectAction) return;
+    const { kind, project } = confirmProjectAction;
+    setConfirmingProjectAction(true);
+    try {
+      if (kind === 'trash') {
+        await handleTrash(project);
+      } else {
         await designClient.deleteProject(project.id);
         showToast(t('Project permanently deleted'), 'info', 'feedback');
         await load();
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
       }
-    })();
-  }, [showToast, t, load]);
+      setConfirmProjectAction(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
+    } finally {
+      setConfirmingProjectAction(false);
+    }
+  };
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
     const workId = sanitizeV2EntityId(project.id);
@@ -483,9 +529,9 @@ export function DesignProjectList({
             />
             {!scenario && (
               <div className="om-design-segmented">
-                <Button type="button" size="sm" variant={filterScenario === 'all' ? 'secondary' : 'ghost'} onClick={() => setFilterScenario('all')}>{t('All')}</Button>
+                <Button type="button" size="xs" variant={filterScenario === 'all' ? 'secondary' : 'ghost'} onClick={() => setFilterScenario('all')}>{t('All')}</Button>
                 {designScenarios.map(s => (
-                  <Button key={s.id} type="button" size="sm" variant={filterScenario === s.id ? 'secondary' : 'ghost'} onClick={() => setFilterScenario(s.id)}>
+                  <Button key={s.id} type="button" size="xs" variant={filterScenario === s.id ? 'secondary' : 'ghost'} onClick={() => setFilterScenario(s.id)}>
                     {t(s.label)}
                   </Button>
                 ))}
@@ -494,16 +540,16 @@ export function DesignProjectList({
           </div>
 
           <div className="om-design-header-group">
-            <Button type="button" size="sm" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RemixIcon name="delete-bin-line" size={14} />} onClick={() => setTrashed(v => !v)}>
+            <Button type="button" size="xs" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RiDeleteBinLine size={14} />} onClick={() => setTrashed(v => !v)}>
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
-            <Button type="button" size="sm" variant="secondary" loading={importing} disabled={deferred} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
+            <Button type="button" size="xs" variant="secondary" loading={importing} disabled={deferred} icon={<RiUpload2Line size={14} />} onClick={() => fileInputRef.current?.click()}>
               {t('Import ZIP')}
             </Button>
             <Popover.Root modal={false} open={!deferred && newMenuOpen} onOpenChange={open => { if (!deferred) setNewMenuOpen(open); }}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="primary" disabled={deferred} icon={<RemixIcon name="add-line" size={14} />}>
+                <Button type="button" size="xs" variant="primary" disabled={deferred} icon={<RiAddLine size={14} />}>
                   {t('New project')}
                 </Button>
               } />
@@ -511,7 +557,7 @@ export function DesignProjectList({
                 <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-150">
                   <Popover.Popup className="om-design-popover">
                     {designScenarios.map(s => (
-                      <Button key={s.id} type="button" size="sm" variant="ghost" icon={<RemixIcon name={s.icon} size={14} />} style={{ justifyContent: 'flex-start' }} onClick={() => void handleCreate(s.id)}>
+                      <Button key={s.id} type="button" size="xs" variant="ghost" icon={<RemixIcon name={s.icon} size={14} />} style={{ justifyContent: 'flex-start' }} onClick={() => void handleCreate(s.id)}>
                         {t(s.label)}
                       </Button>
                     ))}
@@ -525,7 +571,7 @@ export function DesignProjectList({
 
       {deferred ? (
         <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 10 }}>
-          <RemixIcon name="time-line" size={24} />
+          <RiTimeLine size={24} />
           <strong>{t('Design Studio is coming in Phase 2')}</strong>
           <p className="om-design-muted" style={{ margin: 0, maxWidth: 460 }}>
             {t('Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.')}
@@ -545,6 +591,7 @@ export function DesignProjectList({
         onCancelRename={handleCancelRename}
         onRestore={handleRestore}
         onDelete={handleDelete}
+        onThumbAuthExpired={handleThumbAuthExpired}
       />}
       <Popover.Root
         handle={actionsHandle}
@@ -565,10 +612,10 @@ export function DesignProjectList({
                   <>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="edit-line" size={14} />}
+                      icon={<RiEditLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         setRenaming({ id: project.id, original: project.title, draft: project.title });
@@ -578,10 +625,10 @@ export function DesignProjectList({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="file-copy-line" size={14} />}
+                      icon={<RiFileCopyLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleDuplicate(project);
@@ -591,10 +638,10 @@ export function DesignProjectList({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleExport(project, 'open-design');
@@ -604,10 +651,10 @@ export function DesignProjectList({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleExport(project, 'zip');
@@ -619,7 +666,7 @@ export function DesignProjectList({
                       <Button
                         key={ed.id}
                         type="button"
-                        size="sm"
+                        size="xs"
                         variant="ghost"
                         style={{ justifyContent: 'flex-start' }}
                         icon={<RemixIcon name={ed.icon} size={14} />}
@@ -633,13 +680,13 @@ export function DesignProjectList({
                     ))}
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="danger"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="delete-bin-line" size={14} />}
+                      icon={<RiDeleteBinLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
-                        void handleTrash(project);
+                        setConfirmProjectAction({ kind: 'trash', project });
                       }}
                     >
                       {t('Move to Trash')}
@@ -651,6 +698,31 @@ export function DesignProjectList({
           </Popover.Portal>
         )}
       </Popover.Root>
+      {confirmProjectAction && (
+        <Modal
+          open
+          size="sm"
+          title={confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete project')}
+          confirmVariant="danger"
+          confirmLoading={confirmingProjectAction}
+          labels={{
+            cancel: t('Cancel'),
+            confirm: confirmProjectAction.kind === 'trash' ? t('Move to Trash') : t('Delete'),
+            close: t('Close'),
+          }}
+          onOpenChange={open => { if (!open && !confirmingProjectAction) setConfirmProjectAction(null); }}
+          onConfirm={async () => {
+            await executeConfirmedProjectAction();
+            return false;
+          }}
+        >
+          <p className="m-0 text-text-muted">
+            {confirmProjectAction.kind === 'trash'
+              ? t('Move "{title}" to trash?', { title: confirmProjectAction.project.title })
+              : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
+          </p>
+        </Modal>
+      )}
       <StudioToastViewport {...toast} />
     </div>
   );

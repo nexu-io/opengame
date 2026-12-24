@@ -12,6 +12,7 @@ import { checkLayout } from './check-layout.ts';
 import { checkRouting } from './check-routing.ts';
 import { checkRuntimeEnv } from './check-runtime-env.ts';
 import { checkSecurity } from './check-security.ts';
+import { checkServiceBoundaries } from './check-service-boundaries.ts';
 import { checkTrackingV2 } from './check-tracking-v2.ts';
 import { checkGameDownloadIndex } from './game-template-publication.ts';
 import { getWorkflow, markdownAnchors, markdownHrefs, workflowLinkAnchors, workflowRegistry, phase1WorkflowNames, packagedSkills, opendesignKernelSkills } from '../shared/workflow.ts';
@@ -196,6 +197,7 @@ export async function check() {
   await checkRouting();
   await checkRuntimeEnv();
   await checkSecurity();
+  await checkServiceBoundaries();
   await checkTrackingV2();
   await checkDesign();
   await checkLayout();

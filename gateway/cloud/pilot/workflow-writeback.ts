@@ -96,10 +96,17 @@ function collectTurnAssetRefsFromMessagesAndArtifacts(
   artifacts: readonly SuperAgentArtifact[],
   turnArtifactIds?: ReadonlySet<string>,
   turnStartedAt?: number,
+  turnChangedOutputPaths?: ReadonlySet<string>,
 ): DiscoveredAssetRef[] {
   const found: DiscoveredAssetRef[] = [];
   const seen = new Set<string>();
-  const add = (assetId: unknown, versionId: unknown, label?: unknown, modalityHint?: 'image' | 'video' | 'audio') => {
+  const add = (
+    assetId: unknown,
+    versionId: unknown,
+    label?: unknown,
+    modalityHint?: 'image' | 'video' | 'audio',
+    fromReceipt?: boolean,
+  ) => {
     if (typeof assetId !== 'string' || typeof versionId !== 'string') return;
     if (!isUuid(assetId) || !isUuid(versionId)) return;
     const key = `${assetId}:${versionId}`;
@@ -110,10 +117,19 @@ function collectTurnAssetRefsFromMessagesAndArtifacts(
       versionId,
       ...(typeof label === 'string' && label.trim() ? { label: label.trim().slice(0, 120) } : {}),
       ...(modalityHint ? { modalityHint } : {}),
+      ...(fromReceipt ? { fromReceipt: true } : {}),
     });
   };
 
   for (const artifact of artifacts) {
+    if (
+      turnChangedOutputPaths
+      && artifact.id.startsWith('pilot-asset:')
+      && artifact.filePath
+      && !turnChangedOutputPaths.has(artifact.filePath)
+    ) {
+      continue;
+    }
     const touchedThisTurn = Boolean(
       (turnArtifactIds && turnArtifactIds.has(artifact.id))
       || (typeof turnStartedAt === 'number' && turnStartedAt > 0 && artifact.updatedAt >= turnStartedAt),
@@ -127,7 +143,7 @@ function collectTurnAssetRefsFromMessagesAndArtifacts(
           : artifact.kind === 'asset-audio'
             ? 'audio'
             : undefined;
-      add(artifact.assetId, artifact.versionId, artifact.title, modalityHint);
+      add(artifact.assetId, artifact.versionId, artifact.title, modalityHint, artifact.id.startsWith('pilot-asset:'));
     }
   }
 
@@ -384,6 +400,7 @@ async function syncAssetsToScenarioRun(
       byKey.set(key, {
         ...prev,
         ...item,
+        label: prev.fromReceipt && item.fromReceipt ? (prev.label ?? item.label) : (item.label ?? prev.label),
         fromReceipt: Boolean(prev.fromReceipt && item.fromReceipt),
         immediateConfirmed: Boolean(prev.immediateConfirmed && item.immediateConfirmed),
       });
@@ -528,6 +545,7 @@ export async function writeBackPilotWorkflowTurn(
     input.chat.artifacts,
     input.turnArtifactIds,
     input.turnStartedAt,
+    input.turnChangedOutputPaths,
   );
 
   const hasTurnDesignProject = input.outcomeState === 'idle'

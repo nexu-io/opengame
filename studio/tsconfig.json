@@ -28,7 +28,8 @@
     "isolatedModules": true
   },
   "include": [
-    "src"
+    "src",
+    "../packages/opendesign-studio/src"
   ],
   "exclude": [
     "build",

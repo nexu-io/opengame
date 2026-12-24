@@ -4,11 +4,11 @@ import type { ScenarioId } from '../../../shared/scenarios';
 import type { ScenarioRunSummary } from '../../../shared/scenario-runs';
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { clearAdsStudioSeed, writeSavedOutputsPanelPref } from './adsStudioSeed';
 import { peekCachedScenarioList, readScenarioAgentChat, scenarioClient } from './scenarioClient';
 import { isAgentTaskActive, readAgentTask, writeAgentTask, type AgentTask } from './useScenarioAgentTask';
+import { RiArrowDownSLine, RiArrowRightSLine, RiHistoryLine, RiLoader4Line, RiRouteLine } from 'open-design-ui/icons';
 
 const GENERIC_PREFIX_RE = /^((?:Draft|E-commerce Promo Kit|Black Friday)\s*[·—-]\s*)/i;
 const GENERIC_TITLE_RE = /^(Draft|E-commerce Promo Kit|Black Friday)$/i;
@@ -123,7 +123,7 @@ export function AdsHubCampaignMenu({
   if (deferred) {
     return (
       <div className="om-scenario-error-panel" role="status" data-deferred-p2="true">
-        <RemixIcon name="route-line" size={16} />
+        <RiRouteLine size={16} />
         <span>{t('Workflows are coming in Phase 2.')}</span>
       </div>
     );
@@ -147,10 +147,10 @@ export function AdsHubCampaignMenu({
           className="om-fr-history-trigger om-sume-history-trigger"
           data-hub-campaign-switcher=""
         >
-          <RemixIcon name="history-line" size={14} className="om-sume-history-icon" aria-hidden="true" />
+          <RiHistoryLine size={14} className="om-sume-history-icon" aria-hidden="true" />
           <span>{t('My kits')}</span>
           <small className="om-sume-history-count">{sortedRuns.length}</small>
-          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-history-caret" aria-hidden="true" />
+          <RiArrowDownSLine size={13} className="om-sume-history-caret" aria-hidden="true" />
         </Button>
       }
     >
@@ -183,7 +183,7 @@ export function AdsHubCampaignMenu({
                   <span className="om-ads-campaign-item-copy om-sume-campaign-copy">
                     <strong className="om-ads-campaign-item-title om-sume-campaign-title">
                       {isRunning && (
-                        <RemixIcon name="loader-4-line" size={12} className="om-sume-campaign-running-icon" aria-hidden="true" />
+                        <RiLoader4Line size={12} className="om-sume-campaign-running-icon" aria-hidden="true" />
                       )}
                       <span>{formatHubRunName(item, t, formatDate)}</span>
                     </strong>
@@ -195,7 +195,7 @@ export function AdsHubCampaignMenu({
                   </span>
                   <span className="om-sume-campaign-trail">
                     {shortDate && <span className="om-sume-campaign-date">{shortDate}</span>}
-                    <RemixIcon name="arrow-right-s-line" size={14} className="om-sume-campaign-arrow" aria-hidden="true" />
+                    <RiArrowRightSLine size={14} className="om-sume-campaign-arrow" aria-hidden="true" />
                   </span>
                 </span>
               </MenuItem>

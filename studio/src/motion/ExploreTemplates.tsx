@@ -7,12 +7,12 @@ import { useCoveredTemplates, validTemplatePage } from './useCoveredTemplates';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { motionApi } from './useWorkspace';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import './sceneDiscovery.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 // Each Explore collection owns its loaded pages. New pages append to the existing collection.
 interface ExploreTemplateQuery {
@@ -132,7 +132,7 @@ export function useExploreTemplateShelf(filter: ExploreTemplateFilter, locale: s
 
 export function ExploreActionLabel({ label }: { label: 'Use this prompt' | 'Use Skill' }) {
   const { t } = useI18n();
-  return <>{t(label)}<RemixIcon name="arrow-right-line" size={15} /></>;
+  return <>{t(label)}<RiArrowRightLine size={15} /></>;
 }
 
 export const TemplatePromptAction = memo(function TemplatePromptAction({

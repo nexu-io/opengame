@@ -22,6 +22,7 @@ const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0
 export interface MediaJobSubmissionContext {
   readonly entrySurface?: MediaGenerationEntrySurface;
   readonly hostContext?: HostContext;
+  readonly isSynthetic?: boolean;
 }
 
 export interface MediaJobPort {
@@ -169,17 +170,29 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         loadWorkspaceDefaults(auth.workspaceId),
       ]);
       let models = liveModels;
+      const missingVideoModels = !liveModels.some((m) => m.modality === 'video');
       if (
-        liveModels.length === 0 &&
+        (liveModels.length === 0 || missingVideoModels) &&
         deps.gateway.mode === 'opendesign' &&
         deps.gateway.getBillingSummary
       ) {
         const billing = await deps.gateway.getBillingSummary(ctx, { refresh }).catch(() => null);
         const plan = billing?.plan?.trim().toLowerCase();
         const isNonEntitled =
-          billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go';
+          (billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go')
+          && !(plan === 'free' && billing?.hasWalletBalance === true);
         if (isNonEntitled) {
-          models = buildOpenDesignPreviewModels();
+          const previewModels = buildOpenDesignPreviewModels();
+          if (liveModels.length === 0) {
+            models = previewModels;
+          } else {
+            const existingIds = new Set(liveModels.map((m) => m.id));
+            const existingModalities = new Set(liveModels.map((m) => m.modality));
+            models = [
+              ...liveModels,
+              ...previewModels.filter((m) => !existingIds.has(m.id) && !existingModalities.has(m.modality)),
+            ];
+          }
         }
       }
       return c.json({
@@ -221,6 +234,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+            ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
             ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
@@ -325,6 +339,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await deps.mediaJobs.submitGeneration(auth, body, {
         entrySurface: auth.entry === 'web' ? 'studio' : 'unknown',
+        ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
       });
       return c.json(result, 202);
     } catch (error) {

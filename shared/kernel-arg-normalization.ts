@@ -62,6 +62,12 @@ export function hoistTopLevelIntoParams(
       nextParams = paramsObj;
     } else if (deepValuesEqual(paramsObj[key], out[key])) {
       delete out[key];
+    } else {
+      throw new ToolInputError(
+        `Conflicting top-level and params values for ${key}.`,
+        key,
+        'invalid_combination',
+      );
     }
   }
   if (nextParams) out.params = nextParams;

@@ -224,11 +224,11 @@ jobs:
             echo "::notice::Skipping Studio Sentry sourcemap upload (set SENTRY_AUTH_TOKEN secret plus SENTRY_ORG and SENTRY_WEB_PROJECT vars to enable)."
             exit 0
           fi
-          SOURCEMAP_DIR="${RUNNER_TEMP}/studio-sourcemaps"
+          SOURCEMAP_DIR="${RUNNER_TEMP}/web-sourcemaps"
           rm -rf "${SOURCEMAP_DIR}"
           docker buildx build \
             -f deploy/Dockerfile.services \
-            --target studio-sourcemaps \
+            --target web-sourcemaps \
             --build-arg APP_PRODUCT=openmotion \
             --secret id=npm_registry,env=OPENGAME_NPM_REGISTRY \
             --build-arg STUDIO_SOURCEMAP=hidden \
@@ -239,7 +239,7 @@ jobs:
             --org "${SENTRY_ORG}" \
             --project "${SENTRY_WEB_PROJECT}" \
             --release "openmotion@${SHA_SHORT::12}" \
-            --url-prefix "~/editor-assets" \
+            --url-prefix "~" \
             "${SOURCEMAP_DIR}"
           rm -rf "${SOURCEMAP_DIR}"
 

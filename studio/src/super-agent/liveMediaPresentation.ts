@@ -1,7 +1,31 @@
 /**
  * Pure presentation helpers for live Super Agent media job cards (OPEND-7941).
  */
-import type { SuperAgentLiveMediaJob } from '../../../shared/super-agent.ts';
+import type { SuperAgentArtifact, SuperAgentLiveMediaJob } from '../../../shared/super-agent.ts';
+import { isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness.ts';
+
+/**
+ * Normalizes uncommitted mid-turn Cloud Pilot visual jobs to quiet `remote_ready` before priority
+ * ordering so card rank and rendered presentation stay aligned (OPEND-6755, OPEND-8621).
+ */
+export function normalizeDisplayLiveVisualJobs(
+  jobs: readonly SuperAgentLiveMediaJob[],
+  completedArtifactByJobId: ReadonlyMap<string, SuperAgentArtifact>,
+): SuperAgentLiveMediaJob[] {
+  return jobs
+    .filter(job => job.modality !== 'audio')
+    .map(job => {
+      if (job.state !== 'completed') return job;
+      const art = completedArtifactByJobId.get(job.id);
+      if (!art || !isUncommittedMidTurnPilotMedia(art, true)) return job;
+      return {
+        ...job,
+        state: 'running' as const,
+        stage: 'remote_ready',
+        remoteCompletedAt: job.remoteCompletedAt ?? job.finishedAt ?? job.updatedAt,
+      };
+    });
+}
 
 type TranslateFn = (key: string) => string;
 
@@ -19,6 +43,32 @@ export function resolveFrozenRemoteElapsedMs(job: SuperAgentLiveMediaJob): numbe
 
 export function isRemoteReadyLiveJob(job: SuperAgentLiveMediaJob): boolean {
   return job.state === 'running' && job.stage === 'remote_ready';
+}
+
+const GENERIC_FAILURE_SUMMARIES = new Set([
+  'generation failed',
+  'generation failed.',
+  'failed',
+  'error',
+  'unknown error',
+  'cancelled',
+  'canceled',
+]);
+
+export function resolveLiveMediaFailureReason(
+  t: TranslateFn,
+  job: SuperAgentLiveMediaJob,
+): string | undefined {
+  if (job.state !== 'failed' || job.superseded) return undefined;
+  const raw = typeof job.errorSummary === 'string' ? job.errorSummary.replace(/\s+/g, ' ').trim() : '';
+  const localizedGeneric = t('Generation failed').trim().toLowerCase();
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (!GENERIC_FAILURE_SUMMARIES.has(lower) && lower !== localizedGeneric) {
+      return raw;
+    }
+  }
+  return t('No error details returned. Try again or switch model.');
 }
 
 export function formatLiveMediaStageLabel(

@@ -2,7 +2,7 @@ import { CategoryStrip } from '../motion/CategoryStrip';
 import { stageFilterBar } from '../utils/stageFilterBar';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
+import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
 import type { GameCard } from '../../../shared/game-contract';
@@ -13,7 +13,6 @@ import { SearchInput } from '../components/ui/SearchInput';
 import { Skeleton } from '../components/ui/Skeleton';
 import { HomeDesignCards } from '../design/scenes/HomeDesignShelf';
 import { useNearViewport } from '../hooks/useNearViewport';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
@@ -40,6 +39,7 @@ import eclipsePoster from './art/home-hw-v097.webp';
 import dragonPoster from './art/home-hw-v107.webp';
 import '../motion/sceneDiscovery.css';
 import './homeTemplateGallery.css';
+import { RiArrowRightSLine } from 'open-design-ui/icons';
 
 const categories = [
   { id: 'game', label: 'Game' },
@@ -60,13 +60,42 @@ const batch = 24;
 // A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
 // with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
 // portrait covers, low-visual screenshots, and locale-mismatched artwork.
-const featuredGames = [
+const featuredGameIds = [
   'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
   'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
-].flatMap(id => {
+] as const;
+
+const featuredGames = featuredGameIds.flatMap(id => {
   const game = bundledGames.find(item => item.id === id);
   return game ? [{ ...game, cover: 'cover.webp' }] : [];
 });
+
+/**
+ * Selects up to `limit` recommended games for the home gallery.
+ * In cloud Docker builds `templates/games/<id>/game.json` is stripped before `vite build`,
+ * leaving `bundledFeatured` empty or truncated (OPEND-8529); backfill from the live
+ * cloud gallery while prioritizing curated spotlight IDs first.
+ */
+export function selectRecommendedGames(
+  bundledFeatured: readonly GameCard[],
+  liveGames: readonly GameCard[],
+  cloud: boolean,
+  limit: number,
+): GameCard[] {
+  if (cloud && bundledFeatured.length < limit && liveGames.length > 0) {
+    const liveById = new Map(liveGames.map(item => [item.id, item]));
+    const curatedLive = featuredGameIds.flatMap(fid => {
+      const match = liveById.get(fid);
+      return match ? [match] : [];
+    });
+    const seen = new Set(curatedLive.map(item => item.id));
+    const bundledExtra = bundledFeatured.filter(item => !seen.has(item.id));
+    for (const item of bundledExtra) seen.add(item.id);
+    const backfill = liveGames.filter(item => !seen.has(item.id));
+    return [...curatedLive, ...bundledExtra, ...backfill].slice(0, limit);
+  }
+  return bundledFeatured.slice(0, limit);
+}
 
 type MediaTemplate = ReturnType<typeof buildImageCardsByCategory>[number] & {
   community?: { hubId: ModelHubId; aspectRatio: number; video?: string; durationSec?: number };
@@ -137,6 +166,7 @@ type GalleryProps = {
   onOpenGame: (id: string) => void;
   onOpenProject: (id: string) => void;
   onNavigate: (target: StudioDestination, draft: AssetDraft) => void;
+  onTryPrompt?: (prompt: string) => void;
 };
 
 const HOVER_INTENT_MS = 150;
@@ -334,7 +364,17 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
-  const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
+  // Cloud Docker builds strip `templates/games/*/game.json` before `vite build`, leaving
+  // `featuredGames` empty or truncated. Fetch live cloud games on the Recommended tab too so
+  // the 2-row 8-card Game shelf stays populated instead of rendering 0-1 cards (OPEND-8529).
+  const loadCloudRecommendedGames = cloud && filter === 'recommended' && !query && featuredGames.length < 8;
+  const games = useGameGallery(
+    enabled && gamesEnabled && cloud && (browseGames || loadCloudRecommendedGames),
+    'all',
+    query,
+    'relevance',
+    locale,
+  );
   const [localGames, setLocalGames] = useState<GameCard[]>(bundledGames);
   const motion = useCoveredTemplates(locale, enabled, {
     showFirstPage: true, covered: false, firstPageSize: batch,
@@ -380,13 +420,15 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames ? featuredGames : cloud ? games.page.games
-        : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
-            matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
+      const list = !browseGames
+        ? selectRecommendedGames(featuredGames, games.page.games, cloud, size)
+        : cloud ? games.page.games
+          : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
+              matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
-        count: list.length, pending: games.pending,
-        retry: games.error ? games.fetchPage : undefined,
-        loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
+        count: list.length, pending: games.pending && list.length === 0,
+        retry: games.error && list.length === 0 ? games.fetchPage : undefined,
+        loadMore: browseGames && cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
@@ -467,11 +509,11 @@ export function HomeTemplateGallery(props: GalleryProps) {
     });
   };
 
+  const trimmedSearch = search.trim();
   const groups = (recommended ? available : available.filter(item => item.id === selected))
     .map(item => ({ id: item.id, label: title(item), ...group(item.id) }))
-    .filter(item => item.count || item.pending || item.retry);
+    .filter(item => item.count || item.pending || (item.retry && !(recommended && trimmedSearch)));
 
-  const trimmedSearch = search.trim();
   const searchPending = groups.some(item => item.pending);
   const searchResultCount = groups.reduce((total, item) => total + item.count, 0);
   const searchStartedAtRef = useRef<number>(Date.now());
@@ -559,7 +601,7 @@ export function HomeTemplateGallery(props: GalleryProps) {
                     );
                     choose(id);
                   }}>
-                    {t('More')}<RemixIcon name="arrow-right-s-line" size={16} />
+                    {t('More')}<RiArrowRightSLine size={16} />
                   </Button>
                 </div>
               )}
@@ -574,7 +616,37 @@ export function HomeTemplateGallery(props: GalleryProps) {
               </div>}
             </section>
           ))}
-          {!groups.length && <p className="om-muted">{t('No matching templates. Try another name or category.')}</p>}
+          {!groups.length && (
+            <div className="om-home-template-empty" role="status">
+              <p className="om-muted">{t('No matching templates. Try another name or category.')}</p>
+              <div className="om-home-template-empty-actions">
+                {trimmedSearch && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSearch('');
+                      setFilter('recommended');
+                      setLimit(batch);
+                    }}
+                  >
+                    {t('Clear search')}
+                  </Button>
+                )}
+                {trimmedSearch && props.onTryPrompt && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => props.onTryPrompt?.(trimmedSearch)}
+                  >
+                    {t('Create with AI')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </TabPanel>
       </Tabs>
     </section>

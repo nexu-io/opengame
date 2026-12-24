@@ -1,3 +1,4 @@
+import { HOME_PLACEHOLDER_PROMPTS } from './homePlaceholderPrompts';
 import type { DesignScenarioId } from '../../../shared/design-project';
 import { isLocale, translate, type Locale, type Translate } from '../i18n/messages';
 import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
@@ -519,19 +520,6 @@ const FEATURED_CARDS: Record<Exclude<PromptStarterStudio, 'motion'>, readonly Lo
 };
 
 // The creation home rotates short examples in order, independently of Random inspiration.
-// Localized across all supported locales in studio/src/i18n/super-agent-ui/*.json.
-const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
-  'What can you build? Suggest a 2-minute starter idea',
-  'Which casual games are earning the most right now?',
-  'What can Motion Studio make? Show 3 standout examples',
-  'Give me 3 quick viral ideas and let me pick one',
-  'Make a quick arrow-key star-catching mini-game demo',
-  'Build a snappy 10-second tap-to-pop mini-game demo',
-  'Make a 5-second seamless planet-orbit title loop demo',
-  'Build a minimalist bio card webpage with theme toggle',
-  'Create an interactive 3-slide product highlight demo',
-];
-
 /** Controlled snake_case tracking IDs paired 1:1 with HOME_PLACEHOLDER_PROMPTS. */
 export const HOME_PLACEHOLDER_IDS: readonly string[] = [
   'home_chat_capabilities',
@@ -893,6 +881,297 @@ export function getStudioPromptStarters(
       ...(isZh && zh ? zh : en),
     };
   });
+}
+
+const DESIGN_SCENARIO_INSPIRATIONS: Record<string, LocalizedInspirationPool> = {
+  general: {
+    zh: [
+      '设计一个 AI 产品的极简交互官网首屏，含 Bento 特性网格、实时定价滑块与深浅主题切换。',
+      '做一套 8 页新品发布会主题演讲 PPT，深灰极简底色、每页只突出一个核心大数字。',
+      '设计一款极简习惯打卡移动应用界面，包含今日进度环、连续打卡徽章和一键打卡微交互。',
+      '设计一个现代深色 SaaS 营收与留存经营看板，含 4 张 KPI 指标卡、趋势折线与明细表。',
+      '设计一张独立音乐节阵容海报，高对比撞色、大号无衬线演出时间表与二维码购票区。',
+      '做一个随鼠标移动实时响应的 3D 粒子星云交互首屏，点击画面触发涟漪扩散与色彩切换。',
+    ],
+    en: [
+      'Design a minimalist interactive AI product landing page with a Bento feature grid, pricing slider, and theme toggle.',
+      'Create an 8-slide minimalist keynote deck where each dark-slate slide spotlights one bold metric and visual.',
+      'Design a minimalist daily habit-tracker mobile app with progress rings, streak badges, and one-tap check-in.',
+      'Design a sleek dark-mode SaaS revenue & retention analytics dashboard with 4 KPI cards and interactive trend chart.',
+      'Design an indie music festival lineup poster with high-contrast typography, stage schedule, and ticket QR block.',
+      'Build an interactive 3D particle nebula hero canvas that responds to cursor movement with click ripples.',
+    ],
+  },
+  prototype: {
+    zh: [
+      '设计一个精品手冲咖啡订阅品牌官网，暖米色极简杂志排版，带风味雷达图与订阅盒选择。',
+      '做一个交互式 SaaS 定价计算器页面，支持拖动团队人数滑块实时切换月付/年付报价。',
+      '做一个高质感独立设计工作室官网，大字首屏、作品筛选标签和可点击的项目详情抽屉。',
+      '设计一个面向产品经理的极简路线图看板页面，按「进行中 / 计划中 / 已上线」展示并支持点赞。',
+    ],
+    en: [
+      'Design a warm editorial specialty coffee subscription website with flavor radar charts and a roast cadence picker.',
+      'Build an interactive SaaS pricing calculator page with a live seat slider and monthly/annual toggle savings.',
+      'Design a minimalist independent studio landing page with bold hero typography, filterable work grid, and project drawer.',
+      'Build a clean public product roadmap board with In Progress, Planned, and Shipped columns plus upvote counters.',
+    ],
+  },
+  image: {
+    zh: [
+      '极简包豪斯几何品牌主视觉海报，红黄蓝撞色块、粗黑无衬线大字与细腻纸张纹理。',
+      '高级香氛新品棚拍视觉大片，琥珀色玻璃瓶置于深色玄武岩上，一束暖金侧光穿透水雾。',
+      '春日美术馆当代艺术展主视觉，柔和粉绿渐变、雕塑线条剪影与留白精致排版。',
+      '未来感透明耳机微距产品渲染图，柔和三点棚拍布光，极简浅灰背景突出材质细节。',
+    ],
+    en: [
+      'Minimalist Bauhaus geometric campaign poster with primary color blocks, bold grotesk typography, and fine paper grain.',
+      'Luxury fragrance studio key visual: amber glass bottle on dark basalt stone with a warm golden light beam through mist.',
+      'Spring contemporary art exhibition poster with soft sage-blush gradients, sculptural silhouettes, and editorial whitespace.',
+      'Macro 3D product render of translucent wireless headphones with soft three-point studio lighting on a clean neutral backdrop.',
+    ],
+  },
+  'mobile-app': {
+    zh: [
+      '设计一款极简习惯打卡移动应用界面，包含今日进度环、连续打卡徽章和一键打卡微交互。',
+      '做一个智能健身计划 App 移动端原型，含训练日历、动作卡片列表和组间倒计时浮层。',
+      '设计一款精品旅行行程规划 App，时间轴卡片展示每日景点、天气与地图导航入口。',
+      '做一个个人记账与预算分析移动端页面，环形支出占比图、分类明细与快速记一笔弹窗。',
+    ],
+    en: [
+      'Design a minimalist daily habit-tracker mobile app with progress rings, streak badges, and one-tap check-in feedback.',
+      'Build a smart workout planner mobile prototype with a training calendar, exercise cards, and rest-timer sheet.',
+      'Design a boutique travel itinerary mobile app featuring a day-by-day timeline, weather pills, and map pins.',
+      'Build a personal finance & budget mobile screen with a spending donut chart, category feed, and quick-add modal.',
+    ],
+  },
+  deck: {
+    zh: [
+      '设计一套 8 页新品发布会主题演讲 PPT，深灰极简底色、每页只突出一个核心大数字。',
+      '做一套 6 页创业公司 Pre-A 轮融资路演 PPT，覆盖痛点、产品演示、增长曲线和团队介绍。',
+      '设计一套季度产品复盘演示文稿，包含核心漏斗转化对比、亮点功能截图和下季路线图。',
+      '做一套 AI 工具年度趋势报告 PPT，杂志感图文混排、重点结论高亮与清晰数据图表。',
+    ],
+    en: [
+      'Create an 8-slide minimalist keynote deck where each dark-slate slide spotlights one bold metric and visual.',
+      'Design a 6-slide seed-stage startup pitch deck covering problem, product demo, traction curve, and team.',
+      'Build a quarterly product review presentation with funnel comparisons, feature spotlights, and next-quarter roadmap.',
+      'Design an annual AI trends report deck with editorial typography, key takeaway callouts, and clean data charts.',
+    ],
+  },
+  'web-clone': {
+    zh: [
+      '复刻极简 SaaS 官网首屏与导航栏，保留清晰留白与 Bento 特性网格，并替换成我的 AI 笔记品牌。',
+      '复刻高转化电商产品详情页结构，包含左侧画廊、右侧规格切换与吸底购买栏。',
+      '复刻现代开发者文档主页布局，左侧目录树、顶部搜索框和带一键复制的代码示例块。',
+      '复刻线性时间轴式更新日志页面，按版本号展示新功能标签、对比图和筛选器。',
+    ],
+    en: [
+      'Recreate a minimalist SaaS homepage hero and Bento feature grid, remixed for my AI notes product brand.',
+      'Recreate a high-converting e-commerce product detail layout with gallery switcher, variant pills, and sticky buy bar.',
+      'Recreate a modern developer docs landing page with sidebar navigation, search bar, and copyable code snippets.',
+      'Recreate a clean changelog timeline page grouped by version badge with feature tags and category filters.',
+    ],
+  },
+  'live-artifact': {
+    zh: [
+      '设计一个现代深色 SaaS 营收与留存经营看板，含 4 张 KPI 指标卡、趋势折线与明细表。',
+      '做一个实时电商大促销售监控看板，支持按小时切换 GMV 曲线、热销商品榜与地区分布。',
+      '设计一个产品转化漏斗分析看板，可视化展示访问→注册→首购各环节转化率与流失对比。',
+      '做一个 AI 服务 API 用量与延迟监控面板，含 QPS 折线、错误率告警卡和模型费用占比。',
+    ],
+    en: [
+      'Design a sleek dark-mode SaaS revenue & retention analytics dashboard with 4 KPI cards and an interactive trend chart.',
+      'Build a live flash-sale commerce monitor with hourly GMV curves, top-SKU leaderboard, and regional breakdown.',
+      'Design a product conversion funnel dashboard visualizing visit → signup → purchase rates and drop-off deltas.',
+      'Build an AI API usage & latency monitor with QPS sparklines, error-rate status pills, and model cost breakdown.',
+    ],
+  },
+  document: {
+    zh: [
+      '设计一份单页高级产品设计师简历，双栏清晰信息层级、项目成果指标高亮，支持一键打印。',
+      '做一份极简企业季度财务与业务简报文档，包含执行摘要、关键指标表格和重点批注。',
+      '设计一份新员工入职指南手册网页版，分阶段清单、常用工具链接和团队联络卡片。',
+      '做一份面向客户的 API 接入技术白皮书，带目录锚点、架构示意图和请求响应示例。',
+    ],
+    en: [
+      'Design a crisp one-page senior product designer résumé with clean two-column hierarchy and print-ready styling.',
+      'Build an executive quarterly business report document with summary callouts, KPI tables, and margin annotations.',
+      'Design a new-hire onboarding handbook page with week-1 checklists, tool links, and team directory cards.',
+      'Create a customer-facing API integration whitepaper with anchor TOC, architecture diagram, and payload examples.',
+    ],
+  },
+  poster: {
+    zh: [
+      '设计一张独立音乐节阵容海报，高对比黑黄撞色、大号无衬线演出时间表与二维码购票区。',
+      '做一张精品咖啡馆春季开业活动海报，暖纸质感底色、手冲插画风格与限时买一送一角标。',
+      '设计一张独立电影展映周节目单海报，经典胶片格排版、片名排期与影院地址信息。',
+      '做一张 AI 开发者黑客松招募海报，深空暗色网格、霓虹渐变主标题和奖金池亮点卡片。',
+    ],
+    en: [
+      'Design an indie music festival lineup poster with high-contrast typography, stage schedule, and ticket QR block.',
+      'Create a specialty café spring grand-opening poster with warm paper texture, clean editorial type, and promo badge.',
+      'Design an independent film festival program poster with classic filmstrip framing, screening times, and venue info.',
+      'Create an AI developer hackathon recruitment poster with a dark grid backdrop, bold headline, and prize callouts.',
+    ],
+  },
+  webgl: {
+    zh: [
+      '做一个随鼠标移动实时响应的 3D 粒子星云背景，点击画面触发粒子涟漪扩散与色彩切换。',
+      '设计一个可拖拽 360° 旋转的液态金属雕塑交互展示页，带环境光反射和材质预设切换。',
+      '做一个柔和流动的极光 Shader 交互首屏，滚动页面时极光波纹速度和色温平滑变化。',
+      '设计一个 3D 悬浮几何体产品主视觉，支持鼠标视差跟随、线框/实体模式切换。',
+    ],
+    en: [
+      'Build an interactive 3D particle nebula canvas that responds to cursor movement with click ripples and palette toggles.',
+      'Design a draggable 360° liquid-metal sculpture showcase with environment reflections and material preset switches.',
+      'Create a smooth flowing aurora shader hero where wave speed and color temperature shift as you scroll.',
+      'Build a 3D floating geometric product centerpiece with cursor parallax and wireframe/solid view toggle.',
+    ],
+  },
+};
+
+const MOTION_CATEGORY_INSPIRATIONS: Record<string, LocalizedInspirationPool> = {
+  launch: {
+    zh: [
+      '做一支 15 秒新品发布开场大片：黑金渐变背景、居中大字弹性入场，最后揭晓核心产品与标语。',
+      '做一个 3D 悬浮手机应用亮点展示，3 个核心界面卡片依次弹出并高亮微交互。',
+      '做一段 12 秒 AI 产品重磅更新预告片，快节奏卡点切镜展示 3 个全新能力。',
+    ],
+    en: [
+      'Create a 15-second product launch opener with dark-gold gradients, punchy headline reveals, and a bold tagline lockup.',
+      'Build a 3D floating smartphone feature showcase where 3 crisp UI cards fan out with spring physics.',
+      'Make a 12-second AI release teaser cutting on the beat across 3 flagship feature highlights.',
+    ],
+  },
+  explainer: {
+    zh: [
+      '把这 3 个产品核心功能做成一支 20 秒丝滑讲解动画，每步配简洁图标与高亮字幕。',
+      '做一段 15 秒产品工作流前后对比分屏动效：左侧旧流程繁琐，右侧一键自动化完成。',
+      '做一段 15 秒开发者工具演示动效，终端命令逐行敲入后瞬间展开可视化界面。',
+    ],
+    en: [
+      'Turn 3 core product features into a 20-second smooth explainer with clean icons and synced captions.',
+      'Make a 15-second split-screen before-and-after workflow animation comparing manual steps vs one-click automation.',
+      'Create a 15-second developer tool explainer where terminal commands type out and morph into a live UI preview.',
+    ],
+  },
+  logo: {
+    zh: [
+      '做一段 8 秒极简科技感 Logo 线条描绘动画，几何图形汇聚成完整品牌标识。',
+      '为我的品牌 Logo 做一个液态玻璃光泽扫过揭晓动效，干净深色背景配微光粒子。',
+      '做一段 6 秒轻快弹性 Logo 定版片尾，图形旋转落位后弹出品牌 Slogan。',
+    ],
+    en: [
+      'Make an 8-second minimalist geometric line-art logo sting that snaps into a glowing brand mark.',
+      'Animate my brand logo with a sleek liquid-glass sheen reveal over a deep neutral canvas.',
+      'Create a 6-second springy logo outro lockup that resolves cleanly into the brand tagline.',
+    ],
+  },
+  promo: {
+    zh: [
+      '做一支 15 秒电商大促倒计时横幅动效，数字翻牌跳动、金属质感流光扫过。',
+      '做一段 10 秒限时折扣促销短片，高对比价格标签弹跳入场并突出限时优惠倒计时。',
+      '做一支 12 秒会员升级福利宣传动效，逐条展开权益清单并定格立即开通 CTA。',
+    ],
+    en: [
+      'Create a 15-second flash-sale countdown banner animation with flipping numerals and metallic sheen sweeps.',
+      'Make a 10-second limited-time promo reel with bold price-drop callouts and a crisp countdown badge.',
+      'Build a 12-second membership promo animation unfolding key perks into a bold upgrade CTA.',
+    ],
+  },
+  typography: {
+    zh: [
+      '做一段 10 秒快节奏动态排版开场动画，黑白高对比大字斜切入场配清脆节拍感。',
+      '做一支 12 秒播客金句动态字体短片，声波随节奏跃动并同步逐词高亮字幕。',
+      '做一段 8 秒品牌宣言动态排版片，粗体关键词缩放切场配细线网格背景。',
+    ],
+    en: [
+      'Make a 10-second punchy kinetic typography opener with high-contrast monochrome headlines and diagonal beat wipes.',
+      'Create a 12-second podcast quote audiogram with reactive waveforms and synced word-by-word highlights.',
+      'Build an 8-second manifesto typography cut with bold scale transitions over a hairline grid.',
+    ],
+  },
+  social: {
+    zh: [
+      '做一支 9:16 竖屏短视频宣布新功能上线，前 2 秒大字抓人眼球、节奏紧凑明快。',
+      '做一段 10 秒竖屏小红书/抖音风格产品种草动效，核心卖点卡片依次上滑展示。',
+      '做一支 12 秒竖屏年度数据回顾短片，数字快速滚升配合炫彩卡片翻页。',
+    ],
+    en: [
+      'Create a 9:16 vertical short announcing our new feature with a punchy 2-second hook and snappy pacing.',
+      'Make a 10-second vertical social product reel with swipe-up highlight cards and bold captions.',
+      'Build a 12-second vertical year-in-review short with rolling stat counters and crisp card flips.',
+    ],
+  },
+  kinetic: {
+    zh: [
+      '做一段 10 秒快节奏动态排版开场动画，黑白高对比大字斜切入场配清脆节拍感。',
+      '做一支 8 秒新品核心卖点文字卡点短片，关键词放大弹跳配合彩色遮罩横扫转场。',
+      '做一段 12 秒金句宣言动态字体短片，逐词阶梯入场、最后定格品牌口号与 Logo。',
+    ],
+    en: [
+      'Make a 10-second punchy kinetic typography opener with high-contrast monochrome headlines and diagonal beat wipes.',
+      'Create an 8-second feature-highlight beat cut with oversized bouncing keywords and color-block wipe transitions.',
+      'Build a 12-second manifesto typography reel with staggered word reveals locking onto a crisp brand tagline.',
+    ],
+  },
+  product: {
+    zh: [
+      '做一个 3D 悬浮手机应用亮点展示，3 个核心界面卡片依次弹出并高亮微交互。',
+      '做一段 10 秒产品功能对比分屏动效：左侧旧流程卡顿，右侧一键自动化丝滑完成。',
+      '做一段 10 秒开发者工具代码演示动效，终端命令逐行敲入后瞬间展开可视化界面。',
+    ],
+    en: [
+      'Build a 3D floating smartphone feature showcase where 3 crisp UI cards fan out with spring physics.',
+      'Make a 10-second split-screen before-and-after workflow motion clip comparing manual steps vs one-click automation.',
+      'Make a 10-second developer tool demo animation where terminal commands type out and morph into a live UI preview.',
+    ],
+  },
+  editorial: {
+    zh: [
+      '做一支 15 秒咖啡品牌生活方式氛围短片，柔和胶片颗粒、衬线大标题与暖色淡入淡出。',
+      '做一支 12 秒年度荣誉榜单揭晓动画，前三名卡片带聚光灯和微粒子依次翻牌亮相。',
+      '做一段 10 秒时尚杂志封面动效，大图缓慢推近配合优雅细线边框与日期标尺入场。',
+    ],
+    en: [
+      'Create a 15-second warm lifestyle coffee brand reel with soft film grain, editorial serif titles, and gentle fades.',
+      'Create a 12-second top-3 leaderboard reveal with spotlight sweeps, subtle particles, and card flips.',
+      'Make a 10-second magazine cover motion piece with slow push-in framing, hairline borders, and issue typography.',
+    ],
+  },
+  minimal: {
+    zh: [
+      '做一段 8 秒极简科技感 Logo 线条描绘动画，几何图形汇聚成完整品牌标识。',
+      '做一段 6 秒极简新品揭晓动效：深灰纯色背景、居中大标题弹性入场加柔和光效扫过。',
+      '做一支 10 秒极简数据指标增长动效，核心数字平滑滚升并配一条细折线缓缓绘出。',
+    ],
+    en: [
+      'Make an 8-second minimalist geometric line-art logo sting that snaps into a glowing brand mark.',
+      'Build a 6-second minimal product reveal: dark slate canvas, centered headline spring-in, and a subtle light sweep.',
+      'Create a 10-second minimalist KPI counter animation with smooth rolling numerals and a single hairline chart draw.',
+    ],
+  },
+};
+
+export function getDesignScenarioInspirations(
+  scenario: string | null | undefined,
+  locale?: string,
+): readonly string[] {
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  const pool = (scenario && DESIGN_SCENARIO_INSPIRATIONS[scenario]) || RANDOM_INSPIRATIONS.design;
+  return isZh ? pool.zh : pool.en;
+}
+
+export function getMotionCategoryInspirations(
+  category: string | null | undefined,
+  locale?: string,
+): readonly string[] {
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
+  if (category === 'video-model') {
+    return isZh ? RANDOM_INSPIRATIONS.video.zh : RANDOM_INSPIRATIONS.video.en;
+  }
+  const pool = (category && MOTION_CATEGORY_INSPIRATIONS[category]) || RANDOM_INSPIRATIONS.motion;
+  return isZh ? pool.zh : pool.en;
 }
 
 export function getStudioRandomInspirations(

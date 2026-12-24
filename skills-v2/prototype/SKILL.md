@@ -15,6 +15,7 @@ Build responsive, genuinely interactive HTML/CSS/JS prototypes, brand websites, 
 
 1. **Scope strictly to what the user asked for:**
    - Classify the exact scenario (`prototype`, `mobile-app`, `live-artifact`, `document`, `web-clone`, or `webgl`).
+   - If no writable design project is currently mounted in the conversation, create and mount a real design project with the matching scenario first—never write HTML, CSS, JS, or `data.json` deliverables into a conversation outputs folder (`_outputs`).
    - Deliver **only** the requested artifact—never fabricate unrequested companion PPTs, posters, or marketing emails.
    - If referencing an existing project or brand brief, read its summary/brand tokens first and never mutate the referenced source project.
    - **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2 missing dimensions from: primary user flow / product type, visual style, and target device (never re-ask details already stated or in composer options).

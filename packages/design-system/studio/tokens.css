@@ -333,4 +333,22 @@
   --radius-xl: var(--motion-radius-lg);
   --radius-2xl: var(--motion-radius-xl);
   --timeline-ruler-bg: var(--motion-panel);
+  --color-card: var(--motion-card);
+  --color-border-faint: var(--motion-border-faint);
+  --color-border-selected: var(--motion-border-selected);
+  --color-component-active: var(--motion-component-active);
+  --color-disabled: var(--motion-disabled);
+  --color-foreground-disabled: var(--motion-foreground-disabled);
+  --color-info: var(--motion-info);
+  --color-link: var(--motion-link);
+  --color-outline-border: var(--motion-outline-border);
+  --color-success: var(--motion-success);
+  --color-tag-1: var(--motion-tag-1);
+  --color-tag-2: var(--motion-tag-2);
+  --color-tag-3: var(--motion-tag-3);
+  --color-tag-4: var(--motion-tag-4);
+  --font-display: var(--motion-font-display);
+  --font-serif: var(--motion-font-serif);
+  --shadow-dropdown: var(--motion-shadow-dropdown);
+  --shadow-popover-v33: var(--motion-shadow-popover-v33);
 }

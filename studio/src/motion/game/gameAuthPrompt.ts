@@ -1,5 +1,6 @@
 import type { GameCard } from '../../../../shared/game-contract';
-import { isDesktopApp, startDesktopBrowserLogin } from '../../utils/platformHost';
+import { isDesktopApp } from '../../utils/platformHost';
+import { navigateToHostedLogin } from '../accountLogin';
 import { buildLoginUrl, getHostedAccountState } from '../AccountSettings';
 import { clearAuthPendingDraft, currentReturnToPath, saveAuthPendingDraft } from '../authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../entitlementModalBus';
@@ -51,16 +52,19 @@ export function requestInteractionSignIn(options: GameInteractionSignInOptions):
       returnTo,
       autoResume: true,
     });
-    void startDesktopBrowserLogin({
-      loginUrl: buildLoginUrl(returnTo, { hookId: 'community_signin' }),
+    void navigateToHostedLogin(buildLoginUrl(returnTo, { hookId: 'community_signin' }), {
       returnTo,
+      hookId: 'community_signin',
+      entryType: 'game_interaction',
+      action: options.action,
     })
-      .then((result) => {
-        if (!result?.ok) {
+      .then((ok) => {
+        if (!ok) {
           clearAuthPendingDraft();
         }
       })
       .catch(() => {
+        // fail-open: clear pending draft if desktop sign-in launch fails
         clearAuthPendingDraft();
       });
     return true;

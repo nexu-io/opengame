@@ -6,7 +6,6 @@ import { IsolatedLayersPanel } from "./IsolatedLayersPanel";
 import { isolatedPreviewOrigin } from "../../player/lib/previewLease";
 import { PanelEmptyState } from "../ui/PanelEmptyState";
 import { useMvpEditor } from "../../motion/StudioHost";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { trackStudioClick } from "../../motion/editorTracking";
 import { useI18n } from "../../i18n/I18n";
 import { useLivePreviewIframe } from "../../player/store/previewIframeStore";
@@ -41,6 +40,7 @@ import { zReorderCoalesceKey } from "../../hooks/useElementLifecycleOps";
 import { useLayerReorderTimelineMirror } from "../nle/useCanvasZOrderTimelineMirror";
 import { runZLaneGesture } from "../nle/zLaneGesture";
 import { useLayerRevealOverride } from "./useLayerRevealOverride";
+import { RiArrowLeftLine } from "open-design-ui/icons";
 
 
 /**
@@ -427,7 +427,7 @@ const LocalLayersPanel = memo(function LocalLayersPanel({ host }: { host: Layers
             onClick={() => setActiveGroupElement(null)}
             className="mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-panel-text-3 hover:bg-panel-hover/40 hover:text-panel-text-1"
           >
-            <RemixIcon name="arrow-left-line" size={14} />
+            <RiArrowLeftLine size={14} />
             <span className="truncate">
               {activeGroupElement.getAttribute("data-hf-group") || t("Group")}
             </span>

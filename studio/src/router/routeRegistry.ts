@@ -23,6 +23,7 @@ export type WorkspaceRouteId =
   | 'scenario'
   | 'apps'
   | 'game'
+  | 'tv'
   | 'skills'
   | 'plugins'
   | 'assets'
@@ -235,6 +236,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     standalone: true,
     trackingPage: 'skills',
     matches: page => page.specialty?.id === 'game' && !page.skills,
+  },
+  {
+    id: 'tv',
+    keepAlive: true,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    matches: page => page.specialty?.id === 'tv' && !page.skills,
   },
   {
     id: 'skills',
@@ -587,6 +595,14 @@ export function resolveV2PageArrival(
     case 'motion':
       return {
         arrivalKey: 'studio:motion',
+        page: 'studio',
+        scene: 'video',
+        studio: 'motion',
+        workType: 'motion',
+      };
+    case 'tv':
+      return {
+        arrivalKey: 'studio:tv',
         page: 'studio',
         scene: 'video',
         studio: 'motion',

@@ -9,11 +9,11 @@ vi.mock('./main', () => ({})); // The shell never mounts in this test.
 vi.mock('./router/pageImports', () => ({ loadExplorePage, loadSuperAgentPage }));
 vi.mock('./i18n/importLocaleChunk', () => ({ importLocaleChunk }));
 
-async function start(url: string, saveData = false, cloud = false) {
+async function start(url: string, saveData = false, cloud = false, languages: string[] = ['zh-CN']) {
   vi.resetModules();
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('location', new URL(url, 'https://studio.test'));
-  vi.stubGlobal('navigator', { languages: ['ar'], connection: { saveData } });
+  vi.stubGlobal('navigator', { languages, connection: { saveData } });
   if (cloud) vi.stubGlobal('document', {
     head: { querySelector: (selector: string) => selector === 'meta[content="cloud-diskless"]' ? {} : null },
     querySelector: () => null,
@@ -85,6 +85,6 @@ it.each(['en', 'zh-CN', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']
 );
 
 it('skips the dictionary warmup for an unsupported cloud language', async () => {
-  await start('/', false, true);
+  await start('/', false, true, ['ar']);
   expect(importLocaleChunk).not.toHaveBeenCalled();
 });

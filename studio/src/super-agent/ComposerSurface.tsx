@@ -1,4 +1,4 @@
-import { PromptInput } from 'open-design-ui-prompt/prompt-input';
+import { PromptInput } from 'open-design-ui/prompt-input';
 import { type ComponentPropsWithRef, useContext, useState } from 'react';
 import { ComposerHandoff, createComposerHandoff } from './ComposerHandoff';
 

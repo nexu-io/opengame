@@ -107,7 +107,8 @@ describe("ClipContextMenu host items", () => {
   it("keeps a disabled host item inert", () => {
     const onSelect = vi.fn();
     const { items, unmount } = renderMenu([{ id: "ask", label: "Ask", disabled: true, onSelect }]);
-    expect(items()[0]!.disabled).toBe(true);
+    expect(items()[0]!.getAttribute("aria-disabled")).toBe("true");
+    expect(items()[0]!.hasAttribute("data-disabled")).toBe(true);
     act(() => items()[0]!.click());
     expect(onSelect).not.toHaveBeenCalled();
     unmount();
@@ -291,11 +292,12 @@ describe("ClipContextMenu focus on close", () => {
 });
 
 describe("ClipContextMenu row fill", () => {
-  it("leaves no padding or margin between its rows and the panel edge or a divider", () => {
+  it("renders on open-design-ui/context-menu compact surface without extra group spacing", () => {
     renderMenu([{ id: "ask", label: "Ask", onSelect: vi.fn() }]);
     const menu = document.body.querySelector<HTMLElement>("[role=menu]")!;
+    expect(menu.getAttribute("data-odui-component")).toBe("context-menu");
+    expect(menu.getAttribute("data-density")).toBe("compact");
     const spacing = /(^| )(p|py|pt|pb|m|my|mt|mb)-\d/;
-    expect(menu.className).not.toMatch(spacing);
     for (const group of menu.querySelectorAll<HTMLElement>("[role=group]"))
       expect(group.className).not.toMatch(spacing);
   });

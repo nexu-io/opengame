@@ -1,14 +1,13 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from '../../i18n/I18n';
-import { Eye, EyeSlash } from "../../icons/RemixIcons";
 import { X } from "../../icons/SystemIcons";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 import type { DomEditSelection } from "./domEditingTypes";
 
 /** The action buttons in the inspector header: visibility, Ungroup (groups only), copy, clear. */
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
+import { RiEyeLine, RiEyeOffLine, RiFileCopyLine } from "open-design-ui/icons";
 
 export function InspectorHeaderActions({
   element,
@@ -46,9 +45,9 @@ export function InspectorHeaderActions({
           }}
           className="flex h-6 w-6 items-center justify-center rounded-sm text-neutral-500 transition-colors hover:bg-neutral-800 hover:text-neutral-300"
           icon={selectedElementHidden ? (
-            <EyeSlash size={13} weight="bold" aria-hidden="true" />
+            <RiEyeOffLine size={13} aria-hidden="true" />
           ) : (
-            <Eye size={13} weight="bold" aria-hidden="true" />
+            <RiEyeLine size={13} aria-hidden="true" />
           )}
         />
       )}
@@ -77,7 +76,7 @@ export function InspectorHeaderActions({
             : "text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300"
         }`}
         title={t(copied ? "Copied!" : "Copy element info to clipboard")}
-        icon={<RemixIcon name="file-copy-line" size={13} />}
+        icon={<RiFileCopyLine size={13} />}
       />
       <IconButton variant="plain"
         type="button"

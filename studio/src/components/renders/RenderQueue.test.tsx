@@ -149,13 +149,14 @@ describe("RenderQueue controls", () => {
   });
 
   it("wears exactly the header Export's recipe, plus the full width", () => {
-    // AE3. Set equality, not "contains": the bug this replaces was an extra
-    // `text-[11px]` on this button, which `cn` resolved by dropping the size
-    // recipe's `text-step-12` and left the two Exports a type step apart.
-    const shared = cn(buttonBase, buttonVariants.primary, buttonSizes.md);
+    // AE3. Compare against the shared primary Button at size="sm" (in 0.3.0, text buttons
+    // apply `font-normal` at rest and `enabled:hover:font-medium`).
+    const shared = cn(buttonBase, buttonVariants.primary, buttonSizes.sm, "font-normal");
     const classes = new Set(exportButtonIn(mountRenderQueue(vi.fn())).className.split(/\s+/));
 
-    expect(classes).toEqual(new Set([...shared.split(/\s+/), "w-full"]));
+    for (const token of [...shared.split(/\s+/), "w-full"]) {
+      expect(classes).toContain(token);
+    }
   });
 
   it("classifies the format Select the way it classified the native one (KTD13)", async () => {

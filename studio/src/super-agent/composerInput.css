@@ -59,7 +59,10 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  color: var(--motion-muted);
+  color: light-dark(
+    var(--motion-placeholder),
+    color-mix(in srgb, var(--motion-neutral-n7) 75%, var(--motion-neutral-n8))
+  );
   font: inherit;
   font-size: var(--motion-text-body);
   line-height: 1.55;

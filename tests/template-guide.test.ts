@@ -24,6 +24,7 @@ test('every catalog preview receives the common interface and retains its own au
     const source = await readFile(path.join(repositoryCatalogRoot, id, 'source/preview.html'), 'utf8');
     const guide = authoredTemplateGuide(source); if (guide) { authored++; examples.add(JSON.stringify(guide)); }
     const result = upgradeTemplateGuidePage(source, { id, title: 'This template <script>must stay inert</script>' });
+    assert.match(result, /<html\b[^>]*\blang="en"/i, `${id} should default to English lang`);
     assert.equal((result.match(/id="openmotion-guide-page"/g) || []).length, 1, id);
     assert(result.includes('"id":"' + id + '"'), id);
     assert(result.includes('/guide-assets/viewer.js'), id);

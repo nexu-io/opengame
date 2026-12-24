@@ -1,4 +1,5 @@
 import { IconButton } from "open-design-ui/icon-button";
+import { Slider } from "open-design-ui/slider";
 import { OverflowText } from "../ui/OverflowText";
 import { FieldInput } from "../ui/FormField";
 import { useI18n } from "../../i18n/I18n";
@@ -210,24 +211,29 @@ export function ColorGradingSliderControl({
             style={{ left: `${fillLeft}%`, width: `${fillWidth}%` }}
           />
         </div>
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={draft}
-          disabled={disabled}
-          aria-label={t(label)}
-          onChange={(event) => {
-            interactionChangedRef.current = true;
-            scheduleCommit(Number(event.currentTarget.value));
-          }}
-          onMouseUp={() => commitDraft(draft)}
-          onTouchEnd={() => commitDraft(draft)}
-          onBlur={() => commitDraft(draft)}
-          className="hf-color-grading-range absolute left-0 right-0 top-1/2 z-30 min-w-0 w-full -translate-y-1/2"
+        <div
+          className="absolute top-1/2 z-30 -translate-y-1/2"
+          style={{ left: SLIDER_THUMB_RADIUS, right: SLIDER_THUMB_RADIUS }}
           title={displayValue}
-        />
+        >
+          <Slider
+            label={t(label)}
+            min={min}
+            max={max > min ? max : min + 1}
+            step={step}
+            value={draft}
+            disabled={disabled}
+            onPreview={(next) => {
+              interactionChangedRef.current = true;
+              scheduleCommit(next);
+            }}
+            onCommit={(next) => {
+              interactionChangedRef.current = true;
+              commitDraft(next);
+            }}
+            className="hf-color-grading-range w-full min-w-0"
+          />
+        </div>
       </div>
 
       <div className="flex min-w-0 items-center justify-end gap-1">

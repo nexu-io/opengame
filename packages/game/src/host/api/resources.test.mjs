@@ -18,7 +18,7 @@ const standIns = new Map([
   ['open-design-ui/icon-button', 'export const IconButton = () => null'],
   ['open-design-ui/slider', 'export const Slider = () => null'],
   ['@base-ui/react/dialog', 'export const Dialog = { Root: () => null }'],
-  ['../components/ui/Popover', 'export const Popover = () => null'],
+  ['../components/ui/Menu', 'export const Menu = () => null, MenuItem = () => null'],
   ['../components/WebPublishPopover', 'export const WebPublishPopover = () => null'],
   ['../motion/game/gameSkins', 'export const resolveRemixOutputRevision = () => null'],
   ['./gameCatalog', 'export const bundledGames = [], gameApi = {}'],
@@ -32,7 +32,7 @@ const standIns = new Map([
     export const resolvePublishableGameId = () => null;
   `],
   ['./gamePublish/gamePublishStore', 'export const gamePublishActions = {}, useGamePublishSession = () => null'],
-  ['../utils/cloudRuntime', 'export const useCloudDisklessMode = () => true'],
+  ['../utils/cloudRuntime', 'export const isKnownCloudGuest = () => false, useCloudDisklessMode = () => true'],
   ['../utils/platformHost', 'export const getDesktopBridge = () => null'],
   ['../utils/workspaceLink', 'export const openWorkspaceLink = () => null, resolveWorkspaceLink = () => null'],
 ]);

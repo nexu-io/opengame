@@ -1791,7 +1791,7 @@ footer {
 .hero-copy > [data-reveal]:nth-of-type(5) { --reveal-delay: 320ms; }
 .hero-copy > [data-reveal]:nth-of-type(6) { --reveal-delay: 400ms; }
 
-@media (prefers-reduced-motion: reduce) {
+@media (prefers-reduced-motion: reduce), (scripting: none) {
   [data-reveal] {
     opacity: 1 !important;
     translate: 0 0 !important;

@@ -31,14 +31,14 @@ export function ModelOverview({ id, source, onExplore, onProvider, onScene }: {
       : onExplore && <WorkspaceBack onBack={() => reportCreativeClick('model_overview', 'model_overview', 'back_to_explore', { model: id })} fallback={onExplore} />}
     {failed ? <Button variant="plain" className="om-button" onClick={retry}>{t('Retry loading models')}</Button>
       : !catalog ? <Skeleton className="om-featured-template-skeleton" />
-      : !model ? <section><h1 className="om-title">{t('Model unavailable')}</h1><p className="om-muted">{id}</p>{modelProvidersEnabled && <Button variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(); }}>{t('Manage providers')}</Button>}</section>
+      : !model ? <section><h1 className="om-title">{t('Model unavailable')}</h1><p className="om-muted">{id}</p>{modelProvidersEnabled && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(); }}>{t('Manage providers')}</Button>}</section>
       : <>
         <header className="om-discovery-heading"><div>
           <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
           <h1 className="om-title">{model.label}</h1>
           <p>{provider?.label || model.provider} · {t(mediaLabels[model.modality])} · {model.modelId}</p>
           {model.description && <p className="om-muted">{model.description}</p>}
-        </div>{modelProvidersEnabled && <Button variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(model.provider); }}>{t(provider?.available ? 'Model providers' : 'Setup required')}</Button>}</header>
+        </div>{modelProvidersEnabled && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { reportCreativeClick('model_overview', 'model_overview', 'open_providers', { model: id }); onProvider(model.provider); }}>{t(provider?.available ? 'Model providers' : 'Setup required')}</Button>}</header>
         {story && <section><header className="om-discovery-heading"><h2>{t('Try an idea')}</h2></header>
           <ModelStoryGallery story={story} models={[model]} exact onNavigate={onScene} />
         </section>}

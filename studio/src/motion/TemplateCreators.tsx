@@ -47,7 +47,7 @@ export function TemplateCreators({ catalog, creator, query, searchActions, works
       <p>{current ? t(current.source) + ' · ' + t('{count} templates', { count: current.count }) : t('Browse catalogue credits and the accounts that published the original work.')}</p>
       {searchActions}
     </header>
-    {error ? <div className={styles.empty} role="alert">{error}<Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
+    {error ? <div className={styles.empty} role="alert">{error}<Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>
       : loading && !catalog.length ? <div className={styles.creatorGrid} aria-label={t('Loading templates…')} role="status">{[0, 1, 2].map(i => <Skeleton key={i} className={styles.creatorPoster} />)}</div>
       : creator ? <>{!works.length && <p className="om-muted">{t(current ? 'No matching templates. Try another name, creator or style.' : 'This creator has no credited work in this catalogue.')}</p>}
         <div className={`${styles.grid} ${styles.creatorWorks}`}>{works.map(work => <TemplateGalleryCard key={work.id} template={work} onSelect={open} active={active.has(work.id)} onPriority={onPriority} />)}</div></>

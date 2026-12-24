@@ -185,14 +185,14 @@ export function WorkspaceProject() {
         </div>
         {agentLocked && <p className="om-muted">{tooltipLabel}</p>}
         <div className="om-settings-actions">
-          <Button
+          <Button size="sm"
             variant="ghost"
             type="button"
             className="om-button h-auto"
             disabled={resolving || !hasKnownCloudTitle}
             onClick={handleUseCloud}
           >{t('Use cloud version')}</Button>
-          <Button
+          <Button size="sm"
             variant="ghost"
             type="button"
             className="om-button h-auto"

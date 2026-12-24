@@ -15,7 +15,7 @@ export function WorkspaceResourceActions({ onBrandKit, brandKitOpen = false, clo
     { label: t('Workspace assets'), icon: assetsOpen ? 'folder-open-fill' : 'folder-line', active: assetsOpen, open: openAssets, preload: 'assets' },
   ];
   return actions.map(({ label, icon, active, open, preload }) => {
-    const button = <Button key={label} type="button" variant="ghost" className={closeMenu ? 'om-nav-item' : 'om-nav-item om-header-icon'} aria-label={label}
+    const button = <Button size="sm" key={label} type="button" variant="ghost" className={closeMenu ? 'om-nav-item' : 'om-nav-item om-header-icon'} aria-label={label}
       aria-current={active ? 'page' : undefined} onPointerEnter={() => preloadWorkspacePage(preload)} onFocus={() => preloadWorkspacePage(preload)} onClick={() => { closeMenu?.(); open(); }}>
       <RemixIcon name={icon} size={17} />{closeMenu && label}
     </Button>;

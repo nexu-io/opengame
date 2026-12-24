@@ -4,13 +4,13 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { Tabs, TabsList, Tab, TabPanel } from '../components/ui/Tabs';
-import { RemixIcon } from '../icons/RemixIcons';
 import { McpCopyFallback } from './McpCopyFallback';
 import { mcpGalleryCards, mcpGalleryCategories, recordMcpGalleryPosition, type McpGalleryCard, type McpGalleryCategory } from './mcpGallery';
 import { formatMcpAgentPrompt, localizedMcpExample, type McpCaseTarget } from './mcpShowcaseData';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
+import { RiArrowRightLine, RiCloseLine } from 'open-design-ui/icons';
 
 function cardTarget(card: McpGalleryCard, title: string): McpCaseTarget | null {
   if (card.kind === 'template' && card.templateId) {
@@ -200,7 +200,7 @@ export function McpTemplateShowcase({ enabled, brandKitEnabled, initialCategory,
         openLibrary(event.currentTarget);
       }}>
         <span>{t('All 30+ templates')}</span>
-        <RemixIcon name="arrow-right-line" size={16} />
+        <RiArrowRightLine size={16} />
       </Button>
     </div>
     <Dialog.Root open={enabled && preview !== null} onOpenChange={open => { if (!open) setPreview(null); }}>
@@ -214,7 +214,7 @@ export function McpTemplateShowcase({ enabled, brandKitEnabled, initialCategory,
                 variant="plain"
                 className="om-mcp-demo-dismiss inline-grid shrink-0 place-items-center"
                 aria-label={t('Close')}
-                icon={<RemixIcon name="close-line" size={18} />}
+                icon={<RiCloseLine size={18} />}
               />} />
             </header>
             <div className="om-mcp-demo-preview">

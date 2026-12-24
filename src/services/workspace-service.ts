@@ -2,13 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { stampHfIdsInPlace } from '../../packages/edit-core/hf-ids.ts';
+import {
+  canManageWorkspaceResourceVisibility,
+  canReadWorkspaceResource,
+  canWriteWorkspaceResource,
+  resolveVisibilityForWorkspace,
+  type ResourceVisibility,
+} from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
 import type { BlobMetadata, BlobScope, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
-import { workspaces } from '../db/schema/auth.ts';
+import { users, workspaces } from '../db/schema/auth.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
 import {
   projectFiles,
@@ -101,6 +108,7 @@ export interface CreateProjectInput {
   readonly requestId?: string;
   readonly selectActive?: boolean;
   readonly initialPrompt?: string;
+  readonly visibility?: ResourceVisibility;
 }
 
 export interface CreatedProjectResult {
@@ -135,6 +143,11 @@ export interface ProjectSummaryDetail {
   readonly reviews: unknown[];
   readonly trashed: boolean;
   readonly trashedAt: number | null;
+  readonly visibility: ResourceVisibility;
+  readonly ownerUserId: string | null;
+  readonly ownerName?: string | null;
+  readonly ownerAvatarUrl?: string | null;
+  readonly isOwner?: boolean;
   readonly createdAt: number;
   readonly openedAt: number;
   readonly updatedAt: number;
@@ -198,19 +211,52 @@ export function buildBlankProjectFiles(title: string, namingLanguage?: string | 
   ];
 }
 
-function toSavedProject(row: typeof projects.$inferSelect): SavedProject {
+type OwnerProfile = { displayName: string; avatarUrl: string | null };
+
+async function loadOwnerProfiles(db: Database, userIds: readonly (string | null | undefined)[]): Promise<Map<string, OwnerProfile>> {
+  const uniqueIds = [...new Set(userIds.filter((id): id is string => Boolean(id && isUuid(id))))];
+  if (!uniqueIds.length) return new Map();
+  try {
+    const rows = await db
+      .select({ id: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(inArray(users.id, uniqueIds));
+    return new Map(rows.map((row) => [row.id, { displayName: row.displayName, avatarUrl: row.avatarUrl ?? null }]));
+  } catch {
+    // Display attribution is best-effort so in-memory/mock DB harnesses without a `users` table never fail project reads.
+    return new Map();
+  }
+}
+
+function toSavedProject(
+  row: typeof projects.$inferSelect,
+  actorUserId?: string,
+  ownerProfiles?: ReadonlyMap<string, OwnerProfile>,
+): SavedProject {
+  const profile = row.ownerUserId ? ownerProfiles?.get(row.ownerUserId) : undefined;
   return {
     id: row.id,
     title: row.title,
     ...(row.titleKey === 'OpenMotion Sample Video' ? { titleKey: 'OpenMotion Sample Video' as const } : {}),
     ...(row.templateId ? { templateId: row.templateId } : {}),
+    visibility: row.visibility ?? 'team',
+    ownerUserId: row.ownerUserId ?? null,
+    ownerName: profile?.displayName ?? null,
+    ownerAvatarUrl: profile?.avatarUrl ?? null,
+    ...(actorUserId !== undefined ? { isOwner: row.ownerUserId ? row.ownerUserId === actorUserId : true } : {}),
+    ...(row.revision?.trim() ? { revision: row.revision.trim() } : {}),
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     ...(row.trashedAt ? { trashedAt: row.trashedAt.getTime() } : {}),
   };
 }
 
-function toProjectSummaryDetail(row: typeof projects.$inferSelect): ProjectSummaryDetail {
+function toProjectSummaryDetail(
+  row: typeof projects.$inferSelect,
+  actorUserId?: string,
+  ownerProfiles?: ReadonlyMap<string, OwnerProfile>,
+): ProjectSummaryDetail {
+  const profile = row.ownerUserId ? ownerProfiles?.get(row.ownerUserId) : undefined;
   return {
     id: row.id,
     sessionId: row.sessionId,
@@ -230,6 +276,11 @@ function toProjectSummaryDetail(row: typeof projects.$inferSelect): ProjectSumma
     reviews: Array.isArray(row.reviews) ? row.reviews : [],
     trashed: row.trashed,
     trashedAt: row.trashedAt ? row.trashedAt.getTime() : null,
+    visibility: row.visibility ?? 'team',
+    ownerUserId: row.ownerUserId ?? null,
+    ownerName: profile?.displayName ?? null,
+    ownerAvatarUrl: profile?.avatarUrl ?? null,
+    ...(actorUserId !== undefined ? { isOwner: row.ownerUserId ? row.ownerUserId === actorUserId : true } : {}),
     createdAt: row.createdAt.getTime(),
     openedAt: row.openedAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
@@ -291,7 +342,11 @@ export class WorkspaceService {
       .from(projects)
       .where(eq(projects.workspaceId, ctx.workspaceId))
       .orderBy(desc(projects.createdAt), asc(projects.id));
-    const projectRows = agentFilter ? workspaceProjectRows.filter(agentFilter) : workspaceProjectRows;
+    const visibleWorkspaceProjects = workspaceProjectRows.filter((row) =>
+      canReadWorkspaceResource(ctx, row),
+    );
+    const projectRows = agentFilter ? visibleWorkspaceProjects.filter(agentFilter) : visibleWorkspaceProjects;
+    const hidePrivateHiddenSessions = visibleWorkspaceProjects.length < workspaceProjectRows.length;
 
     const sessionRows = await this.db
       .select()
@@ -316,9 +371,11 @@ export class WorkspaceService {
     const creativeSessions: CreativeSession[] = [];
     for (const sess of sessionRows) {
       const artifacts = (projectsBySession.get(sess.id) ?? []).map(projectArtifact);
-      if (agentFilter && artifacts.length === 0) continue;
+      if ((agentFilter || hidePrivateHiddenSessions) && artifacts.length === 0) continue;
       const activeArtifactId =
-        agentFilter && !artifacts.some((a) => a.id === sess.activeArtifactId) ? artifacts[0].id : sess.activeArtifactId;
+        (agentFilter || hidePrivateHiddenSessions) && !artifacts.some((a) => a.id === sess.activeArtifactId)
+          ? artifacts[0].id
+          : sess.activeArtifactId;
       const fullSession: CreativeSession = {
         id: sess.id,
         title: sess.title,
@@ -343,10 +400,12 @@ export class WorkspaceService {
         ? wsRow.activeSessionId
         : creativeSessions[0]?.id) ?? undefined;
 
+    const ownerProfiles = await loadOwnerProfiles(this.db, projectRows.map((p) => p.ownerUserId));
+
     return {
       activeId,
-      projects: activeProjects.map(toSavedProject),
-      trashedProjects: trashedProjects.map(toSavedProject),
+      projects: activeProjects.map((row) => toSavedProject(row, ctx.userId, ownerProfiles)),
+      trashedProjects: trashedProjects.map((row) => toSavedProject(row, ctx.userId, ownerProfiles)),
       sessions: creativeSessions,
       ...(activeSessionId ? { activeSessionId } : {}),
     };
@@ -358,7 +417,8 @@ export class WorkspaceService {
       allowTrashed: options.allowTrashed ?? true,
       auth: ctx,
     });
-    return toProjectSummaryDetail(row);
+    const ownerProfiles = await loadOwnerProfiles(this.db, [row.ownerUserId]);
+    return toProjectSummaryDetail(row, ctx.userId, ownerProfiles);
   }
 
   /**
@@ -497,7 +557,24 @@ export class WorkspaceService {
             applied: false,
           });
         }
-        // The new project is auto-granted, so it must not open someone else's conversation to the agent.
+        // The new project is auto-granted, so it must not open someone else's conversation to the agent
+        // or let a teammate attach a readable project to another member's private/unowned session (OPEND-8266).
+        const existingSessionProjects = await tx
+          .select()
+          .from(projects)
+          .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, input.sessionId)));
+        if (existingSessionProjects.length > 0) {
+          const readable = existingSessionProjects.filter((row) => canReadWorkspaceResource(ctx, row));
+          if (readable.length === 0) {
+            throw sessionNotFound(input.sessionId);
+          }
+          if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+            throw new CloudError('FORBIDDEN', 'Only the session owner can attach a project to this session.', {
+              status: 403,
+              applied: false,
+            });
+          }
+        }
         await assertAgentSessionAccess(tx, ctx, input.sessionId);
         sessionId = sessRows[0].id;
       } else {
@@ -523,12 +600,15 @@ export class WorkspaceService {
       );
       const artifactId = randomUUID();
 
+      const visibility = resolveVisibilityForWorkspace(input.visibility, ctx.workspaceType);
       const [createdProject] = await tx
         .insert(projects)
         .values(
           asInsert(projects, {
             workspaceId: ctx.workspaceId,
             ownerUserId: ctx.userId,
+            ownerMemberId: ctx.amrWorkspaceMemberId ?? null,
+            visibility,
             sessionId,
             artifactId,
             title,
@@ -775,6 +855,80 @@ export class WorkspaceService {
     return toProjectSummaryDetail(updated);
   }
 
+  /** Update a project's workspace visibility (`private` | `team`) inside a team workspace. */
+  async updateProjectVisibility(
+    ctx: AuthContext,
+    projectId: string,
+    requestedVisibility: unknown,
+  ): Promise<ProjectSummaryDetail> {
+    const nextVisibility = resolveVisibilityForWorkspace(requestedVisibility, ctx.workspaceType);
+    const updated = await this.db.transaction(async (tx) => {
+      const project = await loadProjectOrThrow(tx, ctx.workspaceId, projectId, {
+        allowTrashed: false,
+        forUpdate: true,
+        auth: ctx,
+      });
+      if (!canManageWorkspaceResourceVisibility(ctx, project)) {
+        throw new CloudError(
+          'FORBIDDEN',
+          'Only the project owner can change project visibility.',
+          { status: 403, applied: false },
+        );
+      }
+      const now = new Date();
+      let nextSessionId = project.sessionId;
+      // Shared-session isolation (OPEND-8266 review #06): when a Motion project becomes private,
+      // detach it into a dedicated session if other projects still share its current session so
+      // teammates reading shared project Y can never view private project X's future messages.
+      if (nextVisibility === 'private' && project.sessionId) {
+        const siblingRows = await tx
+          .select({ id: projects.id })
+          .from(projects)
+          .where(
+            and(
+              eq(projects.workspaceId, ctx.workspaceId),
+              eq(projects.sessionId, project.sessionId),
+              sql`${projects.id} <> ${project.id}`,
+            ),
+          )
+          .limit(1);
+        if (siblingRows.length > 0) {
+          const [detachedSession] = await tx
+            .insert(sessions)
+            .values(
+              asInsert(sessions, {
+                workspaceId: ctx.workspaceId,
+                title: project.title,
+                activeArtifactId: project.artifactId,
+                openedAt: now,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            )
+            .returning({ id: sessions.id });
+          if (detachedSession) {
+            nextSessionId = detachedSession.id;
+          }
+        }
+      }
+      const [row] = await tx
+        .update(projects)
+        .set(
+          asUpdate(projects, {
+            visibility: nextVisibility,
+            sessionId: nextSessionId,
+            updatedAt: now,
+          }),
+        )
+        .where(and(eq(projects.id, project.id), eq(projects.workspaceId, ctx.workspaceId)))
+        .returning();
+      return row;
+    });
+    this.onCatalogChange?.(ctx.workspaceId);
+    const ownerProfiles = await loadOwnerProfiles(this.db, [updated.ownerUserId]);
+    return toProjectSummaryDetail(updated, ctx.userId, ownerProfiles);
+  }
+
   /** Rename a project with optional `expectedTitle` concurrency check & `requestId` idempotency. */
   async renameProject(
     ctx: AuthContext,
@@ -818,6 +972,7 @@ export class WorkspaceService {
         allowTrashed: false,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       if (input.expectedTitle !== undefined && project.title !== input.expectedTitle) {
@@ -929,6 +1084,7 @@ export class WorkspaceService {
         allowTrashed: true,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       const activeProjects = await tx
@@ -1054,6 +1210,7 @@ export class WorkspaceService {
         allowTrashed: true,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       const now = new Date();
@@ -1158,6 +1315,7 @@ export class WorkspaceService {
         allowTrashed: true,
         forUpdate: true,
         auth: ctx,
+        requireWrite: true,
       });
 
       if (!project.trashed) {
@@ -1423,10 +1581,11 @@ export class WorkspaceService {
       .from(projects)
       .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sess.id)))
       .orderBy(asc(projects.createdAt));
+    const readableProjectRows = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
     const agentFilter = await agentProjectFilter(this.db, ctx);
-    const projRows = agentFilter ? sessionProjectRows.filter(agentFilter) : sessionProjectRows;
-    // The conversation belongs to its projects: agents need a grant on at least one of them.
-    if (agentFilter && sessionProjectRows.length > 0 && projRows.length === 0) throw sessionNotFound(sessionId);
+    const projRows = agentFilter ? readableProjectRows.filter(agentFilter) : readableProjectRows;
+    // The conversation belongs to its projects: callers must be allowed to read at least one of them.
+    if (sessionProjectRows.length > 0 && projRows.length === 0) throw sessionNotFound(sessionId);
 
     const msgRows = await this.db
       .select()
@@ -1438,9 +1597,9 @@ export class WorkspaceService {
       .filter((p) => !p.trashed)
       .map(projectArtifact);
     const activeArtifactId =
-      agentFilter && !activeArtifacts.some((a) => a.id === sess.activeArtifactId)
-        ? activeArtifacts[0]?.id
-        : sess.activeArtifactId;
+      activeArtifacts.some((a) => a.id === sess.activeArtifactId)
+        ? sess.activeArtifactId
+        : (activeArtifacts[0]?.id ?? (sessionProjectRows.length === 0 ? sess.activeArtifactId : undefined));
 
     return {
       id: sess.id,
@@ -1533,6 +1692,21 @@ export class WorkspaceService {
     await assertAgentSessionAccess(this.db, ctx, sessionId);
     const clean = safeTitle(title);
 
+    const sessionProjectRows = await this.db
+      .select()
+      .from(projects)
+      .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sessionId)));
+    if (sessionProjectRows.length > 0) {
+      const readable = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
+      if (readable.length === 0) throw sessionNotFound(sessionId);
+      if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+        throw new CloudError('FORBIDDEN', 'Only the project owner can rename this session.', {
+          status: 403,
+          applied: false,
+        });
+      }
+    }
+
     const rows = await this.db
       .update(sessions)
       .set(asUpdate(sessions, { title: clean, updatedAt: new Date() }))
@@ -1577,25 +1751,47 @@ export class WorkspaceService {
         });
       }
 
-      const projRows = await tx
+      const sessionProjectRows = await tx
         .select()
         .from(projects)
-        .where(
-          and(
-            eq(projects.workspaceId, ctx.workspaceId),
-            eq(projects.sessionId, sess.id),
-            eq(projects.trashed, false),
-            editor && projectId ? eq(projects.id, projectId) : undefined,
-          ),
-        )
+        .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sessionId)));
+      if (sessionProjectRows.length > 0) {
+        const readable = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
+        if (readable.length === 0) {
+          throw sessionNotFound(sessionId);
+        }
+        if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+          throw new CloudError('FORBIDDEN', 'Only the project owner can post messages to this session.', {
+            status: 403,
+            applied: false,
+          });
+        }
+      }
+
+      const allSessionProjects = await tx
+        .select()
+        .from(projects)
+        .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sess.id)))
         .orderBy(desc(projects.openedAt));
+      const readableSessionProjects = allSessionProjects.filter((row) => canReadWorkspaceResource(ctx, row));
+      if (allSessionProjects.length > 0 && readableSessionProjects.length === 0) {
+        throw sessionNotFound(sessionId);
+      }
+
+      const projRows = readableSessionProjects.filter(
+        (row) => !row.trashed && (!editor || !projectId || row.id === projectId),
+      );
 
       // Agents never get an ungranted project chosen for them; one they name still fails its grant check.
       const agentFilter = await agentProjectFilter(tx, ctx);
       if (agentFilter && projectId === undefined) await assertAgentSessionAccess(tx, ctx, sess.id);
       const candidates = agentFilter ? projRows.filter(agentFilter) : projRows;
+      const requestedProj = projectId ? projRows.find((p) => p.id === projectId) : undefined;
+      if (projectId !== undefined && !requestedProj) {
+        throw new CloudError('PROJECT_NOT_FOUND', 'Project is unavailable in this session.', { status: 404, applied: false });
+      }
       const activeProj =
-        (projectId ? projRows.find((p) => p.id === projectId) : undefined) ??
+        requestedProj ??
         candidates.find((p) => p.artifactId === sess.activeArtifactId) ??
         candidates[0] ??
         null;
@@ -1686,6 +1882,23 @@ export class WorkspaceService {
           status: 404,
           applied: false,
         });
+      }
+
+      const sessionProjectRows = await tx
+        .select()
+        .from(projects)
+        .where(and(eq(projects.workspaceId, ctx.workspaceId), eq(projects.sessionId, sessionId)));
+      if (sessionProjectRows.length > 0) {
+        const readable = sessionProjectRows.filter((row) => canReadWorkspaceResource(ctx, row));
+        if (readable.length === 0) {
+          throw sessionNotFound(sessionId);
+        }
+        if (!readable.some((row) => canWriteWorkspaceResource(ctx, row))) {
+          throw new CloudError('FORBIDDEN', 'Only the project owner can post messages to this session.', {
+            status: 403,
+            applied: false,
+          });
+        }
       }
 
       const existing = await tx

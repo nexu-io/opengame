@@ -15,7 +15,8 @@ export const MODEL_HUB_MATCHERS: Record<ModelHubId, { modelPattern: RegExp; pref
     preferredPattern: /nano[\s._/-]*banana[\s._/-]*3(?!\d|\.\d)(?!.*lite)/i,
   },
   'happywan': {
-    modelPattern: /happy[\s._/-]*wan/i,
+    modelPattern: /(?:happy[\s._/-]*wan|(?:^|[\s:/._-])wan(?:[\s._/-]*v?\d|\b))/i,
+    preferredPattern: /happy[\s._/-]*wan/i,
   },
   'seedance-2-5': {
     modelPattern: /seedance[\s._/-]*v?2[.\s_-]5(?!\d|\.\d)/i,

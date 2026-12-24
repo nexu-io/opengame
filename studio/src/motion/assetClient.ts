@@ -301,3 +301,44 @@ async function uploadCloudLibraryAsset(
     throw new AssetUploadError('unknown');
   }
 }
+
+function inferAssetNameFromUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const tail = parsed.pathname.split('/').filter(Boolean).pop();
+    if (tail) return decodeURIComponent(tail).slice(0, 120);
+  } catch {
+    // fail-open: invalid URL strings fall back to the default asset name.
+  }
+  return 'Imported asset';
+}
+
+export async function importLibraryAssetFromUrl({
+  url,
+  name,
+}: {
+  url: string;
+  name?: string;
+}): Promise<{ assetId?: string; jobId?: string; state?: string }> {
+  const trimmedUrl = url.trim();
+  const resolvedName = (name?.trim() || inferAssetNameFromUrl(trimmedUrl)).slice(0, 120);
+  const payload = await gatewayRequest<{ assetId?: string; jobId?: string; state?: string }>(
+    'assets/import-url',
+    'POST',
+    {
+      url: trimmedUrl,
+      name: resolvedName,
+      requestId: crypto.randomUUID(),
+    },
+  );
+  invalidateAssetListCache();
+  return payload;
+}
+
+export async function deleteLibraryAssetVersion(assetId: string, versionId: string): Promise<void> {
+  await gatewayRequest<void>(
+    `assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}`,
+    'DELETE',
+  );
+  invalidateAssetListCache();
+}

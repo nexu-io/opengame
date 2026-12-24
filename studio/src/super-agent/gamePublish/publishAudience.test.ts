@@ -27,13 +27,13 @@ describe('publishAudience', () => {
     expect(resolvePublishMarket('zh-Hans', { localeExplicit: true, ipCountry: 'DE', timeZone: 'Europe/Berlin', languages: ['de-DE'] })).toBe('cn');
   });
 
-  it('does not treat readLocale() unsupported-language zh-CN fallback as an explicit China choice', () => {
+  it('falls back to English without treating unsupported browser languages as an explicit choice (OPEND-8526)', () => {
     Object.defineProperty(navigator, 'languages', { value: ['nl-NL', 'nl'], configurable: true });
     Object.defineProperty(navigator, 'language', { value: 'nl-NL', configurable: true });
     const choice = readLocaleChoice();
-    expect(choice).toEqual({ locale: 'zh-CN', explicit: false });
+    expect(choice).toEqual({ locale: 'en', explicit: false });
 
-    // Overseas visitors whose browser language falls back to zh-CN still resolve via IP / timezone / languages.
+    // Overseas visitors whose browser language falls back to English still resolve via IP / timezone / languages.
     expect(resolvePublishMarket(choice.locale, { localeExplicit: choice.explicit, ipCountry: 'NL', timeZone: 'Europe/Amsterdam', languages: ['nl-NL'] })).toBe('global');
     expect(resolvePublishMarket(choice.locale, { localeExplicit: choice.explicit, ipCountry: null, timeZone: 'Europe/Warsaw', languages: ['pl-PL'] })).toBe('global');
     expect(resolvePublishMarket(choice.locale, { localeExplicit: choice.explicit, ipCountry: null, timeZone: 'UTC', languages: ['vi-VN'] })).toBe('global');

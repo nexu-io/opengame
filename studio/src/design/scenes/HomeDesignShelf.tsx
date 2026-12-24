@@ -5,7 +5,6 @@ import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { Skeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { currentReturnToPath } from '../../motion/authRecoveryStore';
 import { isCloudWebMode, openEntitlementModal, type EntitlementGateReason } from '../../motion/entitlementModalBus';
 import { ExploreShelf } from '../../motion/ExploreShelf';
@@ -15,11 +14,12 @@ import { trackV2ElementClicked } from '../../motion/trackingV2';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
-import { DesignApiError, designClient } from '../designClient';
+import { DesignApiError, designClient, setPendingDesignRecreateTemplate } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
 import '../design.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
 /** One screen on home: two rows of the four-column template grid (CSS trims to two rows on narrower grids). */
 const HOME_LIMIT = 8;
@@ -110,21 +110,22 @@ export function HomeDesignShelf({ active, onSelectDesignScene, onOpenProject }: 
     action="All templates" onOpen={openAll}>
     <div className="om-studio-template-grid">
       {!templates && !failed && Array.from({ length: HOME_LIMIT }, (_, index) => <Skeleton key={index} />)}
-      <HomeDesignCards active={active} items={items} onOpenProject={onOpenProject}
+      <HomeDesignCards active={active} items={items} onOpenProject={onOpenProject} onSelectDesignScene={onSelectDesignScene}
         onPreview={(template, index) => reportCreativeClick('explore', 'explore_feed', 'open_template',
           { studio: 'design', scene: template.scenario, template: template.id, position: index + 1 })} />
     </div>
     {templates && !items.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {failed && <p className="om-muted" role="alert">{t('Templates could not be loaded.')}</p>}
-    {templates && items.length >= HOME_LIMIT && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
-      {t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+    {templates && items.length >= HOME_LIMIT && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={openAll}>
+      {t('View all')}<RiArrowRightLine size={16} /></Button>}
   </ExploreShelf>;
 }
 
-export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
+export function HomeDesignCards({ active, items, onOpenProject, onSelectDesignScene, onPreview }: {
   active: boolean;
   items: DesignTemplateSummary[];
   onOpenProject: (projectId: string, template: DesignTemplateSummary) => void;
+  onSelectDesignScene?: (scene: DesignTabId) => void;
   onPreview?: (template: DesignTemplateSummary, index: number) => void;
 }) {
   const { t, locale } = useI18n();
@@ -186,6 +187,12 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
     await createProjectFromTemplate(template);
   };
   const useWithAgent = async (template: DesignTemplateSummary) => {
+    if (onSelectDesignScene) {
+      setPendingDesignRecreateTemplate(template);
+      setPreviewIdx(null);
+      onSelectDesignScene(template.scenario);
+      return;
+    }
     const prompt = designBriefPrompt({
       scenario: template.scenario,
       brief: template.examplePrompt || `Adapt the "${template.title}" template for my project.`,

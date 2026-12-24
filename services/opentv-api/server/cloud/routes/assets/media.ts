@@ -1,0 +1,414 @@
+import type { Context } from 'hono';
+import type { Pool } from 'pg';
+import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import type { CloudEnv } from '../../auth/session.ts';
+import { blobKey, type Storage } from '../../storage/index.ts';
+import { tvProjectReadableSql } from '../projects/common.ts';
+
+// Only assets(db, storage) receives the store in the fixed route registry.
+// Scope the sibling project/material file handlers to that same application pool.
+export const stores = new WeakMap<Pool, Storage>();
+
+export type Media = { blob_sha256: string | null; remote_cdn_url?: string | null; size_bytes?: string };
+
+function remote(media: Media) {
+  const url = media.remote_cdn_url && URL.parse(media.remote_cdn_url);
+  return url && url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
+}
+
+/**
+ * Builds an RFC 5987 `Content-Disposition: attachment` header value safe against
+ * header injection, quotes, path traversal, lone UTF-16 surrogates, and non-ASCII
+ * filenames (OPEND-8372).
+ */
+export function formatAttachmentDisposition(rawFilename: string): string {
+  const cleaned = rawFilename
+    .toWellFormed()
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .split(/[\\/]/)
+    .pop()
+    ?.trim() ?? '';
+  const leaf = Array.from(cleaned).slice(0, 180).join('').toWellFormed() || 'download';
+  const asciiFallback = leaf
+    .replace(/["\\;]/g, '_')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim() || 'download';
+  const encoded = encodeURIComponent(leaf).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+const AMZ_DATE_RE = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+
+export function computeSignedUrlExpiresAt(url: string, fallbackSeconds = 900, nowMs = Date.now()): string {
+  try {
+    const parsed = new URL(url);
+    const amzExpires = Number(parsed.searchParams.get('X-Amz-Expires'));
+    const expiresSec = Number.isFinite(amzExpires) && amzExpires > 0 ? amzExpires : fallbackSeconds;
+    const amzDate = parsed.searchParams.get('X-Amz-Date');
+    const match = amzDate ? AMZ_DATE_RE.exec(amzDate) : null;
+    if (match) {
+      const signedAtMs = Date.UTC(
+        Number(match[1]),
+        Number(match[2]) - 1,
+        Number(match[3]),
+        Number(match[4]),
+        Number(match[5]),
+        Number(match[6]),
+      );
+      if (Number.isFinite(signedAtMs)) {
+        return new Date(signedAtMs + expiresSec * 1000).toISOString();
+      }
+    }
+    return new Date(nowMs + expiresSec * 1000).toISOString();
+  } catch {
+    // fail-open: non-URL test stubs fall back to relative TTL
+    return new Date(nowMs + fallbackSeconds * 1000).toISOString();
+  }
+}
+
+export async function signed(
+  store: Storage,
+  workspace: string,
+  media: Media,
+  options?: { downloadFilename?: string },
+) {
+  const responseContentDisposition = options?.downloadFilename
+    ? formatAttachmentDisposition(options.downloadFilename)
+    : undefined;
+  const url = media.blob_sha256
+    ? await store.signGet(
+        blobKey(workspace, media.blob_sha256),
+        responseContentDisposition ? { responseContentDisposition } : undefined,
+      )
+    : remote(media);
+  if (!url) return;
+  return {
+    url,
+    expiresAt: media.blob_sha256 ? computeSignedUrlExpiresAt(url, 900) : new Date(Date.now() + 900 * 1000).toISOString(),
+    attachmentReady: Boolean(media.blob_sha256 && responseContentDisposition),
+  };
+}
+
+export async function file(c: Context<CloudEnv>, db: Pool, media?: Media, fallbackFilename?: string) {
+  if (!media) return c.body(null, 404);
+  const workspace = c.get('actor').workspaceId;
+  const store = stores.get(db);
+  if (!store) throw new Error('Missing application storage');
+  // Hono dispatches HEAD through GET. A CDN-only row denotes an available
+  // catalog reference. Do not turn existence checks into server-side URL fetches.
+  if (c.req.method === 'HEAD') {
+    if (!media.blob_sha256) return c.body(null, remote(media) ? 200 : 404);
+    if (!await store.exists(blobKey(workspace, media.blob_sha256))) return c.body(null, 404);
+    if (media.size_bytes) c.header('Content-Length', media.size_bytes);
+    c.header('Content-Type', 'application/octet-stream');
+    return c.body(null, 200);
+  }
+  const downloadFlag = c.req.query('download')?.trim().toLowerCase();
+  const wantsDownload = downloadFlag === '1' || downloadFlag === 'true';
+  const requestedName = c.req.query('filename')?.trim();
+  const downloadFilename = wantsDownload ? (requestedName || fallbackFilename || 'download') : undefined;
+  const target = await signed(store, workspace, media, downloadFilename ? { downloadFilename } : undefined);
+  if (!target) return c.body(null, 404);
+  if (wantsDownload && !target.attachmentReady) {
+    // CDN-only catalog references cannot be signed with S3 ResponseContentDisposition;
+    // return an explicit status so callers never navigate an embedded iframe to a raw CDN URL.
+    return c.json({ error: 'REMOTE_ASSET_ATTACHMENT_UNAVAILABLE', url: target.url }, 422);
+  }
+  return c.redirect(target.url);
+}
+
+export const INTERNAL_ADAPT_PROJECT_ID = 'adapt-studio';
+const internalProjectId = INTERNAL_ADAPT_PROJECT_ID;
+const generatedAssetExtRe = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|png|jpe?g|webp|mp3|wav|m4a)$/i;
+
+export function normalizeGeneratedAssetId(assetId: string) {
+  return assetId.replace(generatedAssetExtRe, '$1');
+}
+
+export async function assetDownloadUrl(
+  c: Context<CloudEnv>,
+  db: Pool,
+  project: string,
+  asset?: string,
+  requestedFilename?: string,
+) {
+  if (!asset || project === internalProjectId) return c.body(null, 404);
+  const store = stores.get(db);
+  if (!store) throw new Error('Missing application storage');
+  const actor = c.get('actor');
+  const workspace = actor.workspaceId;
+  const normalized = normalizeGeneratedAssetId(asset);
+  const { rows } = await db.query<Media & { exact?: boolean }>(
+    `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
+      (a.asset_id = $3) AS exact
+    FROM tv_project_assets a
+    JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+    LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+      AND ${tvProjectReadableSql('p.', '$5', '$6')}
+    ORDER BY exact DESC LIMIT 1`,
+    [workspace, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+  );
+  if (!rows.length) return c.body(null, 404);
+  const filename = requestedFilename?.trim() || asset;
+  const target = await signed(store, workspace, rows[0], { downloadFilename: filename });
+  if (!target) return c.body(null, 404);
+  return c.json({
+    url: target.url,
+    expiresAt: target.expiresAt,
+    attachmentReady: target.attachmentReady,
+    filename,
+  });
+}
+
+export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string, asset?: string) {
+  if (!asset || project === internalProjectId) return c.body(null, 404);
+  const actor = c.get('actor');
+  const normalized = normalizeGeneratedAssetId(asset);
+  const { rows } = await db.query<Media & { exact?: boolean }>(
+    `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
+      (a.asset_id = $3) AS exact
+    FROM tv_project_assets a
+    JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+    LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+    WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+      AND ${tvProjectReadableSql('p.', '$5', '$6')}
+    ORDER BY exact DESC LIMIT 1`,
+    [actor.workspaceId, project, asset, normalized, actor.workspaceType ?? 'personal', actor.memberId],
+  );
+  return file(c, db, rows[0], asset);
+}
+
+export type CloudAssetMetadata = {
+  kind: 'image' | 'video' | 'audio' | 'script' | 'model3d' | 'other';
+  mimeType?: string;
+  name?: string;
+  relativePath?: string;
+  category?: string;
+  prompt?: string;
+  source?: 'generated' | 'uploaded';
+  canvasId?: string;
+};
+
+const EXT_METADATA: Record<string, { kind: CloudAssetMetadata['kind']; mimeType: string }> = {
+  png: { kind: 'image', mimeType: 'image/png' },
+  jpg: { kind: 'image', mimeType: 'image/jpeg' },
+  jpeg: { kind: 'image', mimeType: 'image/jpeg' },
+  webp: { kind: 'image', mimeType: 'image/webp' },
+  gif: { kind: 'image', mimeType: 'image/gif' },
+  svg: { kind: 'image', mimeType: 'image/svg+xml' },
+  mp4: { kind: 'video', mimeType: 'video/mp4' },
+  webm: { kind: 'video', mimeType: 'video/webm' },
+  mov: { kind: 'video', mimeType: 'video/quicktime' },
+  mp3: { kind: 'audio', mimeType: 'audio/mpeg' },
+  wav: { kind: 'audio', mimeType: 'audio/wav' },
+  m4a: { kind: 'audio', mimeType: 'audio/mp4' },
+  aac: { kind: 'audio', mimeType: 'audio/aac' },
+  ogg: { kind: 'audio', mimeType: 'audio/ogg' },
+  srt: { kind: 'script', mimeType: 'application/x-subrip' },
+  vtt: { kind: 'script', mimeType: 'text/vtt' },
+  txt: { kind: 'script', mimeType: 'text/plain' },
+  md: { kind: 'script', mimeType: 'text/markdown' },
+  json: { kind: 'script', mimeType: 'application/json' },
+  glb: { kind: 'model3d', mimeType: 'model/gltf-binary' },
+  gltf: { kind: 'model3d', mimeType: 'model/gltf+json' },
+};
+
+const DEFAULT_MIME_BY_KIND: Record<CloudAssetMetadata['kind'], string | undefined> = {
+  image: 'image/png',
+  video: 'video/mp4',
+  audio: 'audio/mpeg',
+  script: 'text/plain',
+  model3d: 'model/gltf-binary',
+  other: undefined,
+};
+
+const DEFAULT_EXT_BY_KIND: Record<CloudAssetMetadata['kind'], string> = {
+  image: '.png',
+  video: '.mp4',
+  audio: '.mp3',
+  script: '.txt',
+  model3d: '.glb',
+  other: '',
+};
+
+function inferFromPath(value: string | null | undefined): { kind: CloudAssetMetadata['kind']; mimeType: string } | undefined {
+  if (!value) return undefined;
+  const clean = value.split(/[?#]/)[0] ?? '';
+  const match = /\.([a-z0-9]{2,5})$/i.exec(clean);
+  if (!match) return undefined;
+  return EXT_METADATA[match[1].toLowerCase()];
+}
+
+function normalizeAssetKind(value: unknown): CloudAssetMetadata['kind'] | undefined {
+  if (typeof value !== 'string') return undefined;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'image' || lower === 'video' || lower === 'audio' || lower === 'script' || lower === 'model3d') {
+    return lower;
+  }
+  if (lower === 'editor' || lower === 'stitch') return 'video';
+  if (lower === 'text') return 'script';
+  return undefined;
+}
+
+export function extractCanvasAssetMetadata(
+  rows: Array<{ projectId: string; canvasId: string; graph: Record<string, unknown> | null }>,
+): Map<string, CloudAssetMetadata> {
+  const index = new Map<string, CloudAssetMetadata>();
+  const record = (
+    projectId: string,
+    canvasId: string,
+    rawAsset: unknown,
+    fallbackKind: CloudAssetMetadata['kind'] | undefined,
+    source: 'generated' | 'uploaded',
+    nodePrompt?: string,
+  ) => {
+    if (!rawAsset || typeof rawAsset !== 'object') return;
+    const item = rawAsset as Record<string, unknown>;
+    const rawRel = typeof item.relativePath === 'string' ? item.relativePath.trim() : '';
+    const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+    const leaf = (rawRel || rawId).split('/').pop() ?? '';
+    if (!leaf || /^https?:\/\//i.test(leaf)) return;
+    const normalized = normalizeGeneratedAssetId(leaf);
+    const inferred = inferFromPath(rawRel) ?? inferFromPath(rawId) ?? inferFromPath(typeof item.name === 'string' ? item.name : '');
+    const kind = normalizeAssetKind(item.kind) ?? inferred?.kind ?? fallbackKind ?? 'other';
+    const mimeType =
+      (typeof item.mimeType === 'string' && item.mimeType.trim())
+      || inferred?.mimeType
+      || DEFAULT_MIME_BY_KIND[kind];
+    const name =
+      (typeof item.name === 'string' && item.name.trim())
+      || (rawRel ? rawRel.split('/').pop() : undefined)
+      || (DEFAULT_EXT_BY_KIND[kind] && !leaf.includes('.') ? `${leaf}${DEFAULT_EXT_BY_KIND[kind]}` : leaf);
+    const category = typeof item.category === 'string' && item.category.trim() ? item.category.trim() : undefined;
+    const prompt =
+      (typeof item.prompt === 'string' && item.prompt.trim())
+      || (nodePrompt && nodePrompt.trim())
+      || undefined;
+    const meta: CloudAssetMetadata = {
+      kind,
+      ...(mimeType ? { mimeType } : {}),
+      ...(name ? { name } : {}),
+      ...(rawRel ? { relativePath: rawRel } : {}),
+      ...(category ? { category } : {}),
+      ...(prompt ? { prompt } : {}),
+      source,
+      canvasId,
+    };
+    for (const candidateKey of new Set([leaf, normalized])) {
+      const composite = `${projectId}:${candidateKey}`;
+      const existing = index.get(composite);
+      if (!existing || (existing.kind === 'other' && meta.kind !== 'other')) {
+        index.set(composite, meta);
+      }
+    }
+  };
+
+  for (const row of rows) {
+    const nodes = Array.isArray(row.graph?.nodes) ? row.graph.nodes : [];
+    for (const rawNode of nodes) {
+      if (!rawNode || typeof rawNode !== 'object') continue;
+      const node = rawNode as { type?: unknown; data?: Record<string, unknown> };
+      const data = node.data && typeof node.data === 'object' ? node.data : {};
+      const nodeKind = normalizeAssetKind(node.type ?? data.kind);
+      const nodePrompt = typeof data.prompt === 'string' ? data.prompt : undefined;
+      if (Array.isArray(data.outputAssets)) {
+        for (const item of data.outputAssets) record(row.projectId, row.canvasId, item, nodeKind, 'generated', nodePrompt);
+      }
+      if (Array.isArray(data.takeHistory)) {
+        for (const take of data.takeHistory) {
+          if (take && typeof take === 'object' && Array.isArray((take as { outputAssets?: unknown }).outputAssets)) {
+            for (const item of (take as { outputAssets: unknown[] }).outputAssets) {
+              record(row.projectId, row.canvasId, item, nodeKind, 'generated', nodePrompt);
+            }
+          }
+        }
+      }
+      if (Array.isArray(data.inputAssets)) {
+        for (const item of data.inputAssets) record(row.projectId, row.canvasId, item, undefined, 'uploaded');
+      }
+    }
+  }
+  return index;
+}
+
+export async function listAssets(
+  db: Pool,
+  actorOrWorkspace: Pick<WorkspaceActor, 'workspaceId' | 'memberId' | 'workspaceType'> | string,
+  project?: string,
+  prefix = '',
+) {
+  if (project === internalProjectId) return [];
+  const workspace = typeof actorOrWorkspace === 'string' ? actorOrWorkspace : actorOrWorkspace.workspaceId;
+  const wsType = typeof actorOrWorkspace === 'string' ? 'personal' : (actorOrWorkspace.workspaceType ?? 'personal');
+  const memberId = typeof actorOrWorkspace === 'string' ? '' : actorOrWorkspace.memberId;
+  const { rows } = await db.query<{
+    projectId: string;
+    projectName: string;
+    assetId: string;
+    blobSha256: string | null;
+    remoteCdnUrl: string | null;
+    sizeBytes: string | null;
+    createdAt: string;
+  }>(`SELECT a.project_id AS "projectId", p.title AS "projectName",
+    a.asset_id AS "assetId", a.blob_sha256 AS "blobSha256", a.remote_cdn_url AS "remoteCdnUrl",
+    b.size_bytes::text AS "sizeBytes", p.created_at AS "createdAt"
+    FROM tv_project_assets a
+    JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+    LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
+    WHERE a.workspace_id = $1 AND a.project_id <> $3 AND ($2::text IS NULL OR a.project_id = $2)
+      AND ${tvProjectReadableSql('p.', '$4', '$5')}
+    ORDER BY p.created_at DESC, a.project_id, a.asset_id`,
+    [workspace, project ?? null, internalProjectId, wsType, memberId]);
+
+  if (!rows.length) return [];
+
+  const projectIds = [...new Set(rows.map(r => r.projectId))];
+  const canvasRes = await db.query<{ projectId: string; canvasId: string; graph: Record<string, unknown> | null }>(
+    `SELECT project_id AS "projectId", canvas_id AS "canvasId", graph
+     FROM tv_canvases
+     WHERE workspace_id = $1 AND project_id = ANY($2::text[])`,
+    [workspace, projectIds],
+  );
+  const metadataByKey = extractCanvasAssetMetadata(canvasRes.rows);
+  const store = stores.get(db);
+
+  return Promise.all(
+    rows.map(async row => {
+      const normalized = normalizeGeneratedAssetId(row.assetId);
+      const fromCanvas =
+        metadataByKey.get(`${row.projectId}:${row.assetId}`)
+        ?? metadataByKey.get(`${row.projectId}:${normalized}`);
+      const fromExt = inferFromPath(row.assetId) ?? inferFromPath(row.remoteCdnUrl);
+      const kind = fromCanvas?.kind ?? fromExt?.kind ?? 'other';
+      const mimeType = fromCanvas?.mimeType ?? fromExt?.mimeType ?? DEFAULT_MIME_BY_KIND[kind];
+      const ext = DEFAULT_EXT_BY_KIND[kind];
+      const displayName =
+        fromCanvas?.name
+        ?? (ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId);
+      const relativePath = fromCanvas?.relativePath ?? displayName;
+      let previewUrl = row.remoteCdnUrl ?? `${prefix}/api/opentv/assets/${encodeURIComponent(row.projectId)}/${encodeURIComponent(row.assetId)}/file`;
+      if (store && (row.blobSha256 || row.remoteCdnUrl)) {
+        const signedEntry = await signed(store, workspace, {
+          blob_sha256: row.blobSha256,
+          remote_cdn_url: row.remoteCdnUrl,
+        }).catch(() => undefined);
+        if (signedEntry?.url) previewUrl = signedEntry.url;
+      }
+      return {
+        ...row,
+        kind,
+        ...(mimeType ? { mimeType } : {}),
+        name: displayName,
+        relativePath,
+        source: fromCanvas?.source ?? (fromCanvas ? 'generated' : 'uploaded'),
+        ...(fromCanvas?.category ? { category: fromCanvas.category } : {}),
+        ...(fromCanvas?.prompt ? { prompt: fromCanvas.prompt } : {}),
+        ...(fromCanvas?.canvasId ? { canvasId: fromCanvas.canvasId } : {}),
+        url: previewUrl,
+        previewUrl,
+      };
+    }),
+  );
+}

@@ -51,4 +51,14 @@ describe('mountSessionProject (OPEND-6489)', () => {
     await assert.rejects(mountSessionProject(pilot, 'session-1', { projectId: 'motion-1', access: 'rw' }), code('project_binding_unverified'));
     assert.equal(pilot.calls.length, 0);
   });
+
+  it('passes remount=true without ever setting force when refreshing a mount (OPEND-8585)', async () => {
+    const pilot = client(input => ({ ...input, path: '/workspace/projects/game-1/', writable: true }));
+    await mountSessionProject(pilot, 'session-1', project, undefined, true);
+    assert.deepEqual(pilot.calls, [{
+      sessionId: 'session-1',
+      input: { shelfProjectId: 'shelf-1', name: 'game-1', access: 'rw', remount: true },
+    }]);
+    assert.equal('force' in pilot.calls[0].input, false, 'mountSessionProject must never set force');
+  });
 });

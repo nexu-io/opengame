@@ -1433,6 +1433,58 @@ describe('DesignProjectEditor', () => {
     }
   });
 
+  it('navigates the existing ScaledPreviewThumb iframe once when src updates across revisions instead of double-remounting', async () => {
+    vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb
+              active
+              src="/motion-api/design/raw/proj-live/index.html?rev=1"
+              title="Live Doc"
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const firstIframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(firstIframe).toBeTruthy();
+      expect(firstIframe.getAttribute('src')).toBe('/motion-api/design/raw/proj-live/index.html?rev=1&thumb=1');
+
+      await act(async () => {
+        firstIframe.dispatchEvent(new Event('load'));
+      });
+      expect(container.querySelector('.om-design-card-thumb')?.getAttribute('data-loaded')).toBe('true');
+
+      // Updating src to rev=2 should update the mounted iframe cleanly without bumping iframeEpoch.
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb
+              active
+              src="/motion-api/design/raw/proj-live/index.html?rev=2"
+              title="Live Doc"
+            />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+
+      const updatedIframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(updatedIframe).toBe(firstIframe);
+      expect(updatedIframe.getAttribute('src')).toBe('/motion-api/design/raw/proj-live/index.html?rev=2&thumb=1');
+
+      await act(async () => {
+        updatedIframe.dispatchEvent(new Event('load'));
+      });
+      expect(container.querySelector('.om-design-card-thumb')?.getAttribute('data-loaded')).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shares a single actions Popover across DesignProjectList cards and targets the clicked project', async () => {
     const projectA = { ...mockProject, id: 'proj-alpha', title: 'Alpha Concept' };
     const projectB = { ...mockProject, id: 'proj-beta', title: 'Beta Concept' };
@@ -1471,5 +1523,112 @@ describe('DesignProjectEditor', () => {
     });
 
     expect(duplicateSpy).toHaveBeenCalledWith('proj-beta');
+  });
+
+  it('keeps ScaledPreviewThumb on skeleton and notifies onAuthExpired once per src on om:thumb-auth-expired (OPEND-8724)', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const onAuthExpired = vi.fn();
+    try {
+      const oldSrc = 'https://preview.example.test/motion-api/design/raw/p1/~t/om_dpt_old.sig/index.html?rev=1';
+      const newSrc = 'https://preview.example.test/motion-api/design/raw/p1/~t/om_dpt_new.sig/index.html?rev=1';
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb active src={oldSrc} title="Portfolio" onAuthExpired={onAuthExpired} />
+          </I18nProvider>,
+        );
+      });
+
+      const host = container.querySelector<HTMLDivElement>('.om-design-card-thumb')!;
+      const iframe = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(host.dataset.loaded).toBe('false');
+
+      // Even if iframe load fires right around om:thumb-auth-expired, host stays unloaded and notifies once.
+      await act(async () => {
+        iframe.dispatchEvent(new Event('load'));
+      });
+      expect(host.dataset.loaded).toBe('true');
+
+      await act(async () => {
+        const emitAuthExpired = () => Reflect.apply(window.dispatchEvent, window, [
+          new MessageEvent('message', {
+            data: { type: 'om:thumb-auth-expired' },
+            source: iframe.contentWindow,
+          }),
+        ]);
+        emitAuthExpired();
+        emitAuthExpired();
+        iframe.dispatchEvent(new Event('load'));
+      });
+
+      expect(host.dataset.loaded).toBe('false');
+      expect(onAuthExpired).toHaveBeenCalledTimes(1);
+
+      // Once a fresh src arrives, loaded resets and succeeds normally.
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <ScaledPreviewThumb active src={newSrc} title="Portfolio" onAuthExpired={onAuthExpired} />
+          </I18nProvider>,
+        );
+      });
+      const freshFrame = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(freshFrame.getAttribute('src')).toBe(`${newSrc}&thumb=1`);
+      await act(async () => {
+        freshFrame.dispatchEvent(new Event('load'));
+      });
+      expect(host.dataset.loaded).toBe('true');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('bounds DesignProjectList om:thumb-auth-expired refreshes to at most 2 retries (OPEND-8724)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    let seq = 0;
+    const listSpy = vi.spyOn(designClient, 'listProjects').mockImplementation(async () => {
+      seq += 1;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const tok = `om_dpt_${btoa(JSON.stringify({ iat: nowSec, exp: nowSec + 3600 })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.r${seq}`;
+      return {
+        projects: [{
+          ...mockProject,
+          id: 'proj-list-auth',
+          previewBase: `https://preview.example.test/motion-api/design/raw/proj-list-auth/~t/${tok}/`,
+        }],
+        total: 1,
+      };
+    });
+    vi.spyOn(designClient, 'detectEditors').mockResolvedValue({ editors: [] });
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <DesignProjectList onOpen={vi.fn()} />
+          </I18nProvider>,
+        );
+        await Promise.resolve();
+      });
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      for (let i = 0; i < 4; i += 1) {
+        const frame = container.querySelector<HTMLIFrameElement>('iframe')!;
+        await act(async () => {
+          vi.advanceTimersByTime(11_000);
+          Reflect.apply(window.dispatchEvent, window, [
+            new MessageEvent('message', { data: { type: 'om:thumb-auth-expired' }, source: frame.contentWindow }),
+          ]);
+          await Promise.resolve();
+        });
+      }
+
+      // 1 initial load + at most 2 bounded auth-expired retries = 3 total calls.
+      expect(listSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

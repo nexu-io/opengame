@@ -549,9 +549,10 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
   it('5. enforces cross-Pod 60s balance circuit via shared Redis (zero ledger RPC on healthy path, fail-open fallback, worker trip/clear, billing refresh & TTL recovery)', async () => {
     resetMediaBalanceCircuitForTests();
     const sharedRedis = new FakeSharedRedis();
+    let hasBalance = false;
     const api = createLightweightCloudApi({
       balanceCircuitRedis: sharedRedis,
-      onBillingSummary: async () => ({ plan: 'plus', mediaEntitlement: 'included', hasBalance: true }),
+      onBillingSummary: async () => ({ plan: 'plus', mediaEntitlement: 'included', hasBalance }),
     });
 
     const healthyRes = await api.app.request(modelsGeneratePath, {
@@ -618,6 +619,7 @@ describe('OPEND-8056 & OPEND-8135: Image param compat, preflight guidance, cross
     assert.match(String(mcpDetails.instruction), /stop retrying/i);
 
     // Billing refresh confirming hasBalance=true clears the circuit across pods
+    hasBalance = true;
     const summaryRes = await api.app.request(accountPaths.summary);
     assert.equal(summaryRes.status, 200);
     assert.equal(await isMediaBalanceCircuitOpen(WID_A, { redis: sharedRedis }), false);

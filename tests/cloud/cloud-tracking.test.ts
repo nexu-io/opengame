@@ -58,7 +58,10 @@ import { classifyMediaGenerationFailure, processMediaGenerateJob } from '../../s
 import { verifyOAuthAccessToken } from '../../src/auth/oauth21.ts';
 import { createExternalGameTool } from '../../src/services/external-game-projects.ts';
 import { resolveAuthClientAppRaw } from '../../src/contracts/auth.ts';
-import type { CloudTrackingBridgeActor } from '../../shared/cloud-tracking-bridge.ts';
+import type {
+  CloudBridgeGenerationFinishedEvent,
+  CloudTrackingBridgeActor,
+} from '../../shared/cloud-tracking-bridge.ts';
 import { CloudError } from '../../src/contracts/errors.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import {
@@ -8379,5 +8382,630 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
     });
     assert.equal(disabledTracking.isEnabled(), false);
     assert.equal(disabledTracking.browserConfig().clarityProjectId, undefined);
+  });
+
+  it('mirrors external non-bot generation_finished and turn_finished events to Prometheus counters', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '1.0.0',
+      baseTestEnv({ APP_TRACKING_INTERNAL_ACCOUNTS: 'acct_internal_only' }),
+      { posthogFetch: capture.fetchFn },
+    );
+
+    const extActor = {
+      accountId: 'acct_ext_prom_1',
+      workspaceId: 'ws_ext_prom_1',
+      workspaceType: 'personal' as const,
+      surface: 'cloud_web' as const,
+      studio: 'design' as const,
+      workType: 'design' as const,
+      deviceId: '55555555-5555-4555-8555-555555555555',
+    };
+    const internalActor = {
+      ...extActor,
+      accountId: 'acct_internal_only',
+    };
+
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        generation_id: 'gen_prom_1',
+        attempt_no: 1,
+        modality: 'image',
+        model_id: 'nano-banana-3',
+        model_provider: 'google',
+        billing_route: 'platform',
+        caller: 'user',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+        duration_ms: 2100,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackGenerationFinished(internalActor, {
+        generation_id: 'gen_prom_internal',
+        attempt_no: 1,
+        modality: 'image',
+        model_id: 'nano-banana-3',
+        model_provider: 'google',
+        billing_route: 'platform',
+        caller: 'user',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+        duration_ms: 2100,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(extActor, {
+        turn_id: 'turn_prom_fast_reject',
+        chat_id: 'chat_prom_1',
+        work_id: 'work_prom_1',
+        turn_index: 1,
+        is_work_usable_before_turn: false,
+        outcome: 'failure',
+        failure_stage: 'runtime_start',
+        failure_code: 'insufficient_balance',
+        failure_category: 'policy',
+        duration_ms: 1700,
+        is_work_modified: false,
+        is_usable_after_turn: false,
+        tool_call_count: 0,
+        tool_failure_count: 0,
+        attachment_count: 0,
+        model_id: 'deepseek-v4.1-flash',
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(internalActor, {
+        turn_id: 'turn_prom_internal_reject',
+        chat_id: 'chat_prom_1',
+        work_id: 'work_prom_1',
+        turn_index: 1,
+        is_work_usable_before_turn: false,
+        outcome: 'failure',
+        failure_stage: 'runtime_start',
+        failure_code: 'insufficient_balance',
+        failure_category: 'policy',
+        duration_ms: 1700,
+        is_work_modified: false,
+        is_usable_after_turn: false,
+        tool_call_count: 0,
+        tool_failure_count: 0,
+        attachment_count: 0,
+        model_id: 'deepseek-v4.1-flash',
+      }),
+      true,
+    );
+
+    await tracking.shutdown({ timeoutMs: 2000 });
+
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const findVal = (name: string, labels: Record<string, string>) =>
+      families
+        .find((f) => f.name === name)
+        ?.values.find((v) =>
+          Object.entries(labels).every(([k, val]) => v.labels[k] === val),
+        )?.value;
+
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      }),
+      1,
+    );
+    assert.equal(
+      findVal('opengame_turn_balance_reject_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        fast_reject: 'lt_5s',
+      }),
+      1,
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failure_code: 'insufficient_balance',
+      }),
+      1,
+    );
+  });
+
+  it('skips Prometheus mirroring for synthetic actors, lost rescans, and duplicate event_id, and mirrors cancelled outcomes', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '1.0.0',
+      baseTestEnv({ APP_TRACKING_INTERNAL_ACCOUNTS: 'acct_internal_only' }),
+      { posthogFetch: capture.fetchFn },
+    );
+
+    const extActor = {
+      accountId: 'acct_ext_promise',
+      workspaceId: 'ws_ext_promise',
+      workspaceType: 'personal' as const,
+      surface: 'cloud_web' as const,
+      studio: 'design' as const,
+      workType: 'design' as const,
+      deviceId: '66666666-6666-4666-8666-666666666666',
+    };
+    const syntheticActor = { ...extActor, isSynthetic: true };
+
+    const genProps = {
+      generation_id: 'gen_prom_synthetic',
+      attempt_no: 1,
+      modality: 'image' as const,
+      model_id: 'nano-banana-3',
+      model_provider: 'google',
+      billing_route: 'platform' as const,
+      caller: 'user' as const,
+      outcome: 'failure' as const,
+      failure_stage: 'save' as const,
+      failure_code: 'storage_failed' as const,
+      failure_category: 'infra' as const,
+      duration_ms: 500,
+    };
+    const turnProps = {
+      turn_id: 'turn_prom_synthetic',
+      chat_id: 'chat_prom_synthetic',
+      work_id: 'work_prom_synthetic',
+      turn_index: 1,
+      is_work_usable_before_turn: false,
+      outcome: 'failure' as const,
+      failure_stage: 'runtime_start' as const,
+      failure_code: 'insufficient_balance' as const,
+      failure_category: 'policy' as const,
+      duration_ms: 500,
+      is_work_modified: false,
+      is_usable_after_turn: false,
+      tool_call_count: 0,
+      tool_failure_count: 0,
+      attachment_count: 0,
+      model_id: 'deepseek-v4.1-flash',
+    };
+
+    // Synthetic traffic is still emitted to PostHog/Tracert, but never mirrored to Prometheus,
+    // and the internal marker must not leak into the event payload.
+    assert.equal(tracking.trackGenerationFinished(syntheticActor, genProps), true);
+    assert.equal(tracking.trackTurnFinished(syntheticActor, turnProps), true);
+
+    // Lost outcomes come from read-only reconciliation rescans and must never be mirrored.
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        ...genProps,
+        generation_id: 'gen_prom_lost',
+        outcome: 'lost',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        ...genProps,
+        generation_id: 'gen_prom_lost',
+        outcome: 'lost',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      false,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(extActor, {
+        ...turnProps,
+        turn_id: 'turn_prom_lost',
+        outcome: 'lost',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      true,
+    );
+
+    // Cancelled outcomes are mirrored with bounded none failure labels.
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        ...genProps,
+        generation_id: 'gen_prom_cancelled',
+        modality: 'audio',
+        outcome: 'cancelled',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(
+        { ...extActor, studio: 'motion', workType: 'motion' },
+        {
+          ...turnProps,
+          turn_id: 'turn_prom_cancelled',
+          outcome: 'cancelled',
+          failure_stage: undefined,
+          failure_code: undefined,
+          failure_category: undefined,
+        },
+      ),
+      true,
+    );
+
+    // Duplicate deterministic event_id is deduplicated before mirroring.
+    assert.equal(tracking.trackGenerationFinished(extActor, { ...genProps, generation_id: 'gen_prom_dup' }), true);
+    assert.equal(tracking.trackGenerationFinished(extActor, { ...genProps, generation_id: 'gen_prom_dup' }), false);
+
+    await tracking.shutdown({ timeoutMs: 2000 });
+
+    const syntheticEvents = capture.events.filter((evt) =>
+      evt.properties.generation_id === 'gen_prom_synthetic' || evt.properties.turn_id === 'turn_prom_synthetic',
+    );
+    assert.equal(syntheticEvents.length, 2);
+    for (const evt of syntheticEvents) {
+      assert.equal('isSynthetic' in evt.properties, false);
+      assert.equal('is_synthetic' in evt.properties, false);
+      const flat = Object.fromEntries(
+        Object.entries(evt.properties).filter(([k]) => !k.startsWith('$')),
+      );
+      const check = validateV2Event(flat);
+      assert.equal(check.ok, true, `unexpected validation error: ${check.errors.join('; ')}`);
+    }
+
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const findVal = (name: string, labels: Record<string, string>) =>
+      families
+        .find((f) => f.name === name)
+        ?.values.find((v) => Object.entries(labels).every(([k, val]) => v.labels[k] === val))?.value;
+
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      }),
+      1,
+      'synthetic call skipped; duplicate real call mirrored exactly once',
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failure_code: 'insufficient_balance',
+      }),
+      0,
+      'synthetic turn_finished must not mirror to Prometheus',
+    );
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', { outcome: 'lost' }),
+      undefined,
+      'lost generation_finished must not mirror to Prometheus',
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', { outcome: 'lost' }),
+      undefined,
+      'lost turn_finished must not mirror to Prometheus',
+    );
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'audio',
+        outcome: 'cancelled',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      }),
+      1,
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'motion',
+        outcome: 'cancelled',
+        failure_code: 'none',
+      }),
+      1,
+    );
+  });
+  it('honors non-PII V2ServerActorContext.isInternal on emitted events and skips Prometheus mirroring', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '1.0.0',
+      baseTestEnv({ APP_TRACKING_INTERNAL_EMAIL_DOMAINS: '@refly.ai,powerformer.net' }),
+      { posthogFetch: capture.fetchFn },
+    );
+
+    // Helper reads the same matcher, including email-domain matches used at media submit time.
+    assert.equal(tracking.isInternalActor({ email: 'staff@refly.ai' }), true);
+    assert.equal(tracking.isInternalActor({ accountId: 'acct_staff_direct' }), false);
+    assert.equal(tracking.isInternalActor({ email: 'person@example.test' }), false);
+
+    const internalActor = {
+      accountId: 'acct_worker_internal_marker',
+      workspaceId: 'ws_worker_internal_marker',
+      workspaceType: 'personal' as const,
+      surface: 'cloud_web' as const,
+      studio: 'design' as const,
+      workType: 'design' as const,
+      traceId: 'trace_worker_internal_marker',
+      isInternal: true,
+    };
+    const genProps = {
+      generation_id: 'gen_worker_internal_marker',
+      attempt_no: 1,
+      modality: 'image' as const,
+      model_id: 'nano-banana-3',
+      model_provider: 'google',
+      billing_route: 'platform' as const,
+      caller: 'user' as const,
+      outcome: 'failure' as const,
+      failure_stage: 'save' as const,
+      failure_code: 'storage_failed' as const,
+      failure_category: 'infra' as const,
+      duration_ms: 500,
+    };
+    const turnProps = {
+      turn_id: 'turn_worker_internal_marker',
+      chat_id: 'chat_worker_internal_marker',
+      work_id: 'work_worker_internal_marker',
+      turn_index: 1,
+      is_work_usable_before_turn: false,
+      outcome: 'failure' as const,
+      failure_stage: 'runtime_start' as const,
+      failure_code: 'insufficient_balance' as const,
+      failure_category: 'policy' as const,
+      duration_ms: 500,
+      is_work_modified: false,
+      is_usable_after_turn: false,
+      tool_call_count: 0,
+      tool_failure_count: 0,
+      attachment_count: 0,
+      model_id: 'deepseek-v4.1-flash',
+    };
+
+    assert.equal(tracking.trackGenerationFinished(internalActor, genProps), true);
+    assert.equal(tracking.trackTurnFinished(internalActor, turnProps), true);
+    await tracking.flush();
+    await tracking.shutdown({ timeoutMs: 2000 });
+
+    const emitted = capture.events.filter(
+      (evt) =>
+        evt.properties.generation_id === genProps.generation_id ||
+        evt.properties.turn_id === turnProps.turn_id,
+    );
+    assert.equal(emitted.length, 2);
+    for (const evt of emitted) {
+      assert.equal(evt.properties.is_internal, true);
+      assert.equal('isInternal' in evt.properties, false);
+    }
+
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const findVal = (name: string, labels: Record<string, string>) =>
+      families
+        .find((f) => f.name === name)
+        ?.values.find((v) => Object.entries(labels).every(([k, val]) => v.labels[k] === val))?.value;
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      }),
+      0,
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failure_code: 'insufficient_balance',
+      }),
+      0,
+    );
+  });
+
+  it('onGenerationFinished forwards actor.isSynthetic so synthetic bridge generations skip Prometheus mirroring', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      APP_PUBLIC_ORIGIN: 'https://app.open-design.ai',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+    });
+    const { cloudTracking, cloudTrackingHooks } = createApiApp({
+      config,
+      db: {} as Database,
+      storage: {} as StoragePort,
+      queues: {} as ApiQueuesPort,
+      eventBus: {} as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      gateway: new MockModelGateway(),
+      disableWelcomeBootstrap: true,
+      trackingEnv: baseTestEnv(),
+      trackingOptions: { posthogFetch: capture.fetchFn },
+    });
+
+    const syntheticActor: CloudTrackingBridgeActor = {
+      accountId: 'acct_bridge_synthetic',
+      externalWorkspaceId: 'ws_bridge_synthetic',
+      workspaceType: 'personal',
+      email: 'external@example.test',
+      isSynthetic: true,
+    };
+    const event: CloudBridgeGenerationFinishedEvent = {
+      generationId: 'gen_bridge_synthetic',
+      attemptNo: 1,
+      modality: 'image',
+      modelId: 'nano-banana-3',
+      modelProvider: 'google',
+      billingRoute: 'platform',
+      caller: 'user',
+      outcome: 'failure',
+      failureStage: 'save',
+      failureCode: 'storage_failed',
+      failureCategory: 'infra',
+      durationMs: 500,
+      workType: 'design',
+      studio: 'design',
+    };
+
+    await cloudTrackingHooks.onGenerationFinished?.(syntheticActor, event);
+    await cloudTracking.flush();
+    await cloudTracking.shutdown({ timeoutMs: 2000 });
+
+    const emitted = capture.events.find(
+      (evt) => evt.event === 'generation_finished' && evt.properties.generation_id === event.generationId,
+    );
+    assert.ok(emitted, 'synthetic generation_finished is still emitted to PostHog');
+    assert.equal(emitted.properties.is_internal, false);
+    assert.equal('isSynthetic' in emitted.properties, false);
+
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const mirrored = families
+      .find((f) => f.name === 'opengame_media_generation_finished_total')
+      ?.values.find((v) => v.labels.surface === 'cloud_web' && v.labels.modality === 'image' && v.labels.outcome === 'failure');
+    assert.equal(mirrored?.value ?? 0, 0, 'synthetic bridge generation must not mirror to Prometheus');
+  });
+
+  it('persists non-PII isInternal=true without email on media jobs submitted by internal email-domain users', async () => {
+    const config = parseConfig({
+      NODE_ENV: 'test',
+      WORKER_ROLE: 'api',
+      APP_PUBLIC_ORIGIN: 'https://app.open-design.ai',
+      AUTH_MODE: 'dev',
+      SESSION_SECRET: '0'.repeat(32),
+      MODEL_GATEWAY_MODE: 'mock',
+      DATABASE_URL: 'postgres://localhost:5432/test',
+      REDIS_URL: 'redis://localhost:6379',
+    });
+    let insertedRows: Record<string, unknown>[] = [];
+    const enqueued: Array<{ name: string; payload: unknown }> = [];
+    const fakeDb = {
+      select() {
+        return {
+          from() {
+            return {
+              where() {
+                return Promise.resolve([]);
+              },
+            };
+          },
+        };
+      },
+      insert() {
+        return {
+          values(row: Record<string, unknown>) {
+            const created = {
+              ...row,
+              progress: 0,
+              remoteId: null,
+              remoteTerminal: false,
+              savePending: false,
+              failureStage: null,
+              resultJson: null,
+              errorCode: null,
+              errorMessage: null,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+              startedAt: null,
+              terminalAt: null,
+            };
+            insertedRows.push(created);
+            return { returning: async () => [created] };
+          },
+        };
+      },
+    } as unknown as Database;
+
+    const { services, cloudTracking } = createApiApp({
+      config,
+      db: fakeDb,
+      storage: {} as StoragePort,
+      queues: {
+        enqueueRender: async () => ({ jobId: 'render_job' }),
+        enqueueMediaGenerate: async (...args: unknown[]) => {
+          enqueued.push({ name: String(args[0]), payload: args[1] });
+          return { jobId: 'media_job' };
+        },
+      } as unknown as ApiQueuesPort,
+      eventBus: { publish: async () => {} } as unknown as ApiEventBusPort,
+      authStore: new InMemoryAuthStore(),
+      authCache: new InMemoryAuthCache(),
+      gateway: new MockModelGateway(),
+      disableWelcomeBootstrap: true,
+      trackingEnv: baseTestEnv({ APP_TRACKING_INTERNAL_EMAIL_DOMAINS: '@refly.ai,powerformer.net' }),
+    });
+
+    const internalAuth: AuthContext = {
+      workspaceId: randomUUID(),
+      userId: randomUUID(),
+      appUserId: 'usr_internal_domain_1',
+      externalWorkspaceId: null,
+      workspaceType: 'personal',
+      role: 'editor',
+      scopes: ['media:generate'],
+      authMode: 'oidc',
+      authMethod: 'session_cookie',
+      entry: 'web',
+      email: 'staff@refly.ai',
+    };
+    await services.mediaJobs.submitGeneration(internalAuth, {
+      modality: 'image',
+      model: 'opendesign:mock-image-1',
+      prompt: 'Internal domain submit',
+      requestId: 'req_internal_domain_1',
+    });
+    assert.equal(enqueued.length, 1);
+    const internalPayload = insertedRows[0]?.inputPayload as Record<string, unknown>;
+    assert.equal(internalPayload.isInternal, true);
+    assert.equal(internalPayload.isSynthetic, undefined);
+    assert.equal('email' in internalPayload, false);
+    assert.equal(JSON.stringify(internalPayload).includes('staff@refly.ai'), false);
+
+    insertedRows = [];
+    const externalAuth: AuthContext = {
+      ...internalAuth,
+      userId: randomUUID(),
+      appUserId: 'usr_external_domain_1',
+      email: 'person@example.test',
+    };
+    await services.mediaJobs.submitGeneration(externalAuth, {
+      modality: 'image',
+      model: 'opendesign:mock-image-1',
+      prompt: 'External domain submit',
+      requestId: 'req_external_domain_1',
+    });
+    assert.equal(enqueued.length, 2);
+    const externalPayload = insertedRows[0]?.inputPayload as Record<string, unknown>;
+    assert.equal(externalPayload.isInternal, undefined);
+    assert.equal('email' in externalPayload, false);
+
+    await cloudTracking.shutdown({ timeoutMs: 2000 });
   });
 });

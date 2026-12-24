@@ -1,11 +1,11 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { FieldInput } from "../ui/FormField";
 import { Tooltip } from "../ui/Tooltip";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useEffect, useRef, useState } from "react";
 import { adjustNumericToken, parseNumericToken } from "./propertyPanelHelpers";
 import { useInspectorGestureTransaction } from "./useInspectorGestureTransaction";
+import { RiArrowDownSLine } from "open-design-ui/icons";
 
 function arrowDirection(key: string): 1 | -1 | null {
   if (key === "ArrowUp") return 1;
@@ -247,7 +247,7 @@ export function CommitField({
               commitDraft(next);
             }}
             className="rounded-sm text-panel-text-3 hover:bg-panel-border-input/50 hover:text-panel-text-0 disabled:opacity-40"
-            icon={<RemixIcon name="arrow-down-s-line" className={direction === 1 ? "rotate-180" : undefined} size={12} />}
+            icon={<RiArrowDownSLine className={direction === 1 ? "rotate-180" : undefined} size={12} />}
           />
         ))}
       </span>

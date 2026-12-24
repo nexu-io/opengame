@@ -109,9 +109,9 @@ describe('editor language resources', () => {
     // Only true brand terms and verified target-language cognates may match the English source key.
     const allowedIdentical: Record<string, Set<string>> = {
       '*': new Set(['OpenDesign API Key', 'OpenAds']),
-      de: new Set(['Studios', 'Transparent', 'Details', 'Workflows', 'Inpaint']),
+      de: new Set(['Studios', 'Transparent', 'Details', 'Workflows', 'Inpaint', 'Team']),
       fr: new Set(['Studios', 'Transparent', 'Documentation', 'FAQ']),
-      es: new Set(['Popular', 'Roles']),
+      es: new Set(['Popular', 'Roles', 'Personal']),
       'pt-BR': new Set(['Popular', 'Zoom 100%']),
     };
     const supersededKeys = [

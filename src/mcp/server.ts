@@ -20,7 +20,18 @@ import {
   type McpTemplatePresentation,
 } from './resources.ts';
 import { CloudError } from '../contracts/errors.ts';
-import { elapsedSecondsSince, recordMcpToolCall } from '../observability/metrics.ts';
+import {
+  elapsedSecondsSince,
+  normalizeProductLabel,
+  recordMcpToolCall,
+  recordMcpToolOutcome,
+  resolveMcpCallerSource,
+} from '../observability/metrics.ts';
+import {
+  extractRejectedField,
+  sanitizeLogErrorMessage,
+  type Logger,
+} from '../infra/logger.ts';
 import { canDiscoverExternalGameTool, type ExternalGameProjectTool } from '../services/external-game-projects.ts';
 import { formatErrorResult, type McpToolDispatcher } from './tool-dispatcher.ts';
 import { pilotTurnTools } from './pilot-turn-tools.ts';
@@ -48,8 +59,11 @@ export interface CreatePerRequestMcpServerOptions {
   sessionState: McpSessionState | null;
   dispatcher: McpToolDispatcher;
   publicOrigin: string;
+  product?: string;
+  logger?: Logger;
   templatePresentation?: McpTemplatePresentation | null;
   onBindSelection?: (selection: { projectId: string; sessionId: string }) => Promise<void> | void;
+  synthetic?: boolean;
   /** The validated Shelf revision headers of this request (Pilot turns only). */
   shelfRevisions?: PilotShelfRevisions;
 }
@@ -179,8 +193,8 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
 
   const server = new Server(
     {
-      name: options.hostedOpenGame ? 'opengame' : 'openmotion',
-      title: options.hostedOpenGame ? 'OpenGame' : 'OpenMotion',
+      name: options.hostedOpenGame ? 'opendesign' : 'openmotion',
+      title: options.hostedOpenGame ? 'OpenDesign' : 'OpenMotion',
       version: VERSION,
     },
     {
@@ -209,6 +223,8 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     const startedNs = process.hrtime.bigint();
     let args = request.params.arguments ?? {};
     const name = publicToolName(request.params.name);
+    const callerSource = resolveMcpCallerSource(options.auth.authMethod);
+    const product = normalizeProductLabel(options.product);
     const retry = publishApprovalRetry({
       requestState: mcpReq.requestState(), inputResponses: mcpReq.inputResponses,
       droppedInputResponseKeys: mcpReq.droppedInputResponseKeys,
@@ -216,11 +232,8 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
     const legacyPublish = (name === 'openmotion_assets_use' || name === 'openmotion_assets') && args.action === 'web_publish';
     const hostedPublish = options.hostedOpenGame && name === 'opendesign_present' && args.target === 'share';
     if ((legacyPublish || hostedPublish) && retry?.cancelled) {
-      recordMcpToolCall({
-        tool: name,
-        outcome: 'error',
-        durationSeconds: elapsedSecondsSince(startedNs),
-      });
+      recordMcpToolCall({ tool: name, outcome: 'error', durationSeconds: elapsedSecondsSince(startedNs) });
+      recordMcpToolOutcome({ product, callerSource, outcome: 'error', failureCode: 'policy_blocked' });
       return { isError: true, content: [{ type: 'text', text: 'Publication approval was cancelled.' }] };
     }
     if (retry?.approvalId) {
@@ -237,19 +250,21 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
         try {
           validateInput(mediaTool.inputSchema, request.params.arguments ?? {});
         } catch (error) {
-          recordMcpToolCall({
-            tool: name,
-            outcome: 'error',
-            durationSeconds: elapsedSecondsSince(startedNs),
+          const durationSec = elapsedSecondsSince(startedNs);
+          recordMcpToolCall({ tool: name, outcome: 'error', durationSeconds: durationSec });
+          recordMcpToolOutcome({ product, callerSource, outcome: 'error', failureCode: 'invalid_input' });
+          const rejectedField = extractRejectedField(error);
+          options.logger?.warn('mcp_tool_invalid_input', {
+            event: 'invalid_input', product, caller_source: callerSource, route: '/mcp', tool: name,
+            failure_code: 'invalid_input', ...(rejectedField ? { rejected_field: rejectedField } : {}),
+            error_message: sanitizeLogErrorMessage(error), duration_ms: Math.round(durationSec * 1000),
+            ...(options.sessionState?.sessionId ? { session_id: options.sessionState.sessionId } : {}),
           });
           return formatErrorResult(error);
         }
       } else if (!gameTool) {
-        recordMcpToolCall({
-          tool: name,
-          outcome: 'error',
-          durationSeconds: elapsedSecondsSince(startedNs),
-        });
+        recordMcpToolCall({ tool: name, outcome: 'error', durationSeconds: elapsedSecondsSince(startedNs) });
+        recordMcpToolOutcome({ product, callerSource, outcome: 'error', failureCode: 'not_found' });
         return formatErrorResult(new CloudError('NOT_FOUND', 'Unknown hosted OpenGame tool.', { applied: false }));
       }
     }
@@ -266,6 +281,7 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
         templatePresentation,
         renderTemplateRecommendations: cachedShowTemplateRecommendations ?? undefined,
         onBindSelection: options.onBindSelection,
+        ...(options.synthetic ? { synthetic: true } : {}),
         ...(gameTool ? { externalGame: { definition: gameTool, call: options.externalGameTool } } : {}),
         ...(options.shelfRevisions ? { shelfRevisions: options.shelfRevisions } : {}),
       },

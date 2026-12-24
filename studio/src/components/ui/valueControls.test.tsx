@@ -147,7 +147,7 @@ describe("value control classes", () => {
     const realPrefix: Record<string, string[]> = {
       hover: ["hover:"],
       active: ["active:"],
-      focus: ["focus-visible:", "focus-within:", "has-[:focus-visible]:"],
+      focus: ["focus:", "focus-visible:", "focus-within:", "has-[:focus-visible]:"],
     };
     const host = render(allFive());
     const classes = [...host.querySelectorAll("*")].flatMap((el) => [...el.classList]);
@@ -353,6 +353,144 @@ describe("NumberField", () => {
 
     expect(commits).toEqual([]);
     expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("renders open-design-ui InputNumber without stepper buttons and preserves decimals when step is unset", () => {
+    const commits: number[] = [];
+    const host = render(
+      <NumberField label="Scale" value={1.25} onCommit={(n) => commits.push(n)} />,
+    );
+    const root = host.querySelector<HTMLElement>('[data-odui-component="input-number"]');
+    const group = host.querySelector<HTMLElement>('[data-slot="input-number-group"]');
+    const input = host.querySelector("input")!;
+
+    expect(root).not.toBeNull();
+    expect(group?.getAttribute("data-controls")).toBe("false");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
+    expect(input.value).toBe("1.25");
+
+    type(input, "2.75");
+    expect(commits).toEqual([]);
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([2.75]);
+  });
+
+  it("commits once on Enter followed by blur and commits settled keyboard steps", () => {
+    const commits: number[] = [];
+    let trackCalls = 0;
+    const host = render(
+      <NumberField
+        label="Size"
+        value={10}
+        min={0}
+        max={20}
+        step={2}
+        unit="px"
+        onCommit={(n) => commits.push(n)}
+        onTrack={() => {
+          trackCalls += 1;
+        }}
+      />,
+    );
+    const input = host.querySelector("input")!;
+
+    act(() => input.focus());
+    type(input, "14");
+    fire(input, "keydown", { key: "Enter" });
+    act(() => input.blur());
+
+    expect(commits).toEqual([14]);
+    expect(trackCalls).toBe(1);
+
+    act(() => input.focus());
+    fire(input, "keydown", { key: "ArrowUp" });
+    expect(commits).toEqual([14, 16]);
+    expect(trackCalls).toBe(2);
+  });
+
+  it("does not round typed decimals or double-commit on Enter followed by blur when step is an integer", () => {
+    const commits: number[] = [];
+    let trackCalls = 0;
+    const host = render(
+      <NumberField
+        label="Size"
+        value={10}
+        step={2}
+        unit="px"
+        onCommit={(n) => commits.push(n)}
+        onTrack={() => {
+          trackCalls += 1;
+        }}
+      />,
+    );
+    const input = host.querySelector("input")!;
+
+    act(() => input.focus());
+    type(input, "14.5");
+    fire(input, "keydown", { key: "Enter" });
+    act(() => input.blur());
+
+    expect(commits).toEqual([14.5]);
+    expect(trackCalls).toBe(1);
+  });
+
+  it("clamps Enter commits to min/max and resets draft when already at the bound", () => {
+    const commits: number[] = [];
+    const host = render(
+      <NumberField label="Size" value={10} min={0} max={20} unit="px" onCommit={(n) => commits.push(n)} />,
+    );
+    const input = host.querySelector("input")!;
+
+    act(() => input.focus());
+    type(input, "999");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([20]);
+    expect(input.value).toBe("20");
+
+    // Re-entering an out-of-range value when already at max resets the displayed text without re-committing.
+    type(input, "500");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([20]);
+    expect(input.value).toBe("20");
+
+    type(input, "-50");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([20, 0]);
+    expect(input.value).toBe("0");
+  });
+
+  it("preserves an active draft and invalid state when value changes externally while editing", () => {
+    const commits: number[] = [];
+    let setExternalValue!: (next: number) => void;
+    function Harness() {
+      const [val, setVal] = React.useState(24);
+      setExternalValue = setVal;
+      return <NumberField label="Size" value={val} unit="px" onCommit={(n) => commits.push(n)} />;
+    }
+    const host = render(<Harness />);
+    const input = host.querySelector("input")!;
+
+    // Active valid draft survives external prop update and compares against the latest prop on commit.
+    act(() => input.focus());
+    type(input, "48");
+    act(() => setExternalValue(48));
+    expect(input.value).toBe("48");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([]);
+
+    // Active invalid draft also survives an external prop update while editing.
+    type(input, "-");
+    fire(input, "keydown", { key: "Enter" });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    act(() => setExternalValue(60));
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.value).toBe("-");
+
+    // Committing a new valid value after the external update compares against 60 and succeeds.
+    type(input, "72");
+    fire(input, "keydown", { key: "Enter" });
+    expect(commits).toEqual([72]);
+    expect(input.getAttribute("aria-invalid")).toBeNull();
   });
 });
 

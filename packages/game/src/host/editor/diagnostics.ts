@@ -21,3 +21,7 @@ export function diagnosticsActive(): boolean {
 export function recordBrowserDiagnostic(kind: string) {
   if (kind === "toast_fallback") console.warn("Game displayed a fallback error message.");
 }
+
+export function reportEditorSaveFailed(): void {
+  // Game MFE does not host the Motion or Design editors.
+}

@@ -5,7 +5,7 @@ import { markExternalCheckoutPending, useCloudWebMode } from './entitlementModal
 import type { GatewayStatus, Model } from '../../../shared/gateway';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiExternalLinkLine, RiInformationLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export { isUnifiedCloudGateway } from './imageMenuModels';
 
@@ -15,7 +15,7 @@ export function ProviderSetupNotice({ message, children }: {
   message: string; children?: ReactNode;
 }) {
   return <div className="om-creation-setup om-provider-setup" role="status">
-    <RemixIcon name="information-line" size={18} />
+    <RiInformationLine size={18} />
     <p className="om-muted">{message}</p>
     {children ? <div className="om-control-row">{children}</div> : null}
   </div>;
@@ -63,11 +63,11 @@ export function CloudEmptyModelsNotice({
       onClick={openUpgrade}
       onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}
     >
-      <RemixIcon name="sparkling-line" size={15} />
+      <RiSparklingLine size={15} />
       {t('Upgrade to Plus')}
-      <RemixIcon name="external-link-line" size={14} />
+      <RiExternalLinkLine size={14} />
     </a>
-    <Button type="button" variant="ghost" className="om-button h-auto" onClick={onOpenSubscription}>
+    <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={onOpenSubscription}>
       {t('Check account & plan')}
     </Button>
   </>;
@@ -80,7 +80,7 @@ export function CloudEmptyModelsNotice({
   }
   return (
     <div className="om-creation-setup" role="status" data-empty-models="true">
-      <RemixIcon name="information-line" size={18} />
+      <RiInformationLine size={18} />
       <p className="om-muted">{message}</p>
       <div className="om-control-row">{actions}</div>
     </div>

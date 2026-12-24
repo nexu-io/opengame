@@ -1,4 +1,3 @@
-import { RemixIcon } from "../icons/RemixIcons";
 import { useI18n } from "../i18n/I18n";
 import { Fragment, memo, useContext, useEffect, useRef, useState, type MouseEvent } from "react";
 import { Camera } from "../icons/SystemIcons";
@@ -7,6 +6,7 @@ import { useFileManagerContextOptional } from "../contexts/FileManagerContext";
 import { usePanelLayoutContext } from "../contexts/PanelLayoutContext";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { Button, buttonBase, buttonSizes, buttonVariants } from "open-design-ui/button";
+import { Divider } from "open-design-ui/divider";
 import { cn, Tooltip } from "./ui";
 import { warmStudioPanel } from "./studioPanelImports";
 import { ExportDialog } from "./renders/ExportDialog";
@@ -20,6 +20,7 @@ import { useMotionBridgeGenerating } from "../motion/superAgentMotionBridge";
 import { clickMethod, trackStudioClick } from "../motion/editorTracking";
 import { trackV2ElementClicked } from "../motion/trackingV2";
 import { sanitizeV2EntityId } from "../../../tracking/v2/contract.ts";
+import { RiLoader4Line } from "open-design-ui/icons";
 
 interface StudioHeaderProps {
   captureFrameHref: string;
@@ -82,9 +83,7 @@ export const StudioHeader = memo(function StudioHeader({
       <div className="motion-header-leading flex items-center gap-3">
         {!host?.mvpEditor && (host?.brand ?? <HyperframesLogo />)}
         {host?.mvpEditor && host.headerActions}
-        {!host?.mvpEditor && <><span className="text-text-5 select-none" aria-hidden="true">
-          |
-        </span>
+        {!host?.mvpEditor && <><Divider orientation="vertical" className="h-3.5" aria-hidden="true" />
         <span className="text-step-11 font-medium text-text-1">{host?.projectLabel ?? projectId}</span></>}
       </div>
       {host?.mvpEditor && <div className="motion-header-project">{host.projectLabel}</div>}
@@ -116,7 +115,7 @@ export const StudioHeader = memo(function StudioHeader({
               className={cn(
                 buttonBase,
                 buttonVariants.ghost,
-                buttonSizes.md,
+                buttonSizes.sm,
                 "h-full rounded-none max-[1000px]:px-2",
                 capturing
                   ? "text-text-4 cursor-default"
@@ -125,7 +124,7 @@ export const StudioHeader = memo(function StudioHeader({
               aria-label={capturing ? t("Capturing frame") : t("Capture current frame")}
             >
               {capturing ? (
-                <RemixIcon name="loader-4-line" size={14} className="animate-spin motion-reduce:animate-none" />
+                <RiLoader4Line size={14} className="animate-spin motion-reduce:animate-none" />
               ) : (
                 <Camera size={14} />
               )}
@@ -133,7 +132,7 @@ export const StudioHeader = memo(function StudioHeader({
             </a>
           </Tooltip>
           <Tooltip label={t("Inspector")} side="bottom">
-            <Button
+            <Button size="sm"
               variant="ghost"
               aria-label={t("Inspector")}
               aria-pressed={inspectorButtonActive}
@@ -183,7 +182,7 @@ export const StudioHeader = memo(function StudioHeader({
           }
           side="bottom"
         >
-          <Button
+          <Button size="sm"
             variant="primary"
             data-testid="header-export"
             className={host?.mvpEditor ? "motion-header-export" : undefined}

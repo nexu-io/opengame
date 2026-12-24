@@ -14,7 +14,7 @@ import {
 import { Select } from '../components/ui/Select';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiAlertLine, RiDeleteBinLine, RiDownload2Line, RiFlashlightLine, RiPlayFill, RiRefreshLine, RiStackLine, RiStopFill } from 'open-design-ui/icons';
 
 function WebhookInstructions({ trigger, secret }: { trigger: TriggerSummary; secret?: string }) {
   const { t } = useI18n();
@@ -50,7 +50,7 @@ function TriggerLastRunFailure({ trigger }: { trigger: TriggerSummary }) {
   const hint = trigger.lastRunErrorCode ? TRIGGER_FAILURE_HINTS[trigger.lastRunErrorCode] : undefined;
   return (
     <p className="om-runtime-row-failure" data-trigger-failure={trigger.lastRunErrorCode ?? 'unknown'}>
-      <RemixIcon name="alert-line" size={13} aria-hidden="true" />
+      <RiAlertLine size={13} aria-hidden="true" />
       <span>
         <strong>{t('Last run failed')}</strong>
         {hint && <> · {t(hint)}</>}
@@ -263,8 +263,8 @@ export function AgentAutomationCard({
           <h2 className="om-subtitle">{t('Batch Optimization & Triggers')}</h2>
           <span className="om-badge">MCP · Agent</span>
         </div>
-        <Button variant="ghost" className="om-button" onClick={() => void refreshAll()}>
-          <RemixIcon name="refresh-line" size={14} />
+        <Button size="sm" variant="ghost" className="om-button" onClick={() => void refreshAll()}>
+          <RiRefreshLine size={14} />
           {t('Refresh')}
         </Button>
       </div>
@@ -275,7 +275,7 @@ export function AgentAutomationCard({
 
       <details className="om-runtime-protocol-doc">
         <summary className="om-muted">
-          <RemixIcon name="stack-line" size={14} /> {t('New batch optimization job')}
+          <RiStackLine size={14} /> {t('New batch optimization job')}
         </summary>
         <div className="om-runtime-stack">
           <label className="om-field om-runtime-label-input">
@@ -296,14 +296,14 @@ export function AgentAutomationCard({
             aria-label={t('Batch items')}
           />
           <div>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button"
               data-primary
               disabled={creatingBatch || !newBatchTopics.trim()}
               onClick={() => void handleCreateBatch()}
             >
-              <RemixIcon name="play-fill" size={14} />
+              <RiPlayFill size={14} />
               {t(creatingBatch ? 'Starting…' : 'Start batch')}
             </Button>
           </div>
@@ -316,7 +316,7 @@ export function AgentAutomationCard({
             <div key={batch.id} className="om-runtime-row">
               <div className="om-runtime-row-lead">
                 <span className="om-runtime-row-icon" aria-hidden="true">
-                  <RemixIcon name="stack-line" size={15} />
+                  <RiStackLine size={15} />
                 </span>
                 <div className="om-runtime-row-main">
                   <div className="om-runtime-row-title">
@@ -331,35 +331,35 @@ export function AgentAutomationCard({
               </div>
               <div className="om-runtime-row-actions">
                 {batch.state === 'running' ? (
-                  <Button
+                  <Button size="sm"
                     variant="ghost"
                     className="om-button"
                     disabled={busyId === batch.id}
                     onClick={() => void handleBatchAction(batch.id, 'cancel')}
                   >
-                    <RemixIcon name="stop-fill" size={14} />
+                    <RiStopFill size={14} />
                     {t('Stop')}
                   </Button>
                 ) : (
                   <>
                     {batch.counts.failed > 0 && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === batch.id}
                         onClick={() => void handleBatchAction(batch.id, 'retry')}
                       >
-                        <RemixIcon name="refresh-line" size={14} />
+                        <RiRefreshLine size={14} />
                         {t('Retry failed')}
                       </Button>
                     )}
-                    <Button
+                    <Button size="sm"
                       variant="ghost"
                       className="om-button"
                       disabled={busyId === batch.id}
                       onClick={() => void handleBatchAction(batch.id, 'export')}
                     >
-                      <RemixIcon name="download-2-line" size={14} />
+                      <RiDownload2Line size={14} />
                       {t('Export ZIP')}
                     </Button>
                   </>
@@ -372,7 +372,7 @@ export function AgentAutomationCard({
 
       <details className="om-runtime-protocol-doc">
         <summary className="om-muted">
-          <RemixIcon name="flashlight-line" size={14} /> {t('New automation trigger')}
+          <RiFlashlightLine size={14} /> {t('New automation trigger')}
         </summary>
         <div className="om-runtime-stack">
           <div className="om-runtime-inline-form">
@@ -404,14 +404,14 @@ export function AgentAutomationCard({
                 aria-label={t('Target MCP tool')}
               />
             </label>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button"
               data-primary
               disabled={creatingTrigger}
               onClick={() => void handleCreateTrigger()}
             >
-              <RemixIcon name="flashlight-line" size={14} />
+              <RiFlashlightLine size={14} />
               {t(creatingTrigger ? 'Creating…' : 'Create trigger')}
             </Button>
           </div>
@@ -425,7 +425,7 @@ export function AgentAutomationCard({
             <div key={trigger.id} className="om-runtime-row">
               <div className="om-runtime-row-lead">
                 <span className="om-runtime-row-icon" aria-hidden="true">
-                  <RemixIcon name="flashlight-line" size={15} />
+                  <RiFlashlightLine size={15} />
                 </span>
                 <div className="om-runtime-row-main">
                   <div className="om-runtime-row-title">
@@ -440,22 +440,22 @@ export function AgentAutomationCard({
                 </div>
               </div>
               <div className="om-runtime-row-actions">
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   disabled={busyId === trigger.id}
                   onClick={() => void handleFireTrigger(trigger.id)}
                 >
-                  <RemixIcon name="play-fill" size={14} />
+                  <RiPlayFill size={14} />
                   {t('Fire now')}
                 </Button>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   disabled={busyId === trigger.id}
                   onClick={() => void handleDeleteTrigger(trigger.id)}
                 >
-                  <RemixIcon name="delete-bin-line" size={14} />
+                  <RiDeleteBinLine size={14} />
                   {t('Delete trigger')}
                 </Button>
               </div>

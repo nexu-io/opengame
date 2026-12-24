@@ -40,24 +40,27 @@ export function resolveCreationModeEntry(
 ): { modeId: SuperAgentCreationModeId | null; optionsPatch?: Partial<ModeComposerOptions> } {
   if (mode === 'design') {
     if (designModule && isDesignScenario(designModule)) {
-      return { modeId: 'design', optionsPatch: designScenarioOptionsPatch(designModule) };
+      return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch(designModule), designSceneExplicit: true } };
     }
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    if (designModule === 'image') {
+      return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
+    }
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: false } };
   }
   if (mode === 'website') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('prototype') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('prototype'), designSceneExplicit: true } };
   }
   if (mode === 'deck') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('deck') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('deck'), designSceneExplicit: true } };
   }
   if (mode === 'document') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('document') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('document'), designSceneExplicit: true } };
   }
   if ((mode as string) === 'poster') {
-    return { modeId: 'design', optionsPatch: designScenarioOptionsPatch('poster') };
+    return { modeId: 'design', optionsPatch: { ...designScenarioOptionsPatch('poster'), designSceneExplicit: true } };
   }
   if (mode === 'image') {
-    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image' } };
+    return { modeId: 'design', optionsPatch: { designFormat: 'image', imageScene: 'text-to-image', designSceneExplicit: true } };
   }
   if (mode === 'motion') {
     return { modeId: 'motion', optionsPatch: { motionEngine: DEFAULT_MODE_COMPOSER_OPTIONS.motionEngine } };

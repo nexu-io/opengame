@@ -13,6 +13,7 @@ import {
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
 import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
+import { recordMediaGenerationFinished, recordTurnFinishedMetric } from './observability/metrics.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -165,6 +166,17 @@ export interface V2ServerActorContext {
   readonly deviceId?: string | null;
   /** Irreversible anonymous session key for offline events (e.g. `turn_labeled` from cold archive without account_id). */
   readonly anonymousKey?: string | null;
+  /**
+   * Trusted synthetic patrol traffic marker. Internal only: never emitted as an event property and
+   * excluded from Prometheus business-counter mirroring.
+   */
+  readonly isSynthetic?: boolean;
+  /**
+   * Non-PII internal-account marker persisted onto job payloads when the submitter matched the
+   * internal principals matcher (including by email domain) but the job actor no longer carries email.
+   * Never emitted as an event property; drives `is_internal` on the emitted event.
+   */
+  readonly isInternal?: boolean;
 }
 
 export interface V2EmitMeta {
@@ -207,6 +219,11 @@ export interface CloudTrackingHandle {
   lockReason(): 'environment' | null;
   env(): V2Env;
   isExternalProductionAccount(accountId: string, email?: string | null): boolean;
+  isInternalActor(input: {
+    readonly accountId?: string | null;
+    readonly deviceId?: string | null;
+    readonly email?: string | null;
+  }): boolean;
   browserConfig(): BrowserTrackingRuntimeConfig;
   setInternalPrincipalsMatcher(matcher: InternalPrincipalsMatcher): void;
   flushUnknownHostSummary(now?: Date): UnknownHostSummary;
@@ -262,6 +279,7 @@ function disabledCloudTracking(
     lockReason: () => reason,
     env: () => envValue,
     isExternalProductionAccount: () => false,
+    isInternalActor: () => false,
     browserConfig: () => browserRuntimeConfig,
     setInternalPrincipalsMatcher: () => {},
     flushUnknownHostSummary: (now?: Date) => hostGate.flushDailySummary(now),
@@ -363,7 +381,14 @@ export function resolveCloudTrackingAppCommit(
   env: NodeJS.ProcessEnv = process.env,
   fallbackCommit: string | null = BUILD_APP_COMMIT ?? null,
 ): string {
-  const explicit = [env.APP_COMMIT, env.GIT_COMMIT, env.VERCEL_GIT_COMMIT_SHA]
+  const explicit = [
+    env.APP_COMMIT,
+    env.GIT_COMMIT,
+    env.GIT_SHA,
+    env.SOURCE_SHA,
+    env.ORBIT_SOURCE_SHA,
+    env.VERCEL_GIT_COMMIT_SHA,
+  ]
     .map((value) => (typeof value === 'string' ? value.trim() : ''))
     .find((value) => value.length > 0);
   return sanitizeAppCommit(explicit ?? fallbackCommit ?? undefined);
@@ -681,11 +706,13 @@ export function createCloudTracking(
       workspace_id: workspaceId,
       workspace_type: workspaceType,
       distinct_id: distinctId,
-      is_internal: principalsMatcher.isInternal({
-        accountId,
-        deviceId,
-        email: actor.email ?? null,
-      }),
+      is_internal:
+        actor.isInternal === true ||
+        principalsMatcher.isInternal({
+          accountId,
+          deviceId,
+          email: actor.email ?? null,
+        }),
       is_bot: false,
       // Context
       ...v2AttributionContext(eventName, actor.studio, actor.workType, props),
@@ -704,7 +731,36 @@ export function createCloudTracking(
       ...props,
     }) as unknown as V2EventRecord;
 
-    return enqueueValidated(record);
+    const accepted = enqueueValidated(record);
+    if (!accepted || record.is_internal || record.is_bot || actor.isSynthetic === true) {
+      return accepted;
+    }
+    const rec = record as unknown as Record<string, unknown>;
+    // `lost` is emitted by read-only reconciliation rescans whose deterministic event_id dedup is
+    // in-memory only; never mirror those rescans into Prometheus counters (they would inflate
+    // `outcome="lost"` forever across pods/restarts/cache eviction).
+    if (rec.outcome === 'lost') {
+      return accepted;
+    }
+    if (eventName === 'generation_finished') {
+      recordMediaGenerationFinished({
+        surface: typeof rec.surface === 'string' ? rec.surface : undefined,
+        modality: typeof rec.modality === 'string' ? rec.modality : undefined,
+        outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
+        failureStage: typeof rec.failure_stage === 'string' ? rec.failure_stage : undefined,
+        failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
+        failureCategory: typeof rec.failure_category === 'string' ? rec.failure_category : undefined,
+      });
+    } else if (eventName === 'turn_finished') {
+      recordTurnFinishedMetric({
+        surface: typeof rec.surface === 'string' ? rec.surface : undefined,
+        studio: typeof rec.studio === 'string' ? rec.studio : undefined,
+        outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
+        failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
+        durationMs: typeof rec.duration_ms === 'number' ? rec.duration_ms : undefined,
+      });
+    }
+    return accepted;
   }
 
   function allowsBrowserOrigin(origin: string | null): boolean {
@@ -724,6 +780,13 @@ export function createCloudTracking(
     isExternalProductionAccount(accountId, email) {
       return trackingEnv === 'production' && isActive() && Boolean(sanitizeV2EntityId(accountId))
         && !principalsMatcher.isInternal({ accountId, email });
+    },
+    isInternalActor(input) {
+      return principalsMatcher.isInternal({
+        accountId: input.accountId ?? null,
+        deviceId: input.deviceId ?? null,
+        email: input.email ?? null,
+      });
     },
     browserConfig() {
       const currentLock = cloudTrackingLockReason(env);

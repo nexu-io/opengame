@@ -961,8 +961,15 @@ export class OpenDesignAccount {
       if (!isCurrent()) return;
       // The account service leaves the tier empty for accounts without a subscription.
       const tier = typeof data.membershipTier === 'string' ? data.membershipTier.trim() : '';
-      const balance = typeof data.totalAvailableCreditsUsd === 'string' ? data.totalAvailableCreditsUsd
-        : typeof data.balanceUsd === 'string' ? data.balanceUsd : null;
+      const availableBalance = typeof data.totalAvailableCreditsUsd === 'string' ? data.totalAvailableCreditsUsd : null;
+      const walletBalance = typeof data.balanceUsd === 'string' ? data.balanceUsd : null;
+      const availableNum = availableBalance !== null ? Number(availableBalance) : NaN;
+      const walletNum = walletBalance !== null ? Number(walletBalance) : NaN;
+      // Preserve negative signed debt when totalAvailableCreditsUsd is zero-clamped by AMR (ODC-93).
+      const balance =
+        Number.isFinite(walletNum) && walletNum < 0 && !(Number.isFinite(availableNum) && availableNum > 0)
+          ? walletBalance
+          : (availableBalance ?? walletBalance);
       const plan = tier || 'free';
       const rawInterval = [data.billingInterval, data.billingCycle, data.subscriptionInterval, data.interval, data.period]
         .find((value): value is string => typeof value === 'string' && value.trim().length > 0)

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { designProjectsFor } from '../design-projects.ts';
+import { setChatProjectStore } from '../gateway/chat-project-bindings.ts';
 import { describe, it } from 'node:test';
 import { SuperAgentConversations } from '../gateway/super-agent.ts';
 import type { SuperAgentChat } from '../shared/super-agent.ts';
@@ -8,6 +12,7 @@ import { fixture } from './fixtures.ts';
 
 type Internals = {
   active: Map<string, unknown>;
+  endPilotTurn: (active: unknown, outcome: { state: 'idle'; revisions: Record<string, string> }) => Promise<void>;
   stores: { chats: { save: (...args: unknown[]) => Promise<unknown> } };
   broadcast: (id: string, snapshot: SuperAgentChat) => void;
   newActiveTurn: (chat: SuperAgentChat, init: Record<string, unknown>) => { chat: SuperAgentChat };
@@ -34,6 +39,105 @@ async function runningTurn(service: SuperAgentConversations, save: (real: () => 
   internals.broadcast = (_id, snapshot) => { events.push(`broadcast:${snapshot.state}`); };
   return { id: chat.id, active, internals, events };
 }
+
+describe('Pilot Design comment review at turn completion', () => {
+  it('reviews the selected comments after storing the completed turn and before notifying Studio', () => fixture(async store => {
+    const service = new SuperAgentConversations(store);
+    const { id, active, events, internals } = await runningTurn(service, async real => {
+      const result = await real();
+      events.push('saved');
+      return result;
+    });
+    const designs = designProjectsFor(store.directory);
+    const project = await designs.create({ requestId: 'review-1', scenario: 'prototype', title: 'Review' });
+    await writeFile(path.join(project.path, 'index.html'), '<!doctype html><title>Edited</title><p>Updated</p>');
+    setChatProjectStore(store.directory, {
+      list: async () => [{ studio: 'design', projectId: project.id, shelfProjectId: 'shelf', access: 'rw', addedAt: Date.now() }],
+      add: async () => {}, remove: async () => {},
+    });
+    active.chat.messages.push({
+      id: 'prompt', role: 'user', text: 'Edit', createdAt: Date.now(),
+      attachments: [project.id, 'other'].map((projectId, index) => ({
+        id: 'note-' + index, kind: 'browser-annotation', title: 'Review',
+        annotation: { mode: 'design-comment', projectId, commentId: 'note-' + index, comment: 'Edit title', pageUrl: '/projects/' + projectId },
+      })),
+    });
+    Object.assign(active, { turnUserMessageId: 'prompt', runtimeId: PILOT_RUNTIME_ID });
+    const reviews: unknown[] = [];
+    designs.reviewSavedComments = async (projectId, versionId, ids) => {
+      reviews.push([projectId, versionId, ids]);
+      events.push('review');
+    };
+    await internals.endPilotTurn(active, { state: 'idle', revisions: { shelf: 'updated' } });
+    const stored = await service.get(id);
+    assert.equal(stored.state, 'idle');
+    assert.deepEqual(stored.messages.find(m => m.id === 'prompt')?.savedDesignProjectIds, [project.id]);
+    const { versionId } = await designs.get(project.id);
+    assert.ok(versionId && versionId !== project.versionId);
+    assert.deepEqual(reviews, [[project.id, versionId, [{ id: 'note-0', body: 'Edit title' }]]]);
+    assert.deepEqual(events.slice(-3), ['saved', 'review', 'broadcast:idle']);
+  }));
+
+  for (const delivery of ['shown', 'unshown', 'another turn'] as const) {
+    it('only reuses a preview save from the completing Pilot turn: ' + delivery, () => fixture(async store => {
+      const service = new SuperAgentConversations(store);
+      const { id, active, internals } = await runningTurn(service, real => real());
+      const designs = designProjectsFor(store.directory);
+      const project = await designs.create({ requestId: 'early-save', scenario: 'prototype', title: 'Preview' });
+      await writeFile(path.join(project.path, 'index.html'), '<h1>Saved before completion</h1>');
+      const sameTurn = delivery !== 'another turn';
+      if (delivery === 'shown') active.chat.artifacts.push({
+        id: 'design:' + project.id, kind: 'design-project', title: 'Preview', projectId: project.id,
+        createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      const preview = await designs.recordAgentChange(project.id, '', { chatId: id, pilotRequestId: 'present' });
+      assert.ok(preview.version);
+      setChatProjectStore(store.directory, {
+        list: async () => [{ studio: 'design', projectId: project.id, shelfProjectId: 'shelf', access: 'rw', addedAt: Date.now() }],
+        add: async () => {}, remove: async () => {},
+      });
+      active.chat.messages.push({
+        id: 'prompt', role: 'user', text: 'Edit', createdAt: Date.now(),
+        attachments: [{ id: 'note', kind: 'browser-annotation', title: 'Review',
+          annotation: { mode: 'design-comment', projectId: project.id, commentId: 'note', comment: 'Edit title', pageUrl: '/projects/' + project.id } }],
+      });
+      Object.assign(active, { turnUserMessageId: 'prompt', runtimeId: PILOT_RUNTIME_ID,
+        pilotRequestId: sameTurn ? 'present' : 'next' });
+      const reviews: string[] = [];
+      designs.reviewSavedComments = async (_projectId, versionId) => { reviews.push(versionId); };
+      await internals.endPilotTurn(active, { state: 'idle', revisions: { shelf: preview.project.revision } });
+      assert.deepEqual(reviews, sameTurn ? [preview.version.id] : []);
+      assert.equal((await designs.listVersions(project.id)).versions.length, 2);
+    }));
+  }
+
+  for (const outcome of ['cancelled', 'failed', 'save failure', 'unchanged'] as const) {
+    it('does not review comments on ' + outcome, () => fixture(async store => {
+      const service = new SuperAgentConversations(store, { turnSaveRetryMs: 1 });
+      const { id, active } = await runningTurn(service, async real => {
+        if (outcome === 'save failure') throw new Error('save failed');
+        return real();
+      });
+      Object.assign(active, {
+        turnUserMessageId: 'prompt',
+        savedDesignVersions: outcome === 'unchanged' ? undefined : new Map([['project', 'version']]),
+        mutatedDesignIds: outcome === 'unchanged' ? undefined : new Set(['project']),
+      });
+      active.chat.messages.push({
+        id: 'prompt', role: 'user', text: 'Edit', createdAt: Date.now(),
+        attachments: [{
+          id: 'note', kind: 'browser-annotation', title: 'Review',
+          annotation: { mode: 'design-comment', projectId: 'project', commentId: 'note', comment: 'Edit title', pageUrl: '/projects/project' },
+        }],
+      });
+      let reviews = 0;
+      designProjectsFor(store.directory).reviewSavedComments = async () => { reviews++; };
+      const ended = await service.stop(id, outcome === 'failed' ? 'failed' : undefined, outcome === 'cancelled' ? 'cancelled' : 'idle');
+      assert.equal(ended.state, outcome === 'unchanged' ? 'idle' : outcome === 'cancelled' ? 'cancelled' : 'failed');
+      assert.equal(reviews, 0);
+    }));
+  }
+});
 
 describe('saving a running turn when the conversation store fails (OPEND-6664)', () => {
   it('shows a turn end as failed, and only after its save gave up, when the store keeps failing', () => fixture(async store => {

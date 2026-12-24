@@ -2,6 +2,8 @@
 
 All contributors (product, ops, frontend, backend, and coding agents) use one unified local command—`npm run dev`—so local Studio always renders the exact same cloud UI variant as deployed environments.
 
+> Working on OpenDesign Cloud (`cloud/opendesign` dual-service architecture: `opengame-api` + `opendesign-api`)? See [`docs/opendesign-dual-service-dev.md`](./opendesign-dual-service-dev.md) for dual-service local debugging, isolated dual-DB setup, contract verification, and the agent quickstart prompt.
+
 ## 1. One-Time Setup
 
 1. Ensure Node.js matches the version pinned in `.github/workflows/ci.yml` (`>= 22.18.0`).
@@ -34,6 +36,27 @@ Open `http://127.0.0.1:5173/explore`:
 - Start a full-page sign-in from the local Studio page. The browser signs in on the target environment and returns to the original local route in the same tab. Keep using the local URL and port printed by Vite to see your edits.
 - You can also open `/__dev-auth` on the local server and select **Sign in with Studio and return to the local preview**. Manual cookie or token overrides take precedence over browser sign-in. Clear them before using this flow.
 
+### Editing OpenTV UI (`/studios/tv`) with Dual HMR (`npm run dev:tv`)
+
+When editing OpenTV pages under `packages/opentv-studio/web/src/` inside the unified OpenDesign Studio shell (still zero Docker, with real remote AMR auth, models, and SuperAgent proxied from your staging/lane backend):
+
+```bash
+# One-time dependency install for OpenTV Studio frontend:
+npm --prefix packages/opentv-studio install --ignore-scripts
+
+# Start BOTH Studio HMR (5173) and OpenTV HMR (5174) proxied to APP_REMOTE_STUDIO_ORIGIN:
+npm run dev:tv
+# Or pass the target lane once without editing .env.local:
+npm run dev:tv -- --target=https://<your-staging-or-lane-host>
+```
+
+Open `http://127.0.0.1:5173/studios/tv`:
+- Edits in both `studio/src/` and `packages/opentv-studio/web/src/` hot-reload immediately.
+- `/api/opentv/*`, `/api/*`, `/motion-api/*`, `/auth/*`, SuperAgent (Pilot), and AMR model calls proxy straight to the target cloud/lane backend using the signed-in browser session (or set `APP_DEV_OPENTV_API_ORIGIN=http://127.0.0.1:4173` to point `/api/opentv/*` at a local `services/opentv-api` process).
+- If you only run `npm run dev` (without `--opentv`), `/opentv-app/*` transparently proxies from the target backend as well.
+- Independent OpenTV backend lives in `services/opentv-api/` (`deploy/Dockerfile.opentv`, separate `opentv` DB and migrate job).
+- For full OpenTV local dev (including hybrid local `services/opentv-api`, troubleshooting, and an agent startup prompt), see `docs/opentv-local-dev.md`.
+
 ## 3. Full-Stack Local Cloud Backend (Optional, Docker)
 
 Use `--local-backend` only when modifying backend routes, services, or database migrations under `src/`:
@@ -58,7 +81,7 @@ This launches the exact cloud backend (`src/entrypoints/api.ts`, `AUTH_MODE=dev`
 
 | Zone | Paths | Review & Safety Rules |
 | --- | --- | --- |
-| **Green (UI & content)** | `studio/src/` UI/CSS/copy/i18n/art, `templates/games/` | Routine UI changes; run `npm run typecheck:studio`, `npm run check`, and affected `npm run test:studio`. |
+| **Green (UI & content)** | `studio/src/` UI/CSS/copy/i18n/art, `packages/opentv-studio/web/src/`, `templates/games/` | Routine UI changes; run `npm run typecheck:studio`, `npm run check`, and affected `npm run test:studio` (plus `npm --prefix packages/opentv-studio run typecheck:web` when editing OpenTV UI). |
 | **Yellow (Routing & perf)** | `studio/vite*.ts`, `studio/src/router/`, `studio/src/utils/cloudRuntime.ts`, `shared/` | Verify bundle/image budgets (`explorePerfBudget.test.ts`, `mediaPerfBudget.test.ts`) and build (`npm run build:studio`). |
 | **Red (Cloud backend & infra)** | `src/`, `src/db/migrations/`, `gateway/`, `server.ts`, `deploy/`, `package.json` | Requires backend owner review and full cloud verification (`npm run typecheck:cloud`, `npm run typecheck:backend`, `npm run test:cloud`). |
 

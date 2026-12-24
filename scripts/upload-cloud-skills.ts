@@ -1,4 +1,4 @@
-// Package the OpenDesign 2.0 generalized System Prompt (L1 + Cloud L2) and 8 core Tier-1 Skills (`skills-v2/`)
+// Package the OpenDesign 2.0 generalized System Prompt (L1 + Cloud L2) and 9 core Tier-1 Skills (`skills-v2/`)
 // for the cloud Pilot Agent and publish them to Prism (OPEND-6188, OpenDesign 2.0 Scheme A).
 // The server pins the published version per environment through APP_PILOT_SKILLS_VERSION (with optional
 // per-conversation `evalSkillsVersion` A/B overrides).

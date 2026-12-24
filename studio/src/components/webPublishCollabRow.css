@@ -1,0 +1,32 @@
+.om-web-publish-collab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--motion-space-8);
+  padding-top: var(--motion-space-10);
+  border-top: 1px solid var(--motion-border-subtle);
+}
+
+.om-web-publish-collab-copy {
+  font-size: var(--motion-text-xs);
+  color: var(--motion-muted);
+}
+
+.om-web-publish-collab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--motion-radius-sm);
+  background: transparent;
+  color: var(--motion-strong);
+  font-size: var(--motion-text-xs);
+  font-weight: var(--motion-weight-medium);
+  cursor: pointer;
+  transition: background var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.om-web-publish-collab-btn:hover {
+  background: var(--motion-inset);
+}

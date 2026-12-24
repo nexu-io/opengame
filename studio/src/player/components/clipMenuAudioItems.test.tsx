@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { ContextMenu, ContextMenuContent } from "open-design-ui/context-menu";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHappyDomRootHarness } from "./testRootHarness";
@@ -32,17 +33,24 @@ function render(element: TimelineElement, part: "gain" | "duck" = "gain") {
   const host = document.createElement("div");
   document.body.appendChild(host);
   act(() =>
-    harness
-      .mount(host)
-      .render(<ClipMenuAudioItems part={part} element={element} onClose={() => {}} />),
+    harness.mount(host).render(
+      <ContextMenu open>
+        <ContextMenuContent portal={false} density="compact">
+          <ClipMenuAudioItems part={part} element={element} onClose={() => {}} />
+        </ContextMenuContent>
+      </ContextMenu>,
+    ),
   );
   return host;
 }
 
 const base = { start: 0, duration: 4, track: 0 };
+const menuItemNodes = (host: HTMLElement) => [
+  ...host.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]'),
+];
 const clickItem = async (host: HTMLElement, label: string) => {
-  const button = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(label));
-  await act(async () => button?.click());
+  const item = menuItemNodes(host).find((b) => b.textContent?.includes(label));
+  await act(async () => item?.click());
 };
 
 beforeEach(() => {
@@ -59,7 +67,7 @@ describe("ClipMenuAudioItems", () => {
 
   describe("Duck under voice", () => {
     const duckLabel = (host: HTMLElement) =>
-      [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Duck under voice"));
+      menuItemNodes(host).find((b) => b.textContent?.includes("Duck under voice"));
     const compose = (body: string) => {
       previewDoc = document.implementation.createHTMLDocument("c");
       previewDoc.body.innerHTML = body;
@@ -92,7 +100,7 @@ describe("ClipMenuAudioItems", () => {
       const item = duckLabel(host);
       expect(item?.getAttribute("aria-checked")).toBe("true");
       expect(item?.textContent).toBe("Duck under voice");
-      expect(item?.querySelector('[data-remix-icon="check-line"]')).toBeTruthy();
+      expect(item?.querySelector('[data-slot="context-menu-checkbox-indicator"] svg')).toBeTruthy();
     });
   });
 
@@ -106,11 +114,9 @@ describe("ClipMenuAudioItems", () => {
       src: "talk.mp4",
     };
     const host = render(element);
-    const button = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("Audio Gain…"),
-    );
-    expect(button?.textContent).toBe("Audio Gain…G");
-    await act(async () => button?.click());
+    const item = menuItemNodes(host).find((b) => b.textContent?.includes("Audio Gain…"));
+    expect(item?.textContent).toBe("Audio Gain…G");
+    await act(async () => item?.click());
     expect(useAudioGainDialogStore.getState().targetKeys).toEqual(["a-roll"]);
     expect(host.textContent).not.toContain("Normalize loudness");
   });

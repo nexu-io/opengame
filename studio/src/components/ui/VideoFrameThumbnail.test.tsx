@@ -127,20 +127,30 @@ describe("VideoFrameThumbnail", () => {
   };
 
   it("renders the fallback label when the video errors", () => {
+    vi.useFakeTimers();
     render({ src: "missing.mp4", fallbackLabel: "VIDEO" });
     const video = videos[0];
     expect(video.src).toBe("missing.mp4");
     expect(video.loadCalls).toBe(1);
 
+    // First failure keeps loading placeholder while automatic backoff retries remain (OPEND-8714).
     act(() => video.dispatch("error"));
-
-    expect(container.textContent).toContain("VIDEO");
+    expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
+    expect(container.textContent).not.toContain("VIDEO");
     // cleanup ran once: detached the error listener and reset the media element
     expect(video.src).toBe("");
     expect(video.loadCalls).toBe(2);
+
+    // After exhausting the 2 automatic backoff retries, fallback label appears.
+    act(() => vi.advanceTimersByTime(1_000));
+    act(() => videos[1].dispatch("error"));
+    act(() => vi.advanceTimersByTime(3_000));
+    act(() => videos[2].dispatch("error"));
+    expect(container.textContent).toContain("VIDEO");
   });
 
   it("does not loop when the cleared src fires a synthetic error", () => {
+    vi.useFakeTimers();
     render({ src: "missing.mp4", fallbackLabel: "VIDEO" });
     const video = videos[0];
     act(() => video.dispatch("error"));
@@ -155,7 +165,7 @@ describe("VideoFrameThumbnail", () => {
     });
 
     expect(video.loadCalls).toBe(2);
-    expect(container.textContent).toContain("VIDEO");
+    expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
   });
 
   it("keeps the extracted frame and stays inert after a post-seek synthetic error", () => {
@@ -207,8 +217,15 @@ describe("VideoFrameThumbnail", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
 
-    // Even if V2 errors, it must show the fallback label rather than V1's frame.
+    // Even if V2 errors, it must NOT show V1's stale frame; it stays in loading until retries exhaust.
+    vi.useFakeTimers();
     act(() => videos[1].dispatch("error"));
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
+    act(() => vi.advanceTimersByTime(1_000));
+    act(() => videos[2].dispatch("error"));
+    act(() => vi.advanceTimersByTime(3_000));
+    act(() => videos[3].dispatch("error"));
     expect(container.querySelector("img")).toBeNull();
     expect(container.textContent).toContain("Preview unavailable");
   });
@@ -286,16 +303,19 @@ describe("VideoFrameThumbnail", () => {
     const src = "/motion-api/assets/cat/versions/v1/file";
     render({ src, fallbackLabel: "Preview unavailable" });
 
-    // Initial attempt fails -> shows fallback immediately and schedules retry 1 after 1000ms.
+    // Initial attempt fails -> stays on loading placeholder (not premature fallback) and schedules retry 1 after 1000ms.
     act(() => videos[0].dispatch("error"));
-    expect(container.textContent).toContain("Preview unavailable");
+    expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
+    expect(container.textContent).not.toContain("Preview unavailable");
     expect(videos.length).toBe(1);
 
-    // Retry 1 fires with ?frame=1&retry=1 and fails too.
+    // Retry 1 fires with ?frame=1&retry=1 and fails too -> still loading while retry 2 is pending.
     act(() => vi.advanceTimersByTime(1_000));
     expect(videos.length).toBe(2);
     expect(videos[1].src).toBe("/motion-api/assets/cat/versions/v1/file?frame=1&retry=1");
     act(() => videos[1].dispatch("error"));
+    expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
+    expect(container.textContent).not.toContain("Preview unavailable");
 
     // Retry 2 fires after 3000ms and fails too -> exhausts automatic backoff retries.
     act(() => vi.advanceTimersByTime(3_000));
@@ -370,7 +390,8 @@ describe("VideoFrameThumbnail", () => {
     act(() => v0.dispatch("loadedmetadata"));
     expect(v0.currentTime).toBe(0);
     act(() => v0.dispatch("loadeddata"));
-    expect(container.textContent).toContain("Preview unavailable");
+    expect(container.querySelector("[data-thumbnail-loading]")).not.toBeNull();
+    expect(container.textContent).not.toContain("Preview unavailable");
 
     // Next retry succeeds cleanly once canvas capture works.
     toDataUrlImpl = () => "data:image/jpeg;base64,RECOVERED";

@@ -23,6 +23,7 @@
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
 import { randomUUID } from 'node:crypto';
+import { adaptationTurnGuidance } from './tv-adaptation.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
@@ -30,50 +31,33 @@ import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
 import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
+import { formatTvGuardNotice, isTvGuardStopReason, type TvGuardNoticeKind, type TvGuardStopReason } from './tv-policy.ts';
+import { evaluateBlockedSocialVideoTurn, type BlockedSocialVideoTurnAttachment, type BlockedSocialVideoTurnMatch } from './social-url-guard.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
 import { projectMountPath } from '../../../shared/agent-projects.ts';
-import type { AttachmentTarget, PilotHandover } from './attachments.ts';
+import { type AttachmentTarget, type PilotHandover } from './attachments.ts';
+import { designCatalog } from '../../../shared/design-catalog.ts';
 import { clampPilotApprovalTimeoutMs, type PilotControlledInputOptions, type PilotSendInputOptions } from './client.ts';
-import {
-  createPilotEventTranslator,
-  pilotMessageId,
-  type PilotEventSink,
-  type PilotTranslatorContext,
-  type PilotTranslatorResume,
-} from './events.ts';
+import { createPilotEventTranslator, pilotMessageId, type PilotEventSink, type PilotTranslatorContext, type PilotTranslatorResume } from './events.ts';
 import { ATTACHMENT_MESSAGES } from '../shelf/attachments.ts';
 import { CloudTurnError, splitModelValue } from './models.ts';
+import { observePilotRequest, trackPilotSseStream, type PilotSseOutcome } from '../../../src/observability/gateway-metrics.ts';
 import {
-  observePilotRequest,
-  trackPilotSseStream,
-  type PilotSseOutcome,
-} from '../../../src/observability/gateway-metrics.ts';
-import {
-  buildPilotInput,
-  conversationEntryMode,
-  formatTurnContext,
-  pilotPublishInstructions,
-  publishTurnAttachment,
-  resolveCloudTurnClarification,
-  stripNul,
-  turnOptions,
-  type PilotContextProject,
-  type PilotGame,
+  buildPilotInput, conversationEntryMode, formatTurnContext, hasTvCanvasProject, isTvPilotConversation,
+  pilotDesignRuntimeGuidance, pilotPublishInstructions, publishTurnAttachment, resolveCloudTurnClarification,
+  resolveTurnDesignScenario, resolveTurnDesignSystemIds, stripNul, tightenMediaPolicyForTv, turnOptions,
+  type PilotContextProject, type PilotGame,
 } from './input.ts';
-import { TURN_CONTEXT_MAX_REFERENCES } from '../../../shared/agent-turn-context.ts';
+import { TURN_CONTEXT_MAX_REFERENCES, withTurnContextWorkspaceDefaults } from '../../../shared/agent-turn-context.ts';
+import { createTurnWorkspaceDefaultsReader, filterWorkspaceDefaultModels, type PilotWorkspaceDefaultModelsResolver } from './workspace-defaults.ts';
+import { parseTvStudioArtifactUrl } from '../../../shared/tv-studio-host.ts';
+import type { TvCanvasSummaryInput } from './tv-canvas-summary.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
 import { ATTACHMENTS_MOUNT, isPilotModelUnavailableCode, PilotSessionError, type PilotSession, type PilotSessionGame, type PilotSessions, type PilotTurn } from './sessions.ts';
 import { OUTPUTS_MOUNT } from '../shelf/outputs.ts';
-import {
-  PILOT_PROCESSING_IDLE_TIMEOUT_MS,
-  PilotProcessingTimeout,
-  PilotQueueTimeout,
-  createStreamActivityTracker,
-  waitForPilotInput,
-  type FinalPilotInput,
-} from './wait-input.ts';
+import { PILOT_PROCESSING_IDLE_TIMEOUT_MS, PilotProcessingTimeout, PilotQueueTimeout, createStreamActivityTracker, waitForPilotInput, type FinalPilotInput } from './wait-input.ts';
 
 export type { PilotSession, PilotSessions, PilotTurn };
 
@@ -186,6 +170,8 @@ export type PilotTurnDeps = {
   readPublishRevision?: (shelfProjectId: string) => Promise<string | undefined>;
   /** Resolves the current policy at each gateway send attempt; it may tighten but never widen a snapshot. */
   resolveMediaPolicy?: () => Promise<PilotMediaPolicy>;
+  /** Resolves saved & live-entitled workspace default media models for L4 turn context injection. */
+  resolveWorkspaceDefaultMediaModels?: PilotWorkspaceDefaultModelsResolver;
   /** Rebinds the active turn and its grant before the replacement ID can be sent. False if the user stopped. */
   replaceInputRequestId?: (previous: string, next: string) => Promise<boolean>;
   /** A user Stop, distinct from the stop record written by a policy tightening. */
@@ -202,6 +188,8 @@ export type PilotTurnDeps = {
 export type PilotTurnInput = {
   requestId: string;
   text: string;
+  mode?: string;
+  attachments?: ReadonlyArray<BlockedSocialVideoTurnAttachment>;
   mediaPolicy?: PilotMediaPolicy;
   failFastOnApproval?: boolean;
   approvalTimeoutMs?: number;
@@ -281,7 +269,14 @@ function isUncertain(error: unknown): boolean {
 
 function failedTurn(error: string, code?: string | null): PilotTurnFailure {
   if (isPilotModelUnavailableCode(code)) {
-    return withPilotFailureReason({ state: 'failed', error, pilotFailure: { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' } }, code);
+    return withPilotFailureReason(
+      {
+        state: 'failed',
+        error,
+        pilotFailure: { code: 'model_unavailable', canContinue: false, guidance: 'choose_model' },
+      },
+      code,
+    );
   }
   switch (code) {
     case 'timeout': return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
@@ -545,6 +540,14 @@ export async function followPilotTurn(input: {
   after: string | null | undefined;
   onEvent?: PilotEventSink;
   onMediaJobs?: PilotTranslatorContext['onMediaJobs'];
+  isTvConversation?: PilotTranslatorContext['isTvConversation'];
+  hasTvCanvasProject?: PilotTranslatorContext['hasTvCanvasProject'];
+  activeMediaPolicyMode?: PilotTranslatorContext['activeMediaPolicyMode'];
+  initialTvMidTurnAutoGuard?: PilotTranslatorContext['initialTvMidTurnAutoGuard'];
+  onTvProjectTouched?: PilotTranslatorContext['onTvProjectTouched'];
+  onTvBalanceCircuitBreak?: PilotTranslatorContext['onTvBalanceCircuitBreak'];
+  onTvMidTurnAutoMediaGuard?: PilotTranslatorContext['onTvMidTurnAutoMediaGuard'];
+  onTvCanvasBypassGuard?: PilotTranslatorContext['onTvCanvasBypassGuard'];
   getGameId?: () => string | undefined;
   outputsFileUrl?: PilotTranslatorContext['outputsFileUrl'];
   /** Continues a turn whose earlier events are already shown. */
@@ -572,6 +575,14 @@ export async function followPilotTurn(input: {
         ...(input.getGameId ? { getGameId: input.getGameId } : {}),
         ...(input.onMediaJobs ? { onMediaJobs: input.onMediaJobs } : {}),
         ...(input.outputsFileUrl ? { outputsFileUrl: input.outputsFileUrl } : {}),
+        ...(input.isTvConversation ? { isTvConversation: input.isTvConversation } : {}),
+        ...(input.hasTvCanvasProject ? { hasTvCanvasProject: input.hasTvCanvasProject } : {}),
+        ...(input.activeMediaPolicyMode ? { activeMediaPolicyMode: input.activeMediaPolicyMode } : {}),
+        ...(input.initialTvMidTurnAutoGuard ? { initialTvMidTurnAutoGuard: input.initialTvMidTurnAutoGuard } : {}),
+        ...(input.onTvProjectTouched ? { onTvProjectTouched: input.onTvProjectTouched } : {}),
+        ...(input.onTvBalanceCircuitBreak ? { onTvBalanceCircuitBreak: input.onTvBalanceCircuitBreak } : {}),
+        ...(input.onTvMidTurnAutoMediaGuard ? { onTvMidTurnAutoMediaGuard: input.onTvMidTurnAutoMediaGuard } : {}),
+        ...(input.onTvCanvasBypassGuard ? { onTvCanvasBypassGuard: input.onTvCanvasBypassGuard } : {}),
       })
     : null;
   let cursor = input.after ?? null;
@@ -721,6 +732,55 @@ async function followToEnd(input: {
   const log: Log = deps.log ?? (() => {});
   let final: FinalInput;
   let cursorAdvanced = false;
+  let tvGuardCircuitBroken = isTvGuardStopReason(record.stopReason);
+  const createTvGuardCanceller = (spec: {
+    stopReason: TvGuardStopReason;
+    noticeKind: TvGuardNoticeKind;
+    messageIdPrefix: string;
+    logLabel: string;
+  }) => async ({ tool, reason }: { tool: string; reason: string }) => {
+    if (tvGuardCircuitBroken) return true;
+    log(`${spec.logLabel} cancelling Pilot input`, {
+      chatId: chat.id,
+      requestId: record.requestId,
+      tool,
+      reason,
+    });
+    const firstAttempt = !record.stopRequested || record.stopReason !== spec.stopReason;
+    record.stopRequested = true;
+    record.stopReason = spec.stopReason;
+    await deps.persist();
+    if (firstAttempt) {
+      const lastUserText = [...chat.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+      const guardLocale = /[\u4e00-\u9fff]/.test(lastUserText) ? 'zh-CN' : 'en';
+      await deps.onEvent?.({
+        type: 'message.complete',
+        messageId: `${spec.messageIdPrefix}:${record.requestId}`,
+        text: formatTvGuardNotice(spec.noticeKind, guardLocale),
+      });
+    }
+    const cancelResult = await cancelPilotInput(
+      client,
+      record,
+      AbortSignal.any([deps.signal, AbortSignal.timeout(deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS)]),
+    ).catch(error => {
+      log(`${spec.logLabel} cancel failed`, {
+        chatId: chat.id,
+        requestId: record.requestId,
+        code: errorCode(error),
+      });
+      return 'unreachable' as const;
+    });
+    if (cancelResult === 'sent' || cancelResult === 'gone') {
+      tvGuardCircuitBroken = true;
+      return true;
+    }
+    log(`${spec.logLabel} cancel unreachable; keeping guard armed for retry`, {
+      chatId: chat.id,
+      requestId: record.requestId,
+    });
+    return false;
+  };
   const approvals = deps.watchApprovals?.(record, client);
   let terminal = false;
   try {
@@ -733,6 +793,40 @@ async function followToEnd(input: {
       ...(deps.onMediaJobs ? { onMediaJobs: deps.onMediaJobs } : {}),
       ...(deps.getGameId ? { getGameId: deps.getGameId } : {}),
       ...(deps.outputsFileUrl ? { outputsFileUrl: deps.outputsFileUrl } : {}),
+      isTvConversation: () => isTvPilotConversation(chat),
+      hasTvCanvasProject: () => hasTvCanvasProject(chat),
+      activeMediaPolicyMode: record.mediaPolicy?.mode,
+      initialTvMidTurnAutoGuard: Boolean(record.tvTouchedMidTurnInAuto),
+      onTvProjectTouched: async () => {
+        let changed = false;
+        if (!chat.remote?.hasTvProject) {
+          chat.remote = { ...chat.remote, hasTvProject: true };
+          changed = true;
+        }
+        if (record.mediaPolicy?.mode === 'auto' && !record.tvTouchedMidTurnInAuto) {
+          record.tvTouchedMidTurnInAuto = true;
+          changed = true;
+        }
+        if (changed) await deps.persist();
+      },
+      onTvBalanceCircuitBreak: createTvGuardCanceller({
+        stopReason: 'tv_balance_circuit_break',
+        noticeKind: 'balance_402',
+        messageIdPrefix: 'pilot:tv-balance-guard',
+        logLabel: 'TV 402 balance guard',
+      }),
+      onTvMidTurnAutoMediaGuard: createTvGuardCanceller({
+        stopReason: 'tv_mid_turn_auto_media_guard',
+        noticeKind: 'mid_turn_approval',
+        messageIdPrefix: 'pilot:tv-approval-guard',
+        logLabel: 'TV mid-turn auto media guard',
+      }),
+      onTvCanvasBypassGuard: createTvGuardCanceller({
+        stopReason: 'tv_canvas_bypass_guard',
+        noticeKind: 'canvas_bypass',
+        messageIdPrefix: 'pilot:tv-canvas-bypass-guard',
+        logLabel: 'TV canvas bypass guard',
+      }),
       resume: input.resume,
       ...(input.game ? { gameId: input.game.gameId } : {}),
       onProgress: (cursor, replies) => {
@@ -797,11 +891,14 @@ async function followToEnd(input: {
     await approvals?.close(terminal);
   }
   const cursor = await endCursor(client, chat, record, final.finalCursor, deps.signal);
-  if (final.state === 'cancelled' && record.stopRequested) await deps.onCancelled?.();
+  if (final.state === 'cancelled' && record.stopRequested && !tvGuardCircuitBroken) await deps.onCancelled?.();
   await clearActiveInput(record.requestId, cursor);
   if (final.state === 'completed') {
     const revisions = finalRevisions(final);
     return { state: 'idle', ...(input.game ? { game: input.game } : {}), ...(revisions ? { revisions } : {}) };
+  }
+  if (tvGuardCircuitBroken && final.state === 'cancelled') {
+    return { state: 'idle', ...(input.game ? { game: input.game } : {}) };
   }
   if (final.state === 'cancelled' && record.stopRequested) return { state: 'cancelled' };
   log('Pilot did not complete the input', { chatId: chat.id, requestId: record.requestId, state: final.state, reason: final.reason });
@@ -838,8 +935,9 @@ export async function runPilotTurn(
   const recordBeforeSend = () => (deps.record ? deps.record() : deps.persist());
 
   const stricterPolicy = async (snapshot: PilotMediaPolicy): Promise<PilotMediaPolicy | undefined> => {
-    const admitted = validMediaPolicy(input.mediaPolicy);
-    const latest = validMediaPolicy(await deps.resolveMediaPolicy?.() ?? input.mediaPolicy);
+    const isTv = isTvPilotConversation(chat);
+    const admitted = tightenMediaPolicyForTv(validMediaPolicy(input.mediaPolicy), isTv);
+    const latest = tightenMediaPolicyForTv(validMediaPolicy(await deps.resolveMediaPolicy?.() ?? input.mediaPolicy), isTv);
     const current = MEDIA_POLICY_RANK[admitted.mode] > MEDIA_POLICY_RANK[latest.mode] ? admitted : latest;
     checkStopped();
     return MEDIA_POLICY_RANK[current.mode] > MEDIA_POLICY_RANK[snapshot.mode] ? current : undefined;
@@ -1039,6 +1137,31 @@ export async function runPilotTurn(
 
   try {
     if (!stripNul(input.text).trim()) return { state: 'failed', error: PILOT_MESSAGES.emptyMessage };
+    const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
+    const turnAttachments = input.attachments ?? [...chat.messages].reverse().find(m => m.role === 'user')?.attachments;
+    const blockedSocial = evaluateBlockedSocialVideoTurn({
+      text: input.text,
+      attachments: turnAttachments,
+      mode: input.mode,
+      intent: chat.intent,
+      isTvConversation: isTvPilotConversation(chat),
+      tvHandoff: turnUserMessage?.hiddenInstructions,
+    });
+    const showBlocked = async (blocked: BlockedSocialVideoTurnMatch): Promise<PilotTurnOutcome> => {
+      log('intercepted blocked social video link before Pilot dispatch', {
+        chatId: chat.id, requestId, platform: blocked.platform, code: blocked.code,
+      });
+      await deps.onEvent?.({
+        type: 'message.complete',
+        messageId: `tv-social-url-guard:${requestId}`,
+        text: blocked.message,
+      });
+      await deps.persist();
+      return { state: 'idle' };
+    };
+    // A blocked turn needs no Pilot client unless there is an input to settle.
+    const earlier = chat.remote?.activeInput;
+    if (blockedSocial && !earlier) return await showBlocked(blockedSocial);
 
     let client: PilotInputClient;
     try {
@@ -1050,20 +1173,19 @@ export async function runPilotTurn(
 
     // An earlier input is still recorded: its turn was shown as stopped or failed, so it must not keep
     // running. Cancel it and wait for Pilot's answer before sending the next one.
-    const earlier = chat.remote?.activeInput;
     const sameInput = earlier && (earlier.requestId === requestId || earlier.originalRequestId === originalRequestId);
     if (sameInput) {
       requestId = earlier.requestId;
       if (earlier.needsSessionSummary) summarySessionId = earlier.sessionId;
     }
-    if (earlier && !sameInput) {
+    if (earlier && (!sameInput || blockedSocial)) {
       earlier.stopRequested = true;
       await deps.persist();
       const settled = await settlePilotInput(client, earlier, { signal, waitMs: deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS });
       checkStopped();
       if (settled.kind === 'unreachable') return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.unavailable }, 'pilot_unavailable');
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
-      deps.onEarlierInputSettled?.(settled.kind === 'failed'
+      if (!sameInput) deps.onEarlierInputSettled?.(settled.kind === 'failed'
         ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
         : { state: settled.kind === 'completed' ? 'idle' : 'cancelled' });
       // An input Pilot does not hold has no events to step over.
@@ -1072,10 +1194,40 @@ export async function runPilotTurn(
         : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal));
     }
 
+    if (blockedSocial) return await showBlocked(blockedSocial);
+
     // Reuse the stored policy for the same input; never loosen it. A stricter policy
     // replaces the input after cancellation rather than mutating its idempotent payload.
-    let mediaPolicy = validMediaPolicy(sameInput ? earlier.mediaPolicy : input.mediaPolicy);
-    if (sameInput && earlier.stopRequested) return await replaceAndRetry(client, earlier, mediaPolicy);
+    // TV Studio conversations tighten 'auto' -> 'ask' while strictly preserving 'forbid'.
+    let mediaPolicy = tightenMediaPolicyForTv(
+      validMediaPolicy(sameInput ? earlier.mediaPolicy : input.mediaPolicy),
+      isTvPilotConversation(chat),
+    );
+    if (sameInput && earlier.stopRequested) {
+      // Never replay a turn stopped by a TV billing/approval circuit breaker after a process restart.
+      if (isTvGuardStopReason(earlier.stopReason)) {
+        const waitMs = deps.stopConfirmMs ?? PILOT_STOP_CONFIRM_MS;
+        const settled = await settlePilotInput(client, earlier, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(waitMs)]),
+          waitMs,
+        });
+        checkStopped();
+        if (settled.kind === 'running' || settled.kind === 'unreachable') {
+          return {
+            state: 'failed',
+            error: settled.kind === 'running' ? PILOT_MESSAGES.previousTurnRunning : PILOT_MESSAGES.unavailable,
+          };
+        }
+        await clearActiveInput(
+          earlier.requestId,
+          settled.kind === 'absent'
+            ? undefined
+            : await endCursor(client, chat, earlier, settled.kind === 'completed' ? settled.finalCursor : null, signal),
+        );
+        return { state: 'idle' };
+      }
+      return await replaceAndRetry(client, earlier, mediaPolicy);
+    }
     const restricted = await stricterPolicy(mediaPolicy);
     if (restricted) {
       if (sameInput) return await replaceAndRetry(client, earlier, restricted);
@@ -1110,6 +1262,14 @@ export async function runPilotTurn(
 
     // Hints carried on conversation artifacts or user message attachments (e.g. Design Studio scenario and title).
     const chatProjectHint = (record: ChatProjectRecord): Omit<PilotContextProject, 'record'> => {
+      if (record.studio === 'tv') {
+        const artifact = chat.artifacts.findLast(item =>
+          item.kind === 'web' && parseTvStudioArtifactUrl(item.url)?.projectId === record.projectId);
+        const attachment = chat.messages.flatMap(message => message.attachments ?? [])
+          .findLast(item => item.kind === 'tv-project' && item.id === record.projectId);
+        const title = artifact?.title || attachment?.title;
+        return title ? { title } : {};
+      }
       const artifactKind = record.studio === 'design' ? 'design-project' : record.studio === 'motion' ? 'motion-project' : 'game-project';
       const artifact = chat.artifacts.findLast(item =>
         item.kind === artifactKind && (item.projectId === record.projectId || item.id === `${record.studio}:${record.projectId}` || item.id === record.projectId));
@@ -1138,42 +1298,102 @@ export async function runPilotTurn(
     };
 
     const publish = publishTurnAttachment(turn);
-    const turnUserMessage = turn.chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId);
+    const readWorkspaceDefaults = createTurnWorkspaceDefaultsReader(deps.resolveWorkspaceDefaultMediaModels, mediaPolicy, signal);
 
     // The turn context lists the active project first, then the conversation's most recently added other projects.
     const turnContext = async (current: PilotSession, hasCompactedHistory: boolean) => {
       const activeId = current.game?.gameId;
       let activeRecord: ChatProjectRecord | undefined;
+      let activeTvCanvas: TvCanvasSummaryInput | undefined;
       const turnAttachments = chat.messages.find(item => item.role === 'user' && item.id === turn.turnUserMessageId)?.attachments;
-      const explicitProjectAttachment = turnAttachments?.findLast(
-        item => item.kind === 'game-project' || item.kind === 'design-project' || item.kind === 'motion-project',
-      );
-      if (explicitProjectAttachment) {
-        const attachedStudio = explicitProjectAttachment.kind === 'game-project'
-          ? 'game'
-          : explicitProjectAttachment.kind === 'design-project'
-            ? 'design'
-            : 'motion';
-        activeRecord = current.projects.find(
-          item => item.studio === attachedStudio && item.projectId === explicitProjectAttachment.id && item.access === 'rw',
-        );
+      const explicitProjectTarget = turnAttachments
+        ?.map((item): { studio: 'game' | 'design' | 'motion' | 'tv'; projectId: string } | null => {
+          if (item.kind === 'game-project' && item.id) return { studio: 'game', projectId: item.id };
+          if (item.kind === 'design-project' && item.id) return { studio: 'design', projectId: item.id };
+          if (item.kind === 'motion-project' && item.id) return { studio: 'motion', projectId: item.id };
+          if (item.kind === 'tv-project' && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id.trim())) {
+            return { studio: 'tv', projectId: item.id.trim() };
+          }
+          if (item.kind === 'browser-annotation' && item.annotation?.projectId) {
+            if (item.annotation.artifactKind === 'game-project') return { studio: 'game', projectId: item.annotation.projectId };
+            if (item.annotation.artifactKind === 'design-project') return { studio: 'design', projectId: item.annotation.projectId };
+            if (item.annotation.artifactKind === 'motion-project') return { studio: 'motion', projectId: item.annotation.projectId };
+          }
+          return null;
+        })
+        .findLast((item): item is { studio: 'game' | 'design' | 'motion' | 'tv'; projectId: string } => item !== null);
+      if (explicitProjectTarget) {
+        if (explicitProjectTarget.studio === 'tv') {
+          const tvProjectId = explicitProjectTarget.projectId;
+          // TV Studio projects are cloud-managed in `opentv-api` (never persisted in `agent_chat_projects` or Shelf);
+          // write access is enforced by `opentv-api` via the caller's resolved workspace actor.
+          activeRecord = {
+            studio: 'tv',
+            projectId: tvProjectId,
+            access: 'rw',
+            addedAt: 0,
+          };
+          const activeArtifact = chat.activeArtifactId
+            ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
+            : undefined;
+          const activeTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
+          const matchedCanvasId =
+            (activeTarget?.projectId === tvProjectId ? activeTarget.canvasId : undefined)
+            ?? chat.artifacts
+              .map(item => (item.kind === 'web' ? parseTvStudioArtifactUrl(item.url) : null))
+              .findLast(target => target?.projectId === tvProjectId && target.canvasId)?.canvasId;
+          activeTvCanvas = {
+            projectId: tvProjectId,
+            ...(matchedCanvasId ? { canvasId: matchedCanvasId } : {}),
+          };
+        } else {
+          // Match the explicitly attached or annotated project even when mounted read-only (`ro`), so a read-only
+          // target never silently falls back to editing an unrelated writable project in the same conversation.
+          activeRecord = current.projects.find(
+            item => item.studio === explicitProjectTarget.studio && item.projectId === explicitProjectTarget.projectId,
+          );
+        }
       }
       if (!activeRecord && chat.activeArtifactId) {
         const activeArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId);
-        const activeStudio = activeArtifact?.kind === 'game-project'
-          ? 'game'
-          : activeArtifact?.kind === 'design-project'
-            ? 'design'
-            : activeArtifact?.kind === 'motion-project'
-              ? 'motion'
-              : undefined;
-        if (activeStudio && activeArtifact?.projectId) {
-          activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId && item.access === 'rw');
+        const tvTarget = activeArtifact?.kind === 'web' ? parseTvStudioArtifactUrl(activeArtifact.url) : null;
+        if (tvTarget && /^[\w-]{1,128}$/.test(tvTarget.projectId)) {
+          activeRecord = {
+            studio: 'tv',
+            projectId: tvTarget.projectId,
+            access: 'rw',
+            addedAt: 0,
+          };
+          activeTvCanvas = {
+            projectId: tvTarget.projectId,
+            ...(tvTarget.canvasId ? { canvasId: tvTarget.canvasId } : {}),
+          };
+        } else {
+          const activeStudio = activeArtifact?.kind === 'game-project'
+            ? 'game'
+            : activeArtifact?.kind === 'design-project'
+              ? 'design'
+              : activeArtifact?.kind === 'motion-project'
+                ? 'motion'
+                : undefined;
+          if (activeStudio && activeArtifact?.projectId) {
+            activeRecord = current.projects.find(item => item.studio === activeStudio && item.projectId === activeArtifact.projectId);
+          }
         }
       }
       if (!activeRecord && activeId) {
         activeRecord = current.projects.find(item => item.studio === 'game' && item.projectId === activeId)
           ?? { studio: 'game' as const, projectId: activeId, ...(current.game?.shelfProjectId ? { shelfProjectId: current.game.shelfProjectId } : {}), access: 'rw' as const, addedAt: 0 };
+      }
+      if (!activeRecord) {
+        const latestDesignArtifact = chat.artifacts.findLast(item => item.kind === 'design-project' && item.projectId);
+        if (latestDesignArtifact?.projectId) {
+          activeRecord = current.projects.find(
+            item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId && item.access === 'rw',
+          ) ?? current.projects.find(
+            item => item.studio === 'design' && item.projectId === latestDesignArtifact.projectId,
+          );
+        }
       }
       const others = current.projects
         .filter(item => !(activeRecord && item.studio === activeRecord.studio && item.projectId === activeRecord.projectId))
@@ -1195,15 +1415,13 @@ export async function runPilotTurn(
           turnUserMessage?.supportsChoiceCard === true
           && turnUserMessage?.interactionTrack === 'creative-align',
       });
-      const text = formatTurnContext(
-        conversationEntryMode(chat),
-        activeContext,
-        listed,
-        turnOptions(turn),
-        clarification,
+      const options = turnOptions(turn);
+      const workspaceDefaults = filterWorkspaceDefaultModels(await readWorkspaceDefaults(), options);
+      const text = withTurnContextWorkspaceDefaults(workspaceDefaults, () => formatTurnContext(
+        conversationEntryMode(chat), activeContext, listed, options, clarification,
         current.outputs ? { path: projectMountPath(OUTPUTS_MOUNT, current.outputs), access: current.outputs } : undefined,
-      );
-      return { text, workId: activeRecord?.projectId };
+      ));
+      return { text, workId: activeRecord?.projectId, activeRecord, activeTitle: activeContext?.title, tvCanvas: activeTvCanvas };
     };
 
     // Step 2: the input. Attachments go into a project mounted into the session first, where Pilot reads them: the
@@ -1214,7 +1432,15 @@ export async function runPilotTurn(
       const bound = current.game;
       const writable = bound && (current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw') === 'rw';
       if (bound?.shelfProjectId && writable) {
-        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
+        const handed = await attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
+        if (handed.copiedToShelf) {
+          await sessions.remountProject?.(turn, current, {
+            projectId: bound.gameId,
+            shelfProjectId: bound.shelfProjectId,
+            access: 'rw',
+          });
+        }
+        return handed;
       }
       if (!attachments.hasFiles) return attachments.handOver(undefined);
       const shelfProjectId = await attachments.conversationProject();
@@ -1228,11 +1454,43 @@ export async function runPilotTurn(
       const handed = deps.attachments ? await handOver(deps.attachments, current) : undefined;
       const summary = summarySessionId === current.sessionId ? await sessions.sessionSummary(turn) : '';
       const context = await turnContext(current, Boolean(summary.trim()));
+      const entryMode = conversationEntryMode(chat);
+      const userTurnCount = chat.messages.filter(item => item.role === 'user').length;
+      const designMounts = current.projects.filter(item => item.studio === 'design');
+      const designScenario = resolveTurnDesignScenario(chat, turnUserMessage);
+      const attachedTemplateIds = (turnUserMessage?.attachments ?? [])
+        .filter(item => item.kind === 'design-template' && typeof item.id === 'string' && item.id.trim())
+        .map(item => item.id.trim());
+      const attachedDesignSystemIds = resolveTurnDesignSystemIds(
+        turnUserMessage,
+        raw => designCatalog().system(raw)?.id,
+      );
+      const activeDesignArtifact = chat.artifacts.find(item => item.id === chat.activeArtifactId && item.kind === 'design-project');
+      const activeDesignRecord = context.activeRecord?.studio === 'design' ? context.activeRecord : undefined;
+      const designGuidance = pilotDesignRuntimeGuidance({
+        entryMode,
+        ...(designScenario ? { designScenario } : {}),
+        hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
+        hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        hasGameProject: Boolean(current.game) || current.projects.some(item => item.studio === 'game'),
+        hasPublishInstructions: Boolean(publishInstructions),
+        activeDesignAccess: activeDesignRecord?.access,
+        activeDesignProjectId: activeDesignRecord?.projectId,
+        activeDesignTitle: activeDesignRecord ? context.activeTitle : undefined,
+        isFollowUpTurn: userTurnCount > 1,
+        isSlidesDeck: entryMode === 'slides' || designScenario === 'deck' || activeDesignArtifact?.scenario === 'deck',
+        attachedTemplateIds,
+        attachedDesignSystemIds,
+      });
+      // Only reconstitute validated TV selections. Free-form hidden instructions stay local.
       const text = await buildPilotInput({
         text: input.text,
+        tvAdaptation: adaptationTurnGuidance(entryMode, turn.chat.messages, turnUserMessage),
         attachments: handed?.text,
         publishInstructions,
+        designGuidance,
         turnContext: context.text,
+        tvCanvas: context.tvCanvas,
         summary,
       });
       return { text, attachments: handed?.attachments ?? [], workId: context.workId };

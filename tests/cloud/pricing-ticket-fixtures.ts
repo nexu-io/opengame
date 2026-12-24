@@ -128,15 +128,7 @@ export function registerPricingTicketTests(makeFixture: (billingReturn: boolean)
       }
       reject();
       const rejected = await app.request('/auth/upgrade-handoff?targetPath=/ja/pricing&studioReturnPage=/agent&requireAuth=1', { headers });
-      if (billingReturn) {
-        assert.equal(rejected.status, 400);
-        return;
-      }
-      assert.equal(rejected.status, 303);
-      const retry = new URL(rejected.headers.get('location')!, origin);
-      assert.equal(retry.searchParams.get('requireAuth'), '1');
-      assert.ok(retry.searchParams.has('expectedSession'));
-      assert.equal((await app.request(retry.pathname + retry.search, { headers })).status, 503);
+      assert.equal(rejected.status, 400);
     });
   }
 
@@ -154,7 +146,7 @@ export function registerPricingTicketTests(makeFixture: (billingReturn: boolean)
           targetPath: `/${locale}/pricing`, surface: surface + padding, requireAuth: '1',
         });
         const response = await app.request('/auth/upgrade-handoff?' + params, { headers });
-        assert.equal(response.status, base.length > 1024 ? 303 : 302);
+        assert.equal(response.status, base.length > 1024 ? 400 : 302);
         const omit = length > 1024 && base.length <= 1024;
         assert.equal(tickets.at(-1)!.targetPath, omit ? base : base + hint);
       }

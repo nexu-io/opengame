@@ -1,4 +1,5 @@
 import { Button } from "open-design-ui/button";
+import { Slider } from "open-design-ui/slider";
 import { OverflowText } from "../ui/OverflowText";
 import { FieldInput, NativeSelect } from "../ui/FormField";
 import { systemMessage } from "../../i18n/systemMessages";
@@ -121,11 +122,6 @@ export function FxParamRow({
   onRemoveAutomation,
 }: ParamRowProps) {
   const { t } = useI18n();
-  // While dragging, the slider is driven locally. Waiting for the value to come
-  // back through the element attribute makes the control feel laggy and fights
-  // the pointer.
-  const [dragging, setDragging] = useState(false);
-  const [local, setLocal] = useState(value);
   const latest = useRef(value);
   /**
    * What the gesture last asked for, held until the world agrees.
@@ -153,35 +149,39 @@ export function FxParamRow({
   /**
    * Did this gesture actually change anything?
    *
-   * `commit()` hangs off pointerup, keyup and blur, all of which fire without
-   * an edit — clicking a slider thumb without moving it, or tabbing through the
-   * field. Committing then re-persisted whatever `latest` happened to hold and
+   * `commit()` hangs off blur/Enter for the numeric field (and release for the
+   * slider), which can fire without an edit — e.g. tabbing through the field.
+   * Committing then re-persisted whatever `latest` happened to hold and
    * silently reverted any change that had arrived meanwhile.
    */
   const edited = useRef(false);
-  useEffect(() => {
-    if (!dragging) setLocal(value);
-  }, [value, dragging]);
   // Any inbound value is newer information than the gesture's guess — including a
   // value that came back different from what was asked for, or an undo.
   useEffect(() => {
     setPending(null);
   }, [value]);
 
-  const handleNumber = useCallback(
+  const previewNumber = useCallback(
     (raw: number) => {
       const p = param as HfAudioFxNumberParam;
       const next = Math.min(p.max, Math.max(p.min, raw));
       latest.current = next;
-      edited.current = true;
-      setLocal(next);
+      setPending(next);
       onChange(param.key, next);
+      return next;
     },
     [param, onChange],
   );
 
+  const handleNumber = useCallback(
+    (raw: number) => {
+      edited.current = true;
+      previewNumber(raw);
+    },
+    [previewNumber],
+  );
+
   const commit = useCallback(() => {
-    setDragging(false);
     // Nothing was edited, so there is nothing to persist. Without this a bare
     // focus/blur — or a click on the slider thumb that never moved — fired a
     // full persisting write: source patch, selection resync, preview reload and
@@ -223,7 +223,7 @@ export function FxParamRow({
   // because it is the one the audio is using — the stored number is only the seed
   // the lane replaced. Safe against the pointer: an automated control is locked
   // (see `locked` below), so there is no drag for this to fight.
-  const shown = dragging ? local : (liveValue ?? pending ?? value);
+  const shown = liveValue ?? pending ?? value;
   const numeric = typeof shown === "number" ? shown : Number(shown);
   const current = Number.isFinite(numeric) ? numeric : param.default;
 
@@ -241,20 +241,23 @@ export function FxParamRow({
           automated ? "text-accent-ink" : "text-panel-text-2"
         }`}
       />
-      <input
-        className="hf-fx-slider h-1 min-w-0 flex-1 accent-panel-accent"
-        type="range"
+      <Slider
+        className="hf-fx-slider min-w-0 flex-1 data-disabled:cursor-not-allowed data-disabled:opacity-50"
+        label={t(param.label)}
         min={param.min}
-        max={param.max}
+        max={param.max > param.min ? param.max : param.min + 1}
         step={(param.max - param.min) / 1000}
         value={toSlider(param, current)}
         disabled={locked}
-        aria-label={t(param.label)}
-        onPointerDown={() => setDragging(true)}
-        onChange={(e) => handleNumber(fromSlider(param, Number(e.target.value)))}
-        onPointerUp={commit}
-        onKeyUp={commit}
-        onBlur={commit}
+        onPreview={(position) => {
+          previewNumber(fromSlider(param, position));
+        }}
+        onCommit={(position) => {
+          const next = Math.min(param.max, Math.max(param.min, fromSlider(param, position)));
+          latest.current = next;
+          setPending(next);
+          onCommit?.(param.key, next);
+        }}
       />
       <FieldInput
         className="hf-fx-number w-[54px] shrink-0 rounded-[3px] bg-panel-surface px-1 py-0.5 text-right font-mono text-[10px] text-panel-text-0"

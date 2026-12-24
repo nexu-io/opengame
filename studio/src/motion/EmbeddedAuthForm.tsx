@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Eye, EyeSlash, RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import { useI18n } from '../i18n/I18n';
+import { RiEyeLine, RiEyeOffLine, RiLoginBoxLine } from 'open-design-ui/icons';
 
 export type AuthProvider = 'email' | 'google' | 'github' | 'apple';
 export type AuthProviders = { providers: AuthProvider[]; forgotPasswordUrl?: string; turnstile: { enabled: boolean; siteKey?: string } };
@@ -171,7 +171,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       <div className="om-auth-providers">
         {social.includes('google') && props.renderGoogle}
         {social.map(provider => provider === 'google' && props.hideGoogleFallback ? null :
-          <Button type="button" key={provider} variant="secondary" className="om-auth-control om-auth-provider"
+          <Button size="sm" type="button" key={provider} variant="secondary" className="om-auth-control om-auth-provider"
             data-auth-provider={provider} aria-description={english ? 'This opens hosted sign-in.' : t('Opens provider page')} disabled={busy}
             onClick={() => void props.onProvider(provider)}>
             <AuthProviderIcon provider={provider} /><span>{t('Continue with')} {providerNames[provider]}</span>
@@ -189,14 +189,14 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
           aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact || !english ? 'Enter your email address' : 'Enter your email address (work email recommended)')}
           value={email} onChange={event => { setErrorCode(''); setEmail(event.target.value); }} disabled={locked} />
       </> : <div className="om-auth-account"><span>{email}</span>
-        <Button type="button" variant="ghost" disabled={busy} onClick={props.onRestart}>{t('Change')}</Button>
+        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={props.onRestart}>{t('Change')}</Button>
       </div>}
       {verifying && <>
         <p>{t('Enter the verification code sent to your email.')}</p>
         <input className="om-field om-auth-control" aria-label={t('Verification code')} inputMode="numeric"
           required autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} disabled={locked}
           value={otp} onChange={event => { setErrorCode(''); setOtp(event.target.value); }} />
-        <Button type="button" variant="ghost" disabled={locked || remaining > 0 || missingToken} onClick={() => void submit(true)}>
+        <Button size="sm" type="button" variant="ghost" disabled={locked || remaining > 0 || missingToken} onClick={() => void submit(true)}>
           {remaining ? t('Resend in {seconds}s', { seconds: String(remaining) }) : t('Resend code')}
         </Button>
       </>}
@@ -209,8 +209,8 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
             type={visible ? 'text' : 'password'} autoComplete={profile ? 'new-password' : 'current-password'}
             required minLength={profile ? 8 : 1} maxLength={128} disabled={locked} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
             value={password} onChange={event => { setErrorCode(''); setPassword(event.target.value); }} />
-          <IconButton type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
-            icon={visible ? <EyeSlash size={16} /> : <Eye size={16} />} onClick={() => setVisible(!visible)} />
+          <IconButton size="xs" type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
+            icon={visible ? <RiEyeOffLine size={16} /> : <RiEyeLine size={16} />} onClick={() => setVisible(!visible)} />
         </div>
       </>}
       {turnstile.enabled && turnstile.siteKey && !profile && !busy && !restart &&
@@ -224,14 +224,14 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
           {t('Forgot password?')}
         </a>
       </div>}
-      {restart && <Button type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
-      <Button className="om-auth-control" type="submit" variant="primary" loading={busy}
+      {restart && <Button size="sm" type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
+      <Button size="sm" className="om-auth-control" type="submit" variant="primary" loading={busy}
         disabled={locked || ((!verifying && !profile) && missingToken)}>
-        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}
+        {!busy && <RiLoginBoxLine size={16} />}{t(action)}
       </Button>
     </form>}
     <div className="om-auth-footer">
-      <Button className="om-auth-recovery" type="button" variant="ghost" disabled={busy} onClick={props.onHostedRecovery}>{t('Continue on OpenDesign')}</Button>
+      <Button size="sm" className="om-auth-recovery" type="button" variant="ghost" disabled={busy} onClick={props.onHostedRecovery}>{t('Continue on OpenDesign')}</Button>
     </div>
     <p className="om-auth-terms">{english ? 'By continuing, you agree to our' : t('By continuing, you agree to the')} <a href={props.termsUrl} target="_blank" rel="noreferrer">{t('Terms of Service')}</a> {t('and')} <a href={props.privacyUrl} target="_blank" rel="noreferrer">{t('Privacy Policy')}</a></p>
   </div>;

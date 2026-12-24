@@ -252,6 +252,7 @@ export async function resolveBrowserSession(
     authMode: AuthMode;
     requestedWorkspaceId?: string | null;
     cache?: AuthKeyValueCache;
+    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
   },
 ): Promise<ResolvedBrowserSession | null> {
   if (!rawToken || rawToken.length < 24 || rawToken.length > 256) return null;
@@ -266,6 +267,7 @@ export async function resolveBrowserSessionByTokenHash(
     authMode: AuthMode;
     requestedWorkspaceId?: string | null;
     cache?: AuthKeyValueCache;
+    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
   },
 ): Promise<ResolvedBrowserSession | null> {
   const cacheKey = sessionCacheKey(tokenHash);
@@ -357,7 +359,11 @@ export async function resolveBrowserSessionByTokenHash(
     targetWorkspaceId = options.requestedWorkspaceId;
   }
 
-  const membership = await store.findMembership(targetWorkspaceId, sessionMeta.userId);
+  let membership = await store.findMembership(targetWorkspaceId, sessionMeta.userId);
+  if (!membership && !options.requestedWorkspaceId && options.onMissingSelection) {
+    const replacement = await options.onMissingSelection(sessionMeta.userId, targetWorkspaceId);
+    if (replacement) membership = await store.findMembership(replacement, sessionMeta.userId);
+  }
   if (!membership) {
     if (options.requestedWorkspaceId && options.requestedWorkspaceId !== sessionMeta.workspaceId) {
       throw new CloudError(
@@ -410,7 +416,16 @@ export async function hasActiveBrowserSessionToken(
   },
 ): Promise<boolean> {
   try {
-    return Boolean(await resolveBrowserSession(store, rawToken, options));
+    return Boolean(
+      await resolveBrowserSession(store, rawToken, {
+        ...options,
+        // Never treat a signed-in user as logged out just because their last active team workspace was removed (OPEND-8359).
+        onMissingSelection: async (userId) => {
+          const remaining = await store.listUserWorkspaces(userId);
+          return (remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0])?.id;
+        },
+      }),
+    );
   } catch {
     return false;
   }

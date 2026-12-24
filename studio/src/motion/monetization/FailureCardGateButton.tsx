@@ -74,7 +74,7 @@ export function FailureCardGateButton({
   const effectiveStudioId = studioId ?? (modality === 'video' ? 'video' : modality === 'audio' ? 'sound' : 'image');
 
   return (
-    <Button
+    <Button size="sm"
       type="button"
       variant={variant}
       className={className}

@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { SuperAgentDesignModuleId } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { ModeComposerOptions } from './ModeComposerControls';
 import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
@@ -17,6 +16,7 @@ import seedanceArt from './art/home-seedance-2-6.webp';
 import seedanceVideo from './art/home-seedance-2-6.mp4?no-inline';
 import remakeArt from './art/home-recreate.webp';
 import './creationHome.css';
+import { RiArrowRightUpLine } from 'open-design-ui/icons';
 
 type Starter = {
   key: string;
@@ -88,7 +88,7 @@ export function CreationHome({ active, composer, examples, templates, onHomeProm
   };
   return (
     <div className="om-sa-home">
-      <h2 className="om-sa-home-hero">{t('What would you like to create today?')}</h2>
+      <h1 className="om-sa-home-hero">{t('What would you like to create today?')}</h1>
       {composer}
       {examples}
       <div className="om-sa-starter-grid">
@@ -96,7 +96,7 @@ export function CreationHome({ active, composer, examples, templates, onHomeProm
           <span className="om-sa-starter-surface">
             <span className="om-sa-game-copy">
               <strong>{gameTitleStart}<span className="om-sa-game-title-accent">{gameTitleAccent}</span>{gameTitleEnd}</strong>
-              <span className="om-sa-game-cta">{t(GAME_STARTER.title)} <RemixIcon name="arrow-right-up-line" size={14} /></span>
+              <span className="om-sa-game-cta">{t(GAME_STARTER.title)} <RiArrowRightUpLine size={14} /></span>
             </span>
           </span>
         </Button>
@@ -122,7 +122,7 @@ export function CreationHome({ active, composer, examples, templates, onHomeProm
                   <strong>{card.hub ? card.title : t(card.title)}</strong>
                   <small>{t(card.description)}</small>
                 </span>
-                <RemixIcon className="om-sa-tile-arrow" name="arrow-right-up-line" size={18} />
+                <RiArrowRightUpLine className="om-sa-tile-arrow" size={18} />
               </span>
             )}
           </Button>

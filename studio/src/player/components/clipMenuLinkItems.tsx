@@ -1,3 +1,4 @@
+import { ContextMenuItem } from "open-design-ui/context-menu";
 import { useI18n } from "../../i18n/I18n";
 import { usePlayerStore, type TimelineElement } from "../store/playerStore";
 import { keyHint } from "./studioShortcuts";
@@ -142,27 +143,20 @@ export function ClipMenuLinkItems({
   return (
     <>
       {items.map((item) => (
-        <button
+        <ContextMenuItem
           key={item.label}
-          type="button"
-          role="menuitem"
+          closeOnClick={false}
           disabled={item.disabledReason !== undefined}
           title={item.disabledReason ? t(item.disabledReason) : undefined}
-          className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left outline-hidden ${
-            item.disabledReason !== undefined
-              ? "text-neutral-600 cursor-not-allowed"
-              : `cursor-pointer hover:bg-neutral-800 focus-visible:bg-neutral-800 ${item.destructive ? "text-red-400" : "text-neutral-300"}`
-          }`}
+          tone={item.destructive ? "danger" : "default"}
+          shortcut={item.shortcut}
           onClick={() => {
             item.run();
             onClose();
           }}
         >
           <span>{t(item.label)}</span>
-          {item.shortcut && (
-            <span className="text-neutral-500 text-[10px] ml-3">{item.shortcut}</span>
-          )}
-        </button>
+        </ContextMenuItem>
       ))}
     </>
   );

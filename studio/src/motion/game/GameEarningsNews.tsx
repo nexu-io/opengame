@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { GameCard } from '../../../../shared/game-contract';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import {
   earningsForGame,
   formatEarningAmount,
@@ -10,6 +9,7 @@ import {
   type GameEarningItem,
 } from './gameEarnings';
 import { reportGameNewsShown, reportGameNewsSourceClick } from './gameTracking';
+import { RiExternalLinkLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const relationLabels: Record<GameEarningItem['relation'], string> = {
   original: 'Original game',
@@ -125,7 +125,7 @@ export function GameEarningsNews({ game, focusOnMount = false, onRemix }: GameEa
                 rel="noopener noreferrer"
                 onClick={() => reportGameNewsSourceClick(game, item, index)}
               >
-                <RemixIcon name="external-link-line" size={12} />
+                <RiExternalLinkLine size={12} />
                 <span>{t('Source · {name} · {date}', { name: item.sourceName, date: item.publishedAt })}</span>
               </a>
             </li>
@@ -141,7 +141,7 @@ export function GameEarningsNews({ game, focusOnMount = false, onRemix }: GameEa
 
       {onRemix && (
         <Button variant="plain" type="button" className="om-gf-news-remix" onClick={onRemix}>
-          <RemixIcon name="sparkling-line" size={14} />
+          <RiSparklingLine size={14} />
           <span>{t('Remix this game')}</span>
         </Button>
       )}

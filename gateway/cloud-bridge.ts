@@ -33,7 +33,7 @@ import type { SuperAgentCluster } from '../src/contracts/super-agent-cluster.ts'
 import type { GameStoresByOwner } from '../src/contracts/game-store.ts';
 import type { ScenarioStoresByOwner } from '../src/contracts/scenario-store.ts';
 import type { GameTrailerStoresByOwner } from '../src/contracts/game-media.ts';
-import type { DesignRecordsByOwner } from '../src/contracts/design-store.ts';
+import type { DesignExportStore, DesignFileStore, DesignRecordsByOwner, DesignRecordStore } from '../src/contracts/design-store.ts';
 import type { CloudAssetIndexCall } from '../src/mcp/tool-dispatcher.ts';
 import type { PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import type { RateLimitConsumer } from '../src/infra/request-rate-limit.ts';
@@ -146,14 +146,35 @@ export type CloudBridgeOptions = {
    * projects stay in each person's data directory and the api does not serve them.
    */
   designs?: DesignRecordsByOwner;
+  /**
+   * Contract 2 remote Design stores backed by the independent `opendesign-api` service over HTTP.
+   * When provided, SuperAgent Design operations communicate exclusively via HTTP and never query
+   * `public.design_*` or write Shelf directly.
+   */
+  remoteDesigns?: (owner: CloudDataOwner) => {
+    records: DesignRecordStore;
+    files: DesignFileStore;
+    exports: DesignExportStore;
+  };
+  /** When true, mutating legacy `/motion-api/design/*` routes return 410 GONE after cutover to `/api/design/*`. */
+  disableLegacyMotionDesignWrites?: boolean;
   /** The isolated preview origin path base of a person's design project, with a signed token (OPEND-6489). */
   designPreviewBase?: (owner: CloudDataOwner, projectId: string) => string;
   /** The workspace's asset library (OPEND-6234); the api binds it to its asset library service. */
   library?: {
-    index(workspaceId: string, input: LibraryIndexInput): Promise<unknown>;
-    queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void>;
-    versionFile(workspaceId: string, assetId: string, versionId: string): Promise<LibraryVersionFile | null>;
-    resolveAsset?(workspaceId: string, ref: { assetId: string; versionId?: string }): Promise<ResolvedCloudScenarioAsset | null>;
+    index(workspaceId: string, input: LibraryIndexInput, ownerUserId?: string): Promise<unknown>;
+    queueCancelledOutputs(workspaceId: string, projectId: string, ownerUserId?: string): Promise<void>;
+    versionFile(
+      workspaceId: string,
+      assetId: string,
+      versionId: string,
+      userId?: string,
+    ): Promise<LibraryVersionFile | null>;
+    resolveAsset?(
+      workspaceId: string,
+      ref: { assetId: string; versionId?: string },
+      userId?: string,
+    ): Promise<ResolvedCloudScenarioAsset | null>;
   };
   /** Saved OpenAds / Scenario workflow runs in PostgreSQL; enables Cloud Pilot workflow context and writeback. */
   scenarios?: ScenarioStoresByOwner;
@@ -255,13 +276,15 @@ export type CloudBridge = {
   ): Promise<CloudDesignCreated>;
   /** Lists the games mounted in this Pilot conversation. */
   listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Lists the Design projects mounted in this Pilot conversation. */
+  listDesigns(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
   /** Returns current Shelf revision metadata for a mounted game. */
   getGameVersions(
     claims: PilotTurnClaims,
     call: { gameId: string; revisions: import('../src/auth/pilot-turn-token.ts').PilotShelfRevisions },
   ): Promise<Record<string, unknown>>;
   /** Reads metadata for a design project mounted in this Pilot conversation. */
-  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  getDesign(claims: PilotTurnClaims, projectId: string, options?: { syncAgentChange?: boolean }): Promise<Record<string, unknown>>;
   /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
   applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
   /** Indexes mounted game assets or a single conversation output in the workspace library. */
@@ -269,6 +292,17 @@ export type CloudBridge = {
     claims: PilotTurnClaims,
     call: CloudAssetIndexCall,
   ): Promise<Record<string, unknown>>;
+  /** Reads raw bytes of an upload attached to the active Pilot conversation for TV node binding (OPEND-8595). */
+  readChatUploadBytes(
+    claims: PilotTurnClaims,
+    input: { uploadId: string; maxBytes?: number },
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
    * ends open conversation event streams so the HTTP server can drain. Call it before the server closes, `close()` after.
@@ -341,11 +375,20 @@ export async function createCloudBridge(
     import('./cloud/pilot/run.ts'),
     import('./game-runtime-limiter.ts'),
   ]);
-  const designStores = shelf && options.designs && options.designPreviewBase
+  const remoteDesignStores = options.remoteDesigns
+    ? {
+        forOwner: options.remoteDesigns,
+        previewBase: options.designPreviewBase,
+        projects: await import('../design-projects.ts'),
+        files: shelf ? await import('./cloud/shelf/design-files.ts') : undefined,
+      }
+    : undefined;
+  const designStores = !remoteDesignStores && shelf && options.designs && options.designPreviewBase
     ? { records: options.designs, previewBase: options.designPreviewBase, ...await Promise.all([
         import('../design-projects.ts'), import('./cloud/shelf/design-files.ts'), import('./cloud/shelf/design-exports.ts'),
       ]).then(([projects, files, exports]) => ({ projects, files, exports })) }
     : undefined;
+  const designEnabled = Boolean(remoteDesignStores || designStores);
   pilotRun.setPilotTurnTokenIssuer(options.pilotTurnTokens);
   pilotRun.setPilotTurnLimitMs(options.pilotTurnLimitMs);
   if (options.trackingHooks) {
@@ -413,7 +456,7 @@ export async function createCloudBridge(
             previewBase: projectId => designStores.previewBase(owner, projectId),
             // A library asset placed in a design is read from the person's library in Shelf.
             readAsset: library ? designStores.files.shelfDesignAssets({
-              client: shelf, versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+              client: shelf, versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId, owner.userId),
             }) : undefined,
             local: false,
           });
@@ -421,6 +464,25 @@ export async function createCloudBridge(
       } else if (runtimeEnv.with(env).get('prismEnv')) {
         games.gameProjectsFor(store.directory).setShelfRemixWriter(async () => {
           throw new games.GameError('Shelf storage for template remixes is not configured', 503);
+        });
+      }
+      if (remoteDesignStores) {
+        const remote = remoteDesignStores.forOwner(owner);
+        const library = options.library;
+        remoteDesignStores.projects.designProjectsFor(store.directory).setStores({
+          records: remote.records,
+          files: remote.files,
+          exports: remote.exports,
+          previewBase: remoteDesignStores.previewBase
+            ? projectId => remoteDesignStores.previewBase!(owner, projectId)
+            : projectId => `/motion-api/design/raw/${encodeURIComponent(projectId)}/`,
+          readAsset: shelf && library && remoteDesignStores.files
+            ? remoteDesignStores.files.shelfDesignAssets({
+                client: shelf,
+                versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId, owner.userId),
+              })
+            : undefined,
+          local: false,
         });
       }
       const motionProjects = options.motionProjects;
@@ -434,19 +496,19 @@ export async function createCloudBridge(
       const library = options.library;
       if (library) {
         setLibraryAccess(store.directory, {
-          index: input => library.index(owner.workspaceId, input),
-          queueCancelledOutputs: projectId => library.queueCancelledOutputs(owner.workspaceId, projectId),
-          versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId),
+          index: input => library.index(owner.workspaceId, input, owner.userId),
+          queueCancelledOutputs: projectId => library.queueCancelledOutputs(owner.workspaceId, projectId, owner.userId),
+          versionFile: (assetId, versionId) => library.versionFile(owner.workspaceId, assetId, versionId, owner.userId),
         });
       }
       const scenarios = options.scenarios;
       if (scenarios) {
         setScenarioAccess(store.directory, {
           records: scenarios.forOwner(owner),
-          designStudioEnabled: Boolean(designStores),
+          designStudioEnabled: designEnabled,
           publicOrigin: publicOrigin.origin,
           ...(library?.resolveAsset
-            ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref) }
+            ? { resolveAsset: ref => library.resolveAsset!(owner.workspaceId, ref, owner.userId) }
             : {}),
         });
       }
@@ -667,17 +729,18 @@ export async function createCloudBridge(
       }
     },
     async previewDesignFile(owner, projectId, filePath, params) {
-      if (!designStores) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');
+      const designModule = remoteDesignStores?.projects ?? designStores?.projects;
+      if (!designModule) throw new CloudError('NOT_FOUND', 'Design Studio is not available on this server.');
       if (!isCloudDataOwner(owner)) throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace');
       const store = await storeFor(owner);
-      const { projects } = designStores;
-      const { body, mime } = await projects.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
-      return { body: projects.designPreviewBody(body, mime, params), headers: projects.designPreviewHeaders(mime, 'no-store') };
+      const { body, mime } = await designModule.designProjectsFor(store.directory).readRawFile(projectId, filePath, params.get('version'));
+      return { body: designModule.designPreviewBody(body, mime, params), headers: designModule.designPreviewHeaders(mime, 'no-store') };
     },
     async designProjectsFor(owner) {
-      if (!designStores || !isCloudDataOwner(owner)) return null;
+      const designModule = remoteDesignStores?.projects ?? designStores?.projects;
+      if (!designModule || !isCloudDataOwner(owner)) return null;
       const store = await storeFor(owner);
-      return designStores.projects.designProjectsFor(store.directory);
+      return designModule.designProjectsFor(store.directory);
     },
     async handleRequest(req, res, owner, session, trackingActor, requestOptions) {
       if (closing) {
@@ -688,9 +751,20 @@ export async function createCloudBridge(
         res.writeHead(400, { 'Content-Type': 'application/json' }).end('{"code":"INVALID_WORKSPACE"}');
         return;
       }
-      // Without its PostgreSQL and Shelf stores, design projects would land on this replica's own disk.
-      if (!designStores && /^\/(?:motion|cloud)-api\/design(?:\/|$)/.test(req.url ?? '')) {
+      // Without its PostgreSQL/Shelf or remote opendesign-api stores, design projects would land on this replica's own disk.
+      if (!designEnabled && /^\/(?:motion|cloud)-api\/design(?:\/|$)/.test(req.url ?? '')) {
         res.writeHead(501, { 'Content-Type': 'application/json' }).end('{"code":"FEATURE_DEFERRED_P2"}');
+        return;
+      }
+      if (
+        options.disableLegacyMotionDesignWrites &&
+        req.method &&
+        !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase()) &&
+        /^\/(?:motion|cloud)-api\/design(?:\/|$)/.test(req.url ?? '')
+      ) {
+        res.writeHead(410, { 'Content-Type': 'application/json' }).end(
+          '{"code":"LEGACY_DESIGN_API_RETIRED","error":"Legacy /motion-api/design writes are retired; use /api/design/*."}',
+        );
         return;
       }
       const store = await storeFor(owner);
@@ -736,13 +810,17 @@ export async function createCloudBridge(
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.listGames(claims, listOptions);
     },
+    async listDesigns(claims, listOptions) {
+      if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
+      return gameTools.listDesigns(claims, listOptions);
+    },
     async getGameVersions(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.getGameVersions(claims, call);
     },
-    async getDesign(claims, projectId) {
+    async getDesign(claims, projectId, options) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
-      return gameTools.getDesign(claims, projectId);
+      return gameTools.getDesign(claims, projectId, options);
     },
     async applyDesignSystem(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
@@ -751,6 +829,44 @@ export async function createCloudBridge(
     async indexGameAssets(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.indexGameAssets(claims, call);
+    },
+    async readChatUploadBytes(claims, input) {
+      if (closing) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down', { status: 503, applied: false });
+      }
+      const chatId = typeof claims?.chatId === 'string' ? claims.chatId.trim() : '';
+      if (!chatId) {
+        throw new CloudError('FORBIDDEN', 'Chat upload binding requires an active Pilot conversation.', {
+          status: 403,
+          applied: false,
+        });
+      }
+      const owner = { workspaceId: claims.workspaceId, userId: claims.userId };
+      if (!isCloudDataOwner(owner)) {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace', { status: 400, applied: false });
+      }
+      const store = await storeFor(owner);
+      try {
+        return await superAgent.superAgentConversations(store).readChatUploadBytes(chatId, input.uploadId, input.maxBytes);
+      } catch (err) {
+        const status = typeof (err as { status?: unknown })?.status === 'number' ? ((err as { status: number }).status) : undefined;
+        const errCode = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : undefined;
+        const message = err instanceof Error ? err.message : 'Failed to read chat upload.';
+        if (status === 403) {
+          throw new CloudError('FORBIDDEN', message, { status: 403, applied: false });
+        }
+        if (status === 404 || errCode === 'UPLOAD_NOT_FOUND') {
+          throw new CloudError('NOT_FOUND', message, { status: 404, applied: false });
+        }
+        if (status === 413) {
+          throw new CloudError('INVALID_ARGUMENT', message, { status: 413, applied: false });
+        }
+        console.warn('[cloud-bridge] Failed to read chat upload from storage', {
+          uploadId: input.uploadId,
+          error: message,
+        });
+        throw new CloudError('STORAGE_ERROR', 'Failed to read chat upload from storage.', { status: 503, applied: false });
+      }
     },
     async stopPilotSession(sessionKey) {
       await stopLocalPilotSession(sessionKey);

@@ -9,8 +9,10 @@ import { Button } from 'open-design-ui/button';
 import { IconButton, Tooltip } from '../components/ui';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
+import { useAccountSummary } from './AccountSettings';
+import { openTeamInvitePage, shouldShowSoloTeamInvitePrompt } from './teamInvite';
+import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { elementHandleMatchesProject, parseElementHandle, resolveElementHandle } from '../webmcp/handles';
 import { captureReviewAnchor, reviewTime } from './reviewCommentsClient';
 import { useReviewComments } from './useReviewComments';
@@ -21,6 +23,7 @@ import { ReviewMarkupTools, ReviewAnnotationLabel } from './ReviewMarkupTools';
 import { ReviewCommentCard } from './ReviewCommentCard';
 import { useReviewPresentationStore } from './reviewPresentationStore';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { RiArrowDownSLine, RiChat1Line, RiCloseLine, RiEditLine, RiTimeLine, RiUserAddLine } from 'open-design-ui/icons';
 
 const scopeLabels = { project: 'Whole video', frame: 'Current frame', element: 'Selected element' } as const;
 type Draft = { anchor: ReviewAnchor; sourceRevision: string; requestId: string; annotated: boolean };
@@ -34,6 +37,9 @@ export function ReviewCommentsPanel() {
 
 function ProjectReviewComments() {
   const { t } = useI18n();
+  const cloudMode = useCloudDisklessMode();
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  const showSoloInvite = cloudMode && shouldShowSoloTeamInvitePrompt(account);
   const { projectId, activeCompPath, setActiveCompPath, waitForPendingDomEditSaves, writeBlockedReason, previewIframeRef, showToast } = useStudioShellContext();
   const { domEditSelectionRef, buildDomSelectionFromTarget, applyDomSelection } = useDomEditContext();
   const visible = useDockLayoutStore(state => state.visiblePanels.has('comments') && !state.collapsedZones?.includes('right'));
@@ -248,9 +254,9 @@ function ProjectReviewComments() {
 
   const composer = draft && composerOpen && <section role="dialog" aria-modal="false" aria-label={t('Write a comment')} data-studio-keyboard-owner className="motion-review-composer hf-floating-motion flex flex-col gap-2 p-3 text-step-12" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape' && !review.busy) { event.preventDefault(); cancel(); } }}>
     <div className="flex items-center gap-2">
-      <RemixIcon name={draft.annotated ? 'edit-line' : 'chat-1-line'} size={14} />
+      {draft.annotated ? <RiEditLine size={14} /> : <RiChat1Line size={14} />}
       <span className="min-w-0 flex-1 truncate text-text-2" title={draft.anchor.element?.label}>{t(scopeLabels[draft.anchor.scope])}{draft.anchor.time !== undefined && ` · ${reviewTime(draft.anchor.time)}`}{draft.anchor.element && ` · ${draft.anchor.element.label}`}</span>
-      <Tooltip label={t('Cancel')}><IconButton size="sm" disabled={review.busy} aria-label={t('Cancel')} icon={<RemixIcon name="close-line" size={14} />} onClick={cancel} /></Tooltip>
+      <Tooltip label={t('Cancel')}><IconButton size="xs" className="size-ctl-sm" disabled={review.busy} aria-label={t('Cancel')} icon={<RiCloseLine size={14} />} onClick={cancel} /></Tooltip>
     </div>
     {markup?.tool === 'text' && <ReviewAnnotationLabel draft={markup} />}
     <textarea ref={editor} rows={2} className="om-field w-full resize-none" aria-label={t('Comment')} placeholder={t('What should change here?')} value={text} maxLength={8000}
@@ -258,31 +264,49 @@ function ProjectReviewComments() {
       onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); save(); } }} />
     <div className="flex items-center justify-between gap-2">
       {draft.annotated && markup ? <ReviewMarkupTools draft={markup} /> : <span className="text-step-11 text-text-3">{t('⌘ / Ctrl + Enter')}</span>}
-      {needsRecapture ? <Button size="sm" variant="primary" disabled={review.busy} onClick={() => begin(true, draft.annotated, draft.anchor.scope)}>{t('Recapture current frame')}</Button>
-        : <Button size="sm" variant="primary" disabled={review.busy || !text.trim() || (draft.annotated && (!markup?.annotation.marks.length || markup.inProgress))} onClick={save}>{t('Save comment')}</Button>}
+      {needsRecapture ? <Button size="xs" variant="primary" disabled={review.busy} onClick={() => begin(true, draft.annotated, draft.anchor.scope)}>{t('Recapture current frame')}</Button>
+        : <Button size="xs" variant="primary" disabled={review.busy || !text.trim() || (draft.annotated && (!markup?.annotation.marks.length || markup.inProgress))} onClick={save}>{t('Save comment')}</Button>}
     </div>
-    {draft.anchor.time !== undefined && !reviewFrameMatches(draft.anchor, activeCompPath ?? 'index.html', time, playing) && <Button size="sm" variant="ghost" disabled={review.busy} onClick={returnToFrame}>{t('Return to annotated frame')}</Button>}
+    {draft.anchor.time !== undefined && !reviewFrameMatches(draft.anchor, activeCompPath ?? 'index.html', time, playing) && <Button size="xs" variant="ghost" disabled={review.busy} onClick={returnToFrame}>{t('Return to annotated frame')}</Button>}
     {needsRecapture && <p className="text-text-3">{t(draft.annotated ? 'Recapturing clears the marks and keeps your comment.' : 'The project changed. Recapture the current frame to keep your comment text.')}</p>}
   </section>;
   const list = <section aria-label={t('Comments')} data-studio-keyboard-owner className="flex h-full min-h-0 min-w-0 flex-col text-step-12" onKeyDown={event => event.stopPropagation()}>
     {comments.length > 0 && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border p-3">
       <span className="text-text-2">{t('Review list')} · {shown.length}</span>
-      <Menu modal={false} align="end" aria-label={t('Filter comments')} trigger={<Button size="sm" variant="ghost" aria-label={t('Filter comments')} icon={<RemixIcon name="arrow-down-s-line" size={14} />}>{t(filter === 'open' ? 'Unresolved' : filter === 'resolved' ? 'Completed' : 'All')}</Button>}>
+      <Menu modal={false} align="end" aria-label={t('Filter comments')} trigger={<Button size="xs" variant="ghost" aria-label={t('Filter comments')} icon={<RiArrowDownSLine size={14} />}>{t(filter === 'open' ? 'Unresolved' : filter === 'resolved' ? 'Completed' : 'All')}</Button>}>
         <MenuRadioGroup value={filter} onValueChange={value => setFilter(value as typeof filter)}>{(['open', 'resolved', 'all'] as const).map(value => <MenuRadioItem key={value} value={value} closeOnClick>{t(value === 'open' ? 'Unresolved' : value === 'resolved' ? 'Completed' : 'All')}</MenuRadioItem>)}</MenuRadioGroup>
       </Menu>
     </div>}
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-review-scroll>
       {review.deferred ? <div role="status" data-deferred-p2="true" className="flex flex-col items-center gap-3 px-3 py-8 text-center text-text-3">
-        <RemixIcon name="time-line" size={24} />
+        <RiTimeLine size={24} />
         <p className="text-text-1">{t('Review comments are coming in Phase 2')}</p>
         <p>{t('Frame-anchored comments and visual markup annotations are scheduled for Phase 2.')}</p>
       </div> : <>
       {review.error && <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-border p-4 text-text-2">
-        <p>{t('Could not load comments')}</p><p className="text-text-3">{t('Check the connection and try again.')}</p><Button size="sm" disabled={review.busy} onClick={() => run(review.refresh)}>{t('Retry')}</Button>
+        <p>{t('Could not load comments')}</p><p className="text-text-3">{t('Check the connection and try again.')}</p><Button size="xs" disabled={review.busy} onClick={() => run(review.refresh)}>{t('Retry')}</Button>
       </div>}
       {!review.data ? (review.error ? null : <div role="status" aria-label={t('Loading comments…')}><Skeleton className="mb-2 h-24 w-full" /><Skeleton className="h-24 w-full" /></div>)
         : !shown.length ? (!review.error && <div className="flex flex-col items-center gap-3 px-3 py-8 text-center text-text-3">
-          <RemixIcon name="chat-1-line" size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('Open Comments below the player to add a comment.')}</p>
+          <RiChat1Line size={24} /><p className="text-text-1">{t('No comments here yet')}</p><p>{t('Open Comments below the player to add a comment.')}</p>
+          {showSoloInvite && (
+            <Button
+              size="xs"
+              variant="ghost"
+              data-testid="comments-empty-invite-teammates"
+              icon={<RiUserAddLine size={14} />}
+              onClick={() => {
+                openTeamInvitePage(account, {
+                  page: 'studio',
+                  area: 'side_panel',
+                  optionValue: 'invite_teammates_comments',
+                  workId: projectId,
+                });
+              }}
+            >
+              {t('Invite teammates to review')}
+            </Button>
+          )}
         </div>) : <div className="flex flex-col gap-3">{shown.map(comment => <ReviewCommentCard key={comment.id} comment={comment} stale={comment.sourceRevision !== review.data!.sourceRevision} busy={review.busy} locatingDisabled={Boolean(draft)}
           selecting={selecting} checked={selected.has(comment.id)} onCheck={value => setSelected(previous => { const next = new Set(previous); if (value) next.add(comment.id); else next.delete(comment.id); return next; })}
           onLocate={() => locate(comment)} onComplete={() => run(async () => { await review.change(comment, 'update', comment.status === 'open' ? 'resolved' : 'open'); showToast(t('Comment updated')); })}
@@ -291,11 +315,11 @@ function ProjectReviewComments() {
       {manualCopy && <textarea ref={copyFallback} className="om-field mt-3 min-h-32 w-full" aria-label={t('Review instruction')} readOnly value={manualCopy} onFocus={event => event.currentTarget.select()} />}
     </div>
     {comments.length > 0 && <div className="flex shrink-0 flex-col gap-2 border-t border-border p-3" data-review-footer>
-      {selecting && <div className="flex flex-wrap items-center gap-1"><Button size="sm" variant="ghost" disabled={!shown.length} onClick={() => setSelected(new Set(shown.map(comment => comment.id)))}>{t('Select all shown')}</Button>
-        <Button size="sm" variant="ghost" disabled={!selected.size} onClick={() => setSelected(new Set())}>{t('Clear comment selection')}</Button></div>}
-      {integrationFailed && <div role="alert"><p>{t('Check the connection and try again.')}</p><Button size="sm" variant="ghost" onClick={retryIntegration}>{t('Retry')}</Button></div>}
-      <Button size="sm" variant="primary" className="h-auto min-h-ctl whitespace-normal py-2" disabled={!checked.length || review.busy || !info} onClick={copy}>{t(selecting ? 'Copy for Agent' : 'Copy pending for Agent')} ({checked.length})</Button>
-      <Button size="sm" variant="ghost" onClick={() => { setSelecting(value => !value); setSelected(new Set()); }}>{t(selecting ? 'Done selecting' : 'Choose comments')}</Button>
+      {selecting && <div className="flex flex-wrap items-center gap-1"><Button size="xs" variant="ghost" disabled={!shown.length} onClick={() => setSelected(new Set(shown.map(comment => comment.id)))}>{t('Select all shown')}</Button>
+        <Button size="xs" variant="ghost" disabled={!selected.size} onClick={() => setSelected(new Set())}>{t('Clear comment selection')}</Button></div>}
+      {integrationFailed && <div role="alert"><p>{t('Check the connection and try again.')}</p><Button size="xs" variant="ghost" onClick={retryIntegration}>{t('Retry')}</Button></div>}
+      <Button size="xs" variant="primary" className="h-auto min-h-ctl whitespace-normal py-2" disabled={!checked.length || review.busy || !info} onClick={copy}>{t(selecting ? 'Copy for Agent' : 'Copy pending for Agent')} ({checked.length})</Button>
+      <Button size="xs" variant="ghost" onClick={() => { setSelecting(value => !value); setSelected(new Set()); }}>{t(selecting ? 'Done selecting' : 'Choose comments')}</Button>
     </div>}
   </section>;
   return <>{playerHost && createPortal(composer, playerHost)}{listHost && createPortal(list, listHost)}</>;

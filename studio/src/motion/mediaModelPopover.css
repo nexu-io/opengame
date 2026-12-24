@@ -364,7 +364,14 @@
 
 .om-sa-creation-settings > .om-sa-mode-menu {
   min-width: 0;
+  min-height: 0;
   max-height: none;
+}
+
+/* Keep the left model column header + search bar fixed above a clipped scrollport so scrolled
+   items never bleed above "Search models..." (OPEND-8420). */
+.om-sa-creation-settings > .om-sa-mode-menu:first-child {
+  overflow: hidden;
 }
 
 .om-parameter-popover > .om-sa-mode-menu {
@@ -374,9 +381,15 @@
 
 .om-sa-creation-settings .om-picker-search {
   grid-column: 1 / -1;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
+  background: var(--motion-raised);
+  margin-bottom: var(--motion-space-4);
 }
 
 :is(.om-sa-creation-settings, .om-sa-motion-settings) .om-sa-mode-menu-head {
+  flex: 0 0 auto;
   min-height: var(--motion-space-24);
   padding: 0;
 }
@@ -387,14 +400,16 @@
 }
 
 .om-sa-creation-settings .om-sa-mode-model-list {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-height: 0;
   max-height: none;
-  overflow: visible;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* In the light theme the inset and hover surfaces coincide. Give the current
-   model and each pressed parameter a distinct surface in both studios. */
-[data-motion-studio] .om-sa-creation-settings.om-parameter-popover :is(.om-parameter-choices, [role="listbox"]) > button:is([aria-pressed="true"], [aria-selected="true"]) {
+   model row a distinct elevated surface while parameter pills keep semantic accent feedback. */
+[data-motion-studio] .om-sa-creation-settings.om-parameter-popover [role="listbox"] > button[aria-selected="true"] {
   background: light-dark(var(--motion-raised), var(--motion-hover));
 }
 
@@ -432,7 +447,7 @@
 }
 
 .om-parameter-popover .om-sa-popover-pill[aria-pressed="true"] {
-  font-weight: var(--motion-weight-medium);
+  font-weight: var(--motion-weight-semibold);
 }
 
 .om-parameter-popover [role="option"] :is(strong, .om-sa-game-choice-check),
@@ -527,9 +542,20 @@
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--motion-muted);
+  color: var(--motion-strong);
+  font-size: var(--motion-text-sm);
   box-shadow: none;
   font-weight: var(--motion-weight-medium);
+}
+
+.om-sa-design-footer-controls .om-sa-composer-top-pill > svg:first-child {
+  color: inherit;
+  width: 14px;
+  height: 14px;
+}
+
+.om-sa-design-footer-controls .om-sa-pill-chevron {
+  display: none;
 }
 
 .om-sa-design-footer-controls .om-sa-composer-top-pill:hover:not(:disabled) {

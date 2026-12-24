@@ -1,9 +1,15 @@
 /**
- * Popover: `Menu`'s floating chrome (`popupSurface`) without item semantics, so arrow keys
- * stay with whatever is focused inside (rename inputs, forms). Only the shadow differs.
+ * Popover: Studio wrapper over `open-design-ui/popover` preserving Studio's
+ * `useStudioPortalContainer()` isolation, tooltip trigger composition, and
+ * `renderPanel` escape hatch.
  */
 
 import { Popover as BasePopover } from "@base-ui/react/popover";
+import {
+  Popover as OduiPopover,
+  PopoverContent as OduiPopoverContent,
+  PopoverTrigger as OduiPopoverTrigger,
+} from "open-design-ui/popover";
 import type { ComponentPropsWithoutRef, ReactElement, ReactNode } from "react";
 import { cn } from "./cn";
 import { Tooltip } from "./Tooltip";
@@ -19,15 +25,8 @@ import {
 /** Matches Menu's gap from its trigger, and its viewport margin. */
 const SIDE_OFFSET = 6;
 const VIEWPORT_MARGIN = 8;
-
-/** The arrow's 14x8 box overlaps the popup's border by 1px, so its fill hides the border where it meets the popup. */
 const ARROW_PX = 7;
 const ARROW_CORNER_CLEARANCE = 10;
-const arrowPlace = cn(
-  "data-[side=bottom]:-top-[7px] data-[side=top]:-bottom-[7px] data-[side=top]:rotate-180",
-  "data-[side=left]:-right-[10px] data-[side=left]:rotate-90",
-  "data-[side=right]:-left-[10px] data-[side=right]:-rotate-90",
-);
 
 interface PopoverProps extends Omit<ComponentPropsWithoutRef<typeof BasePopover.Root>, "children"> {
   /** A single element. It becomes the trigger; no wrapper is added around it. */
@@ -88,47 +87,48 @@ export function Popover({
   ...root
 }: PopoverProps) {
   const inline = useInlinePortal(container);
-  const menuTrigger = <BasePopover.Trigger render={trigger} openOnHover={openOnHover}
-    aria-describedby={describedBy} />;
+  const menuTrigger = (
+    <OduiPopoverTrigger
+      render={trigger}
+      openOnHover={openOnHover}
+      aria-describedby={describedBy}
+    />
+  );
+
   return (
-    <BasePopover.Root {...root} modal={modal}>
+    <OduiPopover {...root} modal={modal} triggerMode={openOnHover ? "hover" : "click"}>
       {tooltip === undefined ? menuTrigger : <Tooltip label={tooltip} wrap>{menuTrigger}</Tooltip>}
       {inline.host}
-      <BasePopover.Portal {...inline.portal} keepMounted={keepMounted}>
-        {modal === true && (
+      {modal === true && (
+        <BasePopover.Portal {...inline.portal} keepMounted={keepMounted}>
           <BasePopover.Backdrop className={cn("fixed inset-0 data-[closed]:pointer-events-none", POPUP_LAYER)} />
+        </BasePopover.Portal>
+      )}
+      <OduiPopoverContent
+        container={inline.portal.container}
+        keepMounted={keepMounted}
+        side={side}
+        align={align}
+        sideOffset={sideOffset}
+        collisionPadding={VIEWPORT_MARGIN}
+        collisionAvoidance={collisionAvoidance}
+        arrow={arrow}
+        arrowPadding={ARROW_CORNER_CLEARANCE}
+        positionerClassName={POPUP_LAYER}
+        render={renderPanel}
+        aria-label={ariaLabel}
+        initialFocus={initialFocus}
+        finalFocus={finalFocus}
+        data-preview-state={previewState}
+        className={cn(
+          renderPanel
+            ? cn("max-w-none bg-transparent p-0 shadow-none", floatingMotion("duration-open"))
+            : cn(popupSurface, "p-3 text-step-11 text-text-1 shadow-popover-v33"),
+          className,
         )}
-        <BasePopover.Positioner
-          side={side}
-          align={align}
-          sideOffset={sideOffset}
-          collisionPadding={VIEWPORT_MARGIN}
-          collisionAvoidance={collisionAvoidance}
-          arrowPadding={ARROW_CORNER_CLEARANCE}
-          className={POPUP_LAYER}
-        >
-          <BasePopover.Popup
-            render={renderPanel}
-            aria-label={ariaLabel}
-            initialFocus={initialFocus}
-            finalFocus={finalFocus}
-            data-preview-state={previewState}
-            className={cn(
-              renderPanel ? floatingMotion("duration-open") : cn(popupSurface, "p-3 text-step-11 text-text-1 shadow-popover"),
-              className,
-            )}
-          >
-            {arrow && (
-              <BasePopover.Arrow className={arrowPlace}>
-                <svg width="14" height="8" viewBox="0 0 14 8" aria-hidden="true" className="block">
-                  <path d="M0 8 L7 1 L14 8" className="motion-popover-arrow fill-surface stroke-border-input" />
-                </svg>
-              </BasePopover.Arrow>
-            )}
-            {children}
-          </BasePopover.Popup>
-        </BasePopover.Positioner>
-      </BasePopover.Portal>
-    </BasePopover.Root>
+      >
+        {children}
+      </OduiPopoverContent>
+    </OduiPopover>
   );
 }

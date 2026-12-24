@@ -614,6 +614,8 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     fileTreeLoaded: fileManager.fileTreeLoaded,
     unreachableProject: Boolean(sdkHandle.unreachableProject),
     compositionMissing: Boolean(sdkHandle.compositionMissing && activeCompPath),
+    agentUpdating: Boolean(activeAgentTurn),
+    toasts,
     showToast,
     dismissToast,
     onReloadPreview: reloadPreview,

@@ -19,7 +19,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { BlobGcState, BlobMetadata } from '../../contracts/storage.ts';
 import { users, workspaces } from './auth.ts';
-import { projects } from './projects.ts';
+import { projects, type ResourceVisibility } from './projects.ts';
 
 export type CatalogTemplateKind = 'builtin' | 'prism';
 export type AssetModality = 'image' | 'video' | 'audio';
@@ -153,6 +153,9 @@ export const assets = pgTable(
     workspaceId: uuid('workspace_id')
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
+    ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    ownerMemberId: varchar('owner_member_id', { length: 128 }),
+    visibility: varchar('visibility', { length: 16 }).$type<ResourceVisibility>().notNull().default('team'),
     name: varchar('name', { length: 200 }).notNull(),
     modality: varchar('modality', { length: 16 }).$type<AssetModality>().notNull(),
     currentVersionId: uuid('current_version_id'),
@@ -168,6 +171,7 @@ export const assets = pgTable(
       'chk_assets_trashed_consistency',
       sql`(${t.trashed} = false AND ${t.trashedAt} IS NULL) OR (${t.trashed} = true AND ${t.trashedAt} IS NOT NULL)`,
     ),
+    check('chk_assets_visibility', sql`${t.visibility} IN ('private', 'team')`),
   ],
 );
 

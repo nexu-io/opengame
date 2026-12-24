@@ -21,6 +21,7 @@ export const RESERVED_BACKEND_PREFIXES = [
   '/guide-assets',
   '/design-system',
   '/web',
+  '/opentv-app',
   '/.well-known',
   '/__hyperframes_config',
 ] as const;
@@ -240,6 +241,7 @@ export function isStandaloneSpaPath(
     const scene = /^\/studios\/game\/([^/]+)$/.exec(normalized)?.[1];
     return Boolean(scene && findTechniqueStudio('game')?.scenes.some(id => id === scene));
   }
+  if (normalized === '/studios/tv' || normalized.startsWith('/studios/tv/')) return true;
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
   if (matchesPrefix(normalized, '/open')) return normalized === '/open' && Boolean(openTemplateTarget(search));
   if (normalized === '/templates') return true;
@@ -363,7 +365,23 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
           if (!query.get('game') && legacyGameId) query.set('game', legacyGameId);
           query.delete('id');
         }
-        if (second && third && !query.has('scene')) query.set('scene', third);
+        if (second === 'tv') {
+          const isTvScene = parts.length === 3 && Boolean(third && findTechniqueStudio('tv')?.scenes.some(id => id === third));
+          if (isTvScene && !query.has('scene')) query.set('scene', third);
+          else if (parts.length > 2 && !query.has('tvPath')) {
+            let tvPath = normalized.slice('/studios/tv'.length);
+            if (parts[2] === 'projects' && parts[4] === 'interactive') {
+              const subQuery = new URLSearchParams();
+              const story = query.get('story')?.trim();
+              const mode = query.get('mode')?.trim().toLowerCase();
+              if (story && /^[a-zA-Z0-9_-]{3,80}$/.test(story)) subQuery.set('story', story);
+              if (mode === 'edit' || mode === 'split' || mode === 'play') subQuery.set('mode', mode);
+              const subSearch = subQuery.toString();
+              if (subSearch) tvPath += `?${subSearch}`;
+            }
+            query.set('tvPath', tvPath);
+          }
+        } else if (second && third && !query.has('scene')) query.set('scene', third);
         else if (second === 'sound' && !third && !query.has('scene') && !query.has('home')) query.set('home', '1');
         break;
       case 'scenarios':

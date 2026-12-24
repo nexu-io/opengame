@@ -155,10 +155,11 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     const patNames = await listToolNames(app, pat.token);
     assert.deepEqual(patNames.toSorted(), [
       'opendesign_project_read', 'opendesign_project_write', 'opendesign_file_read', 'opendesign_file_write',
-      'opendesign_present', 'openmotion_media_use', 'openmotion_assets_use',
+      'opendesign_present', 'opendesign_studio_action', 'opendesign_verify',
+      'openmotion_media_use', 'openmotion_assets_use',
     ].sort());
 
-    const patCall = await callTool(app, pat.token, 'opendesign_verify', { ...project, action: 'verify' });
+    const patCall = await callTool(app, pat.token, 'opendesign_catalog', { kind: 'templates', action: 'list' });
     assert.equal(patCall.result.isError, true);
     assert.equal(patCall.result.structuredContent.error?.status, 404);
     assert.equal(bridgeCalls.length, 0);
@@ -474,12 +475,19 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     for (const args of [
       { studio: 'design', action: 'update_meta', projectId: 'design-new', title: 'Renamed' },
       { studio: 'design', action: 'create', title: 'No request ID' },
-      { studio: 'design', action: 'create', requestId: 'req-e', prompt: 'not a design field' },
+      { studio: 'design', action: 'create', requestId: 'req-e', genre: 'casual' },
     ]) {
       const body = await callTool(app, token, 'opendesign_project_write', args, null);
       assert.equal(body.result.isError, true, JSON.stringify(body));
     }
     assert.equal(creations.length, 1);
+    assert.equal(bridgeCalls.length, 0);
+
+    const fromPrompt = await callTool(app, token, 'opendesign_project_write', {
+      studio: 'design', action: 'create', requestId: 'req-prompt', prompt: '  Launch   deck  ',
+    }, null);
+    assert.notEqual(fromPrompt.result.isError, true, JSON.stringify(fromPrompt));
+    assert.deepEqual(creations[1], { claims, call: { requestId: 'req-prompt', title: 'Launch deck' } });
     assert.equal(bridgeCalls.length, 0);
 
     const viewer = setup({ role: 'viewer' });
@@ -1023,14 +1031,14 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(SAMPLE_VERSION_ID.length, 36);
   });
 
-  it('advertises design get and returns only the mounted project identity and access', async () => {
+  it('advertises design list/get and returns only the mounted project identity and access', async () => {
     const { app, token, dispatcher, claims, bridgeCalls } = setup();
     const name = 'opendesign_project_read';
     const listed = await rpc(app, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }, { Authorization: `Bearer ${token}` });
     const { result } = await listed.json() as { result: { tools: Array<Record<string, any>> } };
     const tool = result.tools.find(item => item.name === name)!;
     assert.ok(tool.inputSchema.properties.studio.enum.includes('design'));
-    assert.match(tool.description, /Design: action=get only/);
+    assert.match(tool.description, /Design: action=list.*action=get/);
     assert.equal(tool.annotations.readOnlyHint, true);
     const args = { studio: 'design', action: 'get', projectId: 'design-new' };
     const read = await callTool(app, token, name, args, null);
@@ -1307,5 +1315,24 @@ describe('Pilot turn tokens on cloud /mcp (OPEND-6188)', () => {
     assert.equal(motionWithDesc.result.isError, true);
     assert.equal(motionWithDesc.result.structuredContent.error?.status, 400);
     assert.equal(motionCalls.length, 0);
+  });
+
+  it('propagates verified AMR workspaceMemberId, role, lifecycleState, and appUserId onto Pilot turn AuthContext', async () => {
+    const { app, token, motionCalls } = setup({
+      amr: async () => amrWorkspace('writable'),
+    });
+    const res = await callTool(app, token, 'opendesign_project_read', {
+      studio: 'motion',
+      action: 'get',
+      projectId: 'proj-1',
+    }, null);
+    assert.notEqual(res.result.isError, true, JSON.stringify(res.result.structuredContent));
+    assert.equal(motionCalls.length, 1);
+    const turnAuth = motionCalls[0].auth;
+    assert.equal(turnAuth.amrWorkspaceMemberId, 'member-1');
+    assert.equal(turnAuth.amrWorkspaceRole, 'member');
+    assert.equal(turnAuth.amrWorkspaceLifecycleState, 'active');
+    assert.equal(turnAuth.appUserId, 'app-1');
+    assert.equal(turnAuth.externalWorkspaceId, 'amr-ws-1');
   });
 });

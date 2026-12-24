@@ -4,14 +4,18 @@ const trackStudioEvent = vi.hoisted(() => vi.fn());
 vi.mock("./studioTelemetry", () => ({ trackStudioEvent }));
 
 import {
+  RejectedCanvasGesture,
   StudioFileConflictError,
   StudioSaveHttpError,
   StudioSaveNetworkError,
   buildStudioSaveFailureProperties,
   getStudioSaveStatusCode,
+  isPersistedStudioSaveFailure,
   retryStudioSave,
   trackStudioEditBlocked,
+  trackStudioSaveFailure,
 } from "./studioSaveDiagnostics";
+import * as tracertClient from "../motion/tracertClient";
 
 describe("studio save diagnostics", () => {
   it("preserves conflict versions and both sides for explicit recovery UI", () => {
@@ -170,5 +174,38 @@ describe("studio save diagnostics", () => {
 
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(operation).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters client-only validation errors from editor_save_failed while reporting real persisted save failures", () => {
+    const captureSpy = vi.spyOn(tracertClient, "captureTracertEvent").mockImplementation(() => {});
+    try {
+      const unsafeValue = new Error("Unsupported inline expression");
+      unsafeValue.name = "DomEditPersistUnsafeValueError";
+      const rejectedGesture = new RejectedCanvasGesture(new Error("Element is locked"));
+      const projectChanged = new Error("Active project changed");
+
+      for (const clientOnly of [unsafeValue, rejectedGesture, projectChanged]) {
+        expect(isPersistedStudioSaveFailure(clientOnly)).toBe(false);
+        trackStudioSaveFailure({ source: "dom_edit", error: clientOnly, filePath: "index.html" });
+      }
+      expect(captureSpy).not.toHaveBeenCalled();
+
+      const server503 = new StudioSaveHttpError("Storage unavailable", 503);
+      trackStudioSaveFailure({ source: "code_editor", error: server503, filePath: "index.html" });
+      expect(captureSpy).toHaveBeenCalledTimes(1);
+      expect(captureSpy).toHaveBeenLastCalledWith(
+        "editor_save_failed",
+        expect.objectContaining({
+          studio: "motion",
+          save_mode: "autosave",
+          error_code: "SERVER_ERROR",
+          status_code: 503,
+          unsaved_changes_lost: false,
+        }),
+        expect.any(Object),
+      );
+    } finally {
+      captureSpy.mockRestore();
+    }
   });
 });

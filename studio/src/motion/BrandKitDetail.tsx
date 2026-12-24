@@ -3,7 +3,6 @@ import { Button } from "open-design-ui/button";
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useI18n } from "../i18n/I18n";
-import { RemixIcon } from "../icons/RemixIcons";
 import { Menu, MenuItem } from "../components/ui/Menu";
 import { Skeleton } from "../components/ui/Skeleton";
 import { ProgressBar } from "../../../packages/design-system/react/ProgressBar";
@@ -14,6 +13,7 @@ import { BrandKitLivePreview } from "./BrandKitLivePreview";
 import { SettingsDialog } from "./settingsPrimitives";
 import { brandCard, brandFile, brandKitInstruction, brandKitShowcase, brandStage, isBrandKitBusy, type BrandKit, type BrandStyle } from "./brandKitClient";
 import { templateRatio } from "./templateDiscovery";
+import { RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiCloseLine, RiDownload2Line, RiFileCopyLine, RiLoader4Line, RiMoreLine, RiPaletteLine, RiSparklingLine } from "open-design-ui/icons";
 
 export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction, onCopy, onRunInSuperAgent, onDownload, onClose, onNavigate, position, total, refreshFailed, onRefresh, returnFocus, previewsEnabled = true }: {
   kit: BrandKit;
@@ -52,20 +52,20 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
               {liveCatalog ? <BrandKitLivePreview id={liveCatalog} poster={poster} enabled={playbackEnabled} />
                 : ready ? <BrandKitVideo key={`${kit.id}:${kit.preview}:${kit.previewError || ''}`} kit={kit} poster={poster} onRetry={() => void onAction("retry").catch(() => {})} busy={busy} enabled={playbackEnabled} />
                 : <div className="om-media-detail-media om-brand-video" aria-label={t("Brand Kit preview")}>
-                  {poster ? <img className="om-brand-preview-poster" src={poster} alt={kit.name} /> : <div className="om-brand-preview-placeholder"><RemixIcon name="palette-line" size={36} /><span className="om-muted">{t(brandStage[kit.state])}</span>{processing && <Skeleton className="om-brand-preview-skeleton" />}</div>}
+                  {poster ? <img className="om-brand-preview-poster" src={poster} alt={kit.name} /> : <div className="om-brand-preview-placeholder"><RiPaletteLine size={36} /><span className="om-muted">{t(brandStage[kit.state])}</span>{processing && <Skeleton className="om-brand-preview-skeleton" />}</div>}
                 </div>}
             </div>
             <aside className="om-media-detail-info">
               <div className="om-media-detail-nav">
-                <IconButton variant="plain" ref={close} className="om-gallery-round-button" aria-label={t("Close Brand Kit preview")} onClick={onClose} icon={<RemixIcon name="close-line" size={20} />} />
+                <IconButton variant="plain" ref={close} className="om-gallery-round-button" aria-label={t("Close Brand Kit preview")} onClick={onClose} icon={<RiCloseLine size={20} />} />
                 <span className="om-result-count">{position} / {total}</span>
-                <IconButton variant="plain" className="om-gallery-round-button" aria-label={t("Previous Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(-1)} icon={<RemixIcon name="arrow-left-line" size={18} />} />
-                <IconButton variant="plain" className="om-gallery-round-button" aria-label={t("Next Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(1)} icon={<RemixIcon name="arrow-right-line" size={18} />} />
+                <IconButton variant="plain" className="om-gallery-round-button" aria-label={t("Previous Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(-1)} icon={<RiArrowLeftLine size={18} />} />
+                <IconButton variant="plain" className="om-gallery-round-button" aria-label={t("Next Brand Kit")} disabled={busy || total < 2} onClick={() => onNavigate(1)} icon={<RiArrowRightLine size={18} />} />
               </div>
               <div className="om-media-detail-body om-brand-detail-body">
                 <header className="om-brand-heading">
                   <h1 className="om-media-detail-title">{kit.name}</h1>
-                  {!processing && <Menu modal={false} align="end" className="om-selection-panel om-menu-panel" aria-label={t("Brand Kit actions")} trigger={<IconButton variant="plain" className="om-gallery-round-button" disabled={busy} aria-label={t("Brand Kit actions")} icon={<RemixIcon name="more-line" size={18} />} />}>
+                  {!processing && <Menu modal={false} align="end" className="om-selection-panel om-menu-panel" aria-label={t("Brand Kit actions")} trigger={<IconButton variant="plain" className="om-gallery-round-button" disabled={busy} aria-label={t("Brand Kit actions")} icon={<RiMoreLine size={18} />} />}>
                     {ready && <MenuItem onClick={() => setEditing(true)}>{t("Edit brand styles")}</MenuItem>}
                     {ready && !kit.catalogId && <MenuItem onClick={() => void onAction("rescan", { rescan: true }).catch(() => {})}>{t("Scan website again")}</MenuItem>}
                     <MenuItem onClick={() => setDeleting(true)}>{t("Delete Brand Kit")}</MenuItem>
@@ -73,22 +73,22 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
                 </header>
                 <TemplateSourceLink template={template} className="om-media-detail-creator om-media-detail-website" />
                 <div className="om-control-row"><span className="om-badge">{t("Brand Kit")}</span><span className="om-badge">{t("Style only")}</span>{kit.category && <span className="om-badge">{t(kit.category)}</span>}</div>
-                {refreshFailed && <div className="om-card om-card-stack" role="status"><span className="om-muted">{t("Could not refresh Brand Kit status")}</span><Button variant="ghost" className="om-button h-auto" onClick={onRefresh}>{t("Retry")}</Button></div>}
+                {refreshFailed && <div className="om-card om-card-stack" role="status"><span className="om-muted">{t("Could not refresh Brand Kit status")}</span><Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRefresh}>{t("Retry")}</Button></div>}
                 {processing ? <div className="om-card om-card-stack" role="status">
-                  <div className="om-control-row"><span className="om-muted">{t(brandStage[kit.state])}</span><RemixIcon name="loader-4-line" className="om-busy-icon" size={16} /></div>
+                  <div className="om-control-row"><span className="om-muted">{t(brandStage[kit.state])}</span><RiLoader4Line className="om-busy-icon" size={16} /></div>
                   <ProgressBar value={kit.progress} label={t(brandStage[kit.state])} />
-                  <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("cancel").catch(() => {})}>{t("Cancel extraction")}</Button>
-                </div> : !ready ? <div className="om-card om-card-stack" role="status"><h2 className="om-subtitle">{t(brandStage[kit.state])}</h2><p className="om-muted">{t(kit.error || "You can retry this website at any time.")}</p><Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("retry").catch(() => {})}>{t("Retry extraction")}</Button></div> : null}
+                  <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("cancel").catch(() => {})}>{t("Cancel extraction")}</Button>
+                </div> : !ready ? <div className="om-card om-card-stack" role="status"><h2 className="om-subtitle">{t(brandStage[kit.state])}</h2><p className="om-muted">{t(kit.error || "You can retry this website at any time.")}</p><Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("retry").catch(() => {})}>{t("Retry extraction")}</Button></div> : null}
                 <div className="om-media-detail-actions">
-                  <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy || !ready} onClick={onCopy}><RemixIcon name="file-copy-line" size={16} />{t("Copy for Agent")}</Button>
-                  {onRunInSuperAgent && <Button variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onRunInSuperAgent}><RemixIcon name="sparkling-line" size={16} />{t("Run in Super Agent")}</Button>}
-                  <Button variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onDownload}><RemixIcon name="download-2-line" size={16} />{t("Download package")}</Button>
+                  <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy || !ready} onClick={onCopy}><RiFileCopyLine size={16} />{t("Copy for Agent")}</Button>
+                  {onRunInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onRunInSuperAgent}><RiSparklingLine size={16} />{t("Run in Super Agent")}</Button>}
+                  <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onDownload}><RiDownload2Line size={16} />{t("Download package")}</Button>
                 </div>
                 {ready && <>
                   <section className="om-media-detail-prompt" aria-label={t('Brand Kit instruction')}>
-                    <header><h3>{t('Brand Kit instruction')}</h3><Button variant="ghost" className="om-button h-auto" onClick={onCopy}><RemixIcon name="file-copy-line" size={14} />{t('Copy')}</Button></header>
+                    <header><h3>{t('Brand Kit instruction')}</h3><Button size="sm" variant="ghost" className="om-button h-auto" onClick={onCopy}><RiFileCopyLine size={14} />{t('Copy')}</Button></header>
                     <p className="om-media-detail-prompt-text" data-collapsed={!expanded}>{brandKitInstruction(kit)}</p>
-                    <Button variant="plain" className="om-text-link om-media-detail-expand" data-quiet aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'Show less' : 'Show instruction')}<RemixIcon name="arrow-down-s-line" size={14} /></Button>
+                    <Button variant="plain" className="om-text-link om-media-detail-expand" data-quiet aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'Show less' : 'Show instruction')}<RiArrowDownSLine size={14} /></Button>
                   </section>
                   <dl className="om-media-detail-metadata">
                     <div><dt>{t('Duration')}</dt><dd>{t('{value}s', { value: brandKitShowcase.duration })}</dd></div>
@@ -123,14 +123,14 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
                 )}
               </p>
               <div className="om-brand-actions">
-                <Button variant="ghost"
+                <Button size="sm" variant="ghost"
                   className="om-button h-auto"
                   disabled={busy}
                   onClick={() => setDeleting(false)}
                 >
                   {t("Cancel")}
                 </Button>
-                <Button variant="ghost"
+                <Button size="sm" variant="ghost"
                   className="om-button h-auto"
                   data-primary
                   disabled={busy}
@@ -249,7 +249,7 @@ function BrandStyleEditor({
           </label>
         ))}
         <div className="om-brand-actions">
-          <Button variant="ghost"
+          <Button size="sm" variant="ghost"
             type="button"
             className="om-button h-auto"
             disabled={busy}
@@ -257,7 +257,7 @@ function BrandStyleEditor({
           >
             {t("Cancel")}
           </Button>
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy}>
             {t("Save styles")}
           </Button>
         </div>

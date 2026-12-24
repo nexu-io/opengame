@@ -3,7 +3,7 @@ import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.
 import {
   hasMinRole,
   hasScope,
-  normalizeEffectiveWriteAccess,
+  resolveEffectiveWriteAccess,
   ROLE_RANK,
   type AuthContext,
   type AuthEntry,
@@ -15,7 +15,10 @@ import {
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
-import { mapAmrRoleToMotionRole, type AmrIdentityClient } from './amr-identity.ts';
+import {
+  mapAmrRoleToMotionRole,
+  type AmrIdentityClient,
+} from './amr-identity.ts';
 import { createDevTenantProvisioner, verifyDevPat } from './dev-auth.ts';
 import {
   buildOAuth21Config,
@@ -35,11 +38,16 @@ import {
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
+import {
+  recoverRevokedBrowserSessionWorkspace,
+  syncSessionCachesAfterWorkspaceSwitch,
+} from './workspace-sync.ts';
 import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
 
 export type AuthEnv = {
   Variables: {
     auth: AuthContext;
+    isSynthetic?: boolean;
     previewStudioOrigin?: string;
     previewAssetBase?: string;
     csrfTokenHash?: string;
@@ -110,7 +118,7 @@ function buildMcpAuthGuidance(
   product: AppConfig['APP_PRODUCT'],
   patAuthEnabled: boolean,
 ) {
-  const server = product === 'opengame' ? 'opengame' : 'openmotion';
+  const server = product === 'opengame' ? 'opendesign' : 'openmotion';
   const origin = publicOrigin.replace(/\/+$/, '');
   return {
     preferred: 'oauth2.1' as const,
@@ -118,7 +126,7 @@ function buildMcpAuthGuidance(
     installGuideUrl: `${origin}/install.md`,
     installGuideAudience: 'agent' as const,
     connectPageUrl: `${origin}/mcp-setup`,
-    postAuthorizationInstructions: cloudMcpPostAuthorizationInstructions(origin),
+    postAuthorizationInstructions: cloudMcpPostAuthorizationInstructions(origin, undefined, 'en', product),
     ...(patAuthEnabled ? { patSettingsUrl: `${origin}/settings/account#account-tokens` } : {}),
     resourceMetadataUrl,
     cli: {
@@ -205,6 +213,10 @@ async function resolvePilotTurnAuth(
   let role: WorkspaceRole = membership.role;
   let effectiveWriteAccess: EffectiveWriteAccess | undefined;
   let writeAccessBlockedReason: WriteAccessBlockedReason | undefined;
+  let resolvedAppUserId: string | null = membership.user.appUserId ?? null;
+  let amrWorkspaceMemberId: AuthContext['amrWorkspaceMemberId'];
+  let amrWorkspaceRole: AuthContext['amrWorkspaceRole'];
+  let amrWorkspaceLifecycleState: AuthContext['amrWorkspaceLifecycleState'];
   if (deps.config.AUTH_MODE === 'oidc' && deps.amrIdentity) {
     try {
       const lookup = await deps.amrIdentity.lookupIdentity(membership.user.oidcSub, {
@@ -213,12 +225,21 @@ async function resolvePilotTurnAuth(
           : {}),
       });
       if (lookup.kind !== 'ok') return 'invalid';
+      if (typeof lookup.data.appUserId === 'string' && lookup.data.appUserId.trim()) {
+        resolvedAppUserId = lookup.data.appUserId.trim();
+      }
       if (membership.workspace.externalWorkspaceId) {
         if (!lookup.data.workspace) return 'invalid';
+        amrWorkspaceMemberId = lookup.data.workspace.workspaceMemberId;
+        amrWorkspaceRole = lookup.data.workspace.role;
+        amrWorkspaceLifecycleState = lookup.data.workspace.lifecycleState;
         // AMR has no viewer role, so the lower of the two roles counts.
         const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
         if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
-        effectiveWriteAccess = normalizeEffectiveWriteAccess(lookup.data.workspace.effectiveWriteAccess);
+        effectiveWriteAccess = resolveEffectiveWriteAccess(
+          lookup.data.workspace.effectiveWriteAccess,
+          lookup.data.workspace.lifecycleState,
+        );
         if (effectiveWriteAccess !== 'writable') {
           writeAccessBlockedReason =
             effectiveWriteAccess === 'read_only' ? 'workspace_read_only' : 'workspace_write_access_unknown';
@@ -258,7 +279,10 @@ async function resolvePilotTurnAuth(
     externalWorkspaceId: membership.workspace.externalWorkspaceId,
     workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
     authUserId: membership.user.oidcSub,
-    appUserId: membership.user.appUserId ?? null,
+    appUserId: resolvedAppUserId,
+    ...(amrWorkspaceMemberId ? { amrWorkspaceMemberId } : {}),
+    ...(amrWorkspaceRole ? { amrWorkspaceRole } : {}),
+    ...(amrWorkspaceLifecycleState ? { amrWorkspaceLifecycleState } : {}),
     tokenId: claims.turnId,
     email: membership.user.email,
     displayName: membership.user.displayName,
@@ -374,10 +398,24 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     const sessionCookie = readBrowserSessionToken(cookies);
     if (sessionCookie) {
       try {
+        let missingTeamWorkspaceId: string | undefined;
+        const canAutoRecoverRevokedTeam =
+          !requestedWorkspaceId &&
+          (c.req.method === 'GET' ||
+            c.req.method === 'HEAD' ||
+            c.req.path === '/motion-api/account/workspaces/switch' ||
+            c.req.path === '/api/account/workspaces/switch');
         const resolved = await resolveBrowserSession(deps.store, sessionCookie, {
           authMode: deps.config.AUTH_MODE,
           requestedWorkspaceId,
           cache: deps.cache,
+          onMissingSelection: canAutoRecoverRevokedTeam
+            ? async (userId, workspaceId) => {
+                missingTeamWorkspaceId = workspaceId;
+                const remaining = await deps.store.listUserWorkspaces(userId);
+                return (remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0])?.id;
+              }
+            : undefined,
         });
         if (!resolved) {
           return c.json(
@@ -396,7 +434,58 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
             403,
           );
         }
-        const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
+        let auth: AuthContext;
+        try {
+          auth = await finalizeAuthContext(deps, resolved.auth, 'web');
+          if (missingTeamWorkspaceId && auth.sessionId && auth.workspaceId !== missingTeamWorkspaceId) {
+            await deps.store
+              .updateSessionWorkspace(auth.sessionId, auth.workspaceId, missingTeamWorkspaceId)
+              .catch(() => {});
+            await syncSessionCachesAfterWorkspaceSwitch(
+              deps.cache,
+              resolved.tokenHash,
+              auth.externalWorkspaceId,
+            );
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
+          } else if (
+            canAutoRecoverRevokedTeam &&
+            resolved.auth.workspaceType === 'team' &&
+            auth.workspaceType === 'personal' &&
+            auth.workspaceId !== resolved.auth.workspaceId &&
+            resolved.auth.sessionId
+          ) {
+            await deps.store
+              .updateSessionWorkspace(resolved.auth.sessionId, auth.workspaceId, resolved.auth.workspaceId)
+              .catch(() => {});
+            await syncSessionCachesAfterWorkspaceSwitch(
+              deps.cache,
+              resolved.tokenHash,
+              auth.externalWorkspaceId,
+            );
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
+          }
+        } catch (finalizeError) {
+          if (
+            canAutoRecoverRevokedTeam &&
+            isCloudError(finalizeError) &&
+            finalizeError.code === 'PROJECT_NOT_FOUND'
+          ) {
+            const recovered = await recoverRevokedBrowserSessionWorkspace(
+              {
+                authMode: deps.config.AUTH_MODE,
+                store: deps.store,
+                amrIdentity: deps.amrIdentity,
+                cache: deps.cache,
+              },
+              { auth: resolved.auth, tokenHash: resolved.tokenHash },
+            );
+            if (!recovered) throw finalizeError;
+            auth = { ...recovered, entry: 'web' };
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
+          } else {
+            throw finalizeError;
+          }
+        }
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
         c.set('sessionTokenHash', resolved.tokenHash);

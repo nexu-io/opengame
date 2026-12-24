@@ -22,6 +22,7 @@ import { useCaptionWorkspace } from './captionWorkspace';
 import { useCaptionSurfaceActive } from './useCaptionSurfaceActive';
 import { useTranscriptServiceAvailable } from './useTranscriptServiceAvailable';
 import { isDeferredP2Error } from './p2Deferred';
+import { RiAddLine, RiArrowRightSLine, RiEqualizerLine, RiGlobalLine, RiMoreLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type Source = { path: string; sha256: string; bytes: number };
 export function TranscriptPanel({ onAddToTimeline }: { onAddToTimeline?: (path: string) => unknown }) {
@@ -168,19 +169,19 @@ function TranscriptContent({ projectId, onAddToTimeline }: { projectId: string; 
   const sourceBar = <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5" aria-label={t('Transcript source')}>
     {source ? <Select className="h-ctl-sm min-w-0 flex-1 border-transparent bg-transparent" label={t('Source media')} value={source} disabled={disabled || dirty || Boolean(running)} options={sources.map(s => ({ value: s.path, label: s.path.split('/').pop()!, description: s.path }))} onCommit={value => { setSource(value); setDoc(null); }} />
       : <span className="min-w-0 flex-1 px-1 text-step-11 text-text-3">{t('No audio or video selected')}</span>}
-    <Menu aria-label={t('Media actions')} trigger={<Button size="sm" variant="ghost" aria-label={t('Media actions')} title={t('Media actions')}><RemixIcon name="more-line" size={16} /></Button>}>
+    <Menu aria-label={t('Media actions')} trigger={<Button size="xs" variant="ghost" aria-label={t('Media actions')} title={t('Media actions')}><RiMoreLine size={16} /></Button>}>
       <MenuItem disabled={disabled || dirty} onClick={() => fileInput.current?.click()}>{t('Import media')}</MenuItem>
       {onAddToTimeline && <MenuItem disabled={disabled || !source} onClick={() => void act(async () => { await shell.waitForPendingDomEditSaves(); if (alive.current) await onAddToTimeline(source); })}>{t('Add to timeline')}</MenuItem>}
       {doc && <MenuItem disabled={disabled || dirty} onClick={() => setDoc(null)}>{t('New transcript')}</MenuItem>}
       {listing.documents.filter(d => d.source.path === source).map(d => <MenuItem key={d.id} disabled={disabled || dirty || d.id === doc?.id} onClick={() => void act(() => open(d.id))}>{t('Open saved transcript')} · {d.language ?? t('Original')} · {new Date(d.createdAt).toLocaleString()}</MenuItem>)}
     </Menu>
   </div>;
-  const recognitionSettings = <Popover open={settings} onOpenChange={setSettings} align="center" aria-label={t('Recognition settings')} className="w-72 max-w-[calc(100vw-2rem)]" trigger={<Button size="sm" variant="ghost" disabled={disabled || Boolean(running)}><RemixIcon name="equalizer-line" size={14} />{t('Recognition settings')}</Button>}>
+  const recognitionSettings = <Popover open={settings} onOpenChange={setSettings} align="center" aria-label={t('Recognition settings')} className="w-72 max-w-[calc(100vw-2rem)]" trigger={<Button size="xs" variant="ghost" disabled={disabled || Boolean(running)}><RiEqualizerLine size={14} />{t('Recognition settings')}</Button>}>
     <div className="flex flex-col gap-3">
       <h3 className="font-semibold text-text-1">{t('Recognition settings')}</h3>
       {field('Audio language', <Select label={t('Spoken language')} value={language} disabled={disabled} options={[['auto', 'Detect language'], ['zh', 'Chinese'], ['en', 'English'], ['ja', 'Japanese'], ['ko', 'Korean'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German']].map(([value, label]) => ({ value, label: t(label) }))} onCommit={setLanguage} />)}
       {configured && field('Transcription model', <Select label={t('Transcription model')} value={model} disabled={disabled} options={models.map(m => ({ value: m.id, label: m.label, description: m.id }))} onCommit={setModel} />)}
-      <Button size="sm" onClick={() => { setSettings(false); chrome?.openModelSettings(); }}>{t(configured ? 'Model settings' : 'Connect speech model')}</Button>
+      <Button size="xs" onClick={() => { setSettings(false); chrome?.openModelSettings(); }}>{t(configured ? 'Model settings' : 'Connect speech model')}</Button>
       <p className="text-step-11 leading-relaxed text-text-3">{t('Audio is sent to your selected provider. Provider charges may apply.')}</p>
     </div>
   </Popover>;
@@ -202,24 +203,24 @@ function TranscriptContent({ projectId, onAddToTimeline }: { projectId: string; 
           {showDeferred ? <>
             <h2 className="text-step-13 font-semibold" role="status" data-deferred-p2="true">{t('Cloud speech recognition is coming in Phase 2')}</h2>
             <p className="text-step-12 leading-relaxed text-text-3">{t('Automated speech transcription jobs are scheduled for Phase 2. Caption styling remains available in the Captions panel.')}</p>
-            <Button size="sm" variant="secondary" onClick={openStyles}>{t('Open Captions')}</Button>
-          </> : failed ? <><h2 className="text-step-13 font-semibold">{t('Could not load transcripts')}</h2><Button size="sm" onClick={() => void act(refresh)}>{t('Retry')}</Button></> : running ? <>
+            <Button size="xs" variant="secondary" onClick={openStyles}>{t('Open Captions')}</Button>
+          </> : failed ? <><h2 className="text-step-13 font-semibold">{t('Could not load transcripts')}</h2><Button size="xs" onClick={() => void act(refresh)}>{t('Retry')}</Button></> : running ? <>
             <h2 className="text-step-13 font-semibold" role="status">{t('Recognizing speech…')}</h2>
             <p className="text-step-12 leading-relaxed text-text-3">{t('You can keep editing while speech is transcribed.')}</p>
             <div className="om-progress w-full" role="progressbar" aria-label={t('Transcription progress')} aria-valuemin={0} aria-valuemax={Math.max(1, running.totalChunks)} aria-valuenow={running.completedChunks}><span style={{ transform: `scaleX(${running.completedChunks / Math.max(1, running.totalChunks)})` }} /></div>
-            <Button size="sm" disabled={busy} onClick={() => void act(async () => { await transcriptRequest({ command: 'cancel', projectId, jobId: running.id }); await refresh(); })}>{t('Cancel transcription')}</Button>
+            <Button size="xs" disabled={busy} onClick={() => void act(async () => { await transcriptRequest({ command: 'cancel', projectId, jobId: running.id }); await refresh(); })}>{t('Cancel transcription')}</Button>
           </> : !source ? <>
             <h2 className="text-step-13 font-semibold">{t('No speech to transcribe yet')}</h2>
             <p className="text-step-12 leading-relaxed text-text-3">{t('Import a video or audio file, or record a voiceover from the timeline.')}</p>
-            <Button size="sm" disabled={disabled} onClick={() => fileInput.current?.click()}><RemixIcon name="add-line" size={14} />{t('Import audio / video')}</Button>
+            <Button size="xs" disabled={disabled} onClick={() => fileInput.current?.click()}><RiAddLine size={14} />{t('Import audio / video')}</Button>
           </> : asrDeferred ? <>
             <h2 className="text-step-13 font-semibold" role="status" data-deferred-p2="true">{t('Cloud speech recognition is coming in Phase 2')}</h2>
             <p className="text-step-12 leading-relaxed text-text-3">{t('Automated transcription jobs are scheduled for Phase 2. Import existing SRT or VTT subtitles now to edit and style captions.')}</p>
-            {importSubtitles && <Button size="sm" variant="primary" onClick={importSubtitles}><RemixIcon name="upload-2-line" size={14} />{t('Import SRT / VTT')}</Button>}
+            {importSubtitles && <Button size="xs" variant="primary" onClick={importSubtitles}><RiUpload2Line size={14} />{t('Import SRT / VTT')}</Button>}
           </> : <>
             <h2 className="text-step-13 font-semibold">{t(latest?.state === 'failed' ? 'Transcription failed' : 'Ready to transcribe')}</h2>
             <p className="text-step-12 leading-relaxed text-text-3">{latest?.state === 'failed' ? latest.error : t('Turn speech into editable text, then style it as captions.')}</p>
-            {configured ? <Button size="sm" variant="primary" disabled={disabled} onClick={() => void submit()}><RemixIcon name="sparkling-line" size={14} />{t('Transcribe')}</Button> : <Button size="sm" variant="primary" onClick={() => chrome?.openModelSettings()}>{t('Connect speech model')}</Button>}
+            {configured ? <Button size="xs" variant="primary" disabled={disabled} onClick={() => void submit()}><RiSparklingLine size={14} />{t('Transcribe')}</Button> : <Button size="xs" variant="primary" onClick={() => chrome?.openModelSettings()}>{t('Connect speech model')}</Button>}
             {!configured && <p className="text-step-11 leading-relaxed text-text-3">{t('Connect a speech model once, or import existing SRT / VTT subtitles above.')}</p>}
             {configured && recognitionSettings}
           </>}
@@ -227,7 +228,7 @@ function TranscriptContent({ projectId, onAddToTimeline }: { projectId: string; 
       </div>
     </>}
     <div className="flex shrink-0 items-center border-t border-border px-2 py-1.5">
-      <Popover open={brief} onOpenChange={open => { setBrief(open); if (open) setBriefVisited(true); }} side="top" align="start" aria-label={t('Translate or create versions')} keepMounted={briefVisited} className="flex max-h-[min(740px,85dvh)] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0" trigger={<Button variant="ghost" size="sm" className="min-w-0 max-w-full" disabled={disabled || dirty}><RemixIcon name="global-line" size={14} /><span className="truncate">{t('Translate or create versions')}</span><RemixIcon name="arrow-right-s-line" size={14} /></Button>}>
+      <Popover open={brief} onOpenChange={open => { setBrief(open); if (open) setBriefVisited(true); }} side="top" align="start" aria-label={t('Translate or create versions')} keepMounted={briefVisited} className="flex max-h-[min(740px,85dvh)] w-110 max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0" trigger={<Button variant="ghost" size="xs" className="min-w-0 max-w-full" disabled={disabled || dirty}><RiGlobalLine size={14} /><span className="truncate">{t('Translate or create versions')}</span><RiArrowRightSLine size={14} /></Button>}>
         <TranscriptWorkflowBrief key={projectId} projectId={projectId} transcript={doc} sourcePaths={sources.map(s => s.path)} />
       </Popover>
     </div>

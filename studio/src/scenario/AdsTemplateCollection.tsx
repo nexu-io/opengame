@@ -3,7 +3,6 @@ import { Button } from 'open-design-ui/button';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { cinemaTemplates, type CinemaTemplate } from '../motion/cinemaTemplates';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
@@ -44,6 +43,7 @@ import {
   TIKTOK_UGC_INDUSTRY_BY_ID,
   tiktokUgcVideoTemplates,
 } from './tiktokUgcVideoTemplates';
+import { RiArrowDownSLine, RiCheckLine } from 'open-design-ui/icons';
 
 export type AdsVerticalTrack = 'game' | 'commerce';
 
@@ -421,7 +421,7 @@ export function AdsTemplateCollection({
                   aria-label={t('Filter by category')}
                 >
                   <span>{t(activeIndustryOption.labelKey)}</span>
-                  <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-select-caret" aria-hidden="true" />
+                  <RiArrowDownSLine size={13} className="om-sume-select-caret" aria-hidden="true" />
                 </Button>
               }
             >
@@ -434,7 +434,7 @@ export function AdsTemplateCollection({
                 >
                   <span className="om-sume-select-item-row">
                     <span>{t(opt.labelKey)}</span>
-                    {opt.id === industry ? <RemixIcon name="check-line" size={13} aria-hidden="true" /> : null}
+                    {opt.id === industry ? <RiCheckLine size={13} aria-hidden="true" /> : null}
                   </span>
                 </MenuItem>
               ))}
@@ -454,7 +454,7 @@ export function AdsTemplateCollection({
           <span>{t('No matching templates.')}</span>
           <Button
             type="button"
-            size="sm"
+            size="xs"
             variant="secondary"
             onClick={() => {
               setQuery('');

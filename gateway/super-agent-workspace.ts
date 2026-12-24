@@ -783,6 +783,9 @@ export function collectToolChangedFiles(messages: SuperAgentMessage[]): SuperAge
   for (const msg of messages) {
     if (msg.role !== 'tool' || !msg.toolEvent) continue;
     const ev = msg.toolEvent;
+    // Failed or blocked file operations (e.g. out-of-workspace /tmp writes rejected by the harness)
+    // never modified project files and must not inflate the UI changed-files count.
+    if (ev.status === 'failed' || ev.status === 'blocked') continue;
     const candidates = ev.files?.length ? ev.files : ev.fileOp ? [ev.fileOp] : [];
     for (const op of candidates) {
       if (!op.path || op.action === 'read') continue;

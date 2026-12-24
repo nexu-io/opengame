@@ -326,14 +326,13 @@ describe("Studio entry shell dependency boundary", () => {
     }
   });
 
-  it("keeps open-design-ui-tabs Tailwind @source scoped to the exact tabs chunk", () => {
+  it("keeps Tailwind @source scoped to unified open-design-ui chunks without legacy tabs alias", () => {
     const studioCss = readFileSync(path.resolve(studioSrcDir, "styles/studio.css"), "utf8");
-    const sourceMatch = /@source\s+"(\.\.\/\.\.\/\.\.\/node_modules\/open-design-ui-tabs\/dist\/chunks\/[^"]+\.js)"/.exec(studioCss);
-    expect(sourceMatch, "studio.css must pin a specific open-design-ui-tabs chunk").not.toBeNull();
-    const resolvedChunk = path.resolve(studioSrcDir, "styles", sourceMatch![1]);
-    expect(existsSync(resolvedChunk), `Narrowed @source chunk missing: ${resolvedChunk}`).toBe(true);
-    const tabsEntry = readFileSync(path.resolve(studioSrcDir, "../../node_modules/open-design-ui-tabs/dist/tabs.js"), "utf8");
-    expect(tabsEntry).toContain(path.basename(resolvedChunk));
+    expect(studioCss).not.toContain("open-design-ui-tabs");
+    expect(studioCss).toContain('@import "open-design-ui/tokens.css";');
+    expect(studioCss).toContain('@source "../../../node_modules/open-design-ui/dist/chunks/*.js";');
+    const tabsEntry = readFileSync(path.resolve(studioSrcDir, "../../node_modules/open-design-ui/dist/tabs.js"), "utf8");
+    expect(tabsEntry).toContain("./chunks/");
   });
 
   it("captures side-effect imports and resolves bundler .js -> .ts/.tsx specifiers", () => {
@@ -444,9 +443,9 @@ describe("Studio entry shell dependency boundary", () => {
 });
 
 describe("workspace route registry", () => {
-  it("marks only agent, editor, explore, and assets as keepAlive", () => {
+  it("marks only agent, editor, explore, assets, and tv as keepAlive", () => {
     const keepAliveIds = workspaceRouteRegistry.filter((r) => r.keepAlive).map((r) => r.id);
-    expect(keepAliveIds.sort()).toEqual(["agent", "assets", "editor", "explore"]);
+    expect(keepAliveIds.sort()).toEqual(["agent", "assets", "editor", "explore", "tv"]);
   });
 
   it("resolves active routes, tracking pages, and arrival views consistently", () => {

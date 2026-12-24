@@ -1,8 +1,8 @@
 import { Button } from "open-design-ui/button";
 import { useI18n } from "../../i18n/I18n";
-import { ArrowLeft } from "../../icons/RemixIcons";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
 import type { CompositionLevel } from "./CompositionBreadcrumb";
+import { RiArrowLeftLine } from "open-design-ui/icons";
 
 export function TimelineCompositionNavigation({ stack, onNavigate, disabled = false }: {
   stack: CompositionLevel[];
@@ -27,7 +27,7 @@ export function TimelineCompositionNavigation({ stack, onNavigate, disabled = fa
           onNavigate(stack.length - 2);
         }}
       >
-        <ArrowLeft size={14} />
+        <RiArrowLeftLine size={14} />
         <span aria-current="location">{current.label}</span>
       </Button>
     </nav>

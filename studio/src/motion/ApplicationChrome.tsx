@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { setObservabilityContext } from '@openmotion/observability/browser';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
 import { setTrackingV2IdentityPending, trackV2ElementClicked } from './trackingV2';
@@ -14,7 +15,9 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, useAccountSummary } from './AccountSettings';
+import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
+import { buildTeamConsoleUrl } from './teamInvite';
+import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
 import type { CreativePage } from './exploreTracking';
 import { send } from './reporting';
@@ -33,9 +36,103 @@ import balanceStyles from './BalanceEntry.module.css';
 import { useBlackFridayActive } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import { useCloudWebMode } from './entitlementModalBus';
-import { isUltraPlanTier } from './yearEndFlagships';
+import { isUltraPlanTier, normalizePlanTier } from './yearEndFlagships';
 import { notifyProvidersChanged } from './useProviderDirectory';
+import {
+  configureWorkspaceSwitchDraftStorage,
+  confirmWorkspaceSwitchIfDirty,
+} from '../../../shared/workspace-switch-guard';
+
+if (typeof window !== 'undefined') {
+  configureWorkspaceSwitchDraftStorage({
+    read: (key) => {
+      try {
+        return window.sessionStorage?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    write: (key, value) => {
+      try {
+        if (value === null) window.sessionStorage?.removeItem(key);
+        else window.sessionStorage?.setItem(key, value);
+      } catch {
+        // Best-effort persistence in standalone Studio.
+      }
+    },
+  });
+}
 import { preloadWorkspacePage } from '../router/lazyPages';
+import { canInviteWorkspaceMembers } from './workspaceInvite';
+import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
+import { RiAddLine, RiArrowRightSLine, RiCodeSSlashLine, RiComputerLine, RiDownload2Line, RiExternalLinkLine, RiGlobalLine, RiGroupLine, RiHistoryLine, RiLoginBoxLine, RiMore2Line, RiPaletteLine, RiPlugLine, RiQuestionLine, RiRefreshLine, RiSettings3Line, RiSparklingLine, RiStackLine, RiSunLine, RiUser3Line, RiUserAddLine } from 'open-design-ui/icons';
+
+/**
+ * Resolve a safe workspace-level destination when switching workspaces from a
+ * workspace-scoped entity route (e.g. `/agent/<chatId>`, `/design/projects/<id>`,
+ * `/editor/<id>`) so the app exits the previous workspace's entity cleanly instead
+ * of refetching it under the new workspace and showing a load failure (OPEND-8451).
+ */
+export function workspaceSwitchExitHref(href: string): string | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    if (/^\/agent\/.+/.test(path)) return '/agent';
+    if (/^\/design\/projects\/.+/.test(path)) return '/design';
+    if (/^\/editor\/.+/.test(path)) return '/motion';
+    if (/^\/assets\/.+/.test(path)) return '/assets';
+    if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
+    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
+    if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
+      return '/studios/game';
+    }
+    if (url.searchParams.has('chat')) return '/agent';
+    if (url.searchParams.has('designProject')) return '/design';
+    if (url.searchParams.has('project') || /^#project\/.+/.test(url.hash)) return '/explore';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read and consume a one-shot `?workspaceId=<id>` handoff parameter on top-level
+ * Studio entry routes (e.g. from AMR's workspace invite landing page, OPEND-8687)
+ * so already-signed-in Studio sessions switch to the newly joined workspace cleanly.
+ */
+export function readWorkspaceHandoffTarget(
+  href: string,
+): { requestedWorkspaceId: string; cleanHref: string } | null {
+  try {
+    const url = new URL(href, 'http://localhost');
+    const raw = url.searchParams.get('workspaceId')?.trim() ?? '';
+    if (!raw || raw.length > 128) return null;
+    const internalPath = (url.pathname.replace(/^\/studio(?=\/|$)/, '') || '/').replace(/\/+$/, '') || '/';
+    const normalizedForExit = new URL(`${internalPath}${url.search}${url.hash}`, url.origin).href;
+    const embed = url.searchParams.get('embed');
+    if (
+      internalPath === '/oauth' ||
+      internalPath.startsWith('/oauth/') ||
+      internalPath === '/opentv-app' ||
+      internalPath.startsWith('/opentv-app/') ||
+      embed === '1' ||
+      embed === 'studio' ||
+      workspaceSwitchExitHref(normalizedForExit) !== null
+    ) {
+      return null;
+    }
+    url.searchParams.delete('workspaceId');
+    return {
+      requestedWorkspaceId: raw,
+      cleanHref: `${url.pathname}${url.search}${url.hash}`,
+    };
+  } catch {
+    // fail-open: malformed URL cannot carry a valid workspace handoff parameter.
+    return null;
+  }
+}
+
+let activeWorkspaceHandoffKey: string | null = null;
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -47,7 +144,7 @@ export function WorkspaceUtilityActions({ openSettings }: { openSettings: (secti
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const item = (label: string, icon: string, action: () => void) => (
     <Tooltip label={t(label)} side="top">
-      <IconButton variant="ghost" className="motion-icon-button" aria-label={t(label)} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')} onClick={action} icon={<RemixIcon name={icon} size={18} />} />
+      <IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t(label)} onPointerEnter={() => preloadWorkspacePage('settings')} onFocus={() => preloadWorkspacePage('settings')} onClick={action} icon={<RemixIcon name={icon} size={18} />} />
     </Tooltip>
   );
   return <nav className="motion-sidebar-utilities" aria-label={t('Application navigation')}>
@@ -108,13 +205,42 @@ export function ApplicationAccountMenu({
   }, [accountState, account?.errorCode, trackingPage, openSettings]);
   // Plan and balance load once per sign-in, not again on every SPA route.
   const showAccountBilling = Boolean(trackingPage);
+  const pendingReturnRefreshRef = useRef(false);
+  const lastForcedReturnAtRef = useRef(0);
   useEffect(() => { if (showAccountBilling && accountState === 'signed-in') void refresh(true, true); }, [showAccountBilling, accountState, refresh]);
-  // Top-ups happen in the browser: read the balance again when the visitor comes back to Studio.
+  // Top-ups and AMR team/member changes happen in another browser tab: read a fresh account &
+  // workspace directory when returning from blur/hidden or an AMR console handoff (ODC-48).
   useEffect(() => {
     if (!showAccountBilling || accountState !== 'signed-in') return;
-    const onReturn = () => { if (document.visibilityState === 'visible') void refresh(true, true); };
-    window.addEventListener('focus', onReturn); document.addEventListener('visibilitychange', onReturn);
-    return () => { window.removeEventListener('focus', onReturn); document.removeEventListener('visibilitychange', onReturn); };
+    const onLeave = () => { pendingReturnRefreshRef.current = true; };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        pendingReturnRefreshRef.current = true;
+        return;
+      }
+      onReturn();
+    };
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (pendingReturnRefreshRef.current) {
+        pendingReturnRefreshRef.current = false;
+        const now = Date.now();
+        if (now - lastForcedReturnAtRef.current >= 1_000) {
+          lastForcedReturnAtRef.current = now;
+          void refresh(true, false);
+          return;
+        }
+      }
+      void refresh(true, true);
+    };
+    window.addEventListener('blur', onLeave);
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', onLeave);
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [showAccountBilling, accountState, refresh]);
   const userName = account?.user?.name?.trim() || account?.user?.email?.trim() || t('Account');
   const avatarInitial = avatarSegmenter.segment(userName)[Symbol.iterator]().next().value?.segment;
@@ -132,6 +258,149 @@ export function ApplicationAccountMenu({
   }
 
   const signedIn = account?.state === 'signed-in';
+  const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
+  const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
+  const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
+  const lastObservedWorkspaceIdRef = useRef<string | null>(null);
+  const manualSwitchInFlightRef = useRef(false);
+  useEffect(() => {
+    const currentId = activeWorkspace?.id ?? null;
+    if (!signedIn || !currentId) {
+      lastObservedWorkspaceIdRef.current = null;
+      return;
+    }
+    const previousId = lastObservedWorkspaceIdRef.current;
+    lastObservedWorkspaceIdRef.current = currentId;
+    if (!previousId || previousId === currentId || manualSwitchInFlightRef.current) return;
+    // Server recovered a revoked/removed workspace back to personal workspace (OPEND-8359):
+    // leave any stale workspace-scoped entity route cleanly and notify mounted surfaces.
+    const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+    void (async () => {
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
+      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyProvidersChanged();
+    })();
+  }, [signedIn, activeWorkspace?.id]);
+  const performWorkspaceSwitch = async (
+    workspaceId: string,
+    options: { expectedWorkspaceId?: string; isHandoff?: boolean } = {},
+  ) => {
+    manualSwitchInFlightRef.current = true;
+    try {
+      // Single authoritative session write with CAS guard against concurrent cross-tab switches
+      // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
+      // Design resolves the same om_session via Contract 1 automatically.
+      const res = await fetch(apiPath('/api/account/workspaces/switch'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspaceId,
+          ...(options.expectedWorkspaceId ? { expectedWorkspaceId: options.expectedWorkspaceId } : {}),
+        }),
+      });
+      if (res.status === 409) {
+        // Another tab won the race (0 rows updated): exit any stale workspace-scoped entity route
+        // first, then re-read the real active workspace without broadcasting a false switch success.
+        const conflict = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+        const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+        if (exitHref) {
+          await navigateWorkspaceHistory(exitHref, true);
+        }
+        if (conflict?.activeWorkspace?.id) {
+          lastObservedWorkspaceIdRef.current = conflict.activeWorkspace.id;
+          syncHostedActiveWorkspace(conflict.activeWorkspace);
+        }
+        window.dispatchEvent(new Event('motion:account-resync'));
+        return;
+      }
+      if (!res.ok) {
+        // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
+        // For URL handoff (?workspaceId=...), fail open quietly without looping.
+        manualSwitchInFlightRef.current = false;
+        if (!options.isHandoff) void refresh(true, true);
+        return;
+      }
+      const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
+      const nextWorkspace = payload?.activeWorkspace?.id
+        ? payload.activeWorkspace
+        : workspaces.find(w => w.id === workspaceId) ?? null;
+      // Leave any workspace-scoped entity route (/agent/<id>, /design/projects/<id>, etc.) BEFORE
+      // updating the hosted workspace identity so mounted pages never refetch old-workspace IDs
+      // and return 404 under the new workspace (OPEND-8451).
+      const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
+      if (exitHref) {
+        await navigateWorkspaceHistory(exitHref, true);
+      }
+      if (nextWorkspace) {
+        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
+        syncHostedActiveWorkspace(nextWorkspace);
+        if (options.isHandoff && !workspaces.some(w => w.id === nextWorkspace.id)) {
+          void refresh(true, true);
+        }
+      }
+      window.dispatchEvent(new Event('motion:account-changed'));
+      notifyProvidersChanged();
+    } catch {
+      // Keep menu resilient on transient network errors.
+    } finally {
+      manualSwitchInFlightRef.current = false;
+    }
+  };
+  const performWorkspaceSwitchRef = useRef(performWorkspaceSwitch);
+  performWorkspaceSwitchRef.current = performWorkspaceSwitch;
+  useEffect(() => {
+    if (!signedIn || !activeWorkspace?.id || typeof window === 'undefined') return;
+    const handoff = readWorkspaceHandoffTarget(window.location.href);
+    if (!handoff) return;
+    const { requestedWorkspaceId, cleanHref } = handoff;
+    // Strip ?workspaceId immediately so reloads never re-trigger and sibling chrome mounts see it consumed.
+    window.history.replaceState(window.history.state, '', cleanHref);
+    if (
+      activeWorkspace.id === requestedWorkspaceId ||
+      activeWorkspace.externalWorkspaceId === requestedWorkspaceId
+    ) {
+      return;
+    }
+    const handoffKey = `${account?.userId ?? ''}:${requestedWorkspaceId}`;
+    if (activeWorkspaceHandoffKey === handoffKey) return;
+    activeWorkspaceHandoffKey = handoffKey;
+    void performWorkspaceSwitchRef.current(requestedWorkspaceId, {
+      expectedWorkspaceId: activeWorkspace.id,
+      isHandoff: true,
+    }).finally(() => {
+      if (activeWorkspaceHandoffKey === handoffKey) activeWorkspaceHandoffKey = null;
+    });
+  }, [signedIn, account?.userId, activeWorkspace?.id, activeWorkspace?.externalWorkspaceId]);
+  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
+    if (!workspaceId || workspaceId === activeWorkspace?.id) return;
+    if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
+    trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
+    await performWorkspaceSwitch(workspaceId, { expectedWorkspaceId: activeWorkspace?.id });
+  };
+  const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {
+    trackV2ElementClicked({
+      ...v2RouteFields,
+      area: 'user_menu',
+      element: 'open_external',
+      nav_target: 'external',
+      option_value:
+        intent === 'create'
+          ? 'create_workspace'
+          : intent === 'members'
+            ? 'manage_members'
+            : 'invite_teammates',
+    });
+    const href = buildTeamConsoleUrl(account, intent);
+    if (href) {
+      pendingReturnRefreshRef.current = true;
+      window.open(href, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    openSettings('account');
+  };
   const balance = signedIn && !account.billingUnavailable && account.balance != null ? account.balance : null;
   const quota = signedIn ? account.quota : undefined, share = quotaShare(quota);
   const planText = signedIn && account.plan && !account.billingUnavailable ? planLabel(account.plan, t) : null;
@@ -143,7 +412,9 @@ export function ApplicationAccountMenu({
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh(trackingPage ?? 'explore', 'header_pricing',
     { modality: 'all' }, { enabled: Boolean(trackingPage) && showYearEndMenuItem && !cloudWeb });
   // A known plan below the top tier gets a plain Upgrade row outside campaigns; during campaigns YearEndAccountMenuItem owns the offer.
-  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(account!.plan!.trim().toLowerCase().replace(/^go[ _]/, ''));
+  const normalizedPlanTier = planText !== null ? normalizePlanTier(account!.plan) : undefined;
+  const normalizedPlanRaw = planText !== null ? account!.plan!.trim().toLowerCase().replace(/^go[ _]/, '') : '';
+  const canUpgrade = !showYearEndMenuItem && planText !== null && !TOP_PLANS.has(normalizedPlanRaw) && !(normalizedPlanTier && TOP_PLANS.has(normalizedPlanTier));
 
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const v2RouteFields = {
@@ -156,31 +427,112 @@ export function ApplicationAccountMenu({
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'manage_subscription', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_subscription' });
         openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="user-3-line" size={16} /><span className={balanceStyles.identity}><strong data-clarity-mask="true">{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RemixIcon className="om-menu-external" name="arrow-right-s-line" size={14} /></span></MenuItem>
+      }}><span className="om-menu-label"><RiUser3Line size={16} /><span className={balanceStyles.identity}><strong data-clarity-mask="true">{userName}</strong>{planText && <span className={balanceStyles.plan}>{planText}</span>}</span><RiArrowRightSLine className="om-menu-external" size={14} /></span></MenuItem>
       {canUpgrade && <MenuItem className="om-account-upgrade" onClick={() => {
         trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'upgrade', hook_id: 'plan_tier_gate', nav_target: 'account' });
         if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'header', element: 'open_upgrade' });
         openSettings('subscription');
-      }}><span className="om-menu-label"><RemixIcon name="sparkling-line" size={16} />{t('Upgrade')}</span></MenuItem>}
+      }}><span className="om-menu-label"><RiSparklingLine size={16} />{t('Upgrade')}</span></MenuItem>}
       {(balance !== null || share !== null) && <BalanceMenuItem balance={balance} quota={quota} trackingPage={trackingPage} openUsage={() => openSettings('subscription')} />}
       {showYearEndMenuItem && <YearEndAccountMenuItem plan={account.plan} billingInterval={account.billingInterval} share={share} trackingPage={trackingPage} onCheckout={markYearEndCheckoutReturn} />}
       <MenuSeparator />
       <MenuItem
         render={<a href={`${siteOrigin()}/cloud/api-keys`} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'api_keys' })}
-      ><span className="om-menu-label"><RemixIcon name="code-s-slash-line" size={16} />{t('Get API')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      ><span className="om-menu-label"><RiCodeSSlashLine size={16} />{t('Get API')}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>
       <MenuItem
         render={<a href={`${siteOrigin()}/cloud/dashboard`} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'console' })}
-      ><span className="om-menu-label"><RemixIcon name="computer-line" size={16} />{t('Console')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      ><span className="om-menu-label"><RiComputerLine size={16} />{t('Console')}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/affiliates/')} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'affiliates' })}
-      ><span className="om-menu-label"><RemixIcon name="group-line" size={16} />{t('Affiliate Program')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
-      {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RemixIcon name="palette-line" size={16} />{t('Brand Kit')}</span></MenuItem>}
+      ><span className="om-menu-label"><RiGroupLine size={16} />{t('Affiliate Program')}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>
+      {brandKitEnabled && <MenuItem onClick={() => openSettings('brand-kit')}><span className="om-menu-label"><RiPaletteLine size={16} />{t('Brand Kit')}</span></MenuItem>}
+      {signedIn && (workspaces.length > 0 || canInviteMembers) && (
+        <>
+          <MenuSeparator />
+          {workspaces.length > 0 && (
+            <MenuSubmenu
+              aria-label={t('Workspace')}
+              className="om-selection-panel om-menu-panel"
+              label={<span className="om-menu-label"><RiStackLine size={16} />{t('Workspace')}</span>}
+              detail={activeWorkspace?.name ?? workspaces[0]?.name}
+            >
+              <MenuRadioGroup value={activeWorkspace?.id ?? workspaces[0]?.id ?? ''}>
+                {workspaces.map(ws => {
+                  const typeLabel = ws.workspaceType === 'team' ? t('Team') : ws.workspaceType === 'personal' ? t('Personal') : null;
+                  const roleLabel = ws.role === 'owner'
+                    ? t('Owner')
+                    : ws.role === 'admin'
+                      ? t('Admin')
+                      : ws.role === 'viewer'
+                        ? t('Viewer')
+                        : ws.role === 'editor'
+                          ? t('Member')
+                          : null;
+                  const meta = [typeLabel, roleLabel].filter(Boolean).join(' · ');
+                  return (
+                    <MenuRadioItem
+                      key={ws.id}
+                      value={ws.id}
+                      closeOnClick
+                      onClick={() => void switchWorkspace(ws.id)}
+                    >
+                      <span className={balanceStyles.workspaceMenuRow}>
+                        <span className={balanceStyles.workspaceMenuName}>{ws.name}</span>
+                        {meta && (
+                          <span
+                            data-testid={`workspace-menu-meta-${ws.id}`}
+                            className={balanceStyles.workspaceMenuMeta}
+                          >
+                            {meta}
+                          </span>
+                        )}
+                      </span>
+                    </MenuRadioItem>
+                  );
+                })}
+              </MenuRadioGroup>
+              <MenuSeparator />
+              <MenuItem onClick={() => openTeamConsole('create')}>
+                <span className="om-menu-label">
+                  <RiAddLine size={16} />
+                  {t('Create workspace')}
+                  <RiExternalLinkLine className="om-menu-external" size={14} />
+                </span>
+              </MenuItem>
+            </MenuSubmenu>
+          )}
+          {canInviteMembers && (
+            <>
+              <MenuItem onClick={() => openTeamConsole('members')}>
+                <span className="om-menu-label">
+                  <RiGroupLine size={16} />
+                  {t('Members')}
+                  <RiExternalLinkLine className="om-menu-external" size={14} />
+                </span>
+              </MenuItem>
+              <MenuItem onClick={() => openTeamConsole('invite')}>
+                <span className="om-menu-label">
+                  <RiUserAddLine size={16} />
+                  {t('Invite members')}
+                  <RiExternalLinkLine className="om-menu-external" size={14} />
+                </span>
+              </MenuItem>
+            </>
+          )}
+        </>
+      )}
       <MenuSeparator />
-      <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RemixIcon name="settings-3-line" size={16} />{t('Settings')}</span></MenuItem>
-      <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="sun-line" size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
+      <MenuItem onClick={() => openSettings('mcp')}>
+        <span className="om-menu-label">
+          <RiPlugLine size={16} />
+          {t('MCP · Connect Agent')}
+        </span>
+      </MenuItem>
+      <MenuItem onClick={() => openSettings('general')}><span className="om-menu-label"><RiSettings3Line size={16} />{t('Settings')}</span></MenuItem>
+      <MenuSubmenu aria-label={t('Appearance')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RiSunLine size={16} />{t('Appearance')}</span>} detail={t(themeLabels[theme])}>
         <MenuRadioGroup value={theme}>
           {(['light', 'dark', 'system'] as const).map(value => (
             <MenuRadioItem key={value} value={value} closeOnClick onClick={event => {
@@ -194,7 +546,7 @@ export function ApplicationAccountMenu({
           ))}
         </MenuRadioGroup>
       </MenuSubmenu>
-      <MenuSubmenu aria-label={t('Language')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RemixIcon name="global-line" size={16} />{t('Language')}</span>} detail={languages.find(language => language.locale === locale)?.label}>
+      <MenuSubmenu aria-label={t('Language')} className="om-selection-panel om-menu-panel" label={<span className="om-menu-label"><RiGlobalLine size={16} />{t('Language')}</span>} detail={languages.find(language => language.locale === locale)?.label}>
         <MenuRadioGroup value={locale} onValueChange={value => setLocale(value as Locale)}>{languages.map(language => <MenuRadioItem key={language.locale} value={language.locale} closeOnClick>{language.label}</MenuRadioItem>)}</MenuRadioGroup>
       </MenuSubmenu>
       <MenuSeparator />
@@ -214,19 +566,19 @@ export function ApplicationAccountMenu({
       ><span className="om-menu-label"><GitHubMark />GitHub<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>}
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/updates/')} target="_blank" rel="noopener noreferrer" />}
-      ><span className="om-menu-label"><RemixIcon name="history-line" size={16} />{t("What's new")}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
-      {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>)}
+      ><span className="om-menu-label"><RiHistoryLine size={16} />{t("What's new")}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>
+      {repositorySupportLinks.map(link => <MenuItem key={link.href} render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}><span className="om-menu-label"><RemixIcon name={link.icon} size={16} />{t(link.label)}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>)}
       <MenuItem
         render={<a href={openDesignLocalizedUrl(locale, '/help/')} target="_blank" rel="noopener noreferrer" />}
         onClick={() => trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'nav_item', nav_target: 'help' })}
-      ><span className="om-menu-label"><RemixIcon name="question-line" size={16} />{t('Help')}<RemixIcon className="om-menu-external" name="external-link-line" size={14} /></span></MenuItem>
+      ><span className="om-menu-label"><RiQuestionLine size={16} />{t('Help')}<RiExternalLinkLine className="om-menu-external" size={14} /></span></MenuItem>
       {desktopApp && (
         <>
           <MenuItem onClick={() => { void getDesktopBridge()?.checkForUpdates(); openSettings('about'); }}>
-            <span className="om-menu-label"><RemixIcon name="refresh-line" size={16} />{t('Check for updates')}</span>
+            <span className="om-menu-label"><RiRefreshLine size={16} />{t('Check for updates')}</span>
           </MenuItem>
           <MenuItem onClick={() => { void exportDesktopDiagnosticBundle(); }}>
-            <span className="om-menu-label"><RemixIcon name="download-2-line" size={16} />{t('Export diagnostic logs')}</span>
+            <span className="om-menu-label"><RiDownload2Line size={16} />{t('Export diagnostic logs')}</span>
           </MenuItem>
         </>
       )}
@@ -234,7 +586,7 @@ export function ApplicationAccountMenu({
         <>
           <MenuSeparator />
           <MenuItem closeOnClick={!merged} disabled={signingOut} aria-busy={signingOut} onClick={() => void signOut()}>
-            <span className="om-menu-label"><RemixIcon name="login-box-line" mirrored size={16} />{signingOut ? t('Signing out…') : t('Sign out')}</span>
+            <span className="om-menu-label"><RiLoginBoxLine size={16} style={{ transform: 'scaleX(-1)' }} />{signingOut ? t('Signing out…') : t('Sign out')}</span>
           </MenuItem>
         </>
       )}
@@ -247,7 +599,7 @@ export function ApplicationAccountMenu({
     <span className="ui-skeleton om-avatar-skeleton" data-testid="od-silent-signin-avatar" />
   ) : (
     <>
-      <RemixIcon className="om-default-avatar-icon om-default-avatar-icon-outline" name="user-3-line" size={14} />
+      <RiUser3Line className="om-default-avatar-icon om-default-avatar-icon-outline" size={14} />
       <svg className="om-default-avatar-icon om-default-avatar-icon-solid" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 22H4V20C4 17.2386 6.23858 15 9 15H15C17.7614 15 20 17.2386 20 20V22ZM12 13C8.68629 13 6 10.3137 6 7C6 3.68629 8.68629 1 12 1C15.3137 1 18 3.68629 18 7C18 10.3137 15.3137 13 12 13Z" /></svg>
     </>
   );
@@ -267,20 +619,50 @@ export function ApplicationAccountMenu({
             aria-label={t('Account menu')}
             className="om-account-menu om-selection-panel om-menu-panel"
             trigger={
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="om-app-sidebar-account-more"
                 aria-label={t('Account menu')}
                 onPointerEnter={() => preloadWorkspacePage('settings')}
                 onFocus={() => preloadWorkspacePage('settings')}
-                icon={<RemixIcon name="settings-3-line" size={16} />}
+                icon={<RiSettings3Line size={16} />}
               />
             }
           >
             {menuBody}
           </Menu>
         </div>
+      );
+    }
+
+    if (showGuestAvatar) {
+      return (
+        <>
+          <StudioToastViewport {...toast} />
+          <Button
+            variant="plain"
+            type="button"
+            className="om-nav-item om-account-trigger om-app-sidebar-guest-btn"
+            aria-label={t('Sign in')}
+            title={t('Sign in')}
+            onClick={() => {
+              trackV2ElementClicked({
+                ...v2RouteFields,
+                area: 'sidebar',
+                element: 'sign_in',
+                hook_id: 'header_signin',
+                nav_target: 'account',
+              });
+              if (trackingPage) send('ui_click', { page_name: trackingPage, area: 'sidebar', element: 'sign_in' });
+              void startDirectAccountSignIn('header_signin', () => openSettings('account'));
+            }}
+          >
+            <span className="om-avatar" aria-hidden="true">
+              {avatarGlyph}
+            </span>
+          </Button>
+        </>
       );
     }
 
@@ -296,7 +678,7 @@ export function ApplicationAccountMenu({
           <Button
             variant="plain"
             type="button"
-            className={showGuestAvatar ? "om-nav-item om-account-trigger om-app-sidebar-guest-btn" : "om-nav-item om-account-trigger om-app-sidebar-account-btn"}
+            className="om-nav-item om-account-trigger om-app-sidebar-account-btn"
             aria-current={settings === 'account' || settings === 'subscription' ? 'page' : undefined}
             aria-label={t('Account menu')}
             onPointerEnter={() => preloadWorkspacePage('settings')}
@@ -305,11 +687,11 @@ export function ApplicationAccountMenu({
             <span className="om-avatar" aria-hidden="true" data-round={signedIn || silentSignInPending || undefined}>
               {avatarGlyph}
             </span>
-            {!showGuestAvatar && <span className="om-app-sidebar-account-copy">
+            <span className="om-app-sidebar-account-copy">
               <strong data-clarity-mask="true">{userName}</strong>
               {planText && <small>{planText}</small>}
-            </span>}
-            {!showGuestAvatar && <RemixIcon name="more-2-line" size={14} className="om-app-sidebar-account-chevron" />}
+            </span>
+            <RiMore2Line size={14} className="om-app-sidebar-account-chevron" />
           </Button>
         }
       >

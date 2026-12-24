@@ -288,13 +288,18 @@ export function gameFileRoutes(
 ) {
   const router = publicationRouter();
   if (auth) router.use('/:id/files', auth).use('/:id/export', auth).use('/:id/compliance-audit', auth).use('/:id/playtests/:file', auth);
+  const loadReadableGame = (actor: AuthContext, id: string) =>
+    typeof service.readableProject === 'function'
+      ? service.readableProject(actor, id)
+      : service.project(actor, id);
+
   router.get('/:id/files', async c => {
-    const game = await service.project(getAuthContext(c), c.req.param('id'));
+    const game = await loadReadableGame(getAuthContext(c), c.req.param('id'));
     const { files, revision } = await service.files.listWithRevision(game, c.req.query('revision'));
     return c.json(revision ? { files, revision } : { files }, 200, { 'Cache-Control': 'no-store' });
   });
   router.get('/:id/playtests/:file', async c => {
-    const game = await service.project(getAuthContext(c), c.req.param('id'));
+    const game = await loadReadableGame(getAuthContext(c), c.req.param('id'));
     const filename = c.req.param('file');
     if (!/^[A-Za-z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(filename)) throw new CloudError('NOT_FOUND', 'Playtest image was not found.');
     const image = await service.files.playtestImage(game, filename);
@@ -309,11 +314,14 @@ export function gameFileRoutes(
   });
   router.get('/:id/export', async c => {
     const actor = getAuthContext(c);
-    const game = await service.project(actor, c.req.param('id'));
     const url = new URL(c.req.url);
+    const rawFormat = url.searchParams.get('format') ?? 'zip';
+    const isChannelPublishExport = url.searchParams.has('format') && rawFormat !== 'zip';
+    const game = isChannelPublishExport
+      ? await service.project(actor, c.req.param('id'))
+      : await loadReadableGame(actor, c.req.param('id'));
     const startedMs = Date.now();
     const exportId = randomUUID();
-    const rawFormat = url.searchParams.get('format') ?? 'zip';
     const v2Format = mapGameChannelExportFormat(rawFormat);
     const caller: V2Caller =
       actor.authMethod === 'pilot_turn'

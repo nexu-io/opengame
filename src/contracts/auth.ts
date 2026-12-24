@@ -101,11 +101,38 @@ export function isWriteScope(scope: PatScope): boolean {
   return WRITE_PAT_SCOPES.has(scope);
 }
 
+export const WRITABLE_WORKSPACE_LIFECYCLES: ReadonlySet<string> = new Set([
+  'active',
+  'billing_past_due',
+]);
+
+export function isWorkspaceLifecycleWritable(lifecycleState: unknown): boolean {
+  if (typeof lifecycleState !== 'string') return true;
+  const normalized = lifecycleState.trim().toLowerCase();
+  if (!normalized) return true;
+  return WRITABLE_WORKSPACE_LIFECYCLES.has(normalized);
+}
+
 export function normalizeEffectiveWriteAccess(raw: unknown): EffectiveWriteAccess {
   if (raw === 'writable' || raw === 'read_only' || raw === 'unknown') {
     return raw;
   }
   return 'unknown';
+}
+
+/**
+ * Single source of truth for resolving a workspace's effective write access from AMR metadata.
+ * Non-writable lifecycle states (`locked`, `frozen`, `archived`, `deleting`, `deleted`, or any
+ * unknown non-empty lifecycle) always fail closed to `read_only`, even if upstream reports `writable`.
+ */
+export function resolveEffectiveWriteAccess(
+  rawEffectiveWriteAccess: unknown,
+  lifecycleState?: unknown,
+): EffectiveWriteAccess {
+  if (!isWorkspaceLifecycleWritable(lifecycleState)) {
+    return 'read_only';
+  }
+  return normalizeEffectiveWriteAccess(rawEffectiveWriteAccess);
 }
 
 export function isWorkspaceWritable(ctx: Pick<AuthContext, 'effectiveWriteAccess'>): boolean {

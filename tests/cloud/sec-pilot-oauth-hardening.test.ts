@@ -119,6 +119,45 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
     assert.equal(writableAllowed, true);
   });
 
+  it('refreshes Design review access with the existing AMR writable lifecycle rules', async () => {
+    const store = new InMemoryAuthStore();
+    const { user, workspace } = store.seedWorkspace({ role: 'editor', oidcSub: 'editor' });
+    user.appUserId = 'app-editor';
+    workspace.externalWorkspaceId = 'team';
+    for (const [lifecycleState, effectiveWriteAccess, allowed] of [
+      ['active', 'writable', true],
+      ['billing_past_due', 'writable', true],
+      ['billing_past_due', 'read_only', false],
+      ['locked', 'writable', false],
+      ['deleting', 'writable', false],
+      ['deleted', 'writable', false],
+    ] as const) {
+      let bypassed = false;
+      const result = await resolveCloudPilotWriteAccess(store, { userId: user.id, workspaceId: workspace.id }, {
+        authMode: 'oidc',
+        fresh: true,
+        amrIdentity: {
+          lookupIdentity: async (_subject, options) => {
+            bypassed = options?.bypassCache === true && options.externalWorkspaceId === 'team';
+            return {
+              kind: 'ok',
+              data: {
+                active: true, status: 'active', authUserId: 'editor', appUserId: 'app-editor',
+                email: null, name: null, image: null,
+                workspace: {
+                  workspaceId: 'team', workspaceName: 'Team', workspaceType: 'team', workspaceMemberId: 'member',
+                  role: 'member', lifecycleState, effectiveWriteAccess,
+                },
+              },
+            };
+          },
+        },
+      });
+      assert.equal(bypassed, true);
+      assert.equal(result, allowed, lifecycleState + '/' + effectiveWriteAccess);
+    }
+  });
+
   it('R2-H2: amrPilotSession aligns workspace to active request or switched DB workspace, and /workspaces/switch updates cached AMR Pilot workspace', async () => {
     const config = oidcConfig();
     const store = new InMemoryAuthStore();
@@ -456,7 +495,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
     assert.equal(getRes.status, 200);
     assert.equal(getRes.headers.get('x-frame-options'), 'DENY');
     assert.match(getRes.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
-    assert.equal(getRes.headers.get('cache-control'), 'no-store');
+    assert.equal(getRes.headers.get('cache-control'), 'no-store, no-transform');
     assert.equal(getRes.headers.get('referrer-policy'), 'same-origin');
 
     const html = await getRes.text();
@@ -541,7 +580,7 @@ describe('Step 2 P0 Cloud Security Hardening (R2-H1, R2-H2, R2-H3)', () => {
       }).toString(),
     });
     assert.equal(okRes.status, 302);
-    assert.equal(okRes.headers.get('cache-control'), 'no-store');
+    assert.equal(okRes.headers.get('cache-control'), 'no-store, no-transform');
     assert.equal(okRes.headers.get('referrer-policy'), 'no-referrer');
     assert.match(okRes.headers.get('location') ?? '', /^http:\/\/127\.0\.0\.1:51234\/cb1\?code=/);
   });

@@ -11,7 +11,7 @@ import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { HomeTemplateGallery } from './HomeTemplateGallery';
+import { HomeTemplateGallery, selectRecommendedGames } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
   id: 'motion-' + i, title: 'Film ' + i, tags: [], description: '', previewUrl: '/film-' + i + '.mp4',
@@ -23,8 +23,9 @@ const onOpenGame = vi.fn();
 const onOpenProject = vi.fn();
 const onNavigate = vi.fn();
 
+let mockMotionState: { catalog?: typeof catalog; failed: boolean; retry?: ReturnType<typeof vi.fn> } = { catalog, failed: false };
 vi.mock('../motion/WorkspaceChromeContext', () => ({ useWorkspaceChrome: () => ({ openLibrary }) }));
-vi.mock('../motion/useCoveredTemplates', () => ({ useCoveredTemplates: () => ({ catalog, failed: false }) }));
+vi.mock('../motion/useCoveredTemplates', () => ({ useCoveredTemplates: () => mockMotionState }));
 vi.mock('../motion/game/useGameGallery', () => ({
   useGameGallery: (_enabled: boolean, _category: string, query: string) => ({ page: { games: query ? [] : [game] } }),
 }));
@@ -71,6 +72,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  mockMotionState = { catalog, failed: false };
   act(() => root.unmount());
   host.remove();
   setCloudAuthHint(null);
@@ -414,4 +416,75 @@ test('PromptCard stops playing when a focused video card leaves the message scro
   expect(card.querySelector('video')).not.toBeNull();
   await act(async () => visibility(false));
   expect(card.querySelector('video')).toBeNull();
+});
+
+test('selectRecommendedGames backfills 8 cloud games when bundled templates are stripped in Docker builds (OPEND-8529)', () => {
+  const makeGame = (id: string) => ({
+    id,
+    title: id,
+    description: '',
+    genre: 'casual' as const,
+    orientation: 'landscape' as const,
+    multiplayer: false,
+    maxPlayers: 1,
+    status: 'published' as const,
+    source: 'template' as const,
+    playUrl: `/motion-api/games/${id}/play/index.html`,
+    cover: `/motion-api/games/${id}/play/cover.webp`,
+    plays: 0,
+    likes: 0,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    remixOf: null,
+    createdAt: '',
+    updatedAt: '',
+  });
+  const liveGames = [
+    makeGame('live-1'),
+    makeGame('billiards-3d-pro'),
+    makeGame('live-2'),
+    makeGame('plants-vs-zombies'),
+    makeGame('live-3'),
+    makeGame('live-4'),
+    makeGame('live-5'),
+    makeGame('live-6'),
+    makeGame('live-7'),
+  ];
+  const picks = selectRecommendedGames([], liveGames, true, 8);
+  expect(picks).toHaveLength(8);
+  expect(picks.slice(0, 2).map(g => g.id)).toEqual(['plants-vs-zombies', 'billiards-3d-pro']);
+  // Even when only 1 bundled game survives, cloud mode still fills all 8 slots without duplicates.
+  const partialPicks = selectRecommendedGames([makeGame('billiards-3d-pro')], liveGames, true, 8);
+  expect(partialPicks).toHaveLength(8);
+  expect(new Set(partialPicks.map(g => g.id)).size).toBe(8);
+});
+
+test('zero-result search hides failed Motion retry shelf and offers Clear search + Create with AI (OPEND-8956)', async () => {
+  mockMotionState = { catalog: undefined, failed: true, retry: vi.fn() };
+  const onTryPrompt = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} onTryPrompt={onTryPrompt} />
+    </I18nProvider>,
+  ));
+  const input = host.querySelector<HTMLInputElement>('input[type="search"], input[aria-label="Search templates"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(input, '海报pppt');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.querySelector('[data-category="motion"]')).toBeNull();
+  const empty = host.querySelector('.om-home-template-empty');
+  expect(empty?.textContent).toContain('No matching templates.');
+  const buttons = Array.from(empty!.querySelectorAll('button'));
+  const aiBtn = buttons.find(b => b.textContent?.includes('Create with AI'))!;
+  expect(aiBtn).toBeTruthy();
+  await act(async () => aiBtn.click());
+  expect(onTryPrompt).toHaveBeenCalledWith('海报pppt');
+  const clearBtn = buttons.find(b => b.textContent?.includes('Clear search'))!;
+  expect(clearBtn).toBeTruthy();
+  await act(async () => clearBtn.click());
+  expect(input.value).toBe('');
 });

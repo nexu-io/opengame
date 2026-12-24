@@ -6,7 +6,7 @@ import { createRenderRoot, isRenderScratchDir, removeScratch } from './render-sc
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import sharp from 'sharp';
 import {
   CANVAS_DIMENSIONS,
@@ -81,6 +81,19 @@ import {
   processBakeCatalogFilmstripsJob,
   type BakeCatalogFilmstripsDeps,
 } from './catalog-filmstrip-bake.ts';
+import {
+  computeQueueWaitSeconds,
+  isJobInputSynthetic,
+  motionExportCancelOutcome,
+  normalizeMotionExportCancelReason,
+  normalizeStabilitySurface,
+  recordMotionExportOutcome,
+  recordMotionRenderQueueWait,
+  resolvePersistedCancelReason,
+  type MotionExportCancelReason,
+  type MotionExportOutcome,
+  type StabilitySurface,
+} from '../observability/metrics.ts';
 
 const HYDRATION_CONCURRENCY = 8;
 const HYDRATION_LARGE_FILE_BYTES = 10 * 1024 * 1024;
@@ -225,6 +238,7 @@ export interface RenderExportDeps {
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe' | 'publishRenderWorkerHealth'>;
   readonly logger: Logger;
   readonly workerId: string;
+  readonly surface?: StabilitySurface;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
   readonly runtimeRoot?: string;
@@ -1265,14 +1279,23 @@ export async function processExportRenderJob(
   const claimToken = randomUUID();
   const abortController = new AbortController();
   const startedMs = Date.now();
+  const surface = normalizeStabilitySurface(deps.surface);
   let unsubscribeCancel: (() => Promise<void>) | null = null;
   let claimed = false;
+  let isSynthetic = payload.isSynthetic === true;
+  let cancelReason: MotionExportCancelReason = 'user_cancelled';
+  let outcomeRecorded = false;
   let failureStage = 'hydrating';
   let failureCode = 'EXPORT_HYDRATION_FAILED';
   let uploadedOutputKey: string | null = null;
   let actorUserId: string | undefined = payload.userId;
   let exportRoute: 'mcp' | 'studio' = payload.exportRoute ?? 'studio';
   let telemetryEmitted = false;
+  const recordTerminalOutcomeOnce = (outcome: MotionExportOutcome) => {
+    if (outcomeRecorded) return;
+    outcomeRecorded = true;
+    recordMotionExportOutcome({ outcome, surface, synthetic: isSynthetic });
+  };
   // The hyperframes failure diagnostic and bounded raw output of a failed render, kept untruncated
   // for telemetry classification; the persisted error message keeps only its tail.
   let renderFailure: { diagnostic?: RenderFailureDiagnostic; message: string; rootDirs: string[] } | undefined;
@@ -1497,6 +1520,15 @@ export async function processExportRenderJob(
     claimed = true;
     const claimedRow = claimedRows[0];
     const claimedInput = (claimedRow.inputPayload ?? {}) as Record<string, unknown>;
+    isSynthetic = isSynthetic || isJobInputSynthetic(claimedInput);
+    const queueWaitSeconds = computeQueueWaitSeconds(claimedRow.createdAt, claimedRow.startedAt ?? now);
+    if (queueWaitSeconds !== null) {
+      recordMotionRenderQueueWait({
+        waitSeconds: queueWaitSeconds,
+        surface,
+        synthetic: isSynthetic,
+      });
+    }
     if (!actorUserId) {
       if (typeof claimedInput.accountId === 'string') {
         actorUserId = claimedInput.accountId;
@@ -1509,7 +1541,10 @@ export async function processExportRenderJob(
     }
 
     // 2. Listen for Redis cancellation signals immediately after claiming.
-    unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
+    unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), (event) => {
+      if (event && typeof event === 'object' && 'cancelReason' in event) {
+        cancelReason = normalizeMotionExportCancelReason((event as { cancelReason?: unknown }).cancelReason);
+      }
       abortController.abort(new Error('COMMAND_CANCELLED'));
     });
 
@@ -1818,7 +1853,7 @@ export async function processExportRenderJob(
       // Job was cancelled while uploading; delete uploaded artifact and transition cleanly to cancelled.
       await deps.storage.deleteObject(outputKey).catch(() => {});
       uploadedOutputKey = null;
-      await deps.db
+      const cancelledRows = await deps.db
         .update(jobs)
         .set(
           asUpdate(jobs, {
@@ -1835,7 +1870,12 @@ export async function processExportRenderJob(
             eq(jobs.claimToken, claimToken),
             eq(jobs.state, 'cancelling'),
           ),
-        );
+        )
+        .returning({ id: jobs.id, resultJson: jobs.resultJson });
+      if (!Array.isArray(cancelledRows) || cancelledRows.length > 0) {
+        const effectiveReason = resolvePersistedCancelReason(cancelledRows[0]?.resultJson, cancelReason);
+        recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
+      }
       await publishProgress('cancelled', 'cancelled', 0);
       await emitExportTerminalTelemetry({
         jobState: 'cancelled',
@@ -1845,6 +1885,8 @@ export async function processExportRenderJob(
       });
       return { jobId, state: 'cancelled' };
     }
+
+    recordTerminalOutcomeOnce('completed');
 
     // The video is also saved to the asset library by the media worker unless the caller explicitly skips it
     // (for example, internal game trailer renders). A failed enqueue leaves the export complete with archive=null so
@@ -1884,8 +1926,10 @@ export async function processExportRenderJob(
 
       const failNow = new Date();
       if (isCancelled) {
+        let finalizedCancel = false;
+        let persistedCancelResult: unknown;
         try {
-          await deps.db
+          const cancelledRows = await deps.db
             .update(jobs)
             .set(
               asUpdate(jobs, {
@@ -1895,9 +1939,23 @@ export async function processExportRenderJob(
                 updatedAt: failNow,
               }),
             )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
+            .where(
+              and(
+                eq(jobs.id, jobId),
+                eq(jobs.workspaceId, workspaceId),
+                eq(jobs.claimToken, claimToken),
+                inArray(jobs.state, ['running', 'cancelling']),
+              ),
+            )
+            .returning({ id: jobs.id, resultJson: jobs.resultJson });
+          finalizedCancel = !Array.isArray(cancelledRows) || cancelledRows.length > 0;
+          persistedCancelResult = Array.isArray(cancelledRows) ? cancelledRows[0]?.resultJson : undefined;
         } catch {
           // Best-effort terminal persistence during error handling.
+        }
+        if (finalizedCancel) {
+          const effectiveReason = resolvePersistedCancelReason(persistedCancelResult, cancelReason);
+          recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
         }
         await publishProgress('cancelled', 'cancelled', 0);
         await emitExportTerminalTelemetry({
@@ -1908,8 +1966,11 @@ export async function processExportRenderJob(
         });
       } else {
         const errorMessage = error instanceof Error ? error.message : 'Export render failed';
+        let finalizedFail = false;
+        let finalizedCancelOnFailure = false;
+        let persistedCancelResultOnFailure: unknown;
         try {
-          await deps.db
+          const failedRows = await deps.db
             .update(jobs)
             .set(
               asUpdate(jobs, {
@@ -1922,23 +1983,74 @@ export async function processExportRenderJob(
                 updatedAt: failNow,
               }),
             )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
+            .where(
+              and(
+                eq(jobs.id, jobId),
+                eq(jobs.workspaceId, workspaceId),
+                eq(jobs.claimToken, claimToken),
+                eq(jobs.state, 'running'),
+              ),
+            )
+            .returning({ id: jobs.id });
+          finalizedFail = !Array.isArray(failedRows) || failedRows.length > 0;
+          if (!finalizedFail) {
+            // If the API already persisted `cancelling` while the Redis cancel event was dropped or
+            // delayed, finalize as `cancelled` instead of overwriting the user's cancellation.
+            const cancelledRows = await deps.db
+              .update(jobs)
+              .set(
+                asUpdate(jobs, {
+                  state: 'cancelled',
+                  stage: 'cancelled',
+                  terminalAt: failNow,
+                  updatedAt: failNow,
+                }),
+              )
+              .where(
+                and(
+                  eq(jobs.id, jobId),
+                  eq(jobs.workspaceId, workspaceId),
+                  eq(jobs.claimToken, claimToken),
+                  eq(jobs.state, 'cancelling'),
+                ),
+              )
+              .returning({ id: jobs.id, resultJson: jobs.resultJson });
+            finalizedCancelOnFailure = Array.isArray(cancelledRows) && cancelledRows.length > 0;
+            persistedCancelResultOnFailure = finalizedCancelOnFailure ? cancelledRows[0]?.resultJson : undefined;
+          }
         } catch {
           // Best-effort terminal persistence during error handling.
         }
-        await publishProgress('failed', 'failed', 0, {
-          errorCode: failureCode,
-          errorMessage,
-        });
-        await emitExportTerminalTelemetry({
-          jobState: 'failed',
-          terminalAt: failNow,
-          durationMs: Math.max(0, Date.now() - startedMs),
-          technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
-          failureStage,
-          errorCode: failureCode,
-          renderFailure,
-        });
+        if (finalizedCancelOnFailure) {
+          const effectiveReason = resolvePersistedCancelReason(persistedCancelResultOnFailure, cancelReason);
+          recordTerminalOutcomeOnce(motionExportCancelOutcome(effectiveReason));
+          await publishProgress('cancelled', 'cancelled', 0);
+          await emitExportTerminalTelemetry({
+            jobState: 'cancelled',
+            terminalAt: failNow,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            technicalCheck: 'unknown',
+          });
+        } else {
+          if (finalizedFail) {
+            const terminalOutcome: MotionExportOutcome =
+              errCode === 'COMMAND_TIMEOUT' || failureCode.toUpperCase().includes('TIMEOUT') ? 'timeout' : 'failed';
+            recordTerminalOutcomeOnce(terminalOutcome);
+          }
+          await publishProgress('failed', 'failed', 0, {
+            errorCode: failureCode,
+            errorMessage,
+          });
+          await emitExportTerminalTelemetry({
+            jobState: 'failed',
+            terminalAt: failNow,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
+            failureStage,
+            errorCode: failureCode,
+            renderFailure,
+          });
+        }
       }
     }
     throw error;
@@ -2147,4 +2259,114 @@ export async function processRenderExportQueueJob<K extends RenderExportJobName>
     return processGameTrailerRecordJob(deps, payload as RenderExportPayloadMap['game_trailer_record']);
   }
   throw new Error(`Unknown render-export job: ${String(name)}`);
+}
+
+/**
+ * Reconciles an `export_render` job that BullMQ permanently failed after worker loss / stall
+ * (`maxStalledCount` exceeded). Uses atomic CAS updates (`running -> failed`, `cancelling -> cancelled`)
+ * so normal worker finalization or Studio orphan reconciliation never double-counts outcomes.
+ */
+export async function reconcileStalledExportRenderFailure(params: {
+  readonly db: Database;
+  readonly eventBus?: Pick<RedisEventBus, 'publish'>;
+  readonly jobId: string;
+  readonly workspaceId: string;
+  readonly projectId?: string | null;
+  readonly surface?: StabilitySurface;
+  readonly isSynthetic?: boolean;
+}): Promise<'failed' | 'cancelled' | 'noop'> {
+  const surface = normalizeStabilitySurface(params.surface);
+  const now = new Date();
+
+  const failedRows = await params.db
+    .update(jobs)
+    .set(
+      asUpdate(jobs, {
+        state: 'failed',
+        stage: 'failed',
+        failureStage: 'render',
+        errorCode: 'EXPORT_WORKER_LOST',
+        errorMessage: 'Render worker disconnected before finishing the export.',
+        terminalAt: now,
+        updatedAt: now,
+      }),
+    )
+    .where(
+      and(
+        eq(jobs.id, params.jobId),
+        eq(jobs.workspaceId, params.workspaceId),
+        eq(jobs.kind, 'export_render'),
+        eq(jobs.state, 'running'),
+      ),
+    )
+    .returning({ id: jobs.id, projectId: jobs.projectId, inputPayload: jobs.inputPayload });
+
+  if (failedRows.length > 0) {
+    const synthetic = params.isSynthetic === true || isJobInputSynthetic(failedRows[0]?.inputPayload);
+    recordMotionExportOutcome({ outcome: 'failed', surface, synthetic });
+    if (params.eventBus) {
+      await params.eventBus
+        .publish(jobChannel(params.jobId), {
+          jobId: params.jobId,
+          workspaceId: params.workspaceId,
+          projectId: failedRows[0]?.projectId ?? params.projectId ?? undefined,
+          kind: 'export_render',
+          state: 'failed',
+          stage: 'failed',
+          progress: 0,
+          errorCode: 'EXPORT_WORKER_LOST',
+          errorMessage: 'Render worker disconnected before finishing the export.',
+          ts: now.getTime(),
+        } satisfies JobProgressEvent)
+        .catch(() => {
+          // fail-open: progress event publication after terminal DB write is best-effort
+        });
+    }
+    return 'failed';
+  }
+
+  const cancelledRows = await params.db
+    .update(jobs)
+    .set(
+      asUpdate(jobs, {
+        state: 'cancelled',
+        stage: 'cancelled',
+        terminalAt: now,
+        updatedAt: now,
+      }),
+    )
+    .where(
+      and(
+        eq(jobs.id, params.jobId),
+        eq(jobs.workspaceId, params.workspaceId),
+        eq(jobs.kind, 'export_render'),
+        eq(jobs.state, 'cancelling'),
+      ),
+    )
+    .returning({ id: jobs.id, projectId: jobs.projectId, inputPayload: jobs.inputPayload, resultJson: jobs.resultJson });
+
+  if (cancelledRows.length > 0) {
+    const synthetic = params.isSynthetic === true || isJobInputSynthetic(cancelledRows[0]?.inputPayload);
+    const reason = resolvePersistedCancelReason(cancelledRows[0]?.resultJson, 'user_cancelled');
+    recordMotionExportOutcome({ outcome: motionExportCancelOutcome(reason), surface, synthetic });
+    if (params.eventBus) {
+      await params.eventBus
+        .publish(jobChannel(params.jobId), {
+          jobId: params.jobId,
+          workspaceId: params.workspaceId,
+          projectId: cancelledRows[0]?.projectId ?? params.projectId ?? undefined,
+          kind: 'export_render',
+          state: 'cancelled',
+          stage: 'cancelled',
+          progress: 0,
+          ts: now.getTime(),
+        } satisfies JobProgressEvent)
+        .catch(() => {
+          // fail-open: progress event publication after terminal DB write is best-effort
+        });
+    }
+    return 'cancelled';
+  }
+
+  return 'noop';
 }

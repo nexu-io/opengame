@@ -46,3 +46,14 @@ targetRules = ["generic-api-key"]
 paths = ['''(^|/)tests/cloud/(?:api-integration|auth-oidc-dev|infra-db|mcp-http|model-gateway)\.test\.ts$''']
 regexTarget = "secret"
 regexes = ['''^0123456789abcdef0123456789abcdef$''']
+
+[[allowlists]]
+description = "Atlas migration checksums for the Design and TV services"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|/)services/opendesign-api/migrations/atlas\.sum$''',
+  '''(^|/)services/opentv-api/server/db/migrations/atlas\.sum$''',
+]
+regexTarget = "secret"
+regexes = ['''^[A-Za-z0-9+/]{43}=$''']

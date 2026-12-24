@@ -785,6 +785,7 @@ export class GamePlayService {
 
         let visibleWorkspaceId = entry.workspaceId;
         let visibleOwnerUserId = entry.ownerUserId;
+        let visibleVisibility: 'private' | 'team' | undefined;
         if (this.projects) {
           const visible = await this.projects.getProject(options.auth, gameId);
           if (!visible) {
@@ -797,6 +798,7 @@ export class GamePlayService {
           }
           visibleWorkspaceId = visible.workspaceId;
           visibleOwnerUserId = visible.ownerUserId;
+          visibleVisibility = visible.visibility;
         }
 
         // Fail closed when ownership metadata is missing or fails draft visibility policy.
@@ -804,7 +806,11 @@ export class GamePlayService {
           !visibleWorkspaceId ||
           !canReadGameDraft(
             options.auth,
-            { workspaceId: visibleWorkspaceId, ownerUserId: visibleOwnerUserId ?? '' },
+            {
+              workspaceId: visibleWorkspaceId,
+              ownerUserId: visibleOwnerUserId ?? '',
+              visibility: visibleVisibility,
+            },
             this.draftPolicy,
           )
         ) {

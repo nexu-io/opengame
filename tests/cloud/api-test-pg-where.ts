@@ -174,8 +174,22 @@ export function evalW(row: Row, raw: string, params: unknown[], rowsFn?: (table:
     const subRows = (rowsFn?.(subTable) ?? []).filter((r) => evalW(r, subWhere, params, rowsFn));
     return subRows.length < Number(evalSc(limitExpr, params));
   }
-  if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) return row[colName(m[1])] == null;
-  if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) return row[colName(m[1])] != null;
+  if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) {
+    const jsonM = /^(?:"[^"]+"\.)?"([^"]+)"\s*->>\s*'([^']+)'$/i.exec(stripP(m[1]));
+    if (jsonM) {
+      const obj = row[jsonM[1]] as Record<string, unknown> | null | undefined;
+      return obj?.[jsonM[2]] == null;
+    }
+    return row[colName(m[1])] == null;
+  }
+  if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) {
+    const jsonM = /^(?:"[^"]+"\.)?"([^"]+)"\s*->>\s*'([^']+)'$/i.exec(stripP(m[1]));
+    if (jsonM) {
+      const obj = row[jsonM[1]] as Record<string, unknown> | null | undefined;
+      return obj?.[jsonM[2]] != null;
+    }
+    return row[colName(m[1])] != null;
+  }
   if ((m = /^([\s\S]+?)\s+in\s*\(([\s\S]+)\)$/i.exec(term))) {
     return splitTop(m[2], ',').map((v) => evalSc(v, params)).includes(row[colName(m[1])]);
   }
@@ -184,11 +198,25 @@ export function evalW(row: Row, raw: string, params: unknown[], rowsFn?: (table:
     const input = row.input_payload as { outputName?: string } | undefined;
     return (result?.outputName ?? input?.outputName) === evalSc(m[1], params);
   }
+  if ((m = /^coalesce\(\s*(?:"[^"]+"\.)?"([^"]+)"\s*->>\s*'([^']+)'\s*,\s*('[^']*')\s*\)\s*=\s*([\s\S]+)$/i.exec(term))) {
+    const obj = row[m[1]] as Record<string, unknown> | null | undefined;
+    const rawVal = obj?.[m[2]];
+    const actual = rawVal == null ? m[3].slice(1, -1) : String(rawVal);
+    return actual === String(evalSc(m[4], params));
+  }
   if ((m = /^([\s\S]+?)\s*(?:<>|!=)\s*([\s\S]+)$/.exec(term))) return row[colName(m[1])] !== evalSc(m[2], params);
   if ((m = /^([\s\S]+?)\s*>=\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) >= sortVal(evalSc(m[2], params));
   if ((m = /^([\s\S]+?)\s*>\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) > sortVal(evalSc(m[2], params));
   if ((m = /^([\s\S]+?)\s*<\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) < sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term))) return row[colName(m[1])] === evalSc(m[2], params);
+  if ((m = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term))) {
+    const jsonM = /^(?:"[^"]+"\.)?"([^"]+)"\s*->>\s*'([^']+)'$/i.exec(stripP(m[1]));
+    if (jsonM) {
+      const obj = row[jsonM[1]] as Record<string, unknown> | null | undefined;
+      const rawVal = obj?.[jsonM[2]];
+      return rawVal != null && String(rawVal) === String(evalSc(m[2], params));
+    }
+    return row[colName(m[1])] === evalSc(m[2], params);
+  }
   throw new Error(`Unsupported WHERE: ${term}`);
 }
 

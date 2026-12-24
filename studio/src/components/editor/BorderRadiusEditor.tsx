@@ -1,9 +1,9 @@
 import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { useCallback, useState } from "react";
 import { MetricField } from "./propertyPanelPrimitives";
 import { formatNumericValue, parseNumericValue, RESPONSIVE_GRID } from "./propertyPanelHelpers";
+import { RiLink, RiLinkUnlink } from "open-design-ui/icons";
 
 type Corner = "tl" | "tr" | "br" | "bl";
 
@@ -93,7 +93,7 @@ export function BorderRadiusEditor({
           onClick={handleToggleLinked}
           disabled={disabled}
           title={linked ? t("Unlink corners") : t("Link all corners")}
-          icon={<RemixIcon name={linked ? "link" : "link-unlink"} size={14} />}
+          icon={(linked ? <RiLink size={14} /> : <RiLinkUnlink size={14} />)}
         />
       </div>
 

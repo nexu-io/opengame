@@ -62,10 +62,20 @@ export function privacyFindings(name, text, kind = 'source') {
   // Public DEV routing and synthetic redaction fixtures are intentional, not credentials or employee paths.
   if (name === 'shared/prism-publication.ts' || name === './shared/prism-publication.ts') text = text.replace(/https:\/\/r\.powerformer\.net/g, 'https://dev.example.invalid');
   if (kind === 'source') {
+    const testPartitionUrls = {
+      'services/opendesign-api/src/runtime.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/tests/runtime.test.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/tests/mcp-handlers.test.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/tests/external-mcp.test.ts': /https:\/\/open-design-cloud\.powerformer\.net/g,
+      'services/opendesign-api/src/auth/platform-assertion.ts': /https:\/\/apps(?:-test|\.open-design)\.powerformer\.net/g,
+      'services/opendesign-api/tests/platform.test.ts': /https:\/\/apps(?:-test|\.open-design)\.powerformer\.net/g,
+    };
+    if (testPartitionUrls[name]) text = text.replace(testPartitionUrls[name], 'https://test-partition.example.invalid');
     const fixtures = {
       'studio/src/components/feedback/projectProvenance.test.ts': /\/Users\/me\/x/g,
       'studio/src/player/store/previewQualitySlice.test.ts': /\/Users\/a\/film\.mp3/g,
       'studio/src/telemetry/breadcrumbs.test.ts': /\/Users\/someone\/(?:private\/path\.html|project\.ts)/g,
+      'services/opendesign-api/tests/observability-m2.test.ts': /\/Users\/someone\/project/g,
     };
     if (fixtures[name]) text = text.replace(fixtures[name], '/synthetic/redaction-fixture');
   }
@@ -82,7 +92,19 @@ export function privacyFindings(name, text, kind = 'source') {
   if (/(?:^|\/)\.env(?:\.|$)/.test(name) && !(kind === 'source' && /(?:^|\/)\.env\.(?:example|development)$/.test(name))) add('environment-file');
   // Only the owner-approved public Feishu invitation in the product READMEs, the shared community link and its
   // bundled Studio asset is exempt. Pin the complete URL by digest so adjacent private URLs and changed invitations fail.
-  const publicCommunityFiles = ['README.md', 'README.zh-CN.md', 'README.ja.md', 'docs/README.zh-CN.md', 'docs/README.ja.md', 'studio/src/motion/CommunityLink.tsx'];
+  const publicCommunityFiles = [
+    'README.md',
+    'README.zh-CN.md',
+    'README.ja.md',
+    'docs/README.zh-CN.md',
+    'docs/README.ja.md',
+    'studio/src/motion/CommunityLink.tsx',
+    'packages/opentv-studio/web/src/components/common/CommunityChat.tsx',
+  ];
+  const approvedCommunityDigests = new Set([
+    'cdaa2df32c0d9bf45afbca7946308385962fef9b104b6962196172e797fd9bc7',
+    'f04f6e59a4f4f65f45387998a146092e5046654c5224d519105ae61f5dc8ca3c',
+  ]);
   // The npm installer archive keeps the same files under its single `package/` root.
   const publicCommunityFile = kind === 'package' ? name.replace(/^package\//, '') : name;
   const isBundledStudioAsset = /^studio\/build\/editor-assets\/[^/]+\.js$/.test(publicCommunityFile);
@@ -96,7 +118,7 @@ export function privacyFindings(name, text, kind = 'source') {
     if (!/(?:powerformer\.(?:net|com)|feishu\.(?:cn|com)|larksuite\.com)/i.test(url)) return false;
     const digest = createHash('sha256').update(url).digest('hex');
     if (isApprovedRootNpmrc && digest === approvedInternalRegistryUrlDigest) return false;
-    if (publicCommunity && digest === 'cdaa2df32c0d9bf45afbca7946308385962fef9b104b6962196172e797fd9bc7') return false;
+    if (publicCommunity && approvedCommunityDigests.has(digest)) return false;
     if (isBundledStudioAsset && approvedBundledCollectorDigests.has(digest)) return false;
     return true;
   })) add('internal-link');

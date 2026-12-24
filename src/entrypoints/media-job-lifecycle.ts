@@ -62,13 +62,16 @@ function buildRecoveredAttemptPayload(rawPayload: unknown): Record<string, unkno
     typeof existingInput.attemptNo === 'number' && Number.isInteger(existingInput.attemptNo) && existingInput.attemptNo >= 1
       ? existingInput.attemptNo
       : 1;
-  return {
+  const nextPayload: Record<string, unknown> = {
     ...existingInput,
     attemptNo: currentAttemptNo + 1,
     __attemptQueuedAtMs: Date.now(),
     __pollAttempts: 0,
     __transientPollErrors: 0,
+    __savePendingRetryCount: 0,
   };
+  delete nextPayload.__savePendingRetryToken;
+  return nextPayload;
 }
 
 export async function findWorkspaceMediaRequest(

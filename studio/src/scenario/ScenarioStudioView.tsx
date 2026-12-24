@@ -10,6 +10,8 @@ import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
+import { prepareReferenceImage, ReferenceImageError } from '../motion/compressReferenceImage';
+import { assetUploadMessage, recordAssetUploadFailure, type AssetUploadSummary } from '../i18n/assetUploadMessages';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
 import type { PoolExportOptions } from './AssetPoolPanel';
 import { assetMediaUrl } from '../../../shared/asset-library';
@@ -75,6 +77,7 @@ import {
   studioInputFields,
   type ScenarioStudioExportState,
 } from './adsStudioViewHelpers';
+import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrowRightSLine, RiArrowRightUpLine, RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiDownload2Line, RiEditLine, RiExternalLinkLine, RiEyeOffLine, RiFileCopyLine, RiFileTextLine, RiFilmLine, RiFullscreenLine, RiGlobalLine, RiHistoryLine, RiImage2Line, RiImageLine, RiInformationLine, RiLayoutGridLine, RiLink, RiLoader4Line, RiMovieLine, RiMusic2Line, RiPlayFill, RiSparklingLine, RiSubtractLine, RiUpload2Line } from 'open-design-ui/icons';
 export { readAgentTask } from './useScenarioAgentTask';
 export { deliverableState, restoredStatus, studioInputFields, type ScenarioStudioExportState } from './adsStudioViewHelpers';
 
@@ -913,9 +916,28 @@ export function ScenarioStudioView({
       await api.ensureRun();
       const uploadRoleTag = scenario.briefFields.some(field => field.id === 'personaName') ? 'persona' : 'product';
       const items: { ref: PoolRef; label: string; tags: string[]; stepId: null; source: 'upload' }[] = [];
+      const uploadSummary: AssetUploadSummary = { uploaded: 0, failed: 0, unknown: 0, reasons: new Set() };
+      const failedNames: string[] = [];
       for (const file of files) {
+        let ready = file;
+        if (file.type.startsWith('image/') || /\.(?:png|jpe?g|webp|gif|avif|heic|heif|bmp|tiff?)$/i.test(file.name)) {
+          try {
+            ({ file: ready } = await prepareReferenceImage(file));
+          } catch (error) {
+            uploadSummary.failed += 1;
+            if (error instanceof ReferenceImageError && error.code === 'too-large') {
+              uploadSummary.reasons.add('size');
+            } else {
+              uploadSummary.reasons.add('unsupported');
+              uploadSummary.imageFormatHelp = true;
+            }
+            failedNames.push(file.name);
+            continue;
+          }
+        }
         try {
-          const asset = await uploadLibraryAsset(file);
+          const asset = await uploadLibraryAsset(ready);
+          uploadSummary.uploaded += 1;
           items.push({
             ref: { type: 'asset', assetId: asset.id, versionId: asset.currentVersionId },
             label: asset.name || file.name,
@@ -923,9 +945,19 @@ export function ScenarioStudioView({
             stepId: null,
             source: 'upload',
           });
-        } catch {
-          toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
+        } catch (error) {
+          recordAssetUploadFailure(uploadSummary, ready, error);
+          failedNames.push(file.name);
         }
+      }
+      if (failedNames.length > 0) {
+        const detail = uploadSummary.reasons.size > 0 || uploadSummary.unknown > 0
+          ? assetUploadMessage(uploadSummary, t)
+          : '';
+        const headline = failedNames.length === 1
+          ? t('Could not upload {name}', { name: failedNames[0] })
+          : '';
+        toast.showToast([headline, detail].filter(Boolean).join(' '), 'error', 'feedback');
       }
       reportAdsReferenceUpload(files.length, items.length);
       if (items.length) await onAddPoolItems(items);
@@ -1017,10 +1049,10 @@ export function ScenarioStudioView({
           className="om-ads-campaign-trigger om-sume-history-trigger"
           data-campaign-switcher=""
         >
-          <RemixIcon name="history-line" size={14} className="om-sume-history-icon" aria-hidden="true" />
+          <RiHistoryLine size={14} className="om-sume-history-icon" aria-hidden="true" />
           <span>{t('Campaign history')}</span>
           {quickCampaignRuns.length > 0 && <small className="om-sume-history-count">{quickCampaignRuns.length}</small>}
-          <RemixIcon name="arrow-down-s-line" size={13} className="om-sume-history-caret" aria-hidden="true" />
+          <RiArrowDownSLine size={13} className="om-sume-history-caret" aria-hidden="true" />
         </Button>
       }
     >
@@ -1055,7 +1087,7 @@ export function ScenarioStudioView({
                     <span className="om-ads-campaign-item-copy om-sume-campaign-copy">
                       <strong className="om-ads-campaign-item-title om-sume-campaign-title">
                         {isRunning && (
-                          <RemixIcon name="loader-4-line" size={12} className="om-sume-campaign-running-icon" aria-hidden="true" />
+                          <RiLoader4Line size={12} className="om-sume-campaign-running-icon" aria-hidden="true" />
                         )}
                         <span>{formatCampaignLabel(summary)}</span>
                       </strong>
@@ -1065,11 +1097,11 @@ export function ScenarioStudioView({
                     </span>
                     <span className="om-sume-campaign-trail">
                       {isActive ? (
-                        <RemixIcon name="check-line" size={14} className="om-ads-campaign-item-check" />
+                        <RiCheckLine size={14} className="om-ads-campaign-item-check" />
                       ) : (
                         <>
                           {shortDate && <span className="om-sume-campaign-date">{shortDate}</span>}
-                          <RemixIcon name="arrow-right-s-line" size={14} className="om-sume-campaign-arrow" aria-hidden="true" />
+                          <RiArrowRightSLine size={14} className="om-sume-campaign-arrow" aria-hidden="true" />
                         </>
                       )}
                     </span>
@@ -1159,10 +1191,10 @@ export function ScenarioStudioView({
               <div className="om-ads-toolbar-right">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   className="om-ads-sample-toggle-btn"
-                  icon={<RemixIcon name="eye-off-line" size={13} />}
+                  icon={<RiEyeOffLine size={13} />}
                   onClick={() => setShowReferenceBoard(false)}
                 >
                   {isZh ? (hasRealOutputs || agentWorking ? '返回产物墙' : '返回专注配置') : (hasRealOutputs || agentWorking ? 'Back to outputs' : 'Back to setup')}
@@ -1175,7 +1207,7 @@ export function ScenarioStudioView({
             <section className="om-ads-product-empty-board" aria-label={isZh ? '当前商品待生成画板' : 'Product canvas ready state'}>
               <div className="om-ads-empty-hero">
                 <div className="om-ads-empty-badge">
-                  <RemixIcon name="sparkling-line" size={13} />
+                  <RiSparklingLine size={13} />
                   <span>{isZh ? '独立商品草稿 · 准备就绪' : 'Product draft · Ready to create'}</span>
                 </div>
                 <h2 className="om-ads-empty-title">
@@ -1198,9 +1230,9 @@ export function ScenarioStudioView({
                     rel="noopener noreferrer"
                     title={values.pageUrl}
                   >
-                    <RemixIcon name="link" size={13} />
+                    <RiLink size={13} />
                     <span>{values.pageUrl}</span>
-                    <RemixIcon name="external-link-line" size={12} />
+                    <RiExternalLinkLine size={12} />
                   </a>
                 )}
               </div>
@@ -1233,18 +1265,18 @@ export function ScenarioStudioView({
               <div className="om-ads-empty-actions">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
-                  icon={<RemixIcon name="upload-2-line" size={14} />}
+                  icon={<RiUpload2Line size={14} />}
                   onClick={() => fileInput.current?.click()}
                 >
                   {isZh ? '上传商品图 / 参考图' : 'Upload product photos'}
                 </Button>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   type="button"
-                  icon={<RemixIcon name="image-2-line" size={14} />}
+                  icon={<RiImage2Line size={14} />}
                   onClick={() => setShowReferenceBoard(true)}
                 >
                   {isZh ? '先看看排版示例' : 'Browse sample layouts'}
@@ -1291,7 +1323,7 @@ export function ScenarioStudioView({
                   className="om-ads-crumb-link om-ads-crumb-back-pill"
                   onClick={onOpenHub}
                 >
-                  <RemixIcon name="arrow-left-line" size={14} />
+                  <RiArrowLeftLine size={14} />
                   <span>{t('Marketing Studio')}</span>
                 </Button>
               ) : <span />}
@@ -1355,15 +1387,15 @@ export function ScenarioStudioView({
                   {agentTask && onOpenAgentChat && (
                     <Button
                       variant={!hasRealOutputs && !agentWorking ? 'primary' : 'plain'}
-                      size="sm"
+                      size="xs"
                       type="button"
                       className={!hasRealOutputs && !agentWorking ? 'om-ads-sume-primary-cta' : 'om-ads-sume-ghost-cta'}
                       onClick={() => onOpenAgentChat(agentTask.chatId)}
                     >
                       {agentWorking ? (
-                        <RemixIcon name="loader-4-line" size={13} className="om-sume-campaign-running-icon" aria-hidden="true" />
+                        <RiLoader4Line size={13} className="om-sume-campaign-running-icon" aria-hidden="true" />
                       ) : (
-                        <RemixIcon name="arrow-right-up-line" size={14} aria-hidden="true" />
+                        <RiArrowRightUpLine size={14} aria-hidden="true" />
                       )}
                       <span>
                         {agentWorking
@@ -1375,12 +1407,12 @@ export function ScenarioStudioView({
                   {run && hasRealOutputs && (
                     <Button
                       variant="primary"
-                      size="sm"
+                      size="xs"
                       type="button"
                       className="om-scenario-export-cta om-ads-sume-primary-cta"
                       loading={exportingBundle}
                       disabled={exportingBundle}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => void onExportBundle()}
                     >
                       {exportingBundle ? t('Packing…') : t('Export all')}
@@ -1426,9 +1458,9 @@ export function ScenarioStudioView({
                       >
                         <span className="om-ads-pipeline-pill-dot" data-step-state={step.state} aria-hidden="true">
                           {step.state === 'succeeded' ? (
-                            <RemixIcon name="check-line" size={12} />
+                            <RiCheckLine size={12} />
                           ) : step.state === 'running' || step.state === 'queued' ? (
-                            <RemixIcon name="loader-4-line" size={11} className="om-scenario-spin" />
+                            <RiLoader4Line size={11} className="om-scenario-spin" />
                           ) : null}
                         </span>
                         <span className="om-ads-pipeline-pill-title">{t(step.title)}</span>
@@ -1493,7 +1525,7 @@ export function ScenarioStudioView({
                       {(exportState.status === 'ready' || exportState.status === 'expired') && onDownloadBundle && (
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           onClick={() => void onDownloadBundle()}
                         >
@@ -1505,7 +1537,7 @@ export function ScenarioStudioView({
                       {exportState.status === 'error' && (
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           onClick={() => void onExportBundle()}
                         >
@@ -1620,7 +1652,7 @@ export function ScenarioStudioView({
           {/* Action-Required Banner: Only shown when Super Agent explicitly pauses for user confirmation (normal progress already lives in the Hero Card above) */}
           {agentWorking && agentTask?.state === 'waiting' && (
             <div className="om-ads-batch-banner" role="status">
-              <RemixIcon name="information-line" size={15} />
+              <RiInformationLine size={15} />
               <div className="om-ads-batch-banner-copy">
                 <strong>
                   {t('Super Agent is waiting for approval. Open the task to continue.')}
@@ -1629,7 +1661,7 @@ export function ScenarioStudioView({
               {onOpenAgentChat && (
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   onClick={() => onOpenAgentChat(agentTask.chatId)}
                 >
@@ -1711,7 +1743,7 @@ export function ScenarioStudioView({
                           void onOpenMotionProject(motionProjectId);
                         }}
                       >
-                        <RemixIcon name="movie-line" size={12} />
+                        <RiMovieLine size={12} />
                         <span>{t('Edit clip')}</span>
                       </Button>
                     ) : onOpenStudioScene ? (
@@ -1725,7 +1757,7 @@ export function ScenarioStudioView({
                           openRealRefine('video', spec.channel, spec.size);
                         }}
                       >
-                        <RemixIcon name="movie-line" size={12} />
+                        <RiMovieLine size={12} />
                         <span>{t('Edit video')}</span>
                       </Button>
                     ) : null}
@@ -1738,12 +1770,12 @@ export function ScenarioStudioView({
                         openRealMediaPreview(item);
                       }}
                     >
-                      <RemixIcon name="fullscreen-line" size={12} />
+                      <RiFullscreenLine size={12} />
                       <span>{t('Preview')}</span>
                     </Button>
                   </div>
                   <span className="om-ads-video-play-dot" aria-hidden="true">
-                    <RemixIcon name="play-fill" size={15} />
+                    <RiPlayFill size={15} />
                   </span>
                 </div>
                 <div className="om-ads-video-foot om-ads-kit-card-foot">
@@ -1789,7 +1821,7 @@ export function ScenarioStudioView({
                         void copyText(copyBody, post.platform);
                       }}
                     >
-                      <RemixIcon name="file-copy-line" size={12} />
+                      <RiFileCopyLine size={12} />
                       <span>{t('Copy caption')}</span>
                     </Button>
                   </div>
@@ -1813,7 +1845,7 @@ export function ScenarioStudioView({
                           <PoolThumb item={media} run={run} size="lg" hoverPreview />
                           {media.kind === 'video' && (
                             <span className="om-ads-social-video-tag" aria-hidden="true">
-                              <RemixIcon name="play-fill" size={11} />
+                              <RiPlayFill size={11} />
                             </span>
                           )}
                         </div>
@@ -1829,7 +1861,7 @@ export function ScenarioStudioView({
                               openRealMediaPreview(firstMedia);
                             }}
                           >
-                            <RemixIcon name="fullscreen-line" size={12} />
+                            <RiFullscreenLine size={12} />
                             <span>{t('Preview')}</span>
                           </Button>
                         </div>
@@ -1893,7 +1925,7 @@ export function ScenarioStudioView({
                             openRealRefine('image', spec.channel, spec.size);
                           }}
                         >
-                          <RemixIcon name="edit-line" size={12} />
+                          <RiEditLine size={12} />
                           <span>{t('Edit image')}</span>
                         </Button>
                       )}
@@ -1943,7 +1975,7 @@ export function ScenarioStudioView({
                           if (item.ref.type === 'design') onOpenDesignProject(item.ref.projectId);
                         }}
                       >
-                        <RemixIcon name="arrow-right-up-line" size={12} aria-hidden="true" />
+                        <RiArrowRightUpLine size={12} aria-hidden="true" />
                         <span>{t('Edit layout')}</span>
                       </Button>
                     ) : onOpenStudioScene ? (
@@ -1957,7 +1989,7 @@ export function ScenarioStudioView({
                           openRealRefine('image', spec.channel, spec.size);
                         }}
                       >
-                        <RemixIcon name="edit-line" size={12} aria-hidden="true" />
+                        <RiEditLine size={12} aria-hidden="true" />
                         <span>{t('Edit image')}</span>
                       </Button>
                     ) : null}
@@ -1980,7 +2012,7 @@ export function ScenarioStudioView({
                 <article key={item.id} className="om-ads-audio-strip-card">
                   <div className="om-ads-audio-strip-meta">
                     <span className="om-ads-audio-strip-icon" aria-hidden="true">
-                      <RemixIcon name="music-2-line" size={15} />
+                      <RiMusic2Line size={15} />
                     </span>
                     <div className="om-ads-audio-strip-copy">
                       <strong title={item.label}>{item.label || spec.channel}</strong>
@@ -2083,7 +2115,7 @@ export function ScenarioStudioView({
                       <section className="om-ads-delivery-section" aria-label={t('Promo Shorts & Videos')}>
                         <header className="om-ads-delivery-section-head">
                           <div className="om-ads-delivery-section-title">
-                            <RemixIcon name="film-line" size={15} />
+                            <RiFilmLine size={15} />
                             <h3>{t('Promo Shorts & Videos')}</h3>
                             <span className="om-ads-delivery-section-count">{groupedOutputs.videos.length}</span>
                           </div>
@@ -2099,7 +2131,7 @@ export function ScenarioStudioView({
                       <section className="om-ads-delivery-section" aria-label={t('Social Publishing Pack')}>
                         <header className="om-ads-delivery-section-head">
                           <div className="om-ads-delivery-section-title">
-                            <RemixIcon name="sparkling-line" size={15} />
+                            <RiSparklingLine size={15} />
                             <h3>{t('Social Publishing Pack')}</h3>
                             <span className="om-ads-delivery-section-count">{groupedOutputs.socialPosts.length}</span>
                           </div>
@@ -2115,7 +2147,7 @@ export function ScenarioStudioView({
                       <section className="om-ads-delivery-section" aria-label={t('Product Visuals')}>
                         <header className="om-ads-delivery-section-head">
                           <div className="om-ads-delivery-section-title">
-                            <RemixIcon name="image-line" size={15} />
+                            <RiImageLine size={15} />
                             <h3>{t('Product Visuals')}</h3>
                             <span className="om-ads-delivery-section-count">{groupedOutputs.images.length}</span>
                           </div>
@@ -2131,7 +2163,7 @@ export function ScenarioStudioView({
                       <section className="om-ads-delivery-section" aria-label={t('Product Detail Page')}>
                         <header className="om-ads-delivery-section-head">
                           <div className="om-ads-delivery-section-title">
-                            <RemixIcon name="global-line" size={15} />
+                            <RiGlobalLine size={15} />
                             <h3>{t('Product Detail Page')}</h3>
                             <span className="om-ads-delivery-section-count">{groupedOutputs.pages.length}</span>
                           </div>
@@ -2149,7 +2181,7 @@ export function ScenarioStudioView({
                   <section className="om-ads-delivery-section" aria-label={t('Scripts')}>
                     <header className="om-ads-delivery-section-head">
                       <div className="om-ads-delivery-section-title">
-                        <RemixIcon name="file-text-line" size={15} />
+                        <RiFileTextLine size={15} />
                         <h3>{t('Scripts')}</h3>
                       </div>
                     </header>
@@ -2157,7 +2189,7 @@ export function ScenarioStudioView({
                       {groupedOutputs.scripts.map(({ text, step, key }) => (
                         <article key={key} className="om-ads-real-copy-card">
                           <div className="om-ads-real-copy-head">
-                            <RemixIcon name="file-text-line" size={14} />
+                            <RiFileTextLine size={14} />
                             <strong>{t(step.title)}</strong>
                             <Button
                               variant="plain"
@@ -2165,7 +2197,7 @@ export function ScenarioStudioView({
                               className="om-ads-real-copy-btn"
                               onClick={() => void copyText(text, t(step.title))}
                             >
-                              <RemixIcon name="file-copy-line" size={12} />
+                              <RiFileCopyLine size={12} />
                               <span>{isZh ? '复制脚本' : 'Copy'}</span>
                             </Button>
                           </div>
@@ -2195,7 +2227,7 @@ export function ScenarioStudioView({
 
           {showReferenceBoard && (
             <div className="om-ads-sample-banner" role="note">
-              <RemixIcon name="information-line" size={14} />
+              <RiInformationLine size={14} />
               <span>
                 {isZh
                   ? '以下为参考排版示例（非当前商品实产）：右侧选择风格与参数后，点击生成将产出你的真实物料。'
@@ -2296,7 +2328,7 @@ export function ScenarioStudioView({
                     {card.kind === 'video' && (
                       <>
                         <span className="om-ads-video-play-badge" aria-hidden="true">
-                          <RemixIcon name="play-fill" size={18} />
+                          <RiPlayFill size={18} />
                         </span>
                         <div className="om-ads-video-timeline" aria-hidden="true">
                           <span className="om-ads-video-time">{card.duration || '00:30'}</span>
@@ -2313,12 +2345,12 @@ export function ScenarioStudioView({
                     {/* Hover-Only Quick Actions Dock (Real Actions Only) */}
                     <div className="om-ads-hover-dock" onClick={event => event.stopPropagation()}>
                       <Button variant="plain" type="button" onClick={() => setLightboxCard(card)} title={isZh ? '放大预览' : 'Preview'}>
-                        <RemixIcon name="fullscreen-line" size={13} />
+                        <RiFullscreenLine size={13} />
                         <span>{isZh ? '预览' : 'Preview'}</span>
                       </Button>
                       {(card.kind === 'social' || card.kind === 'page') && (
                         <Button variant="plain" type="button" onClick={() => void copyText(fullCopy, card.channelLabel)} title={t('Copy caption')}>
-                          <RemixIcon name="file-copy-line" size={13} />
+                          <RiFileCopyLine size={13} />
                           <span>{isZh ? '复制' : 'Copy'}</span>
                         </Button>
                       )}
@@ -2360,11 +2392,11 @@ export function ScenarioStudioView({
                   {isDeliverablesShowcase && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       className="om-ads-drawer-close"
                       aria-label={t('Close panel')}
-                      icon={<RemixIcon name="close-line" size={14} />}
+                      icon={<RiCloseLine size={14} />}
                       onClick={() => setSetupDrawerOpen(false)}
                     />
                   )}
@@ -2385,7 +2417,7 @@ export function ScenarioStudioView({
                         title={t('Marketing Studio')}
                         onClick={onOpenHub}
                       >
-                        <RemixIcon name="close-line" size={16} />
+                        <RiCloseLine size={16} />
                       </Button>
                     )}
                   </div>
@@ -2412,7 +2444,7 @@ export function ScenarioStudioView({
                     <Fragment key={step.num}>
                       {idx > 0 && (
                         <span className="om-ads-flow-sep" aria-hidden="true">
-                          <RemixIcon name="arrow-right-s-line" size={13} />
+                          <RiArrowRightSLine size={13} />
                         </span>
                       )}
                       <Button
@@ -2425,7 +2457,7 @@ export function ScenarioStudioView({
                         onClick={() => selectRailStep(step.num)}
                       >
                         <i className="om-ads-flow-num" lang="en">
-                          {isDone ? <RemixIcon name="check-line" size={10} /> : step.num}
+                          {isDone ? <RiCheckLine size={10} /> : step.num}
                         </i>
                         <span className="om-ads-flow-label">{t(step.key)}</span>
                       </Button>
@@ -2449,7 +2481,7 @@ export function ScenarioStudioView({
                     aria-label={isZh ? '关闭提示' : 'Dismiss'}
                     onClick={() => setSeedNotice(null)}
                   >
-                    <RemixIcon name="close-line" size={14} />
+                    <RiCloseLine size={14} />
                   </Button>
                 </div>
               )}
@@ -2490,7 +2522,7 @@ export function ScenarioStudioView({
                           aria-selected={importTab === 'url'}
                           onClick={() => { setSourceMode('url'); setImportTab('url'); setShowPasteHelper(false); }}
                         >
-                          <RemixIcon name="link" size={12} />
+                          <RiLink size={12} />
                           <span>{t('Product link')}</span>
                         </Button>
                         <Button
@@ -2501,7 +2533,7 @@ export function ScenarioStudioView({
                           aria-selected={importTab === 'upload'}
                           onClick={() => { setSourceMode('upload'); setImportTab('upload'); setShowPasteHelper(false); }}
                         >
-                          <RemixIcon name="upload-2-line" size={12} />
+                          <RiUpload2Line size={12} />
                           <span>{t('Upload photos')}</span>
                         </Button>
                       </div>
@@ -2517,7 +2549,7 @@ export function ScenarioStudioView({
                           setShowPasteHelper(nextOpen);
                         }}
                       >
-                        <RemixIcon name="file-text-line" size={12} />
+                        <RiFileTextLine size={12} />
                         <span>{t('Paste copy')}</span>
                       </Button>
                       {(urlSamples[0] || presets.length > 0) && (
@@ -2533,7 +2565,7 @@ export function ScenarioStudioView({
                             else applyFirstPreset();
                           }}
                         >
-                          <RemixIcon name="sparkling-line" size={12} />
+                          <RiSparklingLine size={12} />
                           <span>{t('Try sample')}</span>
                         </Button>
                       )}
@@ -2562,11 +2594,11 @@ export function ScenarioStudioView({
                         </div>
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           className="om-ads-upload-entry-btn"
                           disabled={uploading}
-                          icon={<RemixIcon name={uploading ? 'loader-4-line' : 'upload-2-line'} size={14} className={uploading ? 'om-scenario-spin' : undefined} />}
+                          icon={(uploading ? <RiLoader4Line size={14} className={uploading ? 'om-scenario-spin' : undefined} /> : <RiUpload2Line size={14} className={uploading ? 'om-scenario-spin' : undefined} />)}
                           onClick={() => fileInput.current?.click()}
                         >
                           {uploading
@@ -2589,7 +2621,7 @@ export function ScenarioStudioView({
                         <div className="om-ads-paste-actions">
                           <Button
                             variant="secondary"
-                            size="sm"
+                            size="xs"
                             type="button"
                             disabled={!pastedStoreRaw.trim()}
                             onClick={() => {
@@ -2603,7 +2635,7 @@ export function ScenarioStudioView({
                       </div>
                     ) : (
                       <div className="om-ads-compact-url">
-                        <RemixIcon name="link" size={13} />
+                        <RiLink size={13} />
                         <input
                           type="text"
                           value={quickUrl}
@@ -2643,9 +2675,9 @@ export function ScenarioStudioView({
                               rel="noopener noreferrer"
                               title={values.pageUrl}
                             >
-                              <RemixIcon name="link" size={12} />
+                              <RiLink size={12} />
                               <span>{values.pageUrl}</span>
-                              <RemixIcon name="external-link-line" size={11} />
+                              <RiExternalLinkLine size={11} />
                             </a>
                           ) : <span className="om-ads-url-pending-tag">{t('Unsaved URL')}</span>}
                           <div className="om-ads-url-row-actions">
@@ -2698,7 +2730,7 @@ export function ScenarioStudioView({
                             <>
                               <img src={productPreviewThumb} alt="" className="om-ads-photo-slot-img" />
                               <span className="om-ads-photo-slot-chip">
-                                <RemixIcon name="upload-2-line" size={12} />
+                                <RiUpload2Line size={12} />
                                 <span>
                                   {uploading
                                     ? t('Uploading…')
@@ -2720,7 +2752,7 @@ export function ScenarioStudioView({
                                 <small>{t('Click or drop to replace or add')}</small>
                               </span>
                               <span className="om-ads-photo-row-action">
-                                <RemixIcon name="upload-2-line" size={12} />
+                                <RiUpload2Line size={12} />
                                 <span>{uploading ? t('Uploading…') : t('Change')}</span>
                               </span>
                             </span>
@@ -2728,7 +2760,7 @@ export function ScenarioStudioView({
                         ) : (
                           <span className="om-ads-photo-slot-empty">
                             <span className="om-ads-photo-slot-ico">
-                              <RemixIcon name="upload-2-line" size={18} />
+                              <RiUpload2Line size={18} />
                             </span>
                             <strong>{uploading ? t('Uploading…') : t('Upload photo')}</strong>
                             <small>{t('Click or drop image')}</small>
@@ -2784,7 +2816,7 @@ export function ScenarioStudioView({
                           aria-expanded={showReviewFields}
                           onClick={() => setShowReviewFields(v => !v)}
                         >
-                          <RemixIcon name={showReviewFields ? 'subtract-line' : 'add-line'} size={13} />
+                          {showReviewFields ? <RiSubtractLine size={13} /> : <RiAddLine size={13} />}
                           <span>
                             {values.buyerReviews?.trim()
                               ? t('Buyer reviews · Added')
@@ -2849,7 +2881,7 @@ export function ScenarioStudioView({
                               <strong>{t(opt.label)}</strong>
                               <small>{t(opt.hint)}</small>
                             </span>
-                            {activeStyle && <RemixIcon name="check-line" size={14} className="om-ads-style-check" />}
+                            {activeStyle && <RiCheckLine size={14} className="om-ads-style-check" />}
                           </Button>
                         );
                       })}
@@ -2945,7 +2977,7 @@ export function ScenarioStudioView({
                           >
                             <span className="om-ads-flow-deliv-left">
                               <span className="om-ads-flow-deliv-check" aria-hidden="true">
-                                {included ? <RemixIcon name="check-line" size={11} aria-hidden="true" /> : null}
+                                {included ? <RiCheckLine size={11} aria-hidden="true" /> : null}
                               </span>
                               <strong>{t(step.title)}</strong>
                             </span>
@@ -3010,7 +3042,7 @@ export function ScenarioStudioView({
                         aria-label={t('Back')}
                         onClick={() => selectRailStep(openRailStep === 3 ? 2 : 1)}
                       >
-                        <RemixIcon name="arrow-left-line" size={15} />
+                        <RiArrowLeftLine size={15} />
                       </Button>
                     )}
 
@@ -3026,7 +3058,7 @@ export function ScenarioStudioView({
                             ? t('Next: Style')
                             : t('Next: Output')}
                         </span>
-                        <RemixIcon name="arrow-right-line" size={14} />
+                        <RiArrowRightLine size={14} />
                       </Button>
                     ) : (
                       <Button
@@ -3041,7 +3073,7 @@ export function ScenarioStudioView({
                             ? t('Regenerate kit · {count} output types', { count: chosen.length })
                             : t('Make with Agent · {count} output types', { count: chosen.length })}
                         </span>
-                        <RemixIcon name="arrow-right-line" size={14} />
+                        <RiArrowRightLine size={14} />
                       </Button>
                     )}
                   </div>
@@ -3065,7 +3097,7 @@ export function ScenarioStudioView({
 
                 {agentTask && (isFocusSetup || showReferenceBoard || agent.sync === 'error' || agentTask.state === 'waiting' || agentTask.state === 'failed') && (
                   <div className="om-studio-handoff" role="status" data-agent-task={agentTask.state}>
-                    <RemixIcon name={agent.sync === 'checking' || agentWorking ? 'loader-4-line' : 'information-line'} size={14} className={agent.sync === 'checking' || agentWorking ? 'om-studio-handoff-spin' : undefined} />
+                    {agent.sync === 'checking' || agentWorking ? <RiLoader4Line size={14} className="om-studio-handoff-spin" /> : <RiInformationLine size={14} />}
                     <span>{agent.sync === 'checking'
                       ? t('Checking task and workflow status…')
                       : agent.sync === 'error'
@@ -3082,7 +3114,7 @@ export function ScenarioStudioView({
                 )}
                 {!agentTask && run && (hasRealOutputs || runProgress.hasActivity) && (!isDeliverablesShowcase || showReferenceBoard) && (
                   <div className="om-studio-handoff" role="status" data-lifecycle={runProgress.lifecycle}>
-                    <RemixIcon name={runProgress.lifecycle === 'completed' ? 'checkbox-circle-line' : 'layout-grid-line'} size={14} />
+                    {runProgress.lifecycle === 'completed' ? <RiCheckboxCircleLine size={14} /> : <RiLayoutGridLine size={14} />}
                     <span>
                       {isZh
                         ? `${lifecycleLabel(runProgress.lifecycle)} · 已保存 ${runProgress.counts.deliverableCount} 项产物（#${run.id.slice(0, 8)}）`
@@ -3095,7 +3127,7 @@ export function ScenarioStudioView({
                 )}
                 {handedOffAt !== null && (
                   <div className="om-studio-handoff" role="status">
-                    <RemixIcon name="checkbox-circle-line" size={14} />
+                    <RiCheckboxCircleLine size={14} />
                     <span>{t('Workflow instructions copied. Your connected Agent must verify workflow read/write before generating.')}</span>
                     <Button variant="plain" size="sm" onClick={() => onOpenMcp()}>{t('Connect an Agent')}</Button>
                   </div>
@@ -3119,7 +3151,7 @@ export function ScenarioStudioView({
           <div className="om-showcase-lightbox-inner" onClick={event => event.stopPropagation()}>
             <header>
               <strong>{isZh ? '静态示例 · ' : 'Static sample · '}{lightboxCard.headline} · {lightboxCard.channelLabel}</strong>
-              <Button variant="ghost" size="sm" icon={<RemixIcon name="close-line" size={16} />} onClick={() => setLightboxCard(null)}>
+              <Button variant="ghost" size="xs" icon={<RiCloseLine size={16} />} onClick={() => setLightboxCard(null)}>
                 {t('Close')}
               </Button>
             </header>
@@ -3128,8 +3160,8 @@ export function ScenarioStudioView({
               <p>{lightboxCard.subcopy}</p>
               <Button
                 variant="secondary"
-                size="sm"
-                icon={<RemixIcon name="file-copy-line" size={14} />}
+                size="xs"
+                icon={<RiFileCopyLine size={14} />}
                 onClick={() => {
                   const full = [lightboxCard.headline, lightboxCard.subcopy, lightboxCard.hashtags?.join(' ')].filter(Boolean).join('\n\n');
                   void copyText(full, lightboxCard.channelLabel);

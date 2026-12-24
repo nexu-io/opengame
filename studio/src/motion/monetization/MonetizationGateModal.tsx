@@ -35,15 +35,40 @@ import {
   notifyEntitlementStateChanged,
   openMonetizationGate,
   readPreviewGateFromSearch,
+  resolveWorkspaceBillingNotice,
   useMonetizationGate,
   type MonetizationGateKind,
   type MonetizationGateRequest,
 } from './monetizationGateBus';
 import { describePlanGate, resolvePlanGateTier, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
+import { RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiInformationLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
 
-const POLL_INTERVAL_MS = 5000;
-const MAX_POLL_ATTEMPTS = 36; // 3 minutes
+const FAST_POLL_INTERVAL_MS = 5000;
+const SLOW_POLL_INTERVAL_MS = 15000;
+const FAST_POLL_ATTEMPTS = 36; // 3 minutes at 5s while tab is visible
+const MAX_VISIBLE_POLL_ATTEMPTS = FAST_POLL_ATTEMPTS + 108; // ~30 minutes bounded while visible; focus/visibility always re-arms
+const RETURN_CHECK_DEBOUNCE_MS = 1500;
+const MAX_TRACKED_RESUMED_ENTRIES = 64;
+
+// Checkout-scoped idempotency set keyed by caller-provided `entryId` (or per-opening token)
+// so concurrent return events or modal remounts for the same recharge cannot auto-resume twice,
+// while a later distinct recharge in the same session always resumes normally.
+const resumedCheckoutKeys = new Set<string>();
+let nextGateOpeningSeq = 0;
+
+function rememberResumedCheckout(key: string): void {
+  if (!key) return;
+  resumedCheckoutKeys.add(key);
+  if (resumedCheckoutKeys.size > MAX_TRACKED_RESUMED_ENTRIES) {
+    const oldest = resumedCheckoutKeys.values().next().value;
+    if (oldest !== undefined) resumedCheckoutKeys.delete(oldest);
+  }
+}
+
+export function resetResumedCheckoutsForTests(): void {
+  resumedCheckoutKeys.clear();
+}
 
 function parseBalanceNumber(balance: string | null | undefined): number | null {
   if (typeof balance !== 'string' || balance.trim() === '') return null;
@@ -163,7 +188,9 @@ export function MonetizationGateModal() {
   const resolvedEntryId = gate && adoptedEntry?.gate === gate ? adoptedEntry.entryId : initialEntryId;
   const resolvedEntryIdRef = useRef(resolvedEntryId);
   resolvedEntryIdRef.current = resolvedEntryId;
+  const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [polling, setPolling] = useState(false);
+  const [pollCycle, setPollCycle] = useState(0);
   const [pollTimedOut, setPollTimedOut] = useState(false);
   const [checking, setChecking] = useState(false);
   const [recovered, setRecovered] = useState(false);
@@ -171,6 +198,8 @@ export function MonetizationGateModal() {
   const [retryingResume, setRetryingResume] = useState(false);
 
   const baselineRef = useRef<{ plan: string | undefined; balance: number | null; quota: number | null }>({ plan: undefined, balance: null, quota: null });
+  const checkoutOpenedRef = useRef(false);
+  const checkoutKeyRef = useRef('');
   const pollAttemptsRef = useRef(0);
   const checkInFlightRef = useRef(false);
   const lastReturnCheckAtRef = useRef(0);
@@ -199,6 +228,8 @@ export function MonetizationGateModal() {
   useEffect(() => {
     if (!gate) {
       reportedGateRef.current = null;
+      checkoutOpenedRef.current = false;
+      setCheckoutOpened(false);
       setPolling(false);
       setPollTimedOut(false);
       setChecking(false);
@@ -210,6 +241,10 @@ export function MonetizationGateModal() {
     }
     if (reportedGateRef.current === gate) return;
     reportedGateRef.current = gate;
+    nextGateOpeningSeq += 1;
+    checkoutKeyRef.current = gate.entryId ? `entry:${gate.entryId}` : `opening:${nextGateOpeningSeq}`;
+    checkoutOpenedRef.current = false;
+    setCheckoutOpened(false);
     setPolling(false);
     setPollTimedOut(false);
     setRecovered(false);
@@ -217,6 +252,14 @@ export function MonetizationGateModal() {
     setRetryingResume(false);
     recoveredNotifiedRef.current = false;
     pollAttemptsRef.current = 0;
+    lastReturnCheckAtRef.current = 0;
+    baselineRef.current = account && account.state === 'signed-in' && !account.billingUnavailable
+      ? {
+          plan: readAccountPlan(account),
+          balance: parseBalanceNumber(account.balance),
+          quota: quotaShare(account.quota),
+        }
+      : { plan: undefined, balance: null, quota: null };
 
     const hookId = gate.hookId ?? (gate.reason === 'plan_not_included' ? 'studio_free_gate' : defaultGateHookId(gate.kind));
     const currentRoute = routeCtxRef.current;
@@ -250,11 +293,33 @@ export function MonetizationGateModal() {
     });
 
     void refresh(true).then(summary => {
-      if (activeGateRef.current !== gate) return;
+      if (activeGateRef.current !== gate || recoveredNotifiedRef.current) return;
+      if (!summary || summary.state !== 'signed-in' || summary.billingUnavailable) return;
+      const nextPlan = readAccountPlan(summary);
+      const nextBalance = parseBalanceNumber(summary.balance);
+      const nextQuota = quotaShare(summary.quota);
+      if (!checkoutOpenedRef.current) {
+        baselineRef.current = { plan: nextPlan, balance: nextBalance, quota: nextQuota };
+        return;
+      }
+      // If the user clicked checkout before this pre-checkout refresh returned, still populate
+      // missing baseline fields or adopt a lower real server balance/quota, without ever raising
+      // an already-known baseline with a post-payment balance.
+      const prev = baselineRef.current;
       baselineRef.current = {
-        plan: readAccountPlan(summary),
-        balance: parseBalanceNumber(summary?.balance),
-        quota: quotaShare(summary?.quota),
+        plan: prev.plan ?? nextPlan,
+        balance:
+          prev.balance === null
+            ? nextBalance
+            : nextBalance !== null
+              ? Math.min(prev.balance, nextBalance)
+              : prev.balance,
+        quota:
+          prev.quota === null
+            ? nextQuota
+            : nextQuota !== null
+              ? Math.min(prev.quota, nextQuota)
+              : prev.quota,
       };
     });
   }, [gate, campaign, initialEntryId, refresh]);
@@ -327,9 +392,22 @@ export function MonetizationGateModal() {
         setPolling(false);
         setPollTimedOut(false);
         setRecovered(true);
-        if (!recoveredNotifiedRef.current) {
-          recoveredNotifiedRef.current = true;
-          void runOnRecovered(current);
+        const alreadyRecoveredHere = recoveredNotifiedRef.current;
+        recoveredNotifiedRef.current = true;
+        const checkoutKey = checkoutKeyRef.current;
+        if (!alreadyRecoveredHere) {
+          if (!resumedCheckoutKeys.has(checkoutKey)) {
+            rememberResumedCheckout(checkoutKey);
+            void runOnRecovered(current);
+          } else {
+            // Another instance already executed onRecovered for this exact checkout entryId;
+            // close cleanly without duplicating the generation resume.
+            if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = window.setTimeout(() => {
+              closeTimerRef.current = null;
+              if (activeGateRef.current === current) closeMonetizationGate();
+            }, 900);
+          }
         }
       }
     } catch {
@@ -345,34 +423,78 @@ export function MonetizationGateModal() {
     }
   }, [cloudWeb, refresh, runOnRecovered]);
 
-  // 5s background polling after user opens checkout.
+  // Always re-check when returning to the tab after opening checkout (even after >3 minutes away),
+  // and re-arm a fresh fast 5s polling cycle so post-return Stripe webhook settlement resumes once.
   useEffect(() => {
-    if (!gate || !polling) return;
-    const timer = window.setInterval(() => {
-      pollAttemptsRef.current += 1;
-      if (pollAttemptsRef.current > MAX_POLL_ATTEMPTS) {
-        setPolling(false);
-        setPollTimedOut(true);
-        return;
-      }
-      void checkEntitlementNow(true);
-    }, POLL_INTERVAL_MS);
-
+    if (!gate || !checkoutOpened || recovered) return;
     const onReturn = () => {
       if (document.visibilityState !== 'visible') return;
       const now = Date.now();
-      if (now - lastReturnCheckAtRef.current < 1500) return;
+      if (now - lastReturnCheckAtRef.current < RETURN_CHECK_DEBOUNCE_MS) return;
       lastReturnCheckAtRef.current = now;
+      pollAttemptsRef.current = 0;
+      setPollTimedOut(false);
+      setPolling(true);
+      setPollCycle(cycle => cycle + 1);
       void checkEntitlementNow(false);
     };
     window.addEventListener('focus', onReturn);
     document.addEventListener('visibilitychange', onReturn);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener('focus', onReturn);
       document.removeEventListener('visibilitychange', onReturn);
     };
-  }, [gate, polling, checkEntitlementNow]);
+  }, [gate, checkoutOpened, recovered, checkEntitlementNow]);
+
+  // Adaptive visible-tab polling after checkout opens: 5s for the first 3 minutes visible, then
+  // 15s backoff up to ~30 minutes visible. Truly pauses timers while hidden (no background spin or race).
+  useEffect(() => {
+    if (!gate || !polling || recovered) return;
+    let cancelled = false;
+    let timer: number | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || recoveredNotifiedRef.current || document.visibilityState !== 'visible') return;
+      clearTimer();
+      const delayMs = pollAttemptsRef.current < FAST_POLL_ATTEMPTS ? FAST_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (cancelled || recoveredNotifiedRef.current || document.visibilityState !== 'visible') return;
+        pollAttemptsRef.current += 1;
+        if (pollAttemptsRef.current > MAX_VISIBLE_POLL_ATTEMPTS) {
+          setPolling(false);
+          setPollTimedOut(true);
+          return;
+        }
+        void checkEntitlementNow(true).finally(() => {
+          if (!cancelled && !recoveredNotifiedRef.current && document.visibilityState === 'visible') {
+            scheduleNext();
+          }
+        });
+      }, delayMs);
+    };
+
+    const onVisibilityPause = () => {
+      if (document.visibilityState !== 'visible') {
+        clearTimer();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityPause);
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityPause);
+      clearTimer();
+    };
+  }, [gate, polling, pollCycle, recovered, checkEntitlementNow]);
 
   if (!gate) return null;
 
@@ -444,11 +566,19 @@ export function MonetizationGateModal() {
   const currentPlan = account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
+  const billingNotice = resolveWorkspaceBillingNotice(hostedAccount);
+  const isTeamMemberBillingBlocked = billingNotice.isTeamNonOwner && isBalance && !isPlanNotIncluded && !chatModel;
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t, effectivePlanTier);
-  const title = chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
+  const title = isTeamMemberBillingBlocked
+    ? (isPastDue ? t('Contact workspace owner about billing') : t('Workspace credits depleted'))
+    : chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
   let description: string | undefined = chatModel ? undefined : presentation.description;
-  if (isMediaQuota) {
+  if (isTeamMemberBillingBlocked) {
+    description = isPastDue
+      ? t('This team workspace has a billing issue. Contact the workspace owner to update payment so generation can resume.')
+      : t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.');
+  } else if (isMediaQuota) {
     description = isUltraMediaQuota ? undefined : t('Higher weekly quota and parallel builds with zero API key setup');
   } else if (isMediaTopUp) {
     description = undefined;
@@ -478,8 +608,19 @@ export function MonetizationGateModal() {
       },
       { studio: gate?.studioId },
     );
+    checkoutOpenedRef.current = false;
+    setCheckoutOpened(false);
     setPolling(false);
     closeMonetizationGate();
+  }
+
+  function startCheckoutTracking() {
+    checkoutOpenedRef.current = true;
+    pollAttemptsRef.current = 0;
+    setCheckoutOpened(true);
+    setPollTimedOut(false);
+    setPolling(true);
+    setPollCycle(cycle => cycle + 1);
   }
 
   function handleOpenPricing(event: MouseEvent<HTMLAnchorElement>) {
@@ -510,8 +651,7 @@ export function MonetizationGateModal() {
         event.preventDefault();
         void openExternalUrl(pricingHref).catch(() => {});
       }
-      setPollTimedOut(false);
-      setPolling(true);
+      startCheckoutTracking();
       return;
     }
     if (useCloudNativeHandoff) {
@@ -533,8 +673,7 @@ export function MonetizationGateModal() {
         destination: 'amr_plans',
         ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
       });
-      setPollTimedOut(false);
-      setPolling(true);
+      startCheckoutTracking();
       return;
     }
     event.currentTarget.href = campaignPricingUrl(locale, source, activeEntryId, {
@@ -564,8 +703,7 @@ export function MonetizationGateModal() {
         ...yearEndFields('ye_11', { account, fallbackPlan: cachedAccountPlan(), campaign }),
       }),
     });
-    setPollTimedOut(false);
-    setPolling(true);
+    startCheckoutTracking();
   }
 
   function handleManualCheck() {
@@ -579,8 +717,8 @@ export function MonetizationGateModal() {
     void checkEntitlementNow(false);
   }
 
-  const showPerks = !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
-  const showCampaignPromo = campaign && !isPastDue && !isUltra && !isMediaTopUp;
+  const showPerks = !isTeamMemberBillingBlocked && !chatModel && !isPastDue && !isUltraTopUpOnly && !isMediaTopUp && !isUltraMediaQuota && !(isPaidAccount && !isResolution && !isMax && !isPro && !isGoOrPlus);
+  const showCampaignPromo = campaign && !isTeamMemberBillingBlocked && !isPastDue && !isUltra && !isMediaTopUp;
 
   const gatePerks = !showPerks
     ? []
@@ -730,7 +868,8 @@ export function MonetizationGateModal() {
           tabIndex={-1}
           initialFocus={popupRef}
           className="om-mg-popup"
-          data-paid="true"
+          data-paid={isTeamMemberBillingBlocked ? undefined : 'true'}
+          data-role-notice={isTeamMemberBillingBlocked ? 'team-member' : undefined}
           data-campaign={campaign ? 'year-end' : undefined}
           data-testid={`${gate.kind}-gate-dialog`}
         >
@@ -744,7 +883,7 @@ export function MonetizationGateModal() {
             <div className="om-mg-head-end">
               <span className="om-mg-tag" data-tone={headerTag.tone}>{headerTag.label}</span>
               <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={() => handleDismiss('close_button')}>
-                <RemixIcon name="close-line" size={16} />
+                <RiCloseLine size={16} />
               </Button>
             </div>
           </header>
@@ -768,7 +907,7 @@ export function MonetizationGateModal() {
                 <p className="om-mg-perks-title">{perksTitle}</p>
                 <ul className="om-mg-perks-list">
                   {gatePerks.map(perk => (
-                    <li key={perk}><RemixIcon name="check-line" size={13} /><span>{perk}</span></li>
+                    <li key={perk}><RiCheckLine size={13} /><span>{perk}</span></li>
                   ))}
                 </ul>
               </div>
@@ -777,7 +916,7 @@ export function MonetizationGateModal() {
             {showCampaignPromo && (
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
-                  <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
+                  <RiFlashlightFill size={13} className="om-mg-promo-icon" />
                   <span>
                     {isMax
                       ? t('Year-End 60% off · Ultra from $200/mo')
@@ -788,16 +927,27 @@ export function MonetizationGateModal() {
               </div>
             )}
 
+            {isTeamMemberBillingBlocked && !recovered && (
+              <div className="om-mg-status" data-tone="warn" role="status" data-testid="monetization-gate-contact-owner">
+                <RiInformationLine size={15} />
+                <span>
+                  {billingNotice.workspaceName
+                    ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                    : t('Only the workspace owner can top up credits or update billing.')}
+                </span>
+              </div>
+            )}
+
             {recovered && !resumeError && (
               <div className="om-mg-status" data-tone="success" role="status" data-testid="monetization-gate-recovered">
-                <RemixIcon name="checkbox-circle-fill" size={15} />
+                <RiCheckboxCircleFill size={15} />
                 <span>{t('Plan updated! Returning to your workspace…')}</span>
               </div>
             )}
 
             {resumeError && (
               <div className="om-mg-status" data-tone="danger" role="alert" data-testid="monetization-gate-resume-error">
-                <RemixIcon name="error-warning-line" size={15} />
+                <RiErrorWarningLine size={15} />
                 <span>{resumeError}</span>
                 {gate.onRecovered && (
                   <Button
@@ -815,7 +965,7 @@ export function MonetizationGateModal() {
 
             {polling && !recovered && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="monetization-gate-polling">
-                <RemixIcon name="loader-4-line" size={15} className="animate-spin motion-reduce:animate-none" />
+                <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
                 <span>{t('Checking every 5s. Returning after checkout resumes automatically.')}</span>
                 <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
                   {t('Check now')}
@@ -825,7 +975,7 @@ export function MonetizationGateModal() {
 
             {pollTimedOut && !polling && !recovered && (
               <div className="om-mg-status" role="status" data-testid="monetization-gate-poll-timeout">
-                <RemixIcon name="refresh-line" size={15} />
+                <RiRefreshLine size={15} />
                 <span>{t('Auto-check paused. Click to recheck after checkout.')}</span>
                 <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
                   {t('Check now')}
@@ -836,44 +986,59 @@ export function MonetizationGateModal() {
 
           <footer className="om-mg-foot">
             <Button variant="plain" type="button" className="om-mg-secondary" onClick={() => handleDismiss('close_button')}>
-              {isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
+              {isTeamMemberBillingBlocked || isUltraTopUpOnly || isUltraMediaQuota ? t('Close') : t('Not now')}
             </Button>
-            {isPastDue && gate.onRecovered && !recovered && (
+            {isTeamMemberBillingBlocked ? (
               <Button
                 variant="plain"
                 type="button"
-                className="om-mg-secondary"
-                data-testid="monetization-gate-billing-continue"
-                disabled={retryingResume}
-                onClick={() => void runOnRecovered(gate)}
+                className="om-mg-primary"
+                data-testid="monetization-gate-member-check"
+                disabled={checking}
+                onClick={handleManualCheck}
               >
-                {t("I've updated payment — continue")}
+                <span>{t('Check balance')}</span>
               </Button>
+            ) : (
+              <>
+                {isPastDue && gate.onRecovered && !recovered && (
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="om-mg-secondary"
+                    data-testid="monetization-gate-billing-continue"
+                    disabled={retryingResume}
+                    onClick={() => void runOnRecovered(gate)}
+                  >
+                    {t("I've updated payment — continue")}
+                  </Button>
+                )}
+                {isUltraMediaQuota ? <a
+                  className="om-mg-primary"
+                  href={workspacePageHref(window.location.href, { settings: 'subscription' })}
+                  onClick={event => {
+                    if (openSubscriptionSettings && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                      event.preventDefault();
+                      closeMonetizationGate();
+                      openSubscriptionSettings();
+                    }
+                  }}
+                  data-testid="monetization-gate-cta"
+                >
+                  {t('Subscription & usage')}
+                </a> : <a
+                  className="om-mg-primary"
+                  href={primaryHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleOpenPricing}
+                  onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
+                  data-testid="monetization-gate-cta"
+                >
+                  <span>{primaryLabel}</span>
+                </a>}
+              </>
             )}
-            {isUltraMediaQuota ? <a
-              className="om-mg-primary"
-              href={workspacePageHref(window.location.href, { settings: 'subscription' })}
-              onClick={event => {
-                if (openSubscriptionSettings && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-                  event.preventDefault();
-                  closeMonetizationGate();
-                  openSubscriptionSettings();
-                }
-              }}
-              data-testid="monetization-gate-cta"
-            >
-              {t('Subscription & usage')}
-            </a> : <a
-              className="om-mg-primary"
-              href={primaryHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleOpenPricing}
-              onAuxClick={event => { if (event.button === 1) handleOpenPricing(event); }}
-              data-testid="monetization-gate-cta"
-            >
-              <span>{primaryLabel}</span>
-            </a>}
           </footer>
         </Dialog.Popup>
       </Dialog.Portal>

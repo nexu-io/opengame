@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import { MotionHistoryPanel } from './MotionHistoryPanel';
+import { MotionHistoryPopover } from './MotionHistoryPopover';
 import { notifyProjectActivity } from './workspaceRefresh';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
@@ -187,12 +188,65 @@ it('omits pinning controls in the MVP while keeping all versions restorable', as
   expect(button('保留')).toBeUndefined();
   expect(container.querySelector('.motion-history-detail-title')).toBeNull();
   expect(container.querySelector('.motion-history-detail ul')).toBeNull();
-  expect(container.querySelector('.motion-history-detail')?.textContent).toBe('恢复此版本');
+  expect(button('仅预览')).toBeDefined();
+  expect(button('恢复此版本')).toBeDefined();
   await click('first edit'); await click('恢复此版本');
   expect(calls.filter(call => call.body)).toEqual([
     { path: '/checkpoint', body: {} }, { path: '/restore', body: { point: 'first' } },
   ]);
   expect(onRestored).toHaveBeenCalledOnce();
+});
+
+it('exposes read-only snapshot peek in the compact MotionHistoryPopover without mutating current version', async () => {
+  const peekCalls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/peek/')) {
+      peekCalls.push(url);
+      const requested = new URL(url, 'http://localhost').searchParams.get('path') || 'index.html';
+      return Response.json({
+        entryId: 'first',
+        revision: 'rev-1',
+        files: { 'index.html': '<h1>v1</h1>', 'styles.css': 'body { color: #111; }' },
+        file: {
+          path: requested,
+          content: requested === 'styles.css' ? 'body { color: #111; }' : '<h1>v1</h1>',
+        },
+      });
+    }
+    return Response.json({ entries });
+  }));
+
+  await act(async () => root.render(
+    <I18nProvider initialLocale="zh-CN">
+      <MotionHistoryPopover />
+    </I18nProvider>,
+  ));
+
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="版本历史"]')!;
+  expect(trigger).toBeTruthy();
+  await act(async () => trigger.click());
+
+  const popover = document.querySelector<HTMLElement>('[data-testid="history-popover"]')!;
+  expect(popover).toBeTruthy();
+  const findBtn = (label: string) => [...popover.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent?.includes(label))!;
+  await act(async () => findBtn('first edit').click());
+  const previewBtn = findBtn('仅预览');
+  expect(previewBtn).toBeTruthy();
+  await act(async () => previewBtn.click());
+
+  expect(peekCalls).toEqual(['/api/projects/project/history/peek/first']);
+  expect(popover.textContent).toContain('仅预览，不影响当前版本');
+  expect(popover.querySelector('.motion-history-peek-code')?.textContent).toContain('<h1>v1</h1>');
+
+  await act(async () => findBtn('styles.css').click());
+  expect(peekCalls).toEqual([
+    '/api/projects/project/history/peek/first',
+    '/api/projects/project/history/peek/first?path=styles.css',
+  ]);
+  expect(popover.querySelector('.motion-history-peek-code')?.textContent).toContain('body { color: #111; }');
+
+  await act(async () => findBtn('关闭预览').click());
+  expect(popover.querySelector('.motion-history-peek')).toBeNull();
 });
 
 it('does not replace the project when pending edits fail to save', async () => {

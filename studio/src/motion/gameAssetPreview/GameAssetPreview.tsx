@@ -52,7 +52,7 @@ function Preview(props: GameAssetPreviewProps) {
     case 'video': case 'audio': {
       const Media = kind;
       if (!failed) return <div className="om-inspector-stage motion-asset-stage"><Media src={props.url} controls preload="metadata" aria-label={props.title || props.path} className={kind === 'video' ? 'w-full h-full object-contain' : 'w-full max-w-md px-4'} onError={() => setFailed(true)} /></div>;
-      return <div className="om-empty" role="status"><p>{t('This browser could not play the media file.')}</p><Button variant="ghost" onClick={() => setFailed(false)}>{t('Retry')}</Button></div>;
+      return <div className="om-empty" role="status"><p>{t('This browser could not play the media file.')}</p><Button size="sm" variant="ghost" onClick={() => setFailed(false)}>{t('Retry')}</Button></div>;
     }
     default: return <div className="om-empty" role="status">{t('Preview unavailable')}</div>;
   }

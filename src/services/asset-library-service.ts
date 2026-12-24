@@ -12,6 +12,14 @@ import {
   validateStableRequestId,
   type SourceFile,
 } from '../../shared/project-validation.ts';
+import {
+  canManageWorkspaceResourceVisibility,
+  canReadWorkspaceResource,
+  canWriteWorkspaceResource,
+  isResourceVisibility,
+  resolveVisibilityForWorkspace,
+  type ResourceVisibility,
+} from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
@@ -21,6 +29,7 @@ import type { Database, DbTransaction } from '../db/client.ts';
 import { createLibraryQuotaGuard, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
+import { workspaces } from '../db/schema/auth.ts';
 import {
   assets,
   assetVersions,
@@ -202,6 +211,7 @@ export interface AssetUpdatePatch {
   name?: string;
   trashed?: boolean;
   currentVersionId?: string;
+  visibility?: ResourceVisibility;
 }
 
 export interface AssetFileMetadata {
@@ -542,6 +552,8 @@ function toLibraryAssetDto(
     updatedAt: assetRow.updatedAt.getTime(),
     currentVersionId,
     versions: sortedVersions.map(row => toAssetVersionDto(row, assetRow.modality)),
+    visibility: assetRow.visibility ?? 'team',
+    ownerUserId: assetRow.ownerUserId ?? null,
     ...(assetRow.trashedAt ? { trashedAt: assetRow.trashedAt.getTime() } : {}),
   };
 }
@@ -629,6 +641,7 @@ export class AssetLibraryService {
       await loadProjectOrThrow(this.db, ctx.workspaceId, targetProjectId, {
         allowTrashed: false,
         auth: ctx,
+        requireWrite: true,
       });
     }
 
@@ -636,12 +649,23 @@ export class AssetLibraryService {
     if (input.targetAssetId !== undefined) {
       targetAssetId = requireUuid(input.targetAssetId, 'targetAssetId', 'ASSET_NOT_FOUND');
       const assetRows = await this.db
-        .select({ id: assets.id, trashed: assets.trashed })
+        .select({
+          id: assets.id,
+          workspaceId: assets.workspaceId,
+          ownerUserId: assets.ownerUserId,
+          visibility: assets.visibility,
+          trashed: assets.trashed,
+        })
         .from(assets)
         .where(and(eq(assets.id, targetAssetId), eq(assets.workspaceId, ctx.workspaceId)))
         .limit(1);
-      if (assetRows.length === 0) {
+      if (assetRows.length === 0 || !canReadWorkspaceResource(ctx, assetRows[0])) {
         throw new CloudError('ASSET_NOT_FOUND', 'Target asset was not found in this workspace', { status: 404 });
+      }
+      if (!canWriteWorkspaceResource(ctx, assetRows[0])) {
+        throw new CloudError('FORBIDDEN', 'Only the asset owner can upload a new version to this asset.', {
+          status: 403,
+        });
       }
       if (assetRows[0].trashed) {
         throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Restore this asset before adding a new version', {
@@ -677,8 +701,10 @@ export class AssetLibraryService {
     const licenseS3StagingKey = hasLicense ? uploadLicenseStagingKey(ctx.workspaceId, uploadId) : null;
     const expiresAt = new Date(Date.now() + this.presignPutTtlSec * 1000);
 
-    // Same-workspace CAS instant commit ("秒传"): strictly tenant-scoped inside `ctx.workspaceId`
-    // and verified against both PG `workspace_blobs(active)` and S3 `headObject` size match.
+    // Same-workspace CAS instant commit ("秒传"): strictly tenant-scoped inside `ctx.workspaceId`,
+    // verified against PG `workspace_blobs(active)` + S3 `headObject`, AND in team workspaces
+    // gated so a teammate who only knows the sha256/size of another member's private asset cannot
+    // instant-reuse that private blob (OPEND-8266 review #06).
     if (
       input.allowInstantCommit === true &&
       input.expectedSha256 &&
@@ -698,7 +724,58 @@ export class AssetLibraryService {
         )
         .limit(1);
       const blob = existingBlobs[0];
-      if (blob && blob.gcState === 'active' && Number(blob.sizeBytes) === input.sizeBytes) {
+      let callerCanReuseBlob = Boolean(blob && blob.gcState === 'active' && Number(blob.sizeBytes) === input.sizeBytes);
+      if (callerCanReuseBlob && blob && ctx.workspaceType === 'team') {
+        // Require at least one non-trashed visible library asset or visible project file referencing
+        // this digest that the caller is permitted to read; otherwise fall back to normal upload.
+        const referencingAssets = await this.db
+          .select({
+            workspaceId: assets.workspaceId,
+            ownerUserId: assets.ownerUserId,
+            visibility: assets.visibility,
+            trashed: assets.trashed,
+          })
+          .from(assetVersions)
+          .innerJoin(
+            assets,
+            and(eq(assets.id, assetVersions.assetId), eq(assets.workspaceId, assetVersions.workspaceId)),
+          )
+          .where(
+            and(
+              eq(assetVersions.workspaceId, ctx.workspaceId),
+              eq(assetVersions.sha256, blob.sha256),
+            ),
+          )
+          .limit(25);
+        const visibleAssetHit = referencingAssets.some(
+          (row) => !row.trashed && canReadWorkspaceResource(ctx, row),
+        );
+        if (!visibleAssetHit) {
+          const referencingProjectFiles = await this.db
+            .select({
+              workspaceId: projects.workspaceId,
+              ownerUserId: projects.ownerUserId,
+              visibility: projects.visibility,
+              trashed: projects.trashed,
+            })
+            .from(projectFiles)
+            .innerJoin(
+              projects,
+              and(eq(projects.id, projectFiles.projectId), eq(projects.workspaceId, projectFiles.workspaceId)),
+            )
+            .where(
+              and(
+                eq(projectFiles.workspaceId, ctx.workspaceId),
+                eq(projectFiles.sha256, blob.sha256),
+              ),
+            )
+            .limit(25);
+          callerCanReuseBlob = referencingProjectFiles.some(
+            (row) => !row.trashed && canReadWorkspaceResource(ctx, row),
+          );
+        }
+      }
+      if (callerCanReuseBlob && blob) {
         const casKey = workspaceBlobKey(ctx.workspaceId, blob.sha256);
         const head = await this.storage.headObject(casKey).catch(() => null);
         if (head && head.contentLength === input.sizeBytes) {
@@ -710,9 +787,14 @@ export class AssetLibraryService {
               .for('update')
               .limit(1);
             const project = lockedProject[0];
-            if (!project) {
+            if (!project || !canReadWorkspaceResource(ctx, project)) {
               throw new CloudError('PROJECT_NOT_FOUND', 'Target project was not found in this workspace', {
                 status: 404,
+              });
+            }
+            if (!canWriteWorkspaceResource(ctx, project)) {
+              throw new CloudError('FORBIDDEN', 'Only the project owner can modify this project.', {
+                status: 403,
               });
             }
             if (project.trashed) {
@@ -895,6 +977,8 @@ export class AssetLibraryService {
             await this.queues
               .enqueueMediaIngest('library_copy', {
                 workspaceId: ctx.workspaceId,
+                ownerUserId: ctx.userId,
+                ...(ctx.amrWorkspaceMemberId ? { ownerMemberId: ctx.amrWorkspaceMemberId } : {}),
                 sha256: blob.sha256,
                 sourceId: uploadId,
                 name: libraryCopyName(filename),
@@ -1552,6 +1636,7 @@ export class AssetLibraryService {
         workspaceId: ctx.workspaceId,
         uploadId: txOutcome.ticket.id,
         userId: ctx.userId,
+        ...(ctx.amrWorkspaceMemberId ? { ownerMemberId: ctx.amrWorkspaceMemberId } : {}),
         purpose: txOutcome.ticket.purpose,
         ...(txOutcome.ticket.targetProjectId ? { targetProjectId: txOutcome.ticket.targetProjectId } : {}),
         ...(txOutcome.ticket.targetAssetId ? { targetAssetId: txOutcome.ticket.targetAssetId } : {}),
@@ -1623,12 +1708,21 @@ export class AssetLibraryService {
     const txOutcome = await this.db.transaction(async (tx) => {
       if (input.targetAssetId) {
         const existingAsset = await tx
-          .select({ id: assets.id, trashed: assets.trashed })
+          .select({
+            id: assets.id,
+            workspaceId: assets.workspaceId,
+            ownerUserId: assets.ownerUserId,
+            visibility: assets.visibility,
+            trashed: assets.trashed,
+          })
           .from(assets)
           .where(and(eq(assets.id, input.targetAssetId), eq(assets.workspaceId, ctx.workspaceId)))
           .limit(1);
-        if (existingAsset.length === 0) {
+        if (existingAsset.length === 0 || !canReadWorkspaceResource(ctx, existingAsset[0])) {
           throw new CloudError('ASSET_NOT_FOUND', 'Target asset not found', { status: 404 });
+        }
+        if (!canWriteWorkspaceResource(ctx, existingAsset[0])) {
+          throw new CloudError('FORBIDDEN', 'Only the asset owner can add versions to this asset.', { status: 403 });
         }
         if (existingAsset[0].trashed) {
           throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Restore asset before adding versions', { status: 400 });
@@ -1639,6 +1733,7 @@ export class AssetLibraryService {
         await loadProjectOrThrow(tx, ctx.workspaceId, input.targetProjectId, {
           allowTrashed: false,
           auth: ctx,
+          requireWrite: true,
         });
       }
 
@@ -1729,6 +1824,8 @@ export class AssetLibraryService {
         await this.queues.enqueueMediaIngest('url_fetch', {
           jobId: txOutcome.jobId,
           workspaceId: ctx.workspaceId,
+          userId: ctx.userId,
+          ...(ctx.amrWorkspaceMemberId ? { ownerMemberId: ctx.amrWorkspaceMemberId } : {}),
           url: normalizedUrl,
           ...(input.targetProjectId ? { targetProjectId: input.targetProjectId } : {}),
           ...(input.targetAssetId ? { targetAssetId: input.targetAssetId } : {}),
@@ -1814,6 +1911,9 @@ export class AssetLibraryService {
     if (input.sort && !['newest', 'oldest', 'name'].includes(input.sort)) {
       throw new CloudError('INVALID_ARGUMENT', 'Invalid sort order', { status: 400 });
     }
+    if (input.visibility !== undefined && !isResourceVisibility(input.visibility)) {
+      throw new CloudError('INVALID_ARGUMENT', "visibility filter must be 'private' or 'team'", { status: 400 });
+    }
     if (input.query !== undefined && (typeof input.query !== 'string' || input.query.length > 200)) {
       throw new CloudError('INVALID_ARGUMENT', 'Invalid search query', { status: 400 });
     }
@@ -1822,6 +1922,9 @@ export class AssetLibraryService {
       eq(assets.workspaceId, ctx.workspaceId),
       eq(assets.trashed, Boolean(input.trash)),
     ];
+    if (input.visibility) {
+      conditions.push(eq(assets.visibility, input.visibility));
+    }
     if (input.modality) {
       if (!isCloudAssetModality(input.modality)) {
         throw new CloudError('INVALID_ARGUMENT', 'Invalid modality filter', { status: 400 });
@@ -1837,11 +1940,15 @@ export class AssetLibraryService {
           ? [asc(assets.updatedAt), asc(assets.id)]
           : [desc(assets.updatedAt), desc(assets.id)];
 
-    const assetRows = await this.db
+    const rawAssetRows = await this.db
       .select()
       .from(assets)
       .where(and(...conditions))
       .orderBy(...orderBy);
+
+    const assetRows = rawAssetRows.filter((row) =>
+      canReadWorkspaceResource(ctx, row.workspaceId ? row : { ...row, workspaceId: ctx.workspaceId }),
+    );
 
     if (assetRows.length === 0) {
       return { assets: [], total: 0, nextOffset: null };
@@ -1891,6 +1998,30 @@ export class AssetLibraryService {
     };
   }
 
+  /** Verify caller can write to an existing asset (404 when unreadable/missing, 403 when non-owner). */
+  async assertAssetWritable(ctx: AuthContext, assetId: string): Promise<void> {
+    requireUuid(assetId, 'assetId', 'ASSET_NOT_FOUND');
+    const [row] = await this.db
+      .select({
+        workspaceId: assets.workspaceId,
+        ownerUserId: assets.ownerUserId,
+        visibility: assets.visibility,
+        trashed: assets.trashed,
+      })
+      .from(assets)
+      .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!row || !canReadWorkspaceResource(ctx, row)) {
+      throw new CloudError('ASSET_NOT_FOUND', 'Asset not found', { status: 404 });
+    }
+    if (!canWriteWorkspaceResource(ctx, row)) {
+      throw new CloudError('FORBIDDEN', 'Only the asset owner can modify this asset.', { status: 403 });
+    }
+    if (row.trashed) {
+      throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Restore asset before adding versions', { status: 400 });
+    }
+  }
+
   /** Fetch one workspace asset and all of its versions. */
   async getAsset(
     ctx: AuthContext,
@@ -1901,18 +2032,36 @@ export class AssetLibraryService {
     if (versionId !== undefined) requireUuid(versionId, 'versionId', 'ASSET_NOT_FOUND');
 
     const assetRows = await this.db
-      .select()
+      .select({
+        asset: assets,
+        workspaceType: workspaces.workspaceType,
+      })
       .from(assets)
+      .leftJoin(workspaces, eq(workspaces.id, assets.workspaceId))
       .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)))
       .limit(1);
 
-    if (assetRows.length === 0) {
+    const matched = assetRows[0];
+    const assetRecord = matched && 'asset' in matched && matched.asset ? matched.asset : (matched as unknown as typeof assets.$inferSelect | undefined);
+    const effectiveWorkspaceType =
+      ctx.workspaceType ?? (matched?.workspaceType === 'team' ? 'team' : 'personal');
+    if (
+      !assetRecord ||
+      !canReadWorkspaceResource(
+        {
+          workspaceId: ctx.workspaceId,
+          userId: ctx.userId,
+          workspaceType: effectiveWorkspaceType,
+        },
+        assetRecord.workspaceId ? assetRecord : { ...assetRecord, workspaceId: ctx.workspaceId },
+      )
+    ) {
       throw new CloudError('ASSET_NOT_FOUND', 'Asset not found', { status: 404 });
     }
 
     const versionRows = await this.loadLibraryVersions(ctx.workspaceId, [assetId]);
 
-    const asset = toLibraryAssetDto(assetRows[0], versionRows);
+    const asset = toLibraryAssetDto(assetRecord, versionRows);
     if (!versionId) {
       return { asset };
     }
@@ -1942,8 +2091,29 @@ export class AssetLibraryService {
         .for('update')
         .limit(1);
 
-      if (existing.length === 0) {
+      const existingTarget = existing[0]
+        ? (existing[0].workspaceId ? existing[0] : { ...existing[0], workspaceId: ctx.workspaceId })
+        : undefined;
+      if (!existingTarget || !canReadWorkspaceResource(ctx, existingTarget)) {
         throw new CloudError('ASSET_NOT_FOUND', 'Asset not found', { status: 404 });
+      }
+      if (
+        (patch.name !== undefined || patch.currentVersionId !== undefined || patch.trashed !== undefined) &&
+        !canWriteWorkspaceResource(ctx, existingTarget)
+      ) {
+        throw new CloudError('FORBIDDEN', 'Only the asset owner can modify this asset.', { status: 403 });
+      }
+
+      let nextVisibility: ResourceVisibility | undefined;
+      if (patch.visibility !== undefined) {
+        nextVisibility = resolveVisibilityForWorkspace(patch.visibility, ctx.workspaceType);
+        if (!canManageWorkspaceResourceVisibility(ctx, existingTarget)) {
+          throw new CloudError(
+            'FORBIDDEN',
+            'Only the asset owner can change asset visibility.',
+            { status: 403 },
+          );
+        }
       }
 
       if (patch.currentVersionId !== undefined) {
@@ -1968,6 +2138,7 @@ export class AssetLibraryService {
       const now = new Date();
       const updates: Record<string, unknown> = { updatedAt: now };
       if (patch.name !== undefined) updates.name = patch.name.trim();
+      if (nextVisibility !== undefined) updates.visibility = nextVisibility;
       if (patch.currentVersionId !== undefined) updates.currentVersionId = patch.currentVersionId;
       if (patch.trashed === true) {
         updates.trashed = true;
@@ -2006,14 +2177,25 @@ export class AssetLibraryService {
 
     const { result, removed } = await this.db.transaction(async (tx) => {
       const existing = await tx
-        .select({ id: assets.id })
+        .select({
+          id: assets.id,
+          workspaceId: assets.workspaceId,
+          ownerUserId: assets.ownerUserId,
+          visibility: assets.visibility,
+        })
         .from(assets)
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, ctx.workspaceId)))
         .for('update')
         .limit(1);
 
-      if (existing.length === 0) {
+      const existingTarget = existing[0]
+        ? (existing[0].workspaceId ? existing[0] : { ...existing[0], workspaceId: ctx.workspaceId })
+        : undefined;
+      if (!existingTarget || !canReadWorkspaceResource(ctx, existingTarget)) {
         throw new CloudError('ASSET_NOT_FOUND', 'Asset not found', { status: 404 });
+      }
+      if (!canWriteWorkspaceResource(ctx, existingTarget)) {
+        throw new CloudError('FORBIDDEN', 'Only the asset owner can delete this asset.', { status: 403 });
       }
 
       const versionRows = await tx
@@ -2088,8 +2270,13 @@ export class AssetLibraryService {
         .for('update')
         .limit(1);
 
-      if (assetRows.length === 0) {
+      if (assetRows.length === 0 || !canReadWorkspaceResource(ctx, assetRows[0])) {
         throw new CloudError('ASSET_NOT_FOUND', 'Asset not found', { status: 404 });
+      }
+      if (!canWriteWorkspaceResource(ctx, assetRows[0])) {
+        throw new CloudError('FORBIDDEN', 'Only the asset owner can delete versions of this asset.', {
+          status: 403,
+        });
       }
 
       const versions = await tx
@@ -2141,7 +2328,7 @@ export class AssetLibraryService {
    * without signing or redirecting to S3).
    */
   async getAssetVersionMetadata(
-    ctx: Pick<AuthContext, 'workspaceId'>,
+    ctx: Pick<AuthContext, 'workspaceId' | 'userId'> & Partial<Pick<AuthContext, 'workspaceType'>>,
     reference: AssetReference,
     options: { allowTrash?: boolean } = {},
   ): Promise<AssetFileMetadata> {
@@ -2150,6 +2337,10 @@ export class AssetLibraryService {
 
     const rows = await this.db
       .select({
+        workspaceType: workspaces.workspaceType,
+        assetWorkspaceId: assets.workspaceId,
+        assetOwnerUserId: assets.ownerUserId,
+        assetVisibility: assets.visibility,
         assetTrashed: assets.trashed,
         versionId: assetVersions.id,
         assetId: assetVersions.assetId,
@@ -2168,6 +2359,7 @@ export class AssetLibraryService {
         assets,
         and(eq(assets.id, assetVersions.assetId), eq(assets.workspaceId, assetVersions.workspaceId)),
       )
+      .leftJoin(workspaces, eq(workspaces.id, assets.workspaceId))
       .leftJoin(
         workspaceBlobs,
         and(
@@ -2188,6 +2380,25 @@ export class AssetLibraryService {
       throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset version not found', { status: 404 });
     }
     const row = rows[0];
+    const effectiveWorkspaceType = ctx.workspaceType ?? (row.workspaceType === 'team' ? 'team' : 'personal');
+    // Fail closed when caller identity is absent in a team workspace (OPEND-8266 review).
+    if (
+      (effectiveWorkspaceType === 'team' && !ctx.userId) ||
+      !canReadWorkspaceResource(
+        {
+          workspaceId: ctx.workspaceId,
+          userId: ctx.userId ?? '',
+          workspaceType: effectiveWorkspaceType,
+        },
+        {
+          workspaceId: row.assetWorkspaceId ?? ctx.workspaceId,
+          ownerUserId: row.assetOwnerUserId,
+          visibility: row.assetVisibility,
+        },
+      )
+    ) {
+      throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset version not found', { status: 404 });
+    }
     if (row.assetTrashed && !options.allowTrash) {
       throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset is in trash', { status: 404 });
     }
@@ -2211,11 +2422,76 @@ export class AssetLibraryService {
   }
 
   /**
+   * Read verified workspace asset bytes for controlled internal cross-studio bridges
+   * (e.g. attaching a workspace-library or chat-uploaded image/video/audio into an OpenTV
+   * canvas node via `bind_node_asset` — OPEND-8555). Enforces full workspace isolation,
+   * team visibility, non-trash status, and an upper byte bound before reading.
+   */
+  async readAssetVersionBytes(
+    ctx: AuthContext,
+    reference: { assetId: string; versionId?: string },
+    options: { maxBytes?: number } = {},
+  ): Promise<{
+    assetId: string;
+    versionId: string;
+    filename: string;
+    mimeType: string;
+    sha256: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }> {
+    const maxBytes = options.maxBytes ?? 50 * 1024 * 1024;
+    let versionId = reference.versionId?.trim() || undefined;
+    if (!versionId) {
+      const { asset } = await this.getAsset(ctx, reference.assetId);
+      if (asset.trashedAt !== undefined) {
+        throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset is in trash', { status: 404 });
+      }
+      versionId = asset.currentVersionId?.trim() || undefined;
+      if (!versionId) {
+        throw new CloudError('ASSET_VERSION_UNAVAILABLE', 'Asset has no readable version', { status: 404 });
+      }
+    }
+    const metadata = await this.getAssetVersionMetadata(ctx, {
+      assetId: reference.assetId,
+      versionId,
+    });
+    if (metadata.sizeBytes > maxBytes) {
+      throw new CloudError(
+        'ASSET_TOO_LARGE',
+        `Asset '${reference.assetId}' (${metadata.sizeBytes} bytes) exceeds the ${maxBytes}-byte bridge limit.`,
+        { status: 413, applied: false },
+      );
+    }
+    const body = await this.openFileBodyFromMetadata(ctx, metadata, { moveToShelf: false });
+    let bytes: Buffer;
+    try {
+      bytes = await collectChunksBounded(body, maxBytes);
+    } catch (error) {
+      if (isCloudError(error)) throw error;
+      throw new CloudError(
+        'ASSET_TOO_LARGE',
+        `Asset '${reference.assetId}' exceeded the ${maxBytes}-byte bridge limit.`,
+        { status: 413, applied: false },
+      );
+    }
+    return {
+      assetId: metadata.assetId,
+      versionId: metadata.versionId,
+      filename: metadata.filename,
+      mimeType: metadata.mimeType,
+      sha256: metadata.sha256,
+      sizeBytes: bytes.byteLength,
+      bytes,
+    };
+  }
+
+  /**
    * A version's file in Shelf, for handing it to an Agent turn, which reads library files from Shelf only. A version
    * still in the S3 blob store is moved to Shelf first.
    */
   async getAssetVersionShelfFile(
-    ctx: Pick<AuthContext, 'workspaceId'>,
+    ctx: Pick<AuthContext, 'workspaceId' | 'userId'> & Partial<Pick<AuthContext, 'workspaceType'>>,
     reference: AssetReference,
   ): Promise<Awaited<ReturnType<AssetLibraryService['getAssetVersionMetadata']>> & { location: LibraryFileLocation }> {
     const metadata = await this.getAssetVersionMetadata(ctx, reference);
@@ -2481,10 +2757,16 @@ export class AssetLibraryService {
 
   /** Pilot can hold the writable mount for 15 seconds after reporting cancellation (OPEND-6857).
    * BullMQ retries at 1, 2, 4, 8, 16 and 32 seconds, even if the API process exits. */
-  async queueCancelledOutputs(workspaceId: string, projectId: string): Promise<void> {
-    await this.queues.enqueueMediaIngest('index_chat_outputs', { workspaceId, projectId }, {
-      delay: 500, attempts: 7, backoff: { type: 'exponential', delay: 500 },
-    });
+  async queueCancelledOutputs(workspaceId: string, projectId: string, ownerUserId?: string): Promise<void> {
+    await this.queues.enqueueMediaIngest(
+      'index_chat_outputs',
+      { workspaceId, projectId, ...(ownerUserId ? { ownerUserId } : {}) },
+      {
+        delay: 500,
+        attempts: 7,
+        backoff: { type: 'exponential', delay: 500 },
+      },
+    );
   }
 
   /**
@@ -2496,6 +2778,8 @@ export class AssetLibraryService {
    */
   async indexShelfFiles(input: {
     workspaceId: string;
+    ownerUserId?: string;
+    ownerMemberId?: string;
     projectId: string;
     revision: string;
     files: readonly ShelfIndexFile[];
@@ -2634,6 +2918,8 @@ export class AssetLibraryService {
       }
       await this.queues.enqueueMediaIngest('shelf_index', {
         workspaceId: input.workspaceId,
+        ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+        ...(input.ownerMemberId ? { ownerMemberId: input.ownerMemberId } : {}),
         projectId: input.projectId,
         revision: input.revision,
         path: file.path,

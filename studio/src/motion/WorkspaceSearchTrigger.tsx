@@ -2,10 +2,10 @@ import { Button } from 'open-design-ui/button';
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Tooltip } from '../components/ui/Tooltip';
 import { ensureActiveLocaleNamespaces, useI18n, type I18nNamespace } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import { SidebarSearch, type SidebarSearchOptions } from './SidebarSearch';
+import { RiSearchLine } from 'open-design-ui/icons';
 
 const WORKSPACE_SEARCH_I18N_NAMESPACES: readonly I18nNamespace[] = [
   'skills', 'scenario', 'design', 'game', 'assets', 'settings', 'super-agent', 'model-hub',
@@ -107,7 +107,7 @@ export function WorkspaceSearchTrigger({ sidebar, ...props }: WorkspaceSearchPro
       className={onChoose ? 'om-nav-item om-workspace-search-trigger' : 'om-nav-item om-workspace-search-trigger om-header-icon'}
       aria-label={t('Search workspace')}
     >
-      <RemixIcon name="search-line" size={17} />
+      <RiSearchLine size={17} />
       {onChoose && t('Search workspace')}
     </Button>
   );

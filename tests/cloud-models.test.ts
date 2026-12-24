@@ -44,6 +44,8 @@ describe('cloud model list', () => {
       { provider: 'bad/provider', id: 'x', label: 'x' },
       { provider: 'vela', id: '', label: 'empty' },
       { provider: 'vela', id: 'a'.repeat(301) },
+      { provider: 'vela', id: 'e2e-limit-model', label: 'e2e-limit-model' },
+      { provider: 'vela', id: 'aimd-mock-probe', label: 'aimd-mock-probe' },
       null,
       { provider: 'vela', id: 'plain' },
       { ...SONNET, default: false },

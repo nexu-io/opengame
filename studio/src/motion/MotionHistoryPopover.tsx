@@ -2,10 +2,10 @@ import { Popover } from '@base-ui/react/popover';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { IconButton, Tooltip } from '../components/ui';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { MotionHistoryPanel } from './MotionHistoryPanel';
 import { trackStudioClick } from './editorTracking';
+import { RiCloseLine, RiHistoryLine } from 'open-design-ui/icons';
 
 export function MotionHistoryPopover({ actions }: { actions?: ReactNode }) {
   const { t } = useI18n();
@@ -16,8 +16,8 @@ export function MotionHistoryPopover({ actions }: { actions?: ReactNode }) {
 
   return <Popover.Root modal open={open} onOpenChange={next => { if (next && !open) trackStudioClick('version_history', 'open_history', projectId); setOpen(next); }}>
     <Tooltip label={t('Version history')}>
-      <Popover.Trigger render={<IconButton ref={triggerRef} className="text-text-0" aria-label={t('Version history')}
-        icon={<RemixIcon name="history-line" size={16} />} />} />
+      <Popover.Trigger render={<IconButton size="xs" ref={triggerRef} className="text-text-0" aria-label={t('Version history')}
+        icon={<RiHistoryLine size={16} />} />} />
     </Tooltip>
     <Popover.Portal>
       <Popover.Backdrop className="fixed inset-0 z-140" />
@@ -28,7 +28,7 @@ export function MotionHistoryPopover({ actions }: { actions?: ReactNode }) {
           <div className="flex shrink-0 items-center justify-between px-3 py-2">
             <Popover.Title className="text-step-14 font-semibold">{t('Version history')}</Popover.Title>
             {actions}
-            <Popover.Close render={<IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} />} />
+            <Popover.Close render={<IconButton size="xs" aria-label={t('Close')} icon={<RiCloseLine size={16} />} />} />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             <MotionHistoryPanel compact allowPinning={false} />

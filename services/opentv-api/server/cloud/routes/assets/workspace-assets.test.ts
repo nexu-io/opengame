@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildWorkspaceAssetFileUrl,
+  buildWorkspaceAssetPreviewUrl,
+  classifyCrossStudioSource,
+  getCrossStudioBadgeLabel,
+  inferUploadMimeType,
+  isCrossStudioAsset,
+  isSafeWorkspaceAssetFileUrl,
+  sanitizeCrossStudioFilename,
+  toWorkspaceModalityParam,
+  toWorkspaceSourceParam,
+  workspaceLibraryAssetToAssetItem,
+} from '../../../../../../packages/opentv-shared/workspace-assets.ts';
+
+test('workspace-assets classifies cross-studio sources and maps API query params', () => {
+  assert.equal(classifyCrossStudioSource('generated'), 'design');
+  assert.equal(classifyCrossStudioSource('game'), 'game');
+  assert.equal(classifyCrossStudioSource('render'), 'motion');
+  assert.equal(classifyCrossStudioSource('upload'), 'upload');
+  assert.equal(classifyCrossStudioSource(undefined), 'design');
+
+  assert.equal(toWorkspaceSourceParam('all'), undefined);
+  assert.equal(toWorkspaceSourceParam('design'), 'generated');
+  assert.equal(toWorkspaceSourceParam('game'), 'game');
+  assert.equal(toWorkspaceSourceParam('motion'), 'render');
+  assert.equal(toWorkspaceSourceParam('upload'), 'upload');
+
+  assert.equal(toWorkspaceModalityParam('all'), undefined);
+  assert.equal(toWorkspaceModalityParam('image'), 'image');
+  assert.equal(toWorkspaceModalityParam('video'), 'video');
+  assert.equal(toWorkspaceModalityParam('audio'), 'audio');
+  assert.equal(toWorkspaceModalityParam('model3d'), '3d');
+  assert.equal(toWorkspaceModalityParam('script'), undefined);
+});
+
+test('workspace-assets converts Design, Game, and Motion assets with pinned version URLs', () => {
+  const gameAsset = workspaceLibraryAssetToAssetItem({
+    id: 'asset-game-1',
+    name: 'boss-capture',
+    modality: 'video',
+    currentVersionId: 'ver-2',
+    versions: [
+      { id: 'ver-1', source: 'game', filename: 'old.mp4', mimeType: 'video/mp4', bytes: 1000 },
+      {
+        id: 'ver-2',
+        source: 'game',
+        filename: 'boss-capture.mp4',
+        mimeType: 'video/mp4',
+        bytes: 409600,
+        duration: 6.5,
+        width: 1920,
+        height: 1080,
+        sha256: 'a'.repeat(64),
+        game: { id: 'g-1', title: 'Cyber Blade' },
+      },
+    ],
+  });
+  assert.ok(gameAsset);
+  assert.equal(gameAsset.kind, 'video');
+  assert.equal(gameAsset.projectId, '');
+  assert.equal(gameAsset.projectName, 'Cyber Blade');
+  assert.equal(gameAsset.durationSec, 6.5);
+  assert.equal(gameAsset.sha256, 'a'.repeat(64));
+  assert.equal(isCrossStudioAsset(gameAsset), true);
+  assert.equal(gameAsset.crossStudio?.studio, 'game');
+  assert.equal(gameAsset.crossStudio?.fileUrl, '/motion-api/assets/asset-game-1/versions/ver-2/file');
+  assert.equal(gameAsset.crossStudio?.thumbnailUrl, '/motion-api/assets/asset-game-1/versions/ver-2/file');
+  assert.equal(getCrossStudioBadgeLabel(gameAsset.crossStudio!, true), '游戏工作室 · Cyber Blade');
+
+  const designPoster = workspaceLibraryAssetToAssetItem({
+    id: 'asset-design-9',
+    name: 'key-visual-poster',
+    modality: 'image',
+    currentVersionId: 'ver-p1',
+    versions: [
+      {
+        id: 'ver-p1',
+        source: 'generated',
+        filename: 'poster.png',
+        mimeType: 'image/png',
+        bytes: 204800,
+        width: 1024,
+        height: 1536,
+        prompt: 'Neon film poster',
+        model: 'nano-banana-3',
+      },
+    ],
+  });
+  assert.ok(designPoster);
+  assert.equal(designPoster.kind, 'image');
+  assert.equal(designPoster.prompt, 'Neon film poster');
+  assert.equal(designPoster.crossStudio?.studio, 'design');
+  assert.equal(
+    designPoster.crossStudio?.thumbnailUrl,
+    '/motion-api/assets/asset-design-9/versions/ver-p1/thumbnail?spec=w320',
+  );
+  assert.equal(
+    buildWorkspaceAssetPreviewUrl('asset-design-9', 'ver-p1', 'image/gif'),
+    buildWorkspaceAssetFileUrl('asset-design-9', 'ver-p1'),
+  );
+});
+
+test('workspace-assets skips trashed entries and validates safe same-origin file URLs', () => {
+  const trashed = workspaceLibraryAssetToAssetItem({
+    id: 'a-trash',
+    name: 'deleted.png',
+    modality: 'image',
+    trashedAt: 1700000000000,
+    currentVersionId: 'v1',
+    versions: [{ id: 'v1', source: 'upload', mimeType: 'image/png' }],
+  });
+  assert.equal(trashed, null);
+
+  assert.equal(isSafeWorkspaceAssetFileUrl('/motion-api/assets/a1/versions/v1/file'), true);
+  assert.equal(isSafeWorkspaceAssetFileUrl('https://evil.example/motion-api/assets/a1/versions/v1/file'), false);
+  assert.equal(isSafeWorkspaceAssetFileUrl('/motion-api/assets/a1/versions/v1/file?redirect=http://x'), false);
+  assert.equal(isSafeWorkspaceAssetFileUrl('/api/opentv/assets/foo'), false);
+
+  assert.equal(sanitizeCrossStudioFilename('poster/hero:01', 'image/png'), 'poster_hero_01.png');
+  assert.equal(sanitizeCrossStudioFilename('clip.mp4', 'video/mp4'), 'clip.mp4');
+  assert.equal(inferUploadMimeType('scene.webp', 'application/octet-stream', 'image'), 'image/webp');
+  assert.equal(inferUploadMimeType('untitled', undefined, 'video'), 'video/mp4');
+});
+
+test('storage.signGet emits immutable private Cache-Control for inline blob previews and computeSignedUrlExpiresAt parses X-Amz-Date', async () => {
+  const { blobKey, storage } = await import('../../storage/index.ts');
+  const { computeSignedUrlExpiresAt } = await import('./media.ts');
+
+  const store = storage({
+    S3_BUCKET: 'test-bucket',
+    S3_REGION: 'us-east-1',
+    S3_ENDPOINT: 'https://s3.example.test',
+    S3_ACCESS_KEY_ID: 'AKIAIOSFODNN7EXAMPLE',
+    S3_SECRET_ACCESS_KEY: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    S3_PRESIGN_GET_TTL_SEC: '900',
+  });
+  const key = blobKey('ws_1', 'a'.repeat(64));
+
+  const previewUrl = new URL(await store.signGet(key));
+  assert.equal(previewUrl.searchParams.get('response-cache-control'), 'private, max-age=900, immutable');
+  assert.equal(previewUrl.searchParams.get('response-content-disposition'), null);
+
+  const downloadUrl = new URL(await store.signGet(key, { responseContentDisposition: 'attachment; filename="a.png"' }));
+  assert.equal(downloadUrl.searchParams.get('response-cache-control'), null);
+  assert.equal(downloadUrl.searchParams.get('response-content-disposition'), 'attachment; filename="a.png"');
+
+  const exactExpiry = computeSignedUrlExpiresAt(
+    'https://s3.example.test/bucket/key?X-Amz-Date=20261223T080000Z&X-Amz-Expires=900',
+    900,
+    Date.UTC(2026, 11, 23, 8, 5, 0),
+  );
+  assert.equal(exactExpiry, '2026-12-23T08:15:00.000Z');
+});

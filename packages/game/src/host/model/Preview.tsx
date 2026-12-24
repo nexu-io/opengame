@@ -120,7 +120,7 @@ export default function Preview({ active = true, path, url, resolveFileUrl, titl
       {active && status === 'loading' && <Skeleton className="absolute inset-0" />}
       {active && (status === 'disabled' || status === 'error') && <div className="om-empty" role="status">
         <span>{t('Preview unavailable')}</span>
-        {status === 'error' && <Button type="button" variant="ghost" onClick={() => retry(n => n + 1)}>{t('Retry')}</Button>}
+        {status === 'error' && <Button size="sm" type="button" variant="ghost" onClick={() => retry(n => n + 1)}>{t('Retry')}</Button>}
       </div>}
     </div>
   </div>;

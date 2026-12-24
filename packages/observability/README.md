@@ -26,7 +26,8 @@ Configure on the `api` service (never baked as `VITE_*` build-time variables):
 - `SENTRY_WEB_DSN`: Public Sentry DSN (`https://...`, or loopback `http://...` in local tests). Empty disables web Sentry completely.
 - `SENTRY_ENVIRONMENT`: Deployment environment label (defaults to `NODE_ENV`).
 - `SENTRY_RELEASE`: Release label (defaults to `openmotion@<package.version>`).
-- `SENTRY_TRACES_SAMPLE_RATE`: Performance trace sample rate in `[0, 1]` (default `0.1`; `0` disables traces while keeping error capture).
+- `SENTRY_TRACES_SAMPLE_RATE`: Performance trace sample rate in `[0, 1]` (default `0`; Sentry performance traces disabled by default while keeping `traceparent` propagation and error capture).
+- `SENTRY_ERROR_SAMPLE_RATE`: Non-fatal error sample rate in `[0, 1]` (default `0.1` in `production`, `1` in non-production; fatal render crashes stay 100% whenever `> 0`).
 
 ## SourceMap & Debug ID Pipeline
 

@@ -20,6 +20,7 @@ export function forwardCloudBridgeGenerationFinished(
       workType: event.workType,
       surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
       traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
+      ...(actor.isSynthetic ? { isSynthetic: true } : {}),
     },
     {
       generation_id: event.generationId,

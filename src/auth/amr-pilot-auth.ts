@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { CloudError } from '../contracts/errors.ts';
 import { AmrPilotAuthError, type AmrPilotAuthOperation as Operation } from './amr-pilot-auth-error.ts';
 import type { AppConfig } from '../infra/config.ts';
+import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC } from './session.ts';
+import type { AuthKeyValueCache } from './store.ts';
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const amrPilotIdentitySchema = z.object({ actor: id, workspace: id });
@@ -152,4 +154,33 @@ export function amrPilotAuthFromConfig(
     serviceToken: config.OPENGAME_INTERNAL_API_TOKEN,
     ...(fetchFn ? { fetch: fetchFn } : {}),
   });
+}
+
+/**
+ * Keeps the cached AMR pilot identity workspace aligned whenever a browser session switches
+ * or restores its active workspace. Best-effort / fail-open so cache failures never block auth.
+ */
+export async function syncAmrPilotSessionWorkspaceCache(
+  cache: AuthKeyValueCache | undefined,
+  sessionTokenHash: string,
+  externalWorkspaceId: string | null | undefined,
+): Promise<void> {
+  if (!cache || !sessionTokenHash) return;
+  const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
+  if (!externalWorkspaceId) {
+    await cache.del(pilotCacheKey).catch(() => {});
+    return;
+  }
+  const cachedPilotRaw = await cache.get(pilotCacheKey).catch(() => null);
+  if (!cachedPilotRaw) return;
+  try {
+    const parsed = amrPilotIdentitySchema.parse(JSON.parse(cachedPilotRaw));
+    await cache.set(
+      pilotCacheKey,
+      JSON.stringify({ ...parsed, workspace: externalWorkspaceId }),
+      DEFAULT_SESSION_TTL_SEC,
+    );
+  } catch {
+    await cache.del(pilotCacheKey).catch(() => {});
+  }
 }

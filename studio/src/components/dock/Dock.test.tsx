@@ -363,7 +363,7 @@ describe("a host's dock", () => {
     act(() => menu?.click());
     const items = [...host.querySelectorAll('[role="menuitemcheckbox"]')].map((i) => i.textContent);
     expect(items).toEqual(["Preview", "Timeline", "Assets", "Renders"]);
-    expect(host.querySelectorAll('[role="menuitemcheckbox"] [data-remix-icon="check-line"]')).toHaveLength(4);
+    expect(host.querySelectorAll('[role="menuitemcheckbox"] [data-odui-icon="check-line"]')).toHaveLength(4);
   });
 
   it("keeps its layout alone under its own key, never in Studio's preferences", () => {

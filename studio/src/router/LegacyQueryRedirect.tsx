@@ -68,7 +68,11 @@ export function resolveLegacyQueryRedirect(
   const mounted = gameShellTarget({ pathname: normalizedPath, search, hash });
   if (mounted) return mounted === current ? null : mounted;
   const gameTarget = gameBookmarkRedirect(normalizedPath, search, hash);
-  if (gameTarget || normalizedPath !== '/') return gameTarget;
+  if (gameTarget) return gameTarget;
+  if (normalizedPath === '/design/prototype' || normalizedPath === '/design/prototype/') {
+    return `/design${search}${hash}`;
+  }
+  if (normalizedPath !== '/') return null;
 
   const rawPage = query.get('page');
   if (rawPage !== null) {

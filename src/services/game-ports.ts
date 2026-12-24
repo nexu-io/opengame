@@ -10,9 +10,11 @@ import type {
 /**
  * Draft visibility policy for private game projects.
  * - `owner-only`: only the owning user may read or preview the draft.
+ * - `resource-visibility`: owner may always read; in a `team` workspace, members may also read
+ *   `visibility === 'team'` drafts, while `private` drafts and personal workspaces remain owner-only.
  * - `workspace-member`: any authenticated member of the owning workspace may read or preview the draft.
  */
-export type GameDraftVisibilityPolicy = 'owner-only' | 'workspace-member';
+export type GameDraftVisibilityPolicy = 'owner-only' | 'resource-visibility' | 'workspace-member';
 
 export type GamePlayKind = 'template' | 'project' | 'share';
 
@@ -150,6 +152,7 @@ export interface GameProjectRecord {
   readonly id: string;
   readonly workspaceId: string;
   readonly ownerUserId: string;
+  readonly visibility?: 'private' | 'team';
   readonly title: string;
   readonly description: string;
   readonly genre: GameGenre;
@@ -197,7 +200,7 @@ export interface GameShareSnapshotPort {
  */
 export function canReadGameDraft(
   auth: AuthContext | null | undefined,
-  project: Pick<GameProjectRecord, 'workspaceId' | 'ownerUserId'>,
+  project: Pick<GameProjectRecord, 'workspaceId' | 'ownerUserId' | 'visibility'>,
   policy: GameDraftVisibilityPolicy = 'workspace-member',
 ): boolean {
   if (!auth) return false;
@@ -205,6 +208,10 @@ export function canReadGameDraft(
   if (auth.workspaceId !== project.workspaceId) return false;
   if (policy === 'owner-only') {
     return auth.userId === project.ownerUserId;
+  }
+  if (policy === 'resource-visibility') {
+    if (auth.userId === project.ownerUserId) return true;
+    return auth.workspaceType === 'team' && project.visibility === 'team';
   }
   return true;
 }

@@ -46,7 +46,8 @@ For self-hosted and local API deployments, the following runtime settings are va
 | `SENTRY_WEB_DSN` | *(empty — disabled)* | Public Sentry DSN (`https://...`, or loopback `http://127.0.0.1:...` for local ingestion mocks). |
 | `SENTRY_ENVIRONMENT` | `NODE_ENV` | Sentry environment tag (`production`, `staging`, `development`, etc.). |
 | `SENTRY_RELEASE` | `<product>@<version>` | Release tag attached to events. Should match the release passed when uploading SourceMaps. |
-| `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | Browser performance trace sample rate (`0` to `1`). Set `0` to disable performance tracing while keeping error reporting. |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0` | Browser performance trace sample rate (`0` to `1`). Default `0` disables Sentry performance tracing while keeping error capture and `traceparent` propagation (backend OTLP/Tempo resamples browser `-00` traces per `OTEL_TRACES_SAMPLE_RATE`). |
+| `SENTRY_ERROR_SAMPLE_RATE` | *(empty → `0.1` prod / `1` non-prod)* | Non-fatal browser error sample rate (`0` to `1`). Fatal render crashes stay `100%` whenever `> 0`; `0` disables error reporting. |
 
 ### Local Development (`npm run dev`)
 
@@ -77,7 +78,8 @@ Set the values in [`deploy/k8s/configmap.yaml`](../deploy/k8s/configmap.yaml) (a
   SENTRY_WEB_DSN: "https://<public-key>@<sentry-host>/<project-id>"
   SENTRY_ENVIRONMENT: "production"
   SENTRY_RELEASE: "openmotion@<release-tag-or-sha>"
-  SENTRY_TRACES_SAMPLE_RATE: "0.1"
+  SENTRY_TRACES_SAMPLE_RATE: "0"
+  SENTRY_ERROR_SAMPLE_RATE: "0.1"
 ```
 
 ---

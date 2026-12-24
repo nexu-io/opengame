@@ -7,7 +7,7 @@ import { execute, pluginRoot } from '../hyperframes.ts';
 import { verificationBinaries } from '../scripts/verify-export.ts';
 import { AssetLibrary } from '../gateway/asset-library.ts';
 import { Phase1Service } from '../phase1.ts';
-import { phase1Tools, validateInput, phase1TransportTool, phase1McpCapabilities } from '../shared/phase1-tools.ts';
+import { normalizeToolInput, phase1Tools, validateInput, phase1TransportTool, phase1McpCapabilities } from '../shared/phase1-tools.ts';
 import { buildOpenMotionWebMcpTools } from '../shared/webmcp-tools.ts';
 import { transport } from './http.ts';
 import { gatewayFor } from '../gateway/service.ts';
@@ -39,6 +39,33 @@ test('preferred and compatible asset tools are discover save recovery and retain
     assert.throws(() => validateInput(tool.inputSchema, { action: 'retry_save', jobId: crypto.randomUUID() }), /INVALID_ARGUMENT/);
     assert.throws(() => validateInput(tool.inputSchema, { action: 'retry_save', requestId: 'save-only' }), /INVALID_ARGUMENT/);
     validateInput(tool.inputSchema, { action: 'retry_save', jobId: crypto.randomUUID(), requestId: 'save-only' });
+  }
+});
+
+test('overloaded asset actions ignore only nullish fields from the unused branch', () => {
+  const ref = { assetId: crypto.randomUUID(), versionId: crypto.randomUUID() };
+  const conversationId = crypto.randomUUID();
+  for (const [name, common, left, right] of [
+    ['openmotion_assets_use', { action: 'read' }, ref, { items: [ref] }],
+    ['openmotion_asset_manage', { action: 'read' }, ref, { items: [ref] }],
+    ['openmotion_asset_manage', { action: 'present_asset', conversationId }, ref, { path: 'models/hero.glb' }],
+    ['openmotion_asset_manage', { action: 'acquire_model', id: 'hero-model' }, { conversationId }, { projectId: 'hero-project' }],
+  ] as const) {
+    const schema = phase1Tools.find(tool => tool.name === name)!.inputSchema;
+    const label = `${name} ${common.action}`;
+    for (const [active, unused] of [[left, right], [right, left]] as const) {
+      const expected = { ...common, ...active };
+      for (const placeholder of [null, undefined]) {
+        const extra = Object.fromEntries(Object.keys(unused).map(key => [key, placeholder]));
+        const normalized = normalizeToolInput(schema, { ...expected, ...extra });
+        assert.deepEqual(normalized, expected, `${label} should omit ${Object.keys(extra)} set to ${placeholder}`);
+        validateInput(schema, normalized);
+      }
+    }
+    for (const invalid of [common, { ...common, ...left, ...right }]) {
+      assert.throws(() => validateInput(schema, normalizeToolInput(schema, invalid)),
+        { code: 'INVALID_ARGUMENT', validation_rule: 'invalid_combination' }, label);
+    }
   }
 });
 

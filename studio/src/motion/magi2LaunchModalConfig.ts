@@ -3,7 +3,7 @@ import type { EntitlementHookId } from '../../../tracking/events.ts';
 import type { Locale, Translate } from '../i18n/I18n';
 import {
   BLACK_FRIDAY_ENDS_AT,
-  BLACK_FRIDAY_STARTS_AT,
+  COUNTDOWN_CYCLE_ANCHOR_AT,
   COUNTDOWN_CYCLE_SECONDS,
   YEAR_END_CAMPAIGN,
   blackFridayActive,
@@ -298,8 +298,9 @@ export function readMagi2CountdownParts(
   forcePreview = false,
 ): readonly [number, number, number, number] {
   const totalLeftMs = Math.max(0, BLACK_FRIDAY_ENDS_AT - nowMs);
-  const elapsedMs = Math.max(0, nowMs - BLACK_FRIDAY_STARTS_AT);
-  let remMs = COUNTDOWN_CYCLE_MS - (elapsedMs % COUNTDOWN_CYCLE_MS);
+  const elapsedMs = nowMs - COUNTDOWN_CYCLE_ANCHOR_AT;
+  const inCycleMs = ((elapsedMs % COUNTDOWN_CYCLE_MS) + COUNTDOWN_CYCLE_MS) % COUNTDOWN_CYCLE_MS;
+  let remMs = COUNTDOWN_CYCLE_MS - inCycleMs;
   if (remMs <= 0) remMs = COUNTDOWN_CYCLE_MS;
   if (!forcePreview) {
     remMs = Math.min(remMs, totalLeftMs);

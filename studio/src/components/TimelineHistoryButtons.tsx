@@ -9,7 +9,7 @@ import { flatBtn, flatDisabled, flatIdle } from "./timelineToolbarStyles";
 import { Tooltip } from "./ui";
 import { clickMethod, noteHistoryTrigger } from "../motion/editorTracking";
 import { useMvpEditor } from "../motion/StudioHost";
-import { RemixIcon } from "../icons/RemixIcons";
+import { RiArrowGoBackLine, RiArrowGoForwardLine } from "open-design-ui/icons";
 
 interface HistoryButtonProps {
   action: "undo" | "redo";
@@ -37,7 +37,7 @@ function HistoryButton({ action, can, label, onClick }: HistoryButtonProps) {
           noteHistoryTrigger(clickMethod(event));
           void onClick?.();
         }}
-        icon={mvp ? <RemixIcon name={action === "undo" ? "arrow-go-back-line" : "arrow-go-forward-line"} size={16} /> : <Icon size={16} />}
+        icon={mvp ? (action === "undo" ? <RiArrowGoBackLine size={16} /> : <RiArrowGoForwardLine size={16} />) : <Icon size={16} />}
       />
     </Tooltip>
   );

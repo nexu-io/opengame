@@ -35,6 +35,11 @@ export type SavedProject = {
   title: string;
   titleKey?: 'OpenMotion Sample Video' | null;
   templateId?: string;
+  visibility?: 'private' | 'team';
+  ownerUserId?: string | null;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  isOwner?: boolean;
   createdAt?: number;
   openedAt?: number;
   trashedAt?: number;

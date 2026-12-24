@@ -18,6 +18,8 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
+import { useArtifactViewActive } from './ArtifactViewState';
+import { ProjectPresenceBar, ProjectVisibilityControl } from './ProjectCollabControls';
 import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
 import {
@@ -180,6 +182,52 @@ function WorkspaceHeaderActions() {
   return <>{chrome?.projectNavigation}<WorkspaceSaveStatus /></>;
 }
 
+function WorkspaceCollabActions() {
+  const chrome = useOptionalWorkspaceChrome();
+  const active = useArtifactViewActive();
+  const [busy, setBusy] = useState(false);
+  const [optimisticVisibility, setOptimisticVisibility] = useState<'private' | 'team' | null>(null);
+  const project = chrome?.workspace.projects.find(item => item.id === chrome.workspace.status?.projectId);
+  useEffect(() => {
+    setOptimisticVisibility(null);
+  }, [project?.id, project?.visibility]);
+  if (!project || !active) return null;
+  const effectiveVisibility = optimisticVisibility ?? project.visibility;
+  return (
+    <div className="om-motion-collab-group">
+      <ProjectPresenceBar
+        kind="motion"
+        projectId={project.id}
+        visibility={effectiveVisibility}
+        enabled={active}
+      />
+      <ProjectVisibilityControl
+        visibility={effectiveVisibility}
+        isOwner={project.isOwner !== false}
+        busy={busy}
+        onChangeVisibility={async (next) => {
+          if (busy) return;
+          setBusy(true);
+          try {
+            const res = await fetch(`/motion-api/projects/${encodeURIComponent(project.id)}/visibility`, {
+              method: 'PATCH',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ visibility: next }),
+            });
+            if (res.ok) {
+              setOptimisticVisibility(next);
+              chrome?.workspace.refreshCatalog();
+            }
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
 const ViewerHasLayoutMenu = createContext(false);
 
 function WorkspaceLayoutMenu() {
@@ -220,7 +268,7 @@ export const motionEditorHost: StudioHost = {
   projectLabel: <WorkspaceProject />,
   communityAction: <></>,
   historyActions: <WorkspaceHistoryActions />,
-  previewAction: <></>,
+  previewAction: <WorkspaceCollabActions />,
   windowMenu: <WorkspaceLayoutMenu />,
   projectAction: <ProjectAgentAction />,
   themeToggle: false,

@@ -351,18 +351,19 @@ describe("AudioFxGroup carve", () => {
       "fx-chain": carvedChain,
       "fx-carve": carveOn,
     });
-    const dial = host.querySelector<HTMLInputElement>(".hf-fx-carve input[type=range]");
-    expect(dial).not.toBeNull();
+    const control = host.querySelector<HTMLElement>(".hf-fx-carve [data-slider-control]");
+    expect(control).not.toBeNull();
+    control!.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
     act(() => {
-      // React's value tracker swallows a plain assignment, so go through the
-      // prototype setter the way the other panel tests do.
-      // A different value than the carve holds; setting the same one is not a change.
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(dial, "0.8");
-      dial?.dispatchEvent(new Event("input", { bubbles: true }));
+      control!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 50, button: 0 }));
+      control!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 80, buttons: 1 }));
     });
     expect(onSetAttributeLive.mock.calls.map((c) => c[0])).toEqual(["data-fx-carve"]);
     expect(onSetAttributeQuiet.mock.calls.some((c) => c[0] === "data-fx-carve")).toBe(false);
-    act(() => dial?.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })));
+    act(() => {
+      control!.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, buttons: 0 }));
+    });
     expect(onSetAttributeQuiet.mock.calls.some((c) => c[0] === "data-fx-carve")).toBe(true);
   });
 
@@ -999,15 +1000,20 @@ describe("AudioFxGroup dynamic carve", () => {
       start: "0",
     });
     document.getElementById("vo")!.setAttribute("src", "voice.wav");
-    const dial = host.querySelector<HTMLInputElement>(".hf-fx-carve input[type=range]")!;
+    const control = host.querySelector<HTMLElement>(".hf-fx-carve [data-slider-control]")!;
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
     await act(async () => {
-      for (const v of ["0.4", "0.6", "0.8"]) {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(dial, v);
-        dial.dispatchEvent(new Event("input", { bubbles: true }));
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 25, button: 0 }));
+      for (const x of [40, 60, 80]) {
+        control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: x, buttons: 1 }));
       }
     });
     expect(onSetAttributeLive.mock.calls.every((c) => c[0] === "data-fx-carve")).toBe(true);
     expect(onSetAttributeQuiet.mock.calls.some((c) => c[0] === "data-fx-chain")).toBe(false);
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 80, buttons: 0 }));
+    });
   });
 
   describe("on each clip's own clock", () => {
@@ -1472,7 +1478,7 @@ describe("AudioFxGroup carve module readouts", () => {
     });
     const mixRow = rowFor(host, plainLabel("delay", "mix"));
     const number = mixRow?.querySelector<HTMLInputElement>(".hf-fx-number");
-    const slider = mixRow?.querySelector<HTMLInputElement>(".hf-fx-slider");
+    const slider = mixRow?.querySelector<HTMLInputElement>('.hf-fx-slider input[type="range"]');
     expect(number?.disabled).toBe(true); // the lane owns it
 
     seek(1); // a quarter along a 0 → 1 ramp
@@ -2270,7 +2276,7 @@ describe("AudioFxGroup while the carve is measuring", () => {
       // The bed carves itself against its one candidate, which starts the
       // decode — and the whole rack goes read-only until it lands.
       expect(hang).toHaveBeenCalled();
-      const controls = Array.from(host.querySelectorAll<HTMLInputElement>(".hf-fx-slider"));
+      const controls = Array.from(host.querySelectorAll<HTMLInputElement>('.hf-fx-slider input[type="range"]'));
       expect(controls.length).toBeGreaterThan(0);
       expect(controls.every((c) => c.disabled)).toBe(true);
     } finally {

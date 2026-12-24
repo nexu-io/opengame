@@ -126,7 +126,7 @@ it('renders curated Seedance 2.5 and GPT Image 2.0 showcase galleries with light
     const kindBadge = cards[0].querySelector<HTMLElement>('.om-hub-showcase-kind')!;
     expect(kindBadge).not.toBeNull();
     expect(kindBadge.dataset.kind).toBe(expectedKind);
-    expect(kindBadge.querySelector('svg')?.getAttribute('data-remix-icon')).toBe(expectedKind === 'video' ? 'movie-line' : 'image-line');
+    expect(kindBadge.querySelector('svg')?.getAttribute('data-odui-icon')).toBe(expectedKind === 'video' ? 'movie-line' : 'image-line');
 
     const remix = cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!;
     const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });

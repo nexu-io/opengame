@@ -205,13 +205,20 @@ test('checkReleaseLocks accepts pinned npm package aliases and rejects floating 
       }
     }
   }
+  const aliasSpec = 'npm:open-design-ui@0.3.0';
+  pinned.devDependencies['test-ui-alias'] = aliasSpec;
+  pinnedLock.packages[''].devDependencies['test-ui-alias'] = aliasSpec;
+  pinnedLock.packages['node_modules/test-ui-alias'] = {
+    name: 'open-design-ui',
+    version: '0.3.0',
+  };
   checkReleaseLocks(pinned, pinnedLock, runtime);
   const floatingAlias = structuredClone(pinned), floatingAliasLock = structuredClone(pinnedLock);
-  floatingAlias.devDependencies['open-design-ui-tabs'] = 'npm:open-design-ui@^0.2.2';
-  floatingAliasLock.packages[''].devDependencies['open-design-ui-tabs'] = 'npm:open-design-ui@^0.2.2';
+  floatingAlias.devDependencies['test-ui-alias'] = 'npm:open-design-ui@^0.3.0';
+  floatingAliasLock.packages[''].devDependencies['test-ui-alias'] = 'npm:open-design-ui@^0.3.0';
   assert.throws(() => checkReleaseLocks(floatingAlias, floatingAliasLock, runtime), /exact npm/);
   const wrongTargetLock = structuredClone(pinnedLock);
-  wrongTargetLock.packages['node_modules/open-design-ui-tabs'].name = 'other-ui';
+  wrongTargetLock.packages['node_modules/test-ui-alias'].name = 'other-ui';
   assert.throws(() => checkReleaseLocks(pinned, wrongTargetLock, runtime), /Resolved npm package/);
 });
 

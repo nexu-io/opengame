@@ -205,8 +205,24 @@
 .hf-tooltip-motion[data-instant] { transition-duration: 0ms; }
 .hf-floating-motion[data-preview-state="open"] { opacity: 1; scale: 1; transform: none; }
 
+/* Imperative right-click context menus dismiss via capture-phase pointerdown
+ * without a Base UI ContextMenuTrigger; keep Base UI's InternalBackdrop
+ * pass-through so a second right-click or outside press reaches the canvas/timeline. */
+[data-base-ui-portal]:has(> .hf-positioned-context-menu-positioner) > [role="presentation"][data-base-ui-inert] {
+  pointer-events: none;
+}
+
 /* Native and custom dialogs share the same entrance without changing placement.
  * Scale is separate from translate so centered dialogs keep their centering. */
+/* Studio shell chrome (headers, sidebars, drawers) uses z-60..z-120; align
+ * open-design-ui/modal with .om-settings-backdrop (150) / .om-settings-dialog (151)
+ * while remaining below popovers, tooltips, and context menus (z-200). */
+:root[data-motion-ui] [data-slot="modal-backdrop"] {
+  z-index: 150;
+}
+:root[data-motion-ui] [data-slot="modal-panel"][data-odui-component="modal"] {
+  z-index: 151;
+}
 :root[data-motion-ui] :is(dialog, [role="dialog"], [role="alertdialog"]):not(.hf-floating-motion):not(.motion-sidebar-drawer) {
   opacity: 1;
   scale: 1;

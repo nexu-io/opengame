@@ -242,6 +242,7 @@ export async function commitLocalFileToLibrary(params: {
   sha256: string;
   sizeBytes: number;
   contentType: string;
+  requestId?: string;
 }): Promise<LibraryFileLocation> {
   if (params.library.putFile) {
     return params.library.putFile({
@@ -253,6 +254,7 @@ export async function commitLocalFileToLibrary(params: {
       sha256: params.sha256,
       sizeBytes: params.sizeBytes,
       contentType: params.contentType,
+      ...(params.requestId ? { requestId: params.requestId } : {}),
     });
   }
   return params.library.put({
@@ -262,5 +264,6 @@ export async function commitLocalFileToLibrary(params: {
     filename: params.filename,
     body: await readFile(params.filePath),
     contentType: params.contentType,
+    ...(params.requestId ? { requestId: params.requestId } : {}),
   });
 }

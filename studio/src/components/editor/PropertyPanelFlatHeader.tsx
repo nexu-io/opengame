@@ -1,5 +1,4 @@
 import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { HiddenToggleIcon, hiddenToggleVerb } from "../../player/components/hiddenToggle";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
@@ -13,6 +12,7 @@ const ICON_COLOR_BY_KIND = {
 } as const;
 
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
+import { RiShape2Line } from "open-design-ui/icons";
 
 export function PropertyPanelFlatHeader({
   name,
@@ -65,7 +65,7 @@ export function PropertyPanelFlatHeader({
               track("button", "Ungroup");
               onUngroup?.();
             }}
-            icon={<RemixIcon name="shape-2-line" size={14} />}
+            icon={<RiShape2Line size={14} />}
           />
         )}
         {onToggleHidden && (

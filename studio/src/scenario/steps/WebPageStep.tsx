@@ -35,6 +35,7 @@ import type { StepProps } from '../stepContract';
 import { BindingSlot } from './BindingSlot';
 import { StepCapabilityBar, StepMediaOutputs } from './StepCapabilityBar';
 import { copyText, extractErrorMessage, isScenarioConflictError } from './stepUtils';
+import { RiAddLine, RiApps2Line, RiArrowDownSLine, RiArrowRightLine, RiArrowRightSLine, RiCheckLine, RiDownload2Line, RiExternalLinkLine, RiFileImageLine, RiGridLine, RiLayoutLine, RiLink, RiPlugLine, RiRefreshLine, RiSparklingLine } from 'open-design-ui/icons';
 
 function targetToValue(target: HtmlImageTarget): string {
   return target.kind === 'slot' ? `slot:${target.slot}` : `img:${target.index}`;
@@ -534,19 +535,19 @@ export function WebPageStep({
 
   const exportMenuExtras = project ? (
     <>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={() => void handleDownloadDesign('html')}>
+      <MenuItem icon={<RiDownload2Line size={14} />} onClick={() => void handleDownloadDesign('html')}>
         {t('Download HTML')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={() => void handleDownloadDesign('zip')}>
+      <MenuItem icon={<RiDownload2Line size={14} />} onClick={() => void handleDownloadDesign('zip')}>
         {t('Download ZIP')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="link" size={14} />} onClick={() => void handleCopyPreviewUrl()}>
+      <MenuItem icon={<RiLink size={14} />} onClick={() => void handleCopyPreviewUrl()}>
         {t('Copy preview URL')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="external-link-line" size={14} />} onClick={() => nav.openDesignProject(project.id)}>
+      <MenuItem icon={<RiExternalLinkLine size={14} />} onClick={() => nav.openDesignProject(project.id)}>
         {t('Open in Design editor')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="plug-line" size={14} />} onClick={() => void handleCopyAgentDesignPrompt()}>
+      <MenuItem icon={<RiPlugLine size={14} />} onClick={() => void handleCopyAgentDesignPrompt()}>
         MCP
       </MenuItem>
     </>
@@ -568,9 +569,9 @@ export function WebPageStep({
             message={t('Create the page in {step} first.', { step: linkedTitle })}
             description={t('Once the landing page exists, return here to embed images as versioned local assets.')}
           />
-          <Button
+          <Button size="sm"
             variant="primary"
-            icon={<RemixIcon name="arrow-right-line" size={14} />}
+            icon={<RiArrowRightLine size={14} />}
             onClick={() => nav.selectStep(linkedStepId)}
           >
             {t('Go to {step}', { step: linkedTitle })}
@@ -599,7 +600,7 @@ export function WebPageStep({
           <div className="om-brief-composer-head">
             <div className="om-brief-composer-lead">
               <span className="om-brief-composer-icon" data-tone="web-page" aria-hidden="true">
-                <RemixIcon name="layout-line" size={16} />
+                <RiLayoutLine size={16} />
               </span>
               <div>
                 <h3 className="om-step-section-title">{t('Describe your page')}</h3>
@@ -631,12 +632,12 @@ export function WebPageStep({
                   <Button
                     key={chip.id}
                     variant={activeChip ? 'secondary' : 'ghost'}
-                    size="sm"
+                    size="xs"
                     className="om-brief-preset-chip"
                     data-tone="web-page"
                     data-active={activeChip ? 'true' : undefined}
                     aria-pressed={activeChip}
-                    icon={<RemixIcon name={activeChip ? 'check-line' : 'add-line'} size={13} />}
+                    icon={(activeChip ? <RiCheckLine size={13} /> : <RiAddLine size={13} />)}
                     onClick={() => {
                       setPromptTouched(true);
                       setPagePrompt(prev => {
@@ -671,16 +672,16 @@ export function WebPageStep({
           <div className="om-brief-composer-bar">
             <Button
               variant="secondary"
-              size="sm"
-              icon={<RemixIcon name="plug-line" size={14} />}
+              size="xs"
+              icon={<RiPlugLine size={14} />}
               onClick={() => void handleCopyAgentDesignPrompt()}
             >
               {t('Design via MCP')}
             </Button>
             <Button
               variant="primary"
-              size="sm"
-              icon={<RemixIcon name="sparkling-line" size={14} />}
+              size="xs"
+              icon={<RiSparklingLine size={14} />}
               loading={creatingMode === 'starter'}
               disabled={creatingMode !== null}
               onClick={() => void handleCreateStarter()}
@@ -716,7 +717,7 @@ export function WebPageStep({
             <div className="om-step-section-head">
               <div className="om-brief-composer-lead">
                 <span className="om-brief-composer-icon" data-tone="web-page" aria-hidden="true">
-                  <RemixIcon name="grid-line" size={16} />
+                  <RiGridLine size={16} />
                 </span>
                 <div>
                   <h3 className="om-step-section-title">{t('Or pick a starting layout')}</h3>
@@ -726,8 +727,8 @@ export function WebPageStep({
               {(hasMoreTemplates || showAllTemplates) && (
                 <Button
                   variant="ghost"
-                  size="sm"
-                  icon={<RemixIcon name="apps-2-line" size={14} />}
+                  size="xs"
+                  icon={<RiApps2Line size={14} />}
                   onClick={() => setShowAllTemplates(prev => !prev)}
                 >
                   {showAllTemplates
@@ -739,7 +740,7 @@ export function WebPageStep({
             {templatesError ? (
               <div className="om-step-inline-error">
                 <span>{t('Could not load Design templates.')}</span>
-                <Button variant="ghost" size="sm" onClick={() => void loadTemplatesAndProjects()}>{t('Retry')}</Button>
+                <Button variant="ghost" size="xs" onClick={() => void loadTemplatesAndProjects()}>{t('Retry')}</Button>
               </div>
             ) : templatesLoading ? (
               <div className="om-step-template-grid">
@@ -779,10 +780,10 @@ export function WebPageStep({
           <section className="om-step-disclosure" aria-label={t('Link an existing Design project')}>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               className="om-step-disclosure-trigger"
               aria-expanded={linkProjectExpanded}
-              icon={<RemixIcon name={linkProjectExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
+              icon={(linkProjectExpanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />)}
               onClick={() => setLinkProjectExpanded(prev => !prev)}
             >
               <span>
@@ -794,7 +795,7 @@ export function WebPageStep({
                 <div className="om-step-section-head">
                   <div className="om-brief-composer-lead">
                     <span className="om-brief-composer-icon" data-tone="web-page" aria-hidden="true">
-                      <RemixIcon name="link" size={16} />
+                      <RiLink size={16} />
                     </span>
                     <div>
                       <h3 className="om-step-section-title">{t('Link an existing Design project')}</h3>
@@ -811,7 +812,7 @@ export function WebPageStep({
                   />
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     loading={creatingMode === 'link'}
                     disabled={!selectedExistingId || creatingMode !== null}
                     onClick={() => void handleLinkExisting()}
@@ -848,7 +849,7 @@ export function WebPageStep({
               <Button
                 key={vp.id}
                 variant={viewportId === vp.id ? 'secondary' : 'ghost'}
-                size="sm"
+                size="xs"
                 aria-pressed={viewportId === vp.id}
                 icon={<RemixIcon name={vp.icon} size={14} />}
                 onClick={() => setViewportId(vp.id)}
@@ -858,26 +859,26 @@ export function WebPageStep({
             ))}
           </div>
           <IconButton
-            size="sm"
+            size="xs" className="size-ctl-sm"
             variant="ghost"
             aria-label={t('Reload preview')}
-            icon={<RemixIcon name="refresh-line" size={14} />}
+            icon={<RiRefreshLine size={14} />}
             onClick={() => void loadLinkedProject(designProjectId)}
           />
         </div>
         <div className="om-step-toolbar-group">
           <Button
             variant="secondary"
-            size="sm"
-            icon={<RemixIcon name="external-link-line" size={14} />}
+            size="xs"
+            icon={<RiExternalLinkLine size={14} />}
             onClick={() => nav.openDesignProject(designProjectId)}
           >
             {t('Open in Design editor')}
           </Button>
           <Button
             variant="ghost"
-            size="sm"
-            icon={<RemixIcon name="plug-line" size={14} />}
+            size="xs"
+            icon={<RiPlugLine size={14} />}
             onClick={() => void handleCopyAgentDesignPrompt()}
           >
             {t('Design via MCP')}
@@ -890,7 +891,7 @@ export function WebPageStep({
         {projectError ? (
           <div className="om-step-inline-error">
             <span>{projectError}</span>
-            <Button variant="ghost" size="sm" onClick={() => void loadLinkedProject(designProjectId)}>{t('Retry')}</Button>
+            <Button variant="ghost" size="xs" onClick={() => void loadLinkedProject(designProjectId)}>{t('Retry')}</Button>
           </div>
         ) : projectLoading && !project ? (
           <Skeleton className="om-step-iframe-skeleton" />
@@ -916,7 +917,7 @@ export function WebPageStep({
         <div className="om-step-section-head">
           <div className="om-brief-composer-lead">
             <span className="om-brief-composer-icon" data-tone="image" aria-hidden="true">
-              <RemixIcon name="file-image-line" size={16} />
+              <RiFileImageLine size={16} />
             </span>
             <div>
               <h3 className="om-step-section-title">{t('Embed images into this page')}</h3>
@@ -926,8 +927,8 @@ export function WebPageStep({
           {boundImages.length > 0 && (
             <Button
               variant="primary"
-              size="sm"
-              icon={<RemixIcon name="file-image-line" size={14} />}
+              size="xs"
+              icon={<RiFileImageLine size={14} />}
               loading={embeddingAll}
               disabled={!project || embeddingId !== null || embeddingAll}
               onClick={() => void handleEmbedAll()}
@@ -967,7 +968,7 @@ export function WebPageStep({
                   </div>
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     loading={embeddingId === item.id}
                     disabled={!project || embeddingAll || embeddingId !== null}
                     onClick={() => void handleEmbedSingle(item.id, idx)}

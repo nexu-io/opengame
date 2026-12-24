@@ -388,12 +388,12 @@ describe("Popover", () => {
     };
     renderOpen(false);
     await settle();
-    expect(one("[role=dialog]", "popup").querySelector("svg")).toBeNull();
+    expect(one("[role=dialog]", "popup").querySelector('[data-slot="popover-arrow"]')).toBeNull();
     cleanupMounted();
 
     renderOpen(true);
     await settle();
-    const arrow = one("[role=dialog] svg", "arrow").parentElement!;
+    const arrow = one('[role=dialog] [data-slot="popover-arrow"]', "arrow");
     expect(arrow.getAttribute("data-side")).toBe("bottom");
   });
 });

@@ -43,7 +43,7 @@ export function StepVideoPreview({ src, active, label }: { src: string; active: 
     return (
       <div className="om-step-inline-error" role="status">
         <span>{t('Video preview unavailable.')}</span>
-        <Button variant="ghost" size="sm" onClick={() => setFailed(false)}>{t('Retry')}</Button>
+        <Button variant="ghost" size="xs" onClick={() => setFailed(false)}>{t('Retry')}</Button>
       </div>
     );
   }

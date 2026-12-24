@@ -29,7 +29,8 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       await a.place({ id: gameId, title: 'Mine' }, '/unused');
       await theirs.place({ id: gameId, title: 'Theirs' }, '/unused');
       await assert.rejects(b.place({ id: gameId, title: 'Again' }, '/unused'), 'a game is placed once');
-      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Mine' });
+      const ownerFields = { visibility: 'private', ownerUserId: owner.userId, ownerName: owner.userId, ownerAvatarUrl: null, isOwner: true };
+      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Mine', ...ownerFields });
       assert.deepEqual(await b.ids(), [gameId]);
       assert.deepEqual(await createPgGameStores(handle.db).ownersOf(gameId),
         [owner, other].sort((x, y) => x.userId.localeCompare(y.userId)));
@@ -39,9 +40,9 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       await a.save({ ...readByA, status: 'ready' }, readByA);
       await assert.rejects(b.save({ ...readByB, title: 'Stale' }, readByB), { code: GAME_SAVE_CONFLICT });
       await a.save({ ...readByA, status: 'ready', title: 'Again' }, readByA);
-      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Again', status: 'ready' }, 'a save counts as a read of what it saved');
+      assert.deepEqual(await b.read(gameId), { id: gameId, title: 'Again', status: 'ready', ...ownerFields }, 'a save counts as a read of what it saved');
       await b.save({ id: gameId, title: 'Renamed', unicode: 'a\u0000b' });
-      assert.deepEqual(await a.read(gameId), { id: gameId, title: 'Renamed', unicode: 'ab' }, 'text jsonb refuses is cleaned');
+      assert.deepEqual(await a.read(gameId), { id: gameId, title: 'Renamed', unicode: 'ab', ...ownerFields }, 'text jsonb refuses is cleaned');
       assert.equal((await theirs.read(gameId))?.title, 'Theirs');
       await a.remove(gameId);
       assert.equal(await b.read(gameId), null);
@@ -146,6 +147,118 @@ test('PostgreSQL game store: games per person, exactly-once receipts and one del
       });
       assert.equal((await a.readCompletion(turnKey))?.callerRequestId, 'req-first');
       assert.equal((await a.read(turnGameId))?.title, 'First Attempt');
+    } finally {
+      await handle.close();
+    }
+  });
+
+test('PostgreSQL game store (OPEND-8266): team workspace games are shared across teammates with visibility isolation and Shelf receipt access',
+  { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
+    const { createDbHandle } = await import('../../src/db/client.ts');
+    const { runMigrations } = await import('../../src/db/migrate.ts');
+    const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL!;
+    await runMigrations({ connectionString });
+    const handle = createDbHandle({ connectionString });
+    const workspaceId = randomUUID();
+    const creator = { workspaceId, userId: randomUUID() };
+    const teammate = { workspaceId, userId: randomUUID() };
+    const admin = { workspaceId, userId: randomUUID() };
+    const { pool } = handle;
+    try {
+      for (const userId of [creator.userId, teammate.userId, admin.userId]) {
+        await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [userId, userId]);
+      }
+      await pool.query(
+        `INSERT INTO workspaces(id,slug,name,owner_user_id,workspace_type) VALUES($1,$2,$2,$3,'team')`,
+        [workspaceId, `team-${workspaceId.slice(0, 8)}`, creator.userId],
+      );
+
+      const stores = createPgGameStores(handle.db);
+      const storeA = stores.forOwner(creator);
+      const storeB = stores.forOwner(teammate);
+
+      // 1. Creator A creates a game in a team workspace with a Shelf creation receipt -> defaults to visibility='team'.
+      const gameId = randomUUID();
+      const receiptKey = 'd'.repeat(64);
+      const intent = { fingerprint: 'team-fp', gameId, shelfRequestId: 'shelf-team-1' };
+      await storeA.installIntent(receiptKey, intent);
+      await storeA.complete(
+        receiptKey,
+        { ...intent, attemptId: 'att-team-1', result: { game: { id: gameId, shelfProjectId: 'sh_1', shelfRevision: 'r1' } } },
+        { id: gameId, title: 'Shared Racing', source: 'mine', shelfProjectId: 'sh_1', shelfRevision: 'r1', shelfRemixReceiptKey: receiptKey },
+        '/unused',
+      );
+
+      // 2. Teammate B lists, reads, and verifies Shelf receipt of the shared team game,
+      //    but cannot mutate or delete A's original in place (aligned with Design, review #04/#05).
+      assert.deepEqual(await storeB.ids(), [gameId]);
+      const readByB = await storeB.read(gameId);
+      assert.equal(readByB?.title, 'Shared Racing');
+      assert.equal((await storeB.readIntent(receiptKey))?.shelfRequestId, 'shelf-team-1');
+      assert.equal((await storeB.readCompletion(receiptKey))?.attemptId, 'att-team-1');
+      await assert.rejects(storeB.save({ ...readByB!, title: 'Teammate Overwrite' }, readByB!), {
+        code: 'FORBIDDEN',
+      });
+      await assert.rejects(storeB.remove(gameId), { code: 'FORBIDDEN' });
+
+      // Owner A updates their own game with optimistic concurrency.
+      const readByA1 = (await storeA.read(gameId))!;
+      const readByA2 = (await storeA.read(gameId))!;
+      await storeA.save({ ...readByA1, title: 'Shared Racing v2' }, readByA1);
+      await assert.rejects(storeA.save({ ...readByA2, title: 'Stale' }, readByA2), { code: GAME_SAVE_CONFLICT });
+      assert.equal((await storeB.read(gameId))?.title, 'Shared Racing v2');
+
+      // 2b. Concurrent teammate creation colliding on the same shared gameId rolls back (review #05).
+      const collidingReceiptKey = 'e'.repeat(64);
+      const collidingIntent = { fingerprint: 'collide-fp', gameId, shelfRequestId: 'shelf-collide-1' };
+      await storeB.installIntent(collidingReceiptKey, collidingIntent);
+      await assert.rejects(
+        storeB.complete(
+          collidingReceiptKey,
+          { ...collidingIntent, attemptId: 'att-collide-1', result: { game: { id: gameId } } },
+          { id: gameId, title: 'Colliding Game', source: 'mine' },
+          '/unused',
+        ),
+        { code: GAME_RECEIPT_CONFLICT },
+      );
+      assert.equal(await storeB.readCompletion(collidingReceiptKey), undefined);
+
+      // 2c. Legacy / old-pod raw SQL insert without visibility column defaults to 'private' (review #10).
+      const legacyGameId = randomUUID();
+      await pool.query(
+        `INSERT INTO games(workspace_id, user_id, game_id, data) VALUES($1, $2, $3, $4::jsonb)`,
+        [workspaceId, creator.userId, legacyGameId, JSON.stringify({ id: legacyGameId, title: 'Legacy Solo' })],
+      );
+      assert.equal(await storeB.read(legacyGameId), null);
+      assert.equal((await storeA.read(legacyGameId))?.title, 'Legacy Solo');
+
+      // 3. Non-owner teammate cannot change creator's visibility; owner can switch to private.
+      const deniedB = await stores.updateVisibility!(workspaceId, teammate.userId, gameId, 'private', {
+        workspaceType: 'team',
+        canManageOthers: false,
+      });
+      assert.equal(deniedB, null);
+
+      const madePrivate = await stores.updateVisibility!(workspaceId, creator.userId, gameId, 'private', {
+        workspaceType: 'team',
+        canManageOthers: false,
+      });
+      assert.equal(madePrivate?.visibility, 'private');
+
+      // 4. Once private, teammate B can no longer list, read, or read Shelf receipts for A's game.
+      assert.deepEqual(await storeB.ids(), []);
+      assert.equal(await storeB.read(gameId), null);
+      assert.equal(await storeB.readIntent(receiptKey), undefined);
+      assert.equal(await storeB.readCompletion(receiptKey), undefined);
+      assert.equal((await storeA.read(gameId))?.title, 'Shared Racing v2');
+
+      // 5. Creator switches back to team; teammate B can see it again.
+      const madeTeam = await stores.updateVisibility!(workspaceId, creator.userId, gameId, 'team', {
+        workspaceType: 'team',
+        canManageOthers: false,
+      });
+      assert.equal(madeTeam?.visibility, 'team');
+      assert.deepEqual(await storeB.ids(), [gameId]);
     } finally {
       await handle.close();
     }

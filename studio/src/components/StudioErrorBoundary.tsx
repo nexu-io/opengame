@@ -48,8 +48,8 @@ function CrashScreen({ error, retry }: { error: Error; retry: () => void }) {
   return (
       <RecoveryScreen fullscreen title={t('Something went wrong')} message={error.message}
         feedback={host?.feedback !== false ? <CrashFeedbackPrompt /> : undefined}>
-        <Button variant="ghost" className="om-button h-auto" data-primary onClick={retry}>{t('Try again')}</Button>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => window.location.reload()}>{t('Reload Studio')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={retry}>{t('Try again')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => window.location.reload()}>{t('Reload Studio')}</Button>
       </RecoveryScreen>
   );
 }

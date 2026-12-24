@@ -5,12 +5,12 @@ import { FieldInput } from '../components/ui/FormField';
 import { POPUP_LAYER, popupSurface } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import { reportCommandPaletteOpened } from './pageTracking';
 import { CloudWorkspaceSearchResults, WorkspaceSearchResults } from './workspaceFeatureImports';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
+import { RiCloseLine, RiSearchLine } from 'open-design-ui/icons';
 
 export type SidebarSearchOptions = {
   visible: boolean;
@@ -100,7 +100,7 @@ export function SidebarSearch({ sidebar, close, initialOpenMethod, ...props }: W
         data-form-field="regular"
         onKeyDown={handleKeyDown}
       >
-        <RemixIcon name="search-line" size={16} />
+        <RiSearchLine size={16} />
         <FieldInput
           ref={inputRef}
           autoFocus
@@ -119,11 +119,11 @@ export function SidebarSearch({ sidebar, close, initialOpenMethod, ...props }: W
         />
         <IconButton
           type="button"
-          size="sm"
+          size="xs" className="size-ctl-sm"
           variant="ghost"
           aria-label={t('Close')}
           onClick={() => close(true)}
-          icon={<RemixIcon name="close-line" size={15} />}
+          icon={<RiCloseLine size={15} />}
         />
       </div>
       {query && (

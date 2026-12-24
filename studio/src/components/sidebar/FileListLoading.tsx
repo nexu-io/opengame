@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { Skeleton } from "../ui/Skeleton";
+import { RiErrorWarningLine } from "open-design-ui/icons";
 
 export function FileListLoading() {
   const { t } = useI18n();
@@ -24,12 +24,12 @@ export function FileListError({ onRetry }: { onRetry?: () => void | Promise<void
       className="flex h-full flex-1 items-center justify-center px-4 text-center"
     >
       <div className="motion-panel-empty-content">
-        <RemixIcon name="error-warning-line" size={18} />
+        <RiErrorWarningLine size={18} />
         <p>{t("Could not load project files")}</p>
         {onRetry && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             disabled={retrying}
             data-testid="file-list-retry"

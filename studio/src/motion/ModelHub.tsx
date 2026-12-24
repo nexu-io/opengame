@@ -10,11 +10,9 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
-import { MotionIcon } from './icons';
 import { GitHubLink } from './GitHubLink';
 import { useI18n } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
-import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAvatar } from './settingsPrimitives';
 import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
@@ -23,6 +21,7 @@ import { mediaLabels, sceneDestination, type StudioDestination } from './creativ
 import { hasOpenDesignPreviewForHub, selectModelForHub } from './creationModels';
 import type { GameCard } from '../../../shared/game-contract';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
+import { isNb3FreeView } from './useComposerGrant';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
@@ -42,6 +41,7 @@ import { setPendingAttribution, useCheckoutReturnRefresh } from './entitlementAt
 import { useTemplateImpressions } from './useTemplateImpressions';
 import { BackToExploreButton } from './BackToExploreButton';
 import { X_VIDEO_ESCAPE_EVENT, isXVideoUrl, xVideoDocument } from './xVideoEmbed';
+import { RiAccountCircleLine, RiArrowLeftSLine, RiArrowRightLine, RiArrowRightSLine, RiArrowRightUpLine, RiCheckboxCircleFill, RiCloseLine, RiFileCopyLine, RiImageLine, RiMovieLine, RiPlugLine, RiRouteLine, RiSearchLine, RiSparklingLine } from 'open-design-ui/icons';
 
 // Session-scoped showcase card impression deduplication keyed by `<hubId>:<selectedTag>`.
 // Persisting across remounts prevents bouncing between ModelHub and Studio from re-reporting the same fold.
@@ -462,9 +462,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   };
 
   const eyebrowText = t(hub.eyebrow);
-  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
-    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
-  );
+  const nb3FreeView = isNb3FreeView({ cloudWeb, hubId: hub.id, signedIn, gateway, account: account.account });
   const grant = account.account?.signupGrant;
   const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
     ? 'unknown' : signupGrantState(grant);
@@ -706,7 +704,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                                 data-kind={isVideo ? 'video' : 'image'}
                                 title={kindLabel}
                               >
-                                <RemixIcon name={isVideo ? 'movie-line' : 'image-line'} size={11} />
+                                {isVideo ? <RiMovieLine size={11} /> : <RiImageLine size={11} />}
                               </span>
                             </Button>
                             {playingHoverVideo && item.video && (
@@ -723,7 +721,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                                 onClick={() => launchShowcaseRemix(item, 'hub_videos', itemPosition)}
                               >
                                 <span>{t('Remix this')}</span>
-                                <RemixIcon name="arrow-right-up-line" size={13} />
+                                <RiArrowRightUpLine size={13} />
                               </Button>
                             </div>
                           </div>
@@ -735,7 +733,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               </div>
             ) : (
               <div className="om-hub-showcase-empty">
-                <RemixIcon name={hub.primaryDestination?.scene.modality === 'video' ? 'movie-line' : 'image-line'} size={24} />
+                {hub.primaryDestination?.scene.modality === 'video' ? <RiMovieLine size={24} /> : <RiImageLine size={24} />}
                 <strong>{t('Templates coming soon')}</strong>
                 <p>{t('Curated {model} templates will appear here soon. You can start creating in the studio right now.', { model: hub.latestModel })}</p>
                 {hub.primaryDestination && (
@@ -808,7 +806,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                     aria-label={t('Previous showcase')}
                     onClick={() => stepCase(-1)}
                   >
-                    <RemixIcon name="arrow-left-s-line" size={22} />
+                    <RiArrowLeftSLine size={22} />
                   </Button>
                 )}
 
@@ -881,7 +879,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                               aria-label={t('Previous showcase')}
                               onClick={() => stepCase(-1)}
                             >
-                              <RemixIcon name="arrow-left-s-line" size={18} />
+                              <RiArrowLeftSLine size={18} />
                             </Button>
                             <Button
                               type="button"
@@ -890,7 +888,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                               aria-label={t('Next showcase')}
                               onClick={() => stepCase(1)}
                             >
-                              <RemixIcon name="arrow-right-s-line" size={18} />
+                              <RiArrowRightSLine size={18} />
                             </Button>
                           </div>
                         )}
@@ -901,7 +899,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                           aria-label={t('Close preview')}
                           onClick={() => setActiveCaseId(null)}
                         >
-                          <RemixIcon name="close-line" size={18} />
+                          <RiCloseLine size={18} />
                         </Button>
                       </div>
                     </div>
@@ -920,7 +918,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                             rel="noopener noreferrer"
                           >
                             <span>{activeCase.author}</span>
-                            <RemixIcon name="arrow-right-up-line" size={12} />
+                            <RiArrowRightUpLine size={12} />
                           </a>
                         )}
                       </div>
@@ -930,7 +928,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                       <div className="om-hub-lightbox-prompt-head">
                         <span>{t('Prompt')}</span>
                         <Button type="button" variant="plain" className="om-hub-lightbox-copy" onClick={handleCopyPrompt}>
-                          <RemixIcon name="file-copy-line" size={13} />
+                          <RiFileCopyLine size={13} />
                           <span>{t('Copy')}</span>
                         </Button>
                       </div>
@@ -974,7 +972,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                     aria-label={t('Next showcase')}
                     onClick={() => stepCase(1)}
                   >
-                    <RemixIcon name="arrow-right-s-line" size={22} />
+                    <RiArrowRightSLine size={22} />
                   </Button>
                 )}
               </div>
@@ -992,7 +990,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     <div className="om-gallery-sticky-header"><header className="om-gallery-header">
       <div className="om-gallery-wordmark"><BackToExploreButton onClick={() => { track('hub_header', 'back_to_explore'); onExplore(); }} /><span className="om-gallery-page-label">{hub.latestModel}</span></div>
       <div className="om-control-row om-gallery-header-actions">
-        <label className="om-field om-search-field"><MotionIcon name="search" size={16} /><input ref={search} type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} onFocus={() => track('hub_header', 'search_focus')}
+        <label className="om-field om-search-field"><RiSearchLine size={16} className="motion-icon" /><input ref={search} type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} onFocus={() => track('hub_header', 'search_focus')}
           placeholder={t('Search videos, creators, scenes…')} aria-label={t('Search videos')} /><kbd>{searchShortcut}</kbd></label>
         <GitHubLink className="om-button" />
       </div>
@@ -1002,11 +1000,11 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     <header className="om-model-hub-hero">
       <img src={hub.poster} alt="" />
       <div className="om-model-hub-hero-copy">
-        <span className="om-model-hub-eyebrow"><RemixIcon name="sparkling-line" size={16} />{eyebrowText} · {hub.vendor}</span>
+        <span className="om-model-hub-eyebrow"><RiSparklingLine size={16} />{eyebrowText} · {hub.vendor}</span>
         <h1>{hub.latestModel}</h1>
         <p>{summaryText}</p>
         <div className="om-model-hub-actions">
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             data-primary="media"
@@ -1027,7 +1025,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
             }}
           >
             {t('Open in {studio}', { studio: t('Motion Studio') })}
-            <RemixIcon name="arrow-right-line" size={16} />
+            <RiArrowRightLine size={16} />
           </Button>
           {externalAgentSetup && (signedIn && mcpConnected ? (
             <Button
@@ -1040,11 +1038,11 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               }}
               title={t('Connect MCP')}
             >
-              <RemixIcon name="checkbox-circle-fill" size={16} />
+              <RiCheckboxCircleFill size={16} />
               {t('Connected to {provider}', { provider: gateway?.label ?? 'OpenDesign' })} · MCP
             </Button>
           ) : (
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => {
@@ -1053,13 +1051,13 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
                 else onProvider('opendesign');
               }}
             >
-              <RemixIcon name="plug-line" size={16} />
+              <RiPlugLine size={16} />
               {t('Connect MCP')}
             </Button>
           ))}
           {onStartScenario && (
-            <Button variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
-              <RemixIcon name="route-line" size={16} />{t('Start Gemini 4 Neon workflow')}
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
+              <RiRouteLine size={16} />{t('Start Gemini 4 Neon workflow')}
             </Button>
           )}
         </div>
@@ -1070,25 +1068,25 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
     <section aria-live="polite">
       <h2 className="om-subtitle">{t('Availability in OpenMotion')}</h2>
-      {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
+      {failed ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-featured-template-skeleton" />
         : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index + 1 }); onModel(model.id); }}>
             <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
-            <span><strong>{model.label}</strong><small>{model.provider} · {model.modelId}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
+            <span><strong>{model.label}</strong><small>{model.provider} · {model.modelId}</small></span><RiArrowRightSLine size={16} />
           </Button>)}</div>
         : <div className="om-model-hub-paths">
             {providersEnabled && <p className="om-muted">{t('Two ways to use {model}:', { model: hub.modelName })}</p>}
             <div className="om-model-hub-path" data-recommended="true">
               <span className="om-model-hub-path-label">{t('Recommended')}</span>
               {/* Signed-in people are never asked to sign in again; they see what their plan needs instead. */}
-              <strong><RemixIcon name="account-circle-line" size={16} />{t(signedIn ? 'Use it with your OpenDesign plan' : 'Sign in and subscribe')}</strong>
+              <strong><RiAccountCircleLine size={16} />{t(signedIn ? 'Use it with your OpenDesign plan' : 'Sign in and subscribe')}</strong>
               <p>{t(signedIn ? '{model} appears here as soon as OpenDesign serves it on your plan. No API key needed.' : 'Sign in to OpenDesign with a paid plan and use {model} right away. No API key needed.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RiArrowRightLine size={16} /></Button>
             </div>
             {providersEnabled && <div className="om-model-hub-path">
-              <strong><RemixIcon name="plug-line" size={16} />{t('Connect your own API key')}</strong>
+              <strong><RiPlugLine size={16} />{t('Connect your own API key')}</strong>
               <p>{t(provider?.available ? 'Your Gemini API key is connected. {model} appears here once your key has access.' : 'Add a Gemini API key with paid access. Usage is billed by Google.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RiPlugLine size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
             </div>}
           </div>}
     </section>
@@ -1097,7 +1095,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
       <h2 className="om-subtitle">{t('Pair with {vendor} media models', { vendor: 'Google' })}</h2>
       <div className="om-model-hub-models">{companions.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: served.length + index + 1 }); onModel(model.id); }}>
         <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
-        <span><strong>{model.label}</strong><small>{t(mediaLabels[model.modality])} · {model.provider}</small></span><RemixIcon name="arrow-right-s-line" size={16} />
+        <span><strong>{model.label}</strong><small>{t(mediaLabels[model.modality])} · {model.provider}</small></span><RiArrowRightSLine size={16} />
       </Button>)}</div>
     </section>}
 

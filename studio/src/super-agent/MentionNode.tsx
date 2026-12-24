@@ -46,6 +46,7 @@ export function mentionToneForKind(kind: SuperAgentResourceKind): string {
     case 'motion-template':
     case 'motion-project':
     case 'game-project':
+    case 'tv-project':
       return 'agent';
     case 'asset':
       return 'image';

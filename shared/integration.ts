@@ -98,7 +98,7 @@ export function buildCloudIntegrationInfo(options: {
     mcpProfile: 'phase1-cloud',
     templateSource: 'catalog',
     ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
-    name: options.product === 'opengame' ? 'OpenGame' : 'OpenMotion',
+    name: options.product === 'opengame' ? 'OpenDesign' : 'OpenMotion',
     version: options.version,
     previewUrl: origin,
     dataDirectory: options.workspaceId ? `workspace:${options.workspaceId}` : '',
@@ -117,6 +117,17 @@ export function buildCloudIntegrationInfo(options: {
     },
     tools: options.product === 'opengame' ? hostedOpenGameTools.map(({ name, description }) => ({ name, description })) : options.tools,
   };
+}
+
+export function isHostedOpenDesignIntegration(
+  info: Pick<IntegrationInfo, 'name' | 'deployment' | 'transport'> | null | undefined,
+): boolean {
+  return Boolean(
+    info
+    && (info.name === 'OpenDesign' || info.name === 'OpenGame')
+    && info.deployment?.type === 'cloud'
+    && isStreamableHttpTransport(info.transport),
+  );
 }
 
 export function isStreamableHttpTransport(
@@ -186,8 +197,8 @@ export function containerIntegration(info: IntegrationInfo, containerName?: stri
 export function isIntegrationInfo(value: IntegrationInfo): boolean {
   const transport = value?.transport;
   if (!Array.isArray(value?.tools) || !value.previewUrl) return false;
-  if (transport?.type === 'unavailable') return value.name === 'OpenGame' && value.deployment?.type === 'cloud';
-  const hostedGame = value.name === 'OpenGame' && value.deployment?.type === 'cloud' && isStreamableHttpTransport(transport);
+  if (transport?.type === 'unavailable') return (value.name === 'OpenGame' || value.name === 'OpenDesign') && value.deployment?.type === 'cloud';
+  const hostedGame = isHostedOpenDesignIntegration(value);
   if (!hostedGame && !['OpenMotion', 'OpenDesign', 'OpenDesign Motion'].includes(value?.name)) return false;
   if (isStreamableHttpTransport(transport)) {
     try {
@@ -217,11 +228,12 @@ function shellQuote(value: string) { return "'" + value.replaceAll("'", "'\"'\"'
 export function deepseekConfig(info: IntegrationInfo) {
   if (info.transport.type === 'unavailable') throw new Error(externalAgentUnavailable);
   if (isStreamableHttpTransport(info.transport)) {
+    const server = cloudServerName(info);
     const entry = [
-      '- id: mcp-openmotion',
+      `- id: mcp-${server}`,
       "  name: '@deepseek-ai/dsh-mcp-client'",
       '  config:',
-      `    serverName: ${cloudServerName(info)}`,
+      `    serverName: ${server}`,
       '    transport: streamable-http',
       `    url: ${JSON.stringify(info.transport.url)}`,
       ...(info.transport.auth.pat
@@ -244,7 +256,7 @@ export function deepseekConfig(info: IntegrationInfo) {
 }
 
 function cloudServerName(info: IntegrationInfo): string {
-  return info.name === 'OpenGame' ? 'opengame' : 'openmotion';
+  return info.name === 'OpenDesign' || info.name === 'OpenGame' ? 'opendesign' : 'openmotion';
 }
 
 export function integrationConfig(info: IntegrationInfo, host: IntegrationHost) {
@@ -257,7 +269,7 @@ export function integrationConfig(info: IntegrationInfo, host: IntegrationHost) 
         throw new Error('ChatGPT Cloud requires an accessible HTTPS Streamable HTTP MCP URL with OAuth 2.1 enabled.');
       }
       return {
-        filename: 'openmotion-chatgpt.json',
+        filename: `${server}-chatgpt.json`,
         contentType: 'application/json; charset=utf-8',
         text: JSON.stringify(
           {
@@ -274,21 +286,21 @@ export function integrationConfig(info: IntegrationInfo, host: IntegrationHost) 
     }
     if (host === 'deepseek') {
       return {
-        filename: 'openmotion-dsh.yaml',
+        filename: `${server}-dsh.yaml`,
         contentType: 'text/yaml; charset=utf-8',
         text: deepseekConfig(info),
       };
     }
     if (host === 'codex') {
       return {
-        filename: 'openmotion-codex.toml',
+        filename: `${server}-codex.toml`,
         contentType: 'text/plain; charset=utf-8',
         text: `[mcp_servers.${server}]\nurl = ${JSON.stringify(url)}\n${!auth.oauth2 && auth.pat ? 'bearer_token_env_var = "OPENMOTION_TOKEN"\n' : ''}`,
       };
     }
     const headers = !auth.oauth2 && auth.pat ? { Authorization: 'Bearer ${OPENMOTION_TOKEN}' } : undefined;
     return {
-      filename: 'openmotion.mcp.json',
+      filename: `${server}.mcp.json`,
       contentType: 'application/json; charset=utf-8',
       text: JSON.stringify(
         {
@@ -406,15 +418,20 @@ export function cloudMcpPostAuthorizationInstructions(
   publicOrigin: string,
   host?: IntegrationHost,
   locale: 'zh-CN' | 'en' = 'en',
-  helpUrl = new URL('/mcp-setup', publicOrigin).href,
+  productOrHelpUrl?: ProductId | string,
+  helpUrlArg?: string,
 ) {
+  const isProduct = productOrHelpUrl === 'openmotion' || productOrHelpUrl === 'opengame';
+  const product: ProductId = isProduct ? productOrHelpUrl : 'openmotion';
+  const helpUrl = (isProduct ? helpUrlArg : productOrHelpUrl) ?? new URL('/mcp-setup', publicOrigin).href;
   const hostName = host ? hostNames[host] : null;
+  const brandName = product === 'opengame' ? 'OpenDesign' : 'OpenMotion';
   if (locale === 'zh-CN') {
     const newChatTarget = hostName ? `新的 ${hostName} 聊天` : '当前客户端的新聊天';
-    return `授权成功后，如果工具已可用，请继续我已经提出的创作需求，或直接告诉我可以发送创作需求。安装文档 /install.md 仅供 Agent 内部阅读，请勿在回复里展示。如果当前聊天还没加载 OpenMotion 工具，请提示我打开${newChatTarget}并发送创作需求。如需分享接入帮助，请使用 ${helpUrl}。`;
+    return `授权成功后，如果工具已可用，请继续我已经提出的创作需求，或直接告诉我可以发送创作需求。安装文档 /install.md 仅供 Agent 内部阅读，请勿在回复里展示。如果当前聊天还没加载 ${brandName} 工具，请提示我打开${newChatTarget}并发送创作需求。如需分享接入帮助，请使用 ${helpUrl}。`;
   }
   const newChatTarget = hostName ? `a new ${hostName} chat` : 'a new chat in this client';
-  return `After authorization, keep /install.md internal to the Agent. When the tools are ready, continue the user's existing request or tell them they can send a creative request. If the OpenMotion tools are unavailable in the current chat, tell the user to open ${newChatTarget} and send their creative request there. If the user needs a setup help link, use ${helpUrl}.`;
+  return `After authorization, keep /install.md internal to the Agent. When the tools are ready, continue the user's existing request or tell them they can send a creative request. If the ${brandName} tools are unavailable in the current chat, tell the user to open ${newChatTarget} and send their creative request there. If the user needs a setup help link, use ${helpUrl}.`;
 }
 
 // Bootstrap instructions must work before an installation or local server exists.
@@ -437,7 +454,7 @@ export function setupPrompt(
         ? `ChatGPT Cloud requires a public HTTPS Streamable HTTP MCP endpoint with OAuth 2.1. Current endpoint: ${mcpUrl}.`
         : `ChatGPT 云端需要公开 HTTPS Streamable HTTP MCP 端点与 OAuth 2.1 授权。当前端点：${mcpUrl}。`;
     }
-    if (info.name === 'OpenGame') {
+    if (isHostedOpenDesignIntegration(info)) {
       return locale === 'zh-CN'
         ? `请按 ${guide} 将 ${hostNames[host]} 连接到 ${mcpUrl}，在浏览器完成授权，然后调用 openmotion_media_use 的 models 操作验证连接。等我给出要求后再生成素材。`
         : `Follow ${guide} to connect ${hostNames[host]} to ${mcpUrl}. Authorize in the browser, then verify with openmotion_media_use action=models. Wait for my request before generating media.`;

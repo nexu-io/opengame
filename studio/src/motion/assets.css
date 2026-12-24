@@ -1,5 +1,4 @@
 @import './assetWorkspace.css';
-
 /* Keep task details and parameters reachable when the inspector stacks below the preview. */
 .om-asset-direct-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--motion-space-12); padding: var(--motion-space-4); margin: calc(var(--motion-space-4) * -1); }
 .om-asset-direct-scroll > .om-asset-direct { flex: none; overflow: visible; }
@@ -909,9 +908,9 @@
 .om-picker-trigger-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .om-picker-trigger-label[data-placeholder] { color: var(--motion-muted); }
 .om-picker-popover { width: min(340px, calc(100vw - var(--motion-space-24))); display: grid; gap: var(--motion-space-8); padding: var(--motion-space-8); }
-.om-picker-search { display: flex; align-items: center; gap: var(--motion-space-6); padding-inline: var(--motion-space-8); color: var(--motion-dim); }
+.om-picker-search { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--motion-space-6); padding-inline: var(--motion-space-8); background: var(--motion-raised); color: var(--motion-dim); }
 .om-picker-search input { flex: 1; min-width: 0; }
-.om-picker-list { display: grid; gap: var(--motion-space-2); max-height: min(320px, 48dvh); overflow-y: auto; overscroll-behavior: contain; }
+.om-picker-list { display: grid; gap: var(--motion-space-2); padding-top: var(--motion-space-4); max-height: min(320px, 48dvh); overflow-y: auto; overscroll-behavior: contain; }
 [data-motion-studio] .om-picker-option { width: 100%; min-width: 0; justify-content: flex-start; gap: var(--motion-space-8); padding: var(--motion-space-6) var(--motion-space-8); border-radius: var(--motion-radius-md); text-align: start; }
 [data-motion-studio] .om-picker-option[aria-selected="true"] { background: light-dark(var(--motion-inset), var(--motion-chrome-active)); }
 [data-motion-studio] .om-picker-option .om-avatar { width: 24px; height: 24px; border-radius: var(--motion-radius-sm); font-size: var(--motion-text-xs); flex: none; }
@@ -1151,7 +1150,6 @@
 [data-motion-studio] .om-asset-tile:has(.om-asset-game-link) { position: relative; }
 [data-motion-studio] .om-asset-tile .om-asset-game-link { position: absolute; top: var(--motion-space-12); inset-inline-end: var(--motion-space-12); display: inline-grid; place-items: center; width: var(--motion-space-24); height: var(--motion-space-24); padding: 0; border: 0; border-radius: var(--motion-radius-full); background: var(--motion-media-action-bg); color: var(--motion-overlay-ink); transition: background var(--motion-duration-fast) var(--motion-ease-out), color var(--motion-duration-fast) var(--motion-ease-out); }
 [data-motion-studio] .om-asset-tile .om-asset-game-link:is(:hover, :focus-visible) { background: var(--motion-panel); color: var(--motion-text); }
-.om-asset-empty > .om-button { display: inline-flex; align-items: center; gap: var(--motion-space-6); }
 
 /* ============================================================================
  * Emerald Atelier Multimodal Studio (Video Workstation + Image Floating Dock)
@@ -3564,14 +3562,14 @@ video.om-step-output-art {
   font-size: var(--motion-text-xs);
   color: var(--motion-muted);
 }
-[data-motion-studio] .om-image-setting button[aria-pressed]:hover:enabled {
-  background: var(--motion-hover);
+[data-motion-studio] .om-image-setting button[aria-pressed]:not([aria-pressed="true"]):is(:hover:enabled, :focus-visible:enabled) {
+  background: light-dark(var(--motion-chrome-active), var(--motion-raised));
   color: var(--motion-strong);
 }
 [data-motion-studio] .om-image-setting button[aria-pressed="true"] {
-  background: light-dark(var(--motion-raised), var(--motion-chrome-active));
-  border-color: var(--motion-border);
-  color: var(--motion-strong);
+  background: var(--motion-accent-soft);
+  border-color: color-mix(in srgb, var(--motion-accent) 42%, transparent);
+  color: var(--motion-accent);
   font-weight: var(--motion-weight-semibold);
 }
 .om-image-settings-more {

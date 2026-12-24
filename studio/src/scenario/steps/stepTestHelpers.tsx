@@ -115,7 +115,7 @@ export function createStepProps(
     nav,
     renderExportMenu: extraItems => (
       <div data-test-export-menu="true">
-        <Menu open container={null} trigger={<Button variant="ghost" size="sm">Export</Button>}>
+        <Menu open container={null} trigger={<Button variant="ghost" size="xs">Export</Button>}>
           {extraItems}
         </Menu>
       </div>

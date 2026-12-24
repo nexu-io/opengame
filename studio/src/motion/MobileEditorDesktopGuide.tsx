@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { RiCheckLine, RiComputerLine, RiFileCopyLine, RiLink } from 'open-design-ui/icons';
 
 export type MobileEditorDesktopGuideProps = {
   href: string;
@@ -48,7 +48,7 @@ export function MobileEditorDesktopGuide({
     <section className="om-mobile-editor-guide" aria-labelledby="om-mobile-editor-guide-title">
       <div className="om-mobile-editor-guide-content">
         <div className="om-mobile-editor-guide-badge" aria-hidden="true">
-          <RemixIcon name="computer-line" size={28} />
+          <RiComputerLine size={28} />
         </div>
         <h1 id="om-mobile-editor-guide-title" className="om-mobile-editor-guide-title">
           {t('Edit on desktop')}
@@ -57,24 +57,24 @@ export function MobileEditorDesktopGuide({
           {t('The OpenMotion editor works best on a desktop browser. Copy this link to open it on your computer, or return to Explore.')}
         </p>
         <div className="om-mobile-editor-guide-url" title={href}>
-          <RemixIcon name="link" size={14} className="om-mobile-editor-guide-url-icon" />
+          <RiLink size={14} className="om-mobile-editor-guide-url-icon" />
           <span className="om-mobile-editor-guide-url-text">{href}</span>
         </div>
         <div className="om-mobile-editor-guide-actions">
           <Button
             type="button"
             variant="primary"
-            size="lg"
+            size="md"
             className="om-mobile-editor-guide-action"
             onClick={() => void handleCopyLink()}
           >
-            <RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={16} />
+            {copied ? <RiCheckLine size={16} /> : <RiFileCopyLine size={16} />}
             {t(copied ? 'Link copied' : 'Copy link')}
           </Button>
           <Button
             type="button"
             variant="secondary"
-            size="lg"
+            size="md"
             className="om-mobile-editor-guide-action"
             onClick={onExplore}
           >

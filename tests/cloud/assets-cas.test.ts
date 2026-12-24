@@ -1385,7 +1385,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db, storage, library, queues: { enqueueMediaIngest: async (name) => { enqueued.push(name); return {} as never; } },
     });
 
-    const file = await assetService.getAssetVersionShelfFile({ workspaceId: WID_A }, { assetId: AID_A, versionId: VID_A });
+    const file = await assetService.getAssetVersionShelfFile({ workspaceId: WID_A, userId: authFor().userId }, { assetId: AID_A, versionId: VID_A });
     assert.equal(file.location.path, `${AID_A}/${VID_A}/hero.png`);
     assert.deepEqual(library.bytesAt(file.location.path), bytes);
     assert.ok(ops.some((op) => op.op === 'update' && op.table === assetVersions));
@@ -2075,7 +2075,16 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(storage.presignedPuts.length, 0);
     // The instant upload never reaches the media worker, so it queues the library copy itself (OPEND-6773).
     assert.deepEqual(instantQueued, [
-      { name: 'library_copy', payload: { workspaceId: WID_A, sha256: SHA_A, sourceId: instantTicket.uploadId, name: 'dup.mp4' } },
+      {
+        name: 'library_copy',
+        payload: {
+          workspaceId: WID_A,
+          ownerUserId: UID_A,
+          sha256: SHA_A,
+          sourceId: instantTicket.uploadId,
+          name: 'dup.mp4',
+        },
+      },
     ]);
     assert.ok(
       eventBus.published.some(

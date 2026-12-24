@@ -5,12 +5,12 @@ import { useLivePreviewIframe } from '../player/store/previewIframeStore';
 import { useI18n } from '../i18n/I18n';
 import { Button } from 'open-design-ui/button';
 import { Menu, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
-import { CaretDown } from '../icons/RemixIcons';
 import { projectPreviewAdapter } from '../player/lib/projectPreviewAdapter';
 import { onPreviewContentReplaced } from '../player/sceneSwap';
 import { compositionPathOfPreviewUrl } from '../utils/projectCompositionPath';
 import { paintCanvasFraming, type CanvasFramingDraft } from '../../../shared/preview-canvas-framing';
 import { editPanelComposition } from './compositionPanelEdits';
+import { RiArrowDownSLine } from 'open-design-ui/icons';
 
 type Framing = { ratio: CanvasRatio; fit: CanvasFit };
 type FrameRequest = Framing & { id: string; project: string; path: string; saved: boolean };
@@ -109,7 +109,7 @@ export function PreviewCanvasMenu() {
       if (sameComposition) shell.showToast(t(error instanceof Error ? error.message : 'Canvas update failed'), 'error');
     }
   }
-  return <Menu open={open} onOpenChange={setOpen} modal={false} side="bottom" align="end" className="w-28 min-w-0" tooltip={t('Aspect ratio')} aria-label={t('Aspect ratio')} trigger={<Button size="sm" variant="ghost" className="shrink-0 font-normal tabular-nums text-text-0" aria-label={t('Aspect ratio')} disabled={disabled} onPointerDown={event => event.stopPropagation()}>{ratio || '—'}<CaretDown size={12} /></Button>}>
+  return <Menu open={open} onOpenChange={setOpen} modal={false} side="bottom" align="end" className="w-28 min-w-0" tooltip={t('Aspect ratio')} aria-label={t('Aspect ratio')} trigger={<Button size="xs" variant="ghost" className="shrink-0 font-normal tabular-nums text-text-0" aria-label={t('Aspect ratio')} disabled={disabled} onPointerDown={event => event.stopPropagation()}>{ratio || '—'}<RiArrowDownSLine size={12} /></Button>}>
     <div className="om-menu-caption" data-tone="subtle">{t('Aspect ratio')}</div>
     <MenuRadioGroup value={ratio} aria-label={t('Aspect ratio')}>
       {canvasPresets.map(preset => <MenuRadioItem

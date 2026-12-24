@@ -10,6 +10,12 @@ import { I18nProvider, translate } from '../i18n/I18n';
 import { ComposerMentionMenu } from './ComposerMentionMenu';
 import { fetchWorkspaceResources } from './superAgentClient';
 import { selectPrimaryDeliverableArtifact } from './ConversationStream';
+import {
+  formatPlaceholderTitle,
+  getFollowUpPlaceholders,
+  resolveChatFollowUpPlaceholder,
+} from './followUpPlaceholders';
+import { translate } from '../i18n/I18n';
 import { ExecutionTimeline, formatConsumerChatError } from './ExecutionTimeline';
 import { MediaPreviewLightbox } from './MediaPreviewLightbox';
 import { SupportingAssetLightbox } from './SupportingAssetsSection';
@@ -185,6 +191,89 @@ describe('selectPrimaryDeliverableArtifact', () => {
 
     expect(selectPrimaryDeliverableArtifact([file, image, web, catalog])).toEqual(image);
     expect(selectPrimaryDeliverableArtifact([file, web, catalog])).toBeUndefined();
+  });
+
+  it('recognizes TV Studio canvas and interactive artifacts as primary deliverables and formats placeholders without double book brackets', () => {
+    const tvCanvas = makeArtifact({
+      id: 'tv:proj-1:canvas-1',
+      kind: 'web',
+      title: '《剑冢雨》 · 20s 国风仙侠动态漫剧',
+      url: 'https://open-design.example/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio',
+    });
+    const tvInteractive = makeArtifact({
+      id: 'tv-interactive:proj-2:story-1',
+      kind: 'web',
+      title: '《金銮惊变》',
+      url: 'https://open-design.example/opentv-app/projects/proj-2/interactive/canvas-2?story=story-1',
+    });
+    const tvInteractiveQueryOnly = makeArtifact({
+      id: 'tv-interactive:proj-ig:story-1',
+      kind: 'web',
+      title: '《最后一通外卖》',
+      url: '/opentv-app/projects/proj-ig/interactive?cloud=1&embed=studio&story=story-1',
+    });
+    const tvInteractiveAbsoluteQueryOnly = makeArtifact({
+      id: 'tv-interactive:proj-ig2:story-2',
+      kind: 'web',
+      title: '《夜班电梯》',
+      url: 'https://open-design.example/opentv-app/projects/proj-ig2/interactive?cloud=1&embed=studio&story=story-2',
+    });
+    const img = makeArtifact({ id: 'asset:img-1', kind: 'asset-image', title: 'Anchor', assetId: 'img-1' });
+    const web = makeArtifact({ id: 'web:docs', kind: 'web', title: 'Docs', url: 'https://example.com' });
+
+    expect(selectPrimaryDeliverableArtifact([tvCanvas, img, web])).toEqual(tvCanvas);
+    expect(selectPrimaryDeliverableArtifact([tvInteractive, web])).toEqual(tvInteractive);
+    expect(selectPrimaryDeliverableArtifact([tvInteractiveQueryOnly, web])).toEqual(tvInteractiveQueryOnly);
+    expect(selectPrimaryDeliverableArtifact([tvInteractiveAbsoluteQueryOnly, web])).toEqual(tvInteractiveAbsoluteQueryOnly);
+
+    const tZh = (msg: string, vals?: Record<string, string | number>) => translate('zh-CN', msg, vals);
+    const tEn = (msg: string, vals?: Record<string, string | number>) => translate('en', msg, vals);
+
+    const tvRotatingZh = getFollowUpPlaceholders('tv', tZh);
+    expect(tvRotatingZh).toHaveLength(3);
+    expect(tvRotatingZh.join(' ')).toContain('分镜');
+    expect(tvRotatingZh.join(' ')).not.toContain('配色方案');
+
+    const tvFollowUpZh = resolveChatFollowUpPlaceholder({
+      activeMode: false,
+      artifacts: [tvCanvas],
+      chatTitle: tvCanvas.title,
+      rotatingPlaceholder: undefined,
+      t: tZh,
+    });
+    expect(tvFollowUpZh).toBe('继续调整《剑冢雨》的分镜、角色一致性、台词或节奏…');
+    expect(tvFollowUpZh).not.toContain('《《');
+
+    // Prefixed book-title brackets like `《剑冢雨》文字分镜与素材交付单` must never become `《《剑冢雨》...》`.
+    expect(formatPlaceholderTitle('《剑冢雨》文字分镜与素材交付单')).toBe('剑冢雨 文字分镜与素材交付单');
+    expect(formatPlaceholderTitle('《剑冢雨》')).toBe('剑冢雨');
+    expect(formatPlaceholderTitle('"Neon Rain"')).toBe('Neon Rain');
+
+    const docArtifact = makeArtifact({
+      id: 'design:doc-1',
+      kind: 'design-project',
+      scenario: 'document',
+      title: '《剑冢雨》文字分镜与素材交付单',
+      projectId: 'doc-1',
+    });
+    const docFollowUpZh = resolveChatFollowUpPlaceholder({
+      activeMode: false,
+      artifacts: [docArtifact],
+      chatTitle: docArtifact.title,
+      rotatingPlaceholder: undefined,
+      t: tZh,
+    });
+    expect(docFollowUpZh).toBe('继续提出对《剑冢雨 文字分镜与素材交付单》的修改建议，或追问细节…');
+    expect(docFollowUpZh).not.toContain('《《');
+
+    const tvFollowUpEn = resolveChatFollowUpPlaceholder({
+      activeMode: false,
+      artifacts: [tvCanvas],
+      chatTitle: tvCanvas.title,
+      rotatingPlaceholder: undefined,
+      t: tEn,
+    });
+    expect(tvFollowUpEn).toContain('Continue tuning "剑冢雨" — adjust shots');
   });
 });
 
@@ -573,6 +662,64 @@ describe('formatConsumerChatError and interrupted session error banner', () => {
     expect(errorCard.textContent).toContain('会话已暂停');
     expect(errorCard.textContent).toContain('Agent 会话已中断，发送消息即可继续。');
     expect(errorCard.textContent).not.toContain('Agent session was interrupted');
+  });
+
+  it('OPEND-8706: localizes truncated file-write & output-limit errors in zh-CN and labels the action button Retry', async () => {
+    const writeTruncatedError = 'File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.';
+    const outputLimitError = 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.';
+    const tZh = (msg: string, values?: Record<string, string | number>) => translate('zh-CN', msg, values);
+
+    expect(formatConsumerChatError(writeTruncatedError, tZh).summary).toBe(
+      '文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。',
+    );
+    expect(formatConsumerChatError(outputLimitError, tZh).summary).toBe(
+      '模型在生成回复前达到思考或输出长度上限，点击「重试」或精简需求后继续。',
+    );
+
+    const now = Date.now();
+    const truncatedChat: SuperAgentChat = {
+      id: 'chat-write-truncated',
+      title: 'Portfolio build',
+      engine: 'pilot',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error: writeTruncatedError,
+      createdAt: now,
+      updatedAt: now,
+      messages: [{ id: 'u1', role: 'user', text: 'Build a portfolio site', createdAt: now }],
+      artifacts: [],
+      approvals: [],
+    };
+
+    const onContinue = vi.fn();
+    mount(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={truncatedChat}
+          busy={false}
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+          onContinue={onContinue}
+        />
+      </I18nProvider>,
+    );
+    await flush();
+
+    const errorCard = document.querySelector('.om-sa-error-card')!;
+    expect(errorCard).toBeTruthy();
+    expect(errorCard.textContent).toContain('文件写入在完成前意外中断，项目文件可能不完整，点击「重试」即可继续。');
+    expect(errorCard.textContent).not.toContain('File writing was interrupted');
+    const retryBtn = errorCard.querySelector<HTMLButtonElement>('.om-sa-continue-btn');
+    expect(retryBtn?.textContent?.trim()).toBe('重试');
+    await act(async () => {
+      retryBtn?.click();
+    });
+    expect(onContinue).toHaveBeenCalledTimes(1);
   });
 
   it('visually separates the left chat header and right viewer tab bar in split-pane Studio view', async () => {

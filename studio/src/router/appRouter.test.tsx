@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   StudioRouterProvider,
   createAppRouter,
+  isLocalizedStudioRedirectPath,
+  isPricingRedirectPath,
   type AppRouteHandle,
 } from './createAppRouter';
 import { RESERVED_BACKEND_PREFIXES } from '../../../shared/spa-routes';
@@ -98,6 +100,9 @@ describe('createAppRouter semantic route handles', () => {
     ['/settings/providers', 'settings', false, true],
     ['/mcp-setup', 'mcp', false, true],
     ['/mcp-setup/claude', 'mcp', false, true],
+    ['/pricing', 'explore', true, true],
+    ['/en/pricing', 'explore', true, true],
+    ['/en/studios/agent', 'agent', true, true],
     ['/templates', 'templates', false, true],
     ['/editor', 'editor', true, false],
     ['/editor/proj-123', 'editor', true, false],
@@ -132,6 +137,21 @@ describe('createAppRouter semantic route handles', () => {
       }
     },
   );
+
+  it('recognizes pricing and localized studio redirect paths so WorkspaceFrame does not rewrite them to /404', () => {
+    expect(isPricingRedirectPath('/pricing')).toBe(true);
+    expect(isPricingRedirectPath('/pricing/')).toBe(true);
+    expect(isPricingRedirectPath('/zh/pricing')).toBe(true);
+    expect(isPricingRedirectPath('/en/pricing')).toBe(true);
+    expect(isPricingRedirectPath('/unknown/pricing')).toBe(false);
+    expect(isPricingRedirectPath('/studios/agent')).toBe(false);
+
+    expect(isLocalizedStudioRedirectPath('/en/studios/agent')).toBe(true);
+    expect(isLocalizedStudioRedirectPath('/zh/studios/tv')).toBe(true);
+    expect(isLocalizedStudioRedirectPath('/ja/studios/game')).toBe(true);
+    expect(isLocalizedStudioRedirectPath('/studios/agent')).toBe(false);
+    expect(isLocalizedStudioRedirectPath('/xx/studios/agent')).toBe(false);
+  });
 });
 
 describe('KeepAliveSlot and useKeepAliveVisited', () => {
@@ -572,7 +592,9 @@ describe('LegacyQueryRedirect', () => {
         '?page=scenario&scenario=black-friday&run=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&step=sales-film&mode=agent',
       ),
     ).toBe('/scenarios/black-friday?run=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&step=sales-film&mode=agent');
-    expect(resolveLegacyQueryRedirect('/', '?page=design')).toBe('/design/prototype');
+    expect(resolveLegacyQueryRedirect('/', '?page=design')).toBe('/design');
+    expect(resolveLegacyQueryRedirect('/design/prototype', '')).toBe('/design');
+    expect(resolveLegacyQueryRedirect('/design/prototype', '?tab=1', '#h')).toBe('/design?tab=1#h');
     expect(resolveLegacyQueryRedirect('/', '?page=design&scene=deck')).toBe('/design/deck');
     expect(resolveLegacyQueryRedirect('/', '?page=design&scene=projects&designProject=d-1')).toBe(
       '/design/projects/d-1',

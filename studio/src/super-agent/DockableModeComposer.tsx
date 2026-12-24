@@ -3,7 +3,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref, RefObject } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiArrowDownSLine } from 'open-design-ui/icons';
 
 type ComposerPosition = 'inline' | 'compact' | 'expanded';
 
@@ -177,7 +177,7 @@ export function DockableModeComposer({
         {position === 'expanded' && (
           <IconButton variant="plain" type="button" className="om-sa-dock-fold" aria-label={t('Collapse')} title={t('Collapse')}
             aria-expanded={true} aria-controls={editorId} onClick={collapse}
-            icon={<RemixIcon name="arrow-down-s-line" size={16} />} />
+            icon={<RiArrowDownSLine size={16} />} />
         )}
       </div>
     </div>

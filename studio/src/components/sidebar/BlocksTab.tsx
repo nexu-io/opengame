@@ -1,7 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { MediaDurationBadge } from "./MediaDurationBadge";
 import { useMvpEditor } from "../../motion/StudioHost";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 // fallow-ignore-file code-duplication
 import { memo, useState, useCallback, useRef, useEffect } from "react";
@@ -23,6 +22,7 @@ import { useStudioShellContext } from "../../contexts/StudioContext";
 import { TIMELINE_BLOCK_MIME } from "../../utils/timelineAssetDrop";
 import { clickMethod, clickOption, searchStarted, trackStudioClick } from "../../motion/editorTracking";
 import blurInPosterUrl from "./blur-in-preview.svg?url";
+import { RiAddLine, RiFileCopyLine } from "open-design-ui/icons";
 export interface BlockPreviewInfo {
   videoUrl?: string;
   posterUrl?: string;
@@ -448,7 +448,7 @@ function BlockCard({
                     : "bg-white text-black hover:bg-white/85"
                 }`}
               >
-                <RemixIcon name="add-line" size={14} />
+                <RiAddLine size={14} />
                 {addState === "adding"
                   ? t("Adding…")
                   : addState === "added"
@@ -469,13 +469,13 @@ function BlockCard({
                   : "bg-text-0 text-bg-0 hover:bg-text-2 text-[10px] font-semibold"
               }`}
             >
-              <RemixIcon name="file-copy-line" size={14} />
+              <RiFileCopyLine size={14} />
               {t("Ask agent")}</Button>
           </Tooltip>}
         </div>}
 
         {mvp && onAdd && <div className={`absolute bottom-1.5 right-1.5 transition-opacity group-hover/card:opacity-100 group-hover/card:pointer-events-auto group-focus-within/card:opacity-100 group-focus-within/card:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto ${addState === "idle" ? "opacity-0 pointer-events-none" : "opacity-100"}`}>
-          <Button type="button" size="sm" className="border-0 bg-surface shadow-none" onClick={handleAdd} loading={addState === "adding"} disabled={addState === "added"}>
+          <Button type="button" size="xs" className="border-0 bg-surface shadow-none" onClick={handleAdd} loading={addState === "adding"} disabled={addState === "added"}>
             {t(addState === "adding" ? "Adding…" : addState === "added" ? "Added!" : addState === "failed" ? "Failed" : "Use")}
           </Button>
         </div>}

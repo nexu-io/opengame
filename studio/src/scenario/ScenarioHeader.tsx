@@ -13,6 +13,7 @@ import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator } from '../com
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { PoolItemPreviewDialog, PoolThumb } from './PoolItemPreview';
+import { RiAddLine, RiApps2Line, RiArrowDownSLine, RiArrowLeftLine, RiCheckLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileTextLine, RiHistoryLine, RiLayoutGridLine, RiMore2Line, RiPlugLine, RiStackLine } from 'open-design-ui/icons';
 
 const QUICK_RUN_MENU_LIMIT = 5;
 
@@ -180,10 +181,10 @@ export function ScenarioHeader({
           {breadcrumb ?? (
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               aria-label={t('Marketing Studio')}
-              icon={<RemixIcon name="arrow-left-line" size={14} />}
+              icon={<RiArrowLeftLine size={14} />}
               onClick={onOpenHub}
             >
               {t('Marketing Studio')}
@@ -236,7 +237,7 @@ export function ScenarioHeader({
               trigger={
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   type="button"
                   disabled={runBusy}
                   className="om-scenario-run-button"
@@ -251,7 +252,7 @@ export function ScenarioHeader({
                       · {generatedOutputs.length}
                     </span>
                   )}
-                  <RemixIcon name="arrow-down-s-line" size={13} className="om-scenario-run-button-chevron" />
+                  <RiArrowDownSLine size={13} className="om-scenario-run-button-chevron" />
                 </Button>
               }
             >
@@ -307,9 +308,9 @@ export function ScenarioHeader({
                           title={displayTitle}
                           icon={
                             isCurrent ? (
-                              <RemixIcon name="check-line" size={14} />
+                              <RiCheckLine size={14} />
                             ) : (
-                              <RemixIcon name="file-text-line" size={14} />
+                              <RiFileTextLine size={14} />
                             )
                           }
                           shortcut={formatDate(item.updatedAt, { month: 'short', day: 'numeric' })}
@@ -324,7 +325,7 @@ export function ScenarioHeader({
                     {(hiddenQuickCount > 0 || hasMoreRuns) && onOpenRunHistory && (
                       <MenuItem
                         className="om-scenario-run-more-item"
-                        icon={<RemixIcon name="history-line" size={14} />}
+                        icon={<RiHistoryLine size={14} />}
                         onClick={onOpenRunHistory}
                       >
                         {hiddenQuickCount > 0
@@ -338,20 +339,20 @@ export function ScenarioHeader({
               <MenuSeparator />
               <MenuGroup>
                 <MenuItem
-                  icon={<RemixIcon name="add-line" size={14} />}
+                  icon={<RiAddLine size={14} />}
                   onClick={onNewRun}
                 >
                   {t('New draft')}
                 </MenuItem>
                 <MenuItem
-                  icon={<RemixIcon name="edit-line" size={14} />}
+                  icon={<RiEditLine size={14} />}
                   disabled={!run}
                   onClick={beginRename}
                 >
                   {t('Rename draft')}
                 </MenuItem>
                 <MenuItem
-                  icon={<RemixIcon name="delete-bin-line" size={14} />}
+                  icon={<RiDeleteBinLine size={14} />}
                   tone="danger"
                   disabled={!run}
                   onClick={() => void onArchiveRun()}
@@ -376,11 +377,11 @@ export function ScenarioHeader({
         {showViewOutputs && onViewOutputs && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             className="om-scenario-view-outputs-cta"
             data-scenario-view-outputs=""
-            icon={<RemixIcon name="layout-grid-line" size={14} />}
+            icon={<RiLayoutGridLine size={14} />}
             onClick={onViewOutputs}
           >
             {t('View outputs')}
@@ -390,12 +391,12 @@ export function ScenarioHeader({
         {mode === 'manual' && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             className="om-scenario-pool-toggle"
             data-scenario-pool-toggle=""
             aria-pressed={onTogglePoolCollapsed ? !poolCollapsed : poolOpen}
-            icon={<RemixIcon name="stack-line" size={15} />}
+            icon={<RiStackLine size={15} />}
             onClick={() => (onTogglePoolCollapsed ? onTogglePoolCollapsed() : onTogglePool())}
           >
             {t('Assets ({count})', { count: poolCount })}
@@ -405,11 +406,11 @@ export function ScenarioHeader({
         {showExportAll && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             className="om-scenario-export-cta"
             loading={exporting}
-            icon={<RemixIcon name="download-2-line" size={15} />}
+            icon={<RiDownload2Line size={15} />}
             onClick={onExportBundle}
           >
             {exporting ? t('Packing…') : t('Export all')}
@@ -423,22 +424,22 @@ export function ScenarioHeader({
             trigger={
               <IconButton
                 variant="secondary"
-                size="sm"
+                size="xs" className="size-ctl-sm"
                 type="button"
                 aria-label={t('More workflow actions')}
-                icon={<RemixIcon name="more-2-line" size={16} />}
+                icon={<RiMore2Line size={16} />}
               />
             }
           >
             <MenuItem
-              icon={<RemixIcon name="plug-line" size={14} />}
+              icon={<RiPlugLine size={14} />}
               onClick={onCopyAgentHandoff}
             >
               MCP
             </MenuItem>
             {showExportAll && (
               <MenuItem
-                icon={<RemixIcon name="download-2-line" size={14} />}
+                icon={<RiDownload2Line size={14} />}
                 onClick={onExportBundle}
               >
                 {t('Export all')}
@@ -446,28 +447,28 @@ export function ScenarioHeader({
             )}
             <MenuSeparator />
             <MenuItem
-              icon={<RemixIcon name="add-line" size={14} />}
+              icon={<RiAddLine size={14} />}
               onClick={onNewRun}
             >
               {t('New draft')}
             </MenuItem>
             {onOpenRunHistory && (
               <MenuItem
-                icon={<RemixIcon name="history-line" size={14} />}
+                icon={<RiHistoryLine size={14} />}
                 onClick={onOpenRunHistory}
               >
                 {t('Manage run history')}
               </MenuItem>
             )}
             <MenuItem
-              icon={<RemixIcon name="edit-line" size={14} />}
+              icon={<RiEditLine size={14} />}
               disabled={!run}
               onClick={beginRename}
             >
               {t('Rename')}
             </MenuItem>
             <MenuItem
-              icon={<RemixIcon name="delete-bin-line" size={14} />}
+              icon={<RiDeleteBinLine size={14} />}
               tone="danger"
               disabled={!run}
               onClick={() => void onArchiveRun()}
@@ -476,7 +477,7 @@ export function ScenarioHeader({
             </MenuItem>
             <MenuSeparator />
             <MenuItem
-              icon={<RemixIcon name="apps-2-line" size={14} />}
+              icon={<RiApps2Line size={14} />}
               onClick={onOpenHub}
             >
               {t('Marketing Studio')}

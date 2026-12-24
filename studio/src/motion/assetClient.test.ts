@@ -223,6 +223,20 @@ describe('cloud library upload', () => {
     await expect(uploadLibraryAsset(file(), { assetId: 'trashed' })).rejects.toMatchObject({ outcome: 'rejected' });
     expect(fetcher).toHaveBeenCalledOnce();
     expect(gatewayRequest).not.toHaveBeenCalled();
+
+    // Cloud backend returns HTTP 400 with `{ applied: false, error: 'Media file failed decode validation' }`
+    // on a subsequent /confirm poll after worker-media marks a ticket failed (OPEND-8531).
+    let pollCount = 0;
+    cloud({
+      '/motion-api/assets/uploads/tickets': () => Response.json({ uploadId: 'up-poll-400', uploadUrl: 'https://s3.local/up-poll-400', method: 'PUT' }, { status: 201 }),
+      'https://s3.local/up-poll-400': () => new Response(null, { status: 200 }),
+      '/motion-api/assets/uploads/up-poll-400/confirm': () => {
+        pollCount += 1;
+        if (pollCount === 1) return Response.json({ state: 'queued', jobId: 'job-1' }, { status: 202 });
+        return Response.json({ applied: false, code: 'INVALID_ARGUMENT', error: 'Media file failed decode validation' }, { status: 400 });
+      },
+    });
+    await expect(uploadLibraryAsset(file())).rejects.toMatchObject({ outcome: 'rejected', reason: 'unreadable' });
   });
 
   it('retains multipart parts on network interruption, resumes on retry without re-uploading completed parts, and clears storage on completion', async () => {

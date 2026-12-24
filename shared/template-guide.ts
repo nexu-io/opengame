@@ -47,11 +47,18 @@ export function compactNativeGuideStage(source: string): string {
   return source.replace(/<\/head>/i, '<style>body{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;gap:8px;min-height:100vh}body>header,body>footer{display:none}.viewport,.controls{width:min(100vw,calc((100vh - 64px)*16/9))}</style></head>');
 }
 /** Serve one maintained interface at every existing preview URL, preserving each entry's source and resource base. */
-export function upgradeTemplateGuidePage(source: string, template: Omit<TemplateGuidePage, 'authored'>): string {
+export function upgradeTemplateGuidePage(
+  source: string,
+  template: Omit<TemplateGuidePage, 'authored'>,
+  locale = 'en',
+): string {
+  const safeLocale = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(locale) ? locale : 'en';
   const config = { ...template, authored: Boolean(authoredTemplateGuide(source)) };
   const head = '<link rel="stylesheet" href="/design-system/ui.css"><link rel="stylesheet" href="/design-system/studio/feedback.css"><link rel="stylesheet" href="/guide-assets/viewer.css">';
   const scripts = '<script type="application/json" id="openmotion-guide-page">' + jsonForHtml(config) + '</script><script defer src="/guide-assets/viewer.js"></script>';
-  if (!config.authored) return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + head + '</head><body>' + scripts + '</body></html>';
-  const html = source.replace(/<link\b[^>]*href=["']viewer\/(?:guide|board)\.css["'][^>]*>/gi, '');
+  if (!config.authored) return `<!doctype html><html lang="${safeLocale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` + head + '</head><body>' + scripts + '</body></html>';
+  const html = source
+    .replace(/<html\b([^>]*?)\blang="[^"]*"/i, `<html$1lang="${safeLocale}"`)
+    .replace(/<link\b[^>]*href=["']viewer\/(?:guide|board)\.css["'][^>]*>/gi, '');
   return html.replace(/<\/head>/i, head + '</head>').replace(/<\/body>/i, scripts + '</body>');
 }

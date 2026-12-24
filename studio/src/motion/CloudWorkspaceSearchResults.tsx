@@ -249,13 +249,13 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
         </Button>)}
       </section>)}
         {loading && <Skeleton className="om-creative-model-skeleton" />}
-        {query && catalog.failed && <Button type="button" variant="ghost" className="om-button" onClick={catalog.retry}>{t('Retry loading models')}</Button>}
-        {query && assets.result && !assets.result.assets && <Button type="button" variant="ghost" className="om-button" onClick={assets.retry}>{t('Retry loading assets')}</Button>}
-        {query && canSearchGames && games.result?.failed && <Button type="button" variant="ghost" className="om-button" onClick={games.retry}>{t('Retry loading games')}</Button>}
+        {query && catalog.failed && <Button size="sm" type="button" variant="ghost" className="om-button" onClick={catalog.retry}>{t('Retry loading models')}</Button>}
+        {query && assets.result && !assets.result.assets && <Button size="sm" type="button" variant="ghost" className="om-button" onClick={assets.retry}>{t('Retry loading assets')}</Button>}
+        {query && canSearchGames && games.result?.failed && <Button size="sm" type="button" variant="ghost" className="om-button" onClick={games.retry}>{t('Retry loading games')}</Button>}
         {query && (offset > 0 || assets.result?.nextOffset != null) && <div className="om-asset-pagination">
-          <Button variant="ghost" className="om-button h-auto" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - assetPageSize))}>{t('Previous')}</Button>
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - assetPageSize))}>{t('Previous')}</Button>
           <span className="om-muted">{Math.floor(offset / assetPageSize) + 1}</span>
-          <Button variant="ghost" className="om-button h-auto" disabled={assets.result?.nextOffset == null} onClick={() => { if (assets.result?.nextOffset != null) setOffset(assets.result.nextOffset); }}>{t('Next')}</Button>
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={assets.result?.nextOffset == null} onClick={() => { if (assets.result?.nextOffset != null) setOffset(assets.result.nextOffset); }}>{t('Next')}</Button>
         </div>}
         {query && !loading && !catalog.failed && assets.result?.assets && (!canSearchGames || !games.result?.failed) && groups.every(([, rows]) => rows.length === 0) && <p className="om-muted">{t('No matches')}</p>}
       </div>

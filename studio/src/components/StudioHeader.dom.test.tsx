@@ -112,13 +112,13 @@ function expectRecipe(el: HTMLElement, ...recipes: string[]): void {
   }
 }
 
-it("renders Export as the shared primary Button at the medium size", () => {
+it("renders Export as the shared primary Button at the compact small size", () => {
   const host = mount();
 
   expectRecipe(
     query(host, '[data-testid="header-export"]'),
-    buttonVariants.primary,
-    buttonSizes.md,
+    buttonVariants.primary.replace(/\bfont-medium\b/g, "font-normal"),
+    buttonSizes.sm,
   );
 });
 
@@ -199,8 +199,8 @@ it("keeps Capture a real download link rather than a button", () => {
 
   expect(capture.tagName).toBe("A");
   expect(capture.getAttribute("download")).toBe("frame.png");
-  // h-full replaces the md height: the group's own h-ctl sets the shared control height.
-  expectRecipe(capture, "px-3", "text-step-12");
+  // h-full replaces the sm height: the group's own h-ctl sets the shared control height.
+  expectRecipe(capture, "px-2", "text-step-12");
 });
 
 it("classifies the new header controls for the hotkey filters as the old ones were (KTD13)", () => {

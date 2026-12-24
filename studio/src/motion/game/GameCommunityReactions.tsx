@@ -1,6 +1,5 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
-import { RemixIcon } from '../../icons/RemixIcons';
 import {
   COMMUNITY_REACTIONS,
   communityReactionBase,
@@ -13,6 +12,7 @@ import {
 import { canChangeCommunityMarks, communityServerReactions, saveReaction, useCommunityServer } from './gameCommunityServer';
 import { useV2RouteContext } from '../../router/V2RouteContext';
 import { reportCommunityReaction } from './gameTracking';
+import { RiAddLine } from 'open-design-ui/icons';
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string;
 
@@ -110,7 +110,7 @@ export function GameCommunityReactions({ item, t, locale = 'en', signedIn, onReq
         <span key={burst?.count ?? 0} className={burst ? 'om-game-community-reaction-stack om-game-community-pop' : 'om-game-community-reaction-stack'} aria-hidden="true">
           {top.length > 0 ? top.map(reaction => <span key={reaction.id}>{reaction.emoji}</span>) : <span>🙂</span>}
         </span>
-        {total > 0 ? <span className="om-game-community-reaction-count" data-reaction-total>{formatCommunityCount(total, locale)}</span> : <RemixIcon name="add-line" size={11} />}
+        {total > 0 ? <span className="om-game-community-reaction-count" data-reaction-total>{formatCommunityCount(total, locale)}</span> : <RiAddLine size={11} />}
       </Button>
       {pickerOpen && (
         <div className="om-game-community-reaction-picker" role="group" aria-label={t('Add a reaction')} data-reaction-picker>

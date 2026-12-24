@@ -1,8 +1,8 @@
 import type { WebPublishStats } from '../../../shared/web-publish';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { normalizeWebPublishStats } from './webPublishStats';
 import './webPublishPopover.css';
+import { RiBarChartBoxLine, RiErrorWarningLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export function formatPlayDuration(seconds: number): string {
   const safe = Math.max(0, Math.round(seconds));
@@ -39,7 +39,7 @@ export function WebPublishStatsStrip({
         }
         data-testid="web-publish-stats-empty"
       >
-        <RemixIcon name="sparkling-line" size={13} className="om-web-publish-stats-hook-icon" />
+        <RiSparklingLine size={13} className="om-web-publish-stats-hook-icon" />
         <span className="om-web-publish-stats-summary">
           {t('Share your link to invite players — live plays and session time will show up here.')}
         </span>
@@ -65,14 +65,14 @@ export function WebPublishStatsStrip({
       data-testid="web-publish-stats"
       title={titleParts.join(' · ')}
     >
-      <RemixIcon name="bar-chart-box-line" size={13} className="om-web-publish-stats-icon" />
+      <RiBarChartBoxLine size={13} className="om-web-publish-stats-icon" />
       <span className="om-web-publish-stats-summary">
         {t('{players} players · {plays} plays', { players, plays })}
         {avgDuration ? ` · ${t('avg {duration}', { duration: avgDuration })}` : ''}
       </span>
       {stats.errorCount > 0 && (
         <span className="om-web-publish-stats-errors" data-testid="web-publish-stats-errors">
-          <RemixIcon name="error-warning-line" size={12} />
+          <RiErrorWarningLine size={12} />
           <span>{t('{count} errors', { count: stats.errorCount.toLocaleString(locale) })}</span>
         </span>
       )}

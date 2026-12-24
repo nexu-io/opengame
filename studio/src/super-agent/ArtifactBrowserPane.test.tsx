@@ -197,6 +197,8 @@ afterEach(() => {
 });
 
 type RenderViewerOptions = {
+  expanded?: boolean;
+  onToggleExpand?: () => void;
   studioMode?: 'default' | 'game';
   chatId?: string | null;
   chatRunning?: boolean;
@@ -259,7 +261,7 @@ async function renderViewer(
         artifacts={activeArtifacts}
         openTabIds={activeArtifacts.map(item => item.id)}
         activeTabId={activeTabId}
-        expanded={false}
+        expanded={merged?.expanded ?? false}
         workspaceItems={[]}
         onSelectTab={setActiveTabId}
         onCloseTab={merged?.onCloseTab ?? noop}
@@ -268,7 +270,7 @@ async function renderViewer(
         onOpenArtifact={setActiveTabId}
         onModelCatalogAction={merged?.onModelCatalogAction ?? defaultCatalogAction}
         onOpenResource={noop}
-        onToggleExpand={noop}
+        onToggleExpand={merged?.onToggleExpand ?? noop}
         onClosePane={noop}
         onAttachArtifact={noop}
         onAttachBrowserAnnotation={merged?.onAttachBrowserAnnotation}
@@ -529,6 +531,21 @@ it('mounts design tools in the viewer toolbar without a duplicate title or annot
   expect(toolbar?.panel).toBe(row.querySelector('.om-sa-design-panel-slot'));
   expect(toolbar?.actions).toBe(row.querySelector('.om-sa-design-tools-slot'));
   expect(row.querySelector('.om-sa-annotate-btn')).toBeNull();
+});
+
+it('keeps just the exit action in the fullscreen design viewer and preserves tab controls', async () => {
+  const onToggleExpand = vi.fn();
+  await renderViewer([{
+    id: 'design:landing', projectId: 'landing', kind: 'design-project', title: 'Landing', createdAt: 1, updatedAt: 1,
+  }], 'design:landing', { expanded: true, onToggleExpand });
+  const actions = container.querySelector('.om-sa-viewer-win-actions')!;
+  expect(actions.querySelector('.om-sa-close-viewer')).toBeNull();
+  expect(container.querySelector('.om-sa-viewer-tab-close')).not.toBeNull();
+  const exit = actions.querySelector<HTMLButtonElement>('[aria-label="Exit fullscreen"]')!;
+  await act(async () => exit.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Exit fullscreen');
+  await act(async () => exit.click());
+  expect(onToggleExpand).toHaveBeenCalledOnce();
 });
 
 it('clears the console and disables Fix with Agent when a design preview reloads', async () => {
@@ -2145,5 +2162,58 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
       lookupSpy.mockRestore();
       tracker.cleanup();
     }
+  });
+
+  it('never exposes Surprise me or hides session tabs for non-game image artifacts even when gameFeed is provided (OPEND-8471)', async () => {
+    const sample = bundledGames[0]!;
+    const imageArtifact: SuperAgentArtifact = {
+      id: 'asset:houyi-img',
+      kind: 'asset-image',
+      title: 'houyi-shoots-the-suns.png',
+      url: 'https://example.test/houyi-shoots-the-suns.png',
+      createdAt: 1000,
+      updatedAt: 1000,
+      presentedAt: 1000,
+    };
+    const trialArtifact: SuperAgentArtifact = {
+      id: `game:${sample.id}`,
+      kind: 'game-project',
+      projectId: sample.id,
+      title: sample.title,
+      url: sample.playUrl,
+      createdAt: 1001,
+      updatedAt: 1001,
+    };
+    const feedBridge: GameFeedPaneBridge = {
+      currentGame: sample,
+      canGoPrevious: false,
+      totalPoolCount: 1,
+      transitionDirection: null,
+      cycledNotice: false,
+      onNextGame: vi.fn(),
+      onPreviousGame: vi.fn(),
+      onSurpriseMe: vi.fn(),
+    };
+
+    // 1. Pure image artifact must not show Surprise me button or GameFeedStage.
+    await renderViewer([imageArtifact], imageArtifact.id, {
+      chatId: 'chat-houyi-image',
+      studioMode: 'default',
+      gameFeed: feedBridge,
+    });
+    expect(container.querySelector('[data-game-feed-stage]')).toBeNull();
+    expect(container.querySelector('[data-browser-game-surprise]')).toBeNull();
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')).not.toBeNull();
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')?.textContent).toContain('houyi-shoots-the-suns.png');
+
+    // 2. Even if a trial game tab is active in the same chat alongside the image tab, the horizontal
+    // artifact tab bar stays visible so the user can always click back to the image tab.
+    await renderViewer([imageArtifact, trialArtifact], trialArtifact.id, {
+      chatId: 'chat-houyi-image',
+      studioMode: 'game',
+      gameFeed: feedBridge,
+    });
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')).not.toBeNull();
+    expect(container.querySelector('.om-sa-viewer-tabs-bar')?.textContent).toContain('houyi-shoots-the-suns.png');
   });
 });

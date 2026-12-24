@@ -10,6 +10,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
+import { RiFileCopyLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export function CapabilityActionBar({
   resource,
@@ -89,7 +90,7 @@ export function CapabilityActionBar({
       {directAction && (
         <Button
           variant="ghost"
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'xs' : 'sm'}
           type="button"
           className="om-button h-auto"
           data-primary={directAction.primary || undefined}
@@ -104,13 +105,13 @@ export function CapabilityActionBar({
       {showRunAgent && (
         <Button
           variant="ghost"
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'xs' : 'sm'}
           type="button"
           className="om-button h-auto"
           data-primary={!directAction?.primary && !showCopyMcp ? true : undefined}
           onClick={handleRunInSuperAgent}
         >
-          <RemixIcon name="sparkling-line" size={compact ? 14 : 16} />
+          <RiSparklingLine size={compact ? 14 : 16} />
           <span>{t('Run in Super Agent')}</span>
         </Button>
       )}
@@ -118,12 +119,12 @@ export function CapabilityActionBar({
       {showCopyMcp && (
         <Button
           variant="ghost"
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'xs' : 'sm'}
           type="button"
           className="om-button h-auto"
           onClick={() => void handleCopyMcp()}
         >
-          <RemixIcon name="file-copy-line" size={compact ? 14 : 16} />
+          <RiFileCopyLine size={compact ? 14 : 16} />
           <span>{t('Copy for MCP')}</span>
         </Button>
       )}

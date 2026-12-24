@@ -13,6 +13,9 @@ import {
   useState,
 } from 'react';
 import { designRoutes } from '../../../shared/design-project';
+import { isTvStudioArtifact, parseTvStudioArtifactUrl, readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import { fetchTvReferenceProjects } from './useComposerResources';
+import { useAccountSummary } from '../motion/AccountSettings';
 import {
   formatAttachmentBytes,
   type SuperAgentArtifact,
@@ -27,12 +30,19 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { listAssetsCached } from '../motion/assetClient';
 import { assetAttachments, designTemplateToAttachment, loadCloudMotionTemplatesForMention, motionTemplateToAttachment } from './composerCatalog';
 import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
-import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRuntime';
-import { ResourceThumbnail, resourceDisplaySubtitle, resourceDisplayTitle, resourceKey, resourceKindLabel } from './ResourcePickerDialog';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import {
+  ResourceThumbnail,
+  resourceDisplaySubtitle,
+  resourceDisplayTitle,
+  resourceKey,
+  resourceKindLabel,
+} from './ResourcePickerDialog';
 import { fetchSuperAgentWorkspaceFiles, fetchWorkspaceResources } from './superAgentClient';
 import { isMediaArtifact, mediaArtifactAttachment } from './assetPresentation';
 import type { ComposerSubmenuKind } from './useComposerResources';
 import { ComposerSubmenu } from './ComposerSubmenu';
+import { RiArrowLeftLine, RiArrowRightSLine, RiCheckLine, RiCloseLine, RiSearchLine } from 'open-design-ui/icons';
 
 export type ComposerCommandId = 'compact' | 'export-logs' | 'feedback';
 
@@ -131,6 +141,17 @@ function artifactToMentionItem(artifact: SuperAgentArtifact): SuperAgentResource
       subtitle: artifact.subtitle,
     };
   }
+  if (isTvStudioArtifact(artifact)) {
+    const parsed = parseTvStudioArtifactUrl(artifact.url);
+    if (parsed?.projectId) {
+      return {
+        id: parsed.projectId,
+        kind: 'tv-project',
+        title: artifact.title,
+        subtitle: artifact.subtitle || 'Short Drama Studio',
+      };
+    }
+  }
   return null;
 }
 
@@ -207,16 +228,16 @@ function interleaveByKind(items: SuperAgentResourceAttachment[]): SuperAgentReso
 
 async function enrichCloudMentionCatalog(
   base: SuperAgentResourceCatalog | null,
-  options: { category: MentionMenuCategory | 'motion-project'; query: string; locale: string },
+  options: { category: MentionMenuCategory | 'motion-project'; query: string; locale: string; workspaceId?: string },
 ): Promise<SuperAgentResourceCatalog | null> {
   if (!getCachedCloudDisklessMode()) return base;
-  const { category, query, locale } = options;
+  const { category, query, locale, workspaceId } = options;
   const guest = isKnownCloudGuest();
   const wantAssets = !guest && (category === 'all' || category === 'asset');
   const wantTemplates = embeddedEditors && (category === 'all' || category === 'template');
   const wantProjects = embeddedEditors && !guest && (category === 'all' || category === 'projects');
 
-  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes] = await Promise.allSettled([
+  const [assetsRes, motionTemplatesRes, designTemplatesRes, designProjectsRes, motionProjectsRes, tvProjectsRes] = await Promise.allSettled([
     wantAssets
       ? listAssetsCached({ ...(query ? { query } : {}), limit: category === 'asset' ? 60 : 24 })
       : Promise.resolve(null),
@@ -231,6 +252,9 @@ async function enrichCloudMentionCatalog(
       : Promise.resolve(null),
     wantProjects || (embeddedEditors && !guest && category === 'motion-project')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
+      : Promise.resolve(null),
+    !guest && (category === 'all' || category === 'projects' || category === 'motion-project')
+      ? fetchTvReferenceProjects(workspaceId)
       : Promise.resolve(null),
   ]);
 
@@ -269,6 +293,10 @@ async function enrichCloudMentionCatalog(
         subtitle: project.templateId ? `Template · ${project.templateId}` : 'Motion project',
       });
     }
+  }
+
+  if (tvProjectsRes.status === 'fulfilled' && Array.isArray(tvProjectsRes.value)) {
+    tvProjectsRes.value.forEach(pushUnique);
   }
 
   if (assetsRes.status === 'fulfilled' && assetsRes.value?.assets) {
@@ -318,6 +346,7 @@ async function enrichCloudMentionCatalog(
 type MentionMenuProps = {
   open: boolean;
   source: ComposerMentionMenuSource;
+  hideBrandKit?: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
   query: string;
   category?: MentionMenuCategory;
@@ -385,6 +414,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const {
     open,
     source,
+    hideBrandKit = false,
     anchorRef,
     query: searchQuery,
     category: requestedCategory = 'all',
@@ -405,6 +435,12 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
   const [child, setChild] = useState<Flyout | null>(null);
   const optionId = useId();
   const { t, locale } = useI18n();
+  const cloudDiskless = useCloudDisklessMode();
+  const cloudGuest = useIsKnownCloudGuest();
+  const { account } = useAccountSummary({ eager: false });
+  const activeTvWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  );
   const portalContainer = useStudioPortalContainer();
   const isDesignMenu = source === 'design-attachments';
   const buttonAnchored = anchorsToAttachmentButton(source);
@@ -524,6 +560,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         category: category === 'assets-projects' ? (kind === 'asset' ? 'asset' : 'motion-project') : category,
         query: searchQuery,
         locale,
+        workspaceId: activeTvWorkspaceId,
       })));
       void Promise.all([
         Promise.allSettled(requests),
@@ -543,7 +580,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [browsesResources, category, locale, query]);
+  }, [browsesResources, category, locale, query, cloudDiskless, cloudGuest, activeTvWorkspaceId]);
 
   const selectedKeys = useMemo(() => new Set(selected.map(resourceKey)), [selected]);
   const queryLower = useMemo(() => query.trim().toLowerCase(), [query]);
@@ -558,7 +595,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
       const entries: MenuActionEntry[] = [
         { entryType: 'action', id: 'upload-files', label: t('Local upload'), icon: 'file-add-line' },
         { entryType: 'action', id: 'asset', label: t('From asset library'), icon: 'image-line' },
-        { entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' },
+        ...(!hideBrandKit ? [{ entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' } as const] : []),
         { entryType: 'action', id: 'projects', label: t('Reference other projects'), icon: 'folder-line' },
         { entryType: 'action', id: 'skills', label: t('Skills & Workflows'), icon: 'sparkling-line' },
         { entryType: 'action', id: 'templates', label: t('Templates'), icon: 'layout-grid-line' },
@@ -774,7 +811,11 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         'assets', t('Assets'), 'asset', catalogItems.filter(item => item.kind === 'asset'), perSectionCap,
       );
       const projects = toResourceSection(
-        'projects', t('Projects'), 'project', catalogItems.filter(item => item.kind === 'motion-project'), perSectionCap,
+        'projects',
+        t('Projects'),
+        'project',
+        catalogItems.filter(item => item.kind === 'motion-project' || item.kind === 'tv-project'),
+        perSectionCap,
       );
       if (assets) built.push(assets);
       if (projects) built.push(projects);
@@ -785,7 +826,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
         item =>
           (wantAssets && item.kind === 'asset')
           || (wantProjects
-            && (item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'game-project')),
+            && (item.kind === 'design-project' || item.kind === 'motion-project' || item.kind === 'game-project' || item.kind === 'tv-project')),
       );
       const sec = toResourceSection(
         'assets-projects',
@@ -809,7 +850,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
     }
 
     return built;
-  }, [open, source, isDesignMenu, isAttachmentMenu, category, queryLower, terms, activeArtifacts, workspaceFiles, conversations, currentChatId, catalog, onRunCommand, t]);
+  }, [open, source, isDesignMenu, hideBrandKit, isAttachmentMenu, category, queryLower, terms, activeArtifacts, workspaceFiles, conversations, currentChatId, catalog, onRunCommand, t]);
 
   const flatEntries = useMemo(
     () => sections.flatMap(sec => sec.entries),
@@ -1000,11 +1041,11 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                     className="om-sa-mention-menu-close"
                     aria-label={t('Back to attachment options')}
                     onClick={() => onAttachmentViewChange?.(source === 'workspace' ? 'attachments' : 'motion-attachments')}
-                    icon={<RemixIcon name="arrow-left-line" size={15} />}
+                    icon={<RiArrowLeftLine size={15} />}
                   />
                 )}
                 <div className="om-sa-mention-search">
-                  <RemixIcon name="search-line" size={14} />
+                  <RiSearchLine size={14} />
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -1019,7 +1060,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                       className="om-sa-mention-search-clear"
                       aria-label={t('Clear search')}
                       onClick={() => onQueryChange('')}
-                      icon={<RemixIcon name="close-line" size={13} />}
+                      icon={<RiCloseLine size={13} />}
                     />
                   )}
                 </div>
@@ -1028,7 +1069,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                   className="om-sa-mention-menu-close"
                   aria-label={t('Close menu')}
                   onClick={() => onClose(true)}
-                  icon={<RemixIcon name="close-line" size={15} />}
+                  icon={<RiCloseLine size={15} />}
                 />
               </div>
             )}
@@ -1096,7 +1137,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                               {entry.subtitle && <small>{entry.subtitle}</small>}
                             </span>
                             <span className="om-sa-mention-row-trailing" aria-hidden="true">
-                              {entry.id !== 'upload-files' && entry.id !== 'upload-folder' && <RemixIcon name="arrow-right-s-line" size={16} />}
+                              {entry.id !== 'upload-files' && entry.id !== 'upload-folder' && <RiArrowRightSLine size={16} />}
                               {!isAttachmentMenu && isActive && <kbd className="om-sa-mention-kbd">↵</kbd>}
                             </span>
                           </Button>
@@ -1246,7 +1287,7 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
                           </span>
                           {kindTag && <span className="om-sa-mention-row-kind">{kindTag}</span>}
                           <span className="om-sa-mention-row-trailing" aria-hidden="true">
-                            {isPicked && <RemixIcon name="check-line" size={14} />}
+                            {isPicked && <RiCheckLine size={14} />}
                             {isActive && <kbd className="om-sa-mention-kbd">↵</kbd>}
                           </span>
                         </Button>

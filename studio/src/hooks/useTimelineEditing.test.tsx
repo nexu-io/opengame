@@ -8,6 +8,7 @@ import React, { act, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useProjectFileWriter } from "./useProjectFileWriter";
 import { setCachedCloudDisklessMode } from "../utils/cloudRuntime";
+import * as tracertClient from "../motion/tracertClient";
 import { openComposition } from "@hyperframes/sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePlayerStore, type TimelineElement } from "../player";
@@ -577,6 +578,43 @@ describe("useTimelineEditing timeline z-index reorder", () => {
       await expect(hook.move({...clip,domId:"preview-only", selector:undefined}, {start:2,track:0})).rejects.toThrow(/preview-only/);
       expect(server.packets).toHaveLength(2);
       expect(history).toHaveBeenCalledTimes(1);
+    } finally {
+      hook.unmount();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it("reports editor_save_failed once on a cloud timeline 503 failure without emitting a P0 signal or reporting preview-only rejections", async () => {
+    const source = '<div data-composition-id="s" data-duration="5"><div id="clip" data-hf-id="hf-clip" data-start="0" data-duration="2" data-track-index="0"></div></div>';
+    const iframe = createPreviewIframe([{ id: "clip", track: 0 }]);
+    iframe.contentDocument!.body.innerHTML = source;
+    const clip = timelineElement({ id: "clip", track: 0, zIndex: 0 });
+    usePlayerStore.setState({ elements: [clip], duration: 5 });
+    const captureSpy = vi.spyOn(tracertClient, "captureTracertEvent").mockImplementation(() => {});
+    const server = orderedEditFixture("p-503", { "index.html": source }, () =>
+      Response.json({
+        committed: [],
+        failed: { id: server.packets.at(-1)![0]!.id, path: "index.html", status: 503, code: "UPSTREAM_UNAVAILABLE", message: "Storage unavailable" },
+      }),
+    );
+    setCachedCloudDisklessMode(true);
+    const hook = renderTimelineEditingHook({ timelineElements: [clip], iframe, projectId: "p-503", useFileWriter: true });
+    try {
+      await expect(hook.move(clip, { start: 1, track: 0 })).rejects.toThrow("Storage unavailable");
+      const saveEvents = captureSpy.mock.calls.filter(([name]) => name === "editor_save_failed");
+      expect(saveEvents).toHaveLength(1);
+      expect(saveEvents[0]?.[1]).toEqual({
+        studio: "motion",
+        save_mode: "commit",
+        error_code: "SERVER_ERROR",
+        status_code: 503,
+        unsaved_changes_lost: false,
+        stability_module: "work_load",
+      });
+      // Non-persistence client validation errors must not trigger editor_save_failed.
+      await expect(hook.move({ ...clip, hfId: undefined, domId: "preview-only", selector: undefined }, { start: 2, track: 0 })).rejects.toThrow(/preview-only/);
+      expect(captureSpy.mock.calls.filter(([name]) => name === "editor_save_failed")).toHaveLength(1);
+      expect(server.request.mock.calls.some(([url]) => String(url).includes("stability-signal"))).toBe(false);
     } finally {
       hook.unmount();
       setCachedCloudDisklessMode(null);

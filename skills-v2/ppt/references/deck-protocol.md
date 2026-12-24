@@ -98,6 +98,7 @@ slide type:
 
 - Keep titles, body copy, charts, and key figures legible under normal
   playback or projection conditions.
+- **Responsive split-pane & paused-script safety**: Slides must render centered and unclipped inside both narrow split preview panes (~760×700) and script-paused Speaker Notes mode. NEVER wrap a fixed `1920×1080` `#stage` inside `display: grid; place-items: center` with `transform-origin: center` (CSS Grid shifts the overflowing 1920px box before scaling, pushing the slide off to the bottom-right corner). Use fluid `aspect-ratio: 16 / 9; width: min(100vw, 177.78vh); height: min(100vh, 56.25vw); margin: auto` (with `cqw`/responsive typography) or `position: fixed; left: 50%; top: 50%; transform-origin: center; transform: translate(-50%, -50%) scale(...)`.
 - Use whitespace and alignment to build order; never let elements hug the
   edges or spread evenly to fill the slide.
 - Emphasize what the audience actually needs to remember; never let

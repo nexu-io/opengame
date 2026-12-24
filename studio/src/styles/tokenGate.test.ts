@@ -31,7 +31,9 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
   const hostStyles = ["./components.css", "./playerControls.css", "../../../packages/design-system/studio/timeline-selection.css", "../../../packages/design-system/studio-shell.css", "../../../packages/design-system/studio-editor.css", "../../../packages/design-system/studio/audio-assets.css", "../../../packages/design-system/studio/media-quick-actions.css", "../../../packages/design-system/studio/media-detail.css", "../motion/assets.css", "../motion/signupGrant.css", "../motion/sceneDiscovery.css", "../motion/studioCommunityShowcase.css", "../motion/skills.css", "../motion/soundStudio.css", "../motion/game/gameStudio.css", "../motion/game/gameFeedStage.css", "../motion/game/gameLeaderboards.css", "../motion/game/gameAssets3D.css", "../motion/game/chipRail.css", "../motion/game/gameSearchRecovery.css", "../motion/audioNavMenu.css", "../design/design.css", "../../../packages/design-system/studio/discovery.css", "../../../packages/design-system/studio/template-cards.css", "../../../packages/design-system/studio/mcp.css", "../motion/McpConnectionPage.css", "../../../packages/design-system/studio/application.css", "../motion/application.css", "../motion/brand-kits.css", "../../../packages/design-system/studio.css", "../../../packages/design-system/studio/editor-workspace.css", "../../../packages/design-system/studio/adapter.css", "../motion/theme.css", "../../../packages/design-system/loading.css", "../../../packages/design-system/studio/feedback.css", "../../../packages/design-system/studio/control-states.css", "../motion/workspace.css", "../motion/media-gateway.css", "../components/nle/audioPreview.css", "../../../packages/design-system/controls.css", "../../../packages/design-system/material.css", "../../../web/connect.css", "../../../web/template-gallery.css",
     "../components/componentInspector.css",
     "../components/webPublishPopover.css",
+    "../components/webPublishCollabRow.css",
     "../design/codeViewer.css",
+    "../../../packages/opendesign-studio/src/components/cloud/cloud-ui.css",
     "../motion/scenarioNavigation.css",
     "../motion/modelAssetPreview.css",
     "../motion/mediaModelPopover.css",
@@ -86,6 +88,10 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../motion/McpClientGrid.css",
     "../motion/nanoBananaHub.css",
     "../motion/siteFooter.css",
+    "../motion/tvStudio.css",
+    "../motion/assetsLibraryPolish.css",
+    "../design/designTemplateOverlay.css",
+    "../motion/studioProjects.css",
   ];
   const css = compiled.build(candidates) + hostStyles.map(file => readFileSync(path.join(STYLES_DIR, file), "utf8")).join("\n");
   const selectors = new Set<string>();

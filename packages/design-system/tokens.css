@@ -4,6 +4,7 @@
   --motion-font-sans: "Albert Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --motion-font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
   --motion-font-display: "Albert Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --motion-font-serif: "DM Serif Text", Georgia, "Songti SC", serif;
   --motion-creation-home-title-size: clamp(32px, 3.5cqi, 40px);
   --motion-creation-home-accent: #81fc58;
   --motion-creation-home-accent-ink: #1c2b15;
@@ -249,6 +250,8 @@
   --motion-console-plan-action: #202020;
   --motion-console-plan-action-hover: #383838;
   --motion-console-plan-action-ink: #ffffff;
+  --motion-option-height: 36px;
+  --motion-input-warning-border: #FF8D02;
 }
 :where([data-motion-ui]) {
   color-scheme: light;
@@ -412,6 +415,21 @@
   --motion-nav-happywan-hover-bg: #f3ecff;
   --motion-nav-happywan-hover-border: #c59bff;
   --motion-nav-happywan-hover-ink: #44207c;
+  --motion-card: var(--motion-neutral-n1);
+  --motion-link: #1f68fe;
+  --motion-info: #1f68fe;
+  --motion-tag-1: #00ccff;
+  --motion-tag-2: #00e3ae;
+  --motion-tag-3: #9500ff;
+  --motion-tag-4: #f34801;
+  --motion-disabled: var(--motion-neutral-n3);
+  --motion-foreground-disabled: var(--motion-neutral-n5);
+  --motion-border-selected: var(--motion-neutral-n6);
+  --motion-component-active: var(--motion-neutral-n5);
+  --motion-outline-border: var(--motion-neutral-n3);
+  --motion-shadow-dropdown: 0 4px 16px rgb(18 18 18 / 12%);
+  --motion-shadow-popover-v33: 0 4px 16px rgb(18 18 18 / 16%);
+  --motion-tree-selected-bg: var(--motion-neutral-n3);
 }
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) {
   color-scheme: dark;
@@ -575,6 +593,21 @@
   --motion-nav-happywan-hover-bg: #261f36;
   --motion-nav-happywan-hover-border: #6d52a8;
   --motion-nav-happywan-hover-ink: #e7d8ff;
+  --motion-card: var(--motion-dark-card-bg);
+  --motion-link: #72a4ff;
+  --motion-info: #72a4ff;
+  --motion-tag-1: rgb(0 204 255 / 0.65);
+  --motion-tag-2: rgb(0 227 174 / 0.65);
+  --motion-tag-3: rgb(149 0 255 / 0.65);
+  --motion-tag-4: rgb(243 72 1 / 0.65);
+  --motion-disabled: var(--motion-neutral-n8);
+  --motion-foreground-disabled: var(--motion-neutral-n6);
+  --motion-border-selected: var(--motion-neutral-n5);
+  --motion-component-active: var(--motion-neutral-n7);
+  --motion-outline-border: var(--motion-neutral-n9);
+  --motion-shadow-dropdown: 0 4px 16px rgb(0 0 0 / 40%);
+  --motion-shadow-popover-v33: 0 4px 16px rgb(0 0 0 / 48%);
+  --motion-tree-selected-bg: var(--motion-neutral-n9);
 }
 @media (prefers-color-scheme: dark) {
   :where([data-motion-ui]:not([data-theme]):not([data-motion-studio])) {
@@ -739,5 +772,20 @@
     --motion-nav-happywan-hover-bg: #261f36;
     --motion-nav-happywan-hover-border: #6d52a8;
     --motion-nav-happywan-hover-ink: #e7d8ff;
+    --motion-card: var(--motion-dark-card-bg);
+    --motion-link: #72a4ff;
+    --motion-info: #72a4ff;
+    --motion-tag-1: rgb(0 204 255 / 0.65);
+    --motion-tag-2: rgb(0 227 174 / 0.65);
+    --motion-tag-3: rgb(149 0 255 / 0.65);
+    --motion-tag-4: rgb(243 72 1 / 0.65);
+    --motion-disabled: var(--motion-neutral-n8);
+    --motion-foreground-disabled: var(--motion-neutral-n6);
+    --motion-border-selected: var(--motion-neutral-n5);
+    --motion-component-active: var(--motion-neutral-n7);
+    --motion-outline-border: var(--motion-neutral-n9);
+    --motion-shadow-dropdown: 0 4px 16px rgb(0 0 0 / 40%);
+    --motion-shadow-popover-v33: 0 4px 16px rgb(0 0 0 / 48%);
+    --motion-tree-selected-bg: var(--motion-neutral-n9);
   }
 }

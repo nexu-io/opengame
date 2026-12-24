@@ -8,6 +8,7 @@ import {
   trackStudioSaveFailure,
   type StudioSaveDrainResult,
 } from "../utils/studioSaveDiagnostics";
+import { reportEditorSaveFailed } from "../motion/editorStability";
 
 const FAILURE_BURST_MS = 5_000;
 
@@ -39,6 +40,8 @@ type SourceSession = {
   writing?: { submitted: string; accepted: string };
   draft: EditorSaveCandidate | null;
   failure?: StudioSaveDrainResult;
+  failedDraft?: EditorSaveCandidate;
+  lostReported?: boolean;
 };
 
 export type EditorSaveDrainResult = StudioSaveDrainResult;
@@ -122,6 +125,8 @@ export function useEditorSave({
     const candidate = { projectId: pid, path: open.path, content };
     session.draft = candidate;
     session.failure = undefined;
+    session.failedDraft = undefined;
+    session.lostReported = false;
     // The closure owns the original file, project writer, and accepted baseline.
     session.queue.schedule(async () => {
       session.writing = { submitted: content, accepted: content };
@@ -129,6 +134,7 @@ export function useEditorSave({
         await saveProjectFilesWithHistory({
           projectId: pid, label: "Edit source", coalesceKey: `source:${open.path}`,
           continuous: true,
+          saveMode: "autosave",
           files: { [open.path]: () => content },
           readFile: async () => session.baseline,
           writeFile: writeProjectFile,
@@ -139,6 +145,7 @@ export function useEditorSave({
           recordEdit,
         });
         session.failure = undefined;
+        session.failedDraft = undefined;
         if (sessions.current.get(key) === session && session.draft === candidate) sessions.current.delete(key);
         lastFailureReportRef.current = null;
         if (refreshRafRef.current != null) cancelAnimationFrame(refreshRafRef.current);
@@ -147,12 +154,22 @@ export function useEditorSave({
         if (error instanceof StudioFileConflictError && error.syncLatest) {
           session.queue.cancel();
           if (sessions.current.get(key) === session) sessions.current.delete(key);
+          reportEditorSaveFailed({
+            studio: "motion",
+            saveMode: "autosave",
+            statusCode: 409,
+            errorCode: "SYNC_LATEST_DISCARDED",
+            error,
+            unsavedChangesLost: true,
+          });
           showToast(error.message, "error");
           return;
         }
         reportFailure(open.path, error);
         session.failure = error instanceof StudioFileConflictError
           ? { status: "conflict", error } : { status: "failed", error };
+        session.failedDraft = candidate;
+        session.lostReported = false;
       } finally {
         session.writing = undefined;
       }
@@ -178,6 +195,33 @@ export function useEditorSave({
   }, [projectIdRef, editingFileRef]);
 
   useEffect(() => () => { void sessions.current.get(fileKey)?.queue.flush(); }, [fileKey]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPageHide = (event: PageTransitionEvent) => {
+      // Pages entering bfcache keep their live in-memory drafts intact and recoverable.
+      if (event.persisted) return;
+      for (const session of sessions.current.values()) {
+        if (
+          !session.failure ||
+          session.failure.status === "clean" ||
+          !session.draft ||
+          session.failedDraft !== session.draft ||
+          session.queue.busy() ||
+          session.lostReported
+        ) continue;
+        session.lostReported = true;
+        reportEditorSaveFailed({
+          studio: "motion",
+          saveMode: "autosave",
+          error: session.failure.error,
+          unsavedChangesLost: true,
+        });
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, []);
 
   useEffect(() => addStudioPendingEditFlushListener(() => {
     if (!getPendingCandidate()) return;

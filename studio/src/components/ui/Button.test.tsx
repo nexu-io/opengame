@@ -19,8 +19,8 @@ import { cleanupMounted, mountHost } from "./mountHost.testHelpers";
 import { isTypingTarget } from "../../utils/typingTarget";
 import { shouldIgnorePlaybackShortcutTarget } from "../../player/lib/playbackShortcuts";
 
-const VARIANTS: ButtonVariant[] = ["primary", "secondary", "danger", "ghost"];
-const SIZES: ButtonSize[] = ["sm", "md", "lg"];
+const VARIANTS: ButtonVariant[] = ["primary", "secondary", "outline", "danger", "ghost"];
+const SIZES: ButtonSize[] = ["xs", "sm", "md", "lg"];
 
 afterEach(cleanupMounted);
 
@@ -83,13 +83,13 @@ describe("Button classes", () => {
   });
 
   it("lets a caller's type size beat the size's own", () => {
-    // The Renders Export case: `size="md"` brings `text-step-12`, the caller
-    // wants 11px, and with plain concatenation both survived into the class
+    // The Renders Export case: `size="md"` brings `text-step-14` (`size="sm"` brings `text-step-12`),
+    // the caller wants 11px, and with plain concatenation both survived into the class
     // list and the stylesheet's order decided the winner.
     const classes = classesOf(mountHost(<Button size="md" className="text-step-11" />));
 
     expect(classes).toContain("text-step-11");
-    expect(classes).not.toContain("text-step-12");
+    expect(classes).not.toContain("text-step-14");
   });
 
   it("memoizes buttonClasses identically to fresh tailwind-merge results", () => {
@@ -112,7 +112,7 @@ describe("Button classes", () => {
     for (let i = 0; i < 550; i++) {
       expect(buttonClasses("ghost", buttonSizes.sm, `custom-btn-${i}`)).toContain(`custom-btn-${i}`);
     }
-    expect(buttonClasses("primary", buttonSizes.md, "text-step-11")).not.toContain("text-step-12");
+    expect(buttonClasses("primary", buttonSizes.md, "text-step-11")).not.toContain("text-step-14");
   });
 
   it("keeps every interactive look reachable without a pointer", () => {
@@ -165,7 +165,7 @@ describe("Button behaviour", () => {
     </>);
     const [text, icon] = host.querySelectorAll("button");
     for (const control of [text, icon]) {
-      expect(control.classList.contains("focus-visible:outline-accent")).toBe(true);
+      expect(control.classList.contains("focus-visible:outline-ring")).toBe(true);
       expect(control.className).not.toMatch(/(?:h-ctl|size-ctl|whitespace-nowrap|inline-flex)/);
     }
     expect(text.classList.contains("text-left")).toBe(true);
@@ -259,7 +259,7 @@ describe("children layout", () => {
     const button = host.querySelector("button");
 
     expect(button?.classList.contains("inline-flex")).toBe(true);
-    expect(button?.classList.contains("gap-1.5")).toBe(true);
+    expect(button?.classList.contains("gap-(--Spacing-4)")).toBe(true);
     expect(Array.from(button?.children ?? []).map((child) => child.tagName)).toEqual([
       "SPAN",
       "KBD",

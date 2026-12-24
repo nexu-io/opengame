@@ -650,6 +650,14 @@ button.om-app-brand {
   border-radius: var(--motion-radius-md);
 }
 
+:is(.om-app-sidebar-links, .om-app-header-links) .motion-icon-button[data-active="true"] {
+  background: light-dark(color-mix(in srgb, var(--motion-text) 8%, transparent), var(--motion-hover));
+  color: var(--motion-strong);
+}
+
+:is(.om-app-sidebar-links, .om-app-header-links) .motion-github-link span {
+  display: none;
+}
 .om-app-sidebar-auth-row {
   display: flex;
   align-items: center;
@@ -933,6 +941,14 @@ button.om-app-brand {
   padding: 0 var(--motion-space-14);
   border-bottom: 0;
   background: transparent;
+}
+
+/* Continue the Design Studio glow above the stream without moving the header. */
+.om-app-collapsed-bar[data-sidebar-collapsed][data-variant='bar']:has(
+  + .motion-workspace > .om-super-agent-host:not([hidden]) .om-sa-stream[data-mode='design'] .om-sa-mode-showcase
+) {
+  background-image: radial-gradient(ellipse 52% 28svh at 50% 100%,
+    color-mix(in srgb, var(--motion-accent) 6%, transparent), transparent 64%);
 }
 
 .om-app-collapsed-bar[data-variant='bar']:not([data-under-top-nav='true']) {

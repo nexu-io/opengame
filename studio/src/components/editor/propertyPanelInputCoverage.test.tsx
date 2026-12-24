@@ -169,16 +169,21 @@ describe("classic property-panel primitive telemetry", () => {
         />,
       ),
     );
-    const input = host.querySelector<HTMLInputElement>('input[type="range"]');
-    if (!input) throw new Error("expected slider input");
+    const control = host.querySelector<HTMLElement>("[data-slider-control]");
+    if (!control) throw new Error("expected slider control");
+    control.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, top: 0, left: 0, right: 100, bottom: 24, width: 100, height: 24 }) as DOMRect;
 
     act(() => {
-      changeInput(input, "40");
+      control.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20, button: 0 }));
+      control.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 40, buttons: 1 }));
     });
     act(() => vi.advanceTimersByTime(40));
     expect(trackStudioEvent).not.toHaveBeenCalled();
 
-    act(() => input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
+    act(() => {
+      control.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 40, buttons: 0 }));
+    });
     expectTracked("slider", "opacity");
   });
 

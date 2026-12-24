@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
-import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
+import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl } from './AccountSettings';
 import * as tracking from './pageTracking';
+import { reportAuthReturnVerified } from './authReturnMonitoring';
 import {
   AUTH_PENDING_DRAFT_CHANGED_EVENT,
   AUTH_RECOVERY_EVENT,
   clearAuthPendingDraft,
+  clearAuthReturnExpectation,
   consumeAuthCancelledFromUrl,
   currentReturnToPath,
   hadAuthenticatedSession,
@@ -19,10 +20,12 @@ import {
   readAuthPendingDraft,
   restoreHomeDraftIfMissing,
   saveAuthPendingDraft,
+  verifyPendingAuthReturn,
   type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
 import { publicUrl } from '../utils/publicBase';
+import { RiHistoryLine, RiLockLine, RiWifiOffLine } from 'open-design-ui/icons';
 
 export * from './authRecoveryStore';
 
@@ -43,6 +46,23 @@ export interface AuthRecoveryNoticeProps {
  * - After returning from login with a preserved pending draft: lets the user resume once
  *   using the exact saved idempotency key so at most one project is created.
  */
+function isBackForwardNavigation(): boolean {
+  try {
+    const entries = performance?.getEntriesByType?.('navigation') as PerformanceNavigationTiming[] | undefined;
+    return entries?.[0]?.type === 'back_forward';
+  } catch {
+    // fail-open: navigation timing is optional in restricted browsing contexts
+    return false;
+  }
+}
+
+function isBannerSessionExpired(recovery: AuthRecoveryDetail | null): boolean {
+  if (!recovery) return true;
+  return recovery.sessionExpired !== undefined
+    ? recovery.sessionExpired
+    : /session expired|revoked/i.test(recovery.message) || hadAuthenticatedSession();
+}
+
 export function AuthRecoveryNotice({
   signedIn = true,
   onRetry,
@@ -59,12 +79,36 @@ export function AuthRecoveryNotice({
   const [resuming, setResuming] = useState(false);
 
   useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted || (!signedIn && isBackForwardNavigation())) {
+        clearAuthReturnExpectation();
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [signedIn]);
+
+  useEffect(() => {
     if (consumeAuthCancelledFromUrl()) {
       tracking.reportSettingsClick('account', 'cancel_sign_in');
       setRecovery(null);
       setPendingDraft(readAuthPendingDraft());
+      return;
     }
-  }, []);
+    if (!signedIn) {
+      // Returning via browser Back/Forward reload after cancelling hosted login
+      // (when Studio HTML is no-cache and pageshow.persisted is false) must clear
+      // the stale full-page expectation so a later inline sign-in does not misreport it.
+      if (isBackForwardNavigation()) clearAuthReturnExpectation();
+      return;
+    }
+    const verification = verifyPendingAuthReturn();
+    if (verification) {
+      reportAuthReturnVerified(verification);
+    }
+  }, [signedIn]);
 
   useEffect(() => {
     const onRecovery = (event: Event) => {
@@ -116,13 +160,13 @@ export function AuthRecoveryNotice({
       });
     }
     const url = buildLoginUrl(targetReturnTo, tracking.reportSignInClick('session_expired_401', 'banner'));
-    if (onLoginNavigate) {
-      onLoginNavigate(url);
-    } else if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl: url, returnTo: targetReturnTo });
-    } else {
-      window.location.assign(publicUrl(url));
-    }
+    const expired = isBannerSessionExpired(recovery);
+    void navigateToHostedLogin(url, {
+      returnTo: targetReturnTo,
+      entryType: expired ? 'session_expired' : pendingDraft?.action ? undefined : 'header_signin',
+      action: pendingDraft?.action,
+      onNavigate: onLoginNavigate,
+    });
   }, [recovery, pendingDraft, onLoginNavigate]);
 
   const handleDismiss = useCallback(() => {
@@ -157,10 +201,7 @@ export function AuthRecoveryNotice({
 
   if (recovery) {
     const isUnavailable = recovery.kind === 'auth_unavailable';
-    const isSessionExpired =
-      recovery.sessionExpired !== undefined
-        ? recovery.sessionExpired
-        : /session expired|revoked/i.test(recovery.message) || hadAuthenticatedSession();
+    const isSessionExpired = isBannerSessionExpired(recovery);
     const hasDraft = hasPreservedUnsavedDraft(recovery, pendingDraft);
     const noticeMessage = isUnavailable
       ? t('Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.')
@@ -180,20 +221,20 @@ export function AuthRecoveryNotice({
         data-auth-state={isUnavailable ? 'unavailable' : isSessionExpired ? 'expired' : 'guest'}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <RemixIcon name={isUnavailable ? 'wifi-off-line' : 'lock-line'} size={16} />
+          {isUnavailable ? <RiWifiOffLine size={16} /> : <RiLockLine size={16} />}
           <span>{noticeMessage}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           {isUnavailable ? (
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleRetry}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleRetry}>
               {t('Retry')}
             </Button>
           ) : (
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
               {signInLabel}
             </Button>
           )}
-          <Button variant="ghost" className="om-button h-auto" onClick={handleDismiss}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={handleDismiss}>
             {t('Cancel')}
           </Button>
         </div>
@@ -216,14 +257,14 @@ export function AuthRecoveryNotice({
         data-kind="pending_draft"
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <RemixIcon name="history-line" size={16} />
+          <RiHistoryLine size={16} />
           <span>{t('Your saved input is ready to resume after signing in.')}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={resuming} onClick={() => void handleResumeDraft()}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={resuming} onClick={() => void handleResumeDraft()}>
             {t(resuming ? 'Resuming…' : 'Continue')}
           </Button>
-          <Button variant="ghost" className="om-button h-auto" disabled={resuming} onClick={handleDiscardDraft}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={resuming} onClick={handleDiscardDraft}>
             {t('Dismiss')}
           </Button>
         </div>

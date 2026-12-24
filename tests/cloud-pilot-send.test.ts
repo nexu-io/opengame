@@ -5,13 +5,26 @@ import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
+  hasTvCanvasProject,
+  isTvPilotConversation,
+  pilotDesignRuntimeGuidance,
   pilotPublishInstructions,
   resolveCloudTurnClarification,
   resolveDesignProjectCategory,
+  resolveTurnDesignScenario,
+  resolveTurnDesignSystemIds,
+  tightenMediaPolicyForTv,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
+import {
+  isAllowedTvHandoffFile,
+  parseTvSuperAgentLaunchMessage,
+  tightenHandoffPermissionMode,
+} from '../shared/tv-studio-host.ts';
+import { createPilotEventTranslator, isInsufficientBalanceToolFailure } from '../gateway/cloud/pilot/events.ts';
+import { collectToolChangedFiles } from '../gateway/super-agent-workspace.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
-import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
+import { renderComposerOptions, TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
 import {
   PILOT_MESSAGES,
   pilotFailureMessage,
@@ -30,6 +43,8 @@ import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
+import { pilotDesignCreation, pilotDesignReadSchema } from '../src/mcp/pilot-game-kernel.ts';
+import { validateInput } from '../shared/phase1-tools.ts';
 import {
   inferSuperAgentIntent,
   resolveSuperAgentTurnTrack,
@@ -210,6 +225,9 @@ function setup(options: {
     async mountAttachments(_turn, session, shelfProjectId) {
       calls.push(`mount-attachments:${session.sessionId}:${shelfProjectId}`);
     },
+    async remountProject(_turn, session, project) {
+      calls.push(`remount-project:${session.sessionId}:${project.projectId}:${project.shelfProjectId}:${project.access}`);
+    },
   };
   const controller = new AbortController();
   pilot.persisted = () => structuredClone(writes.at(-1));
@@ -250,6 +268,24 @@ test('pilot input: user text first, then the turn context; local-only instructio
     /<opendesign_publish_context>\nUse the publish Skill reference references\/crazygames\.md\.\n<\/opendesign_publish_context>$/,
   );
   assert.equal(buildPilotInput({ text: 'a\0b' }), 'ab');
+  assert.equal(buildPilotInput({ text: 'Hi', tvCanvas: null }), 'Hi');
+  assert.match(
+    buildPilotInput({
+      text: 'Polish shot 3 pacing',
+      turnContext: '<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>',
+      tvCanvas: {
+        projectId: 'tv-proj-42',
+        canvasId: 'canvas-ep1',
+        revision: 7,
+        aspectRatio: '9:16',
+        stage: 'keyframes',
+        nodeCount: 14,
+        readyCount: 6,
+        edgeCount: 18,
+      },
+    }),
+    /<opendesign_turn_context>.*<\/opendesign_turn_context>\n\n<opendesign_tv_canvas>TV project=tv-proj-42 canvas=canvas-ep1 rev=7 9:16 stage=keyframes nodes=14\(ready=6\) edges=18<\/opendesign_tv_canvas>$/,
+  );
 });
 
 test('pilot input: feeds selfTest, cover + gameplayScreenshots (capped at 3), real design categories, and reference ownership', async () => {
@@ -617,7 +653,10 @@ test('pilot turn: a new game conversation without a game names its mode and the 
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
   assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option key="mode">game<\/option><option key="gameGenre">Platformer<\/option><\/requested_options><default_options><option key="gameOrientation">9:16<\/option><option>Legacy setting<\/option><\/default_options><\/opendesign_turn_context>/);
-  assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
+  // Broad 'video' intent remains neutral 'super-agent' so L3 routes cleanly between TV and Motion.
+  assert.equal(conversationEntryMode({ intent: 'video' }), 'super-agent');
+  assert.equal(conversationEntryMode({ intent: 'tv' }), 'tv');
+  assert.equal(conversationEntryMode({ projectKind: 'motion' }), 'motion');
 });
 
 test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-up and eval turns emit forbid', async () => {
@@ -699,10 +738,15 @@ test('pilot turn: neutral cross-modality and bugfix prompts keep entry_mode supe
     });
     (run.turn as { turnUserMessageId?: string }).turnUserMessageId = msgId;
     await runPilotTurn(run.turn, { requestId: `req-neutral-${idx}`, text: prompt }, run.deps);
-    assert.equal(
-      run.pilot.sends[0].text,
-      `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+    assert.ok(
+      run.pilot.sends[0].text.startsWith(
+        `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+      ),
       `neutral prompt should keep super-agent with omitted clarification: ${prompt}`,
+    );
+    assert.match(
+      run.pilot.sends[0].text,
+      /<opendesign_design_runtime_guidance>[\s\S]*Non-creation questions & consultation[\s\S]*Never call `prototype_verify`[\s\S]*\/tmp\/\*[\s\S]*allorigins/,
     );
 
     // Simulating Turn 1 completing without an artifact (e.g. Choice Card reply) must keep intent neutral on Turn 2.
@@ -1174,8 +1218,9 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   ] as const) {
     const refused = setup();
     refused.pilot.steps = [code];
+    const failureCode = code === 'unknown_model' ? 'model_unavailable' : code;
     assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), {
-      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: code === 'unknown_model' ? 'model_unavailable' : code, canContinue: false, guidance } }),
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: failureCode, canContinue: false, guidance } }),
     }, code);
     assert.equal(refused.record.remote?.activeInput, undefined, code);
   }
@@ -1235,6 +1280,45 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
   assert.deepEqual(await runPilotTurn(failing.turn, turnInput, failing.deps), { state: 'failed', error: ATTACHMENT_MESSAGES.unavailable });
   assert.equal(failing.pilot.sends.length, 0);
   assert.equal(failing.record.remote?.activeInput, undefined);
+
+  // OPEND-8585 (Category B1): copying new attachments into a mounted writable game remounts the game slot
+  // on both warm and fresh/restarted sessions (ensureSession mounts the game before handOver copies files),
+  // while idempotent no-op handovers skip remount.
+  const warmCopied = setup({ session: { fresh: false, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  warmCopied.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: true }),
+  };
+  assert.equal((await runPilotTurn(warmCopied.turn, turnInput, warmCopied.deps)).state, 'idle');
+  assert.ok(warmCopied.calls.includes('remount-project:s-1:g-1:game-project-1:rw'));
+
+  const freshCopied = setup({ session: { fresh: true, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  freshCopied.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: true }),
+  };
+  assert.equal((await runPilotTurn(freshCopied.turn, turnInput, freshCopied.deps)).state, 'idle');
+  assert.ok(freshCopied.calls.includes('remount-project:s-1:g-1:game-project-1:rw'));
+
+  const warmNoop = setup({ session: { fresh: false, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  warmNoop.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image] }),
+  };
+  assert.equal((await runPilotTurn(warmNoop.turn, turnInput, warmNoop.deps)).state, 'idle');
+  assert.ok(!warmNoop.calls.some(call => call.startsWith('remount-project:')));
+
+  const freshNoop = setup({ session: { fresh: true, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  freshNoop.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: false }),
+  };
+  assert.equal((await runPilotTurn(freshNoop.turn, turnInput, freshNoop.deps)).state, 'idle');
+  assert.ok(!freshNoop.calls.some(call => call.startsWith('remount-project:')));
 });
 
 test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {
@@ -1464,8 +1548,9 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
       }),
     });
     rejected.pilot.steps = [code];
+    const failureCode = code === 'unknown_model' ? 'model_unavailable' : code;
     assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), {
-      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: code === 'unknown_model' ? 'model_unavailable' : code, canContinue: false, guidance } }),
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: failureCode, canContinue: false, guidance } }),
     }, code);
     assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
     assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
@@ -1476,7 +1561,8 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
 test('pilot input: conversationEntryMode preserves fine-grained modes and design scenarios instead of flattening to super-agent (OPEND-6587)', () => {
   const intentToMode = [
     ['game', 'game'],
-    ['video', 'motion'],
+    ['tv', 'tv'],
+    ['video', 'super-agent'],
     ['design', 'design'],
     ['slides', 'slides'],
     ['document', 'document'],
@@ -1600,10 +1686,12 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   });
   (docRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-doc-1';
   await runPilotTurn(docRun.turn, { requestId: 'req-doc-1', text: 'Q3 review' }, docRun.deps);
-  assert.equal(
-    docRun.pilot.sends[0].text,
-    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Design Studio</option><option>Document</option></default_options></opendesign_turn_context>',
+  assert.ok(
+    docRun.pilot.sends[0].text.startsWith(
+      'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Design Studio</option><option>Document</option></default_options></opendesign_turn_context>',
+    ),
   );
+  assert.match(docRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>/);
 
   // Brief prompt in Slides mode ("two pages A and B") sends <entry_mode>slides</entry_mode>.
   const slidesRun = setup({ session: { game: undefined } });
@@ -1621,10 +1709,28 @@ test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opende
   });
   (slidesRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-slides-1';
   await runPilotTurn(slidesRun.turn, { requestId: 'req-slides-1', text: 'two pages A and B' }, slidesRun.deps);
-  assert.equal(
-    slidesRun.pilot.sends[0].text,
-    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Slides &amp; Docs</option><option>16:9 Slides</option></default_options></opendesign_turn_context>',
+  assert.ok(
+    slidesRun.pilot.sends[0].text.startsWith(
+      'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Slides &amp; Docs</option><option>16:9 Slides</option></default_options></opendesign_turn_context>',
+    ),
   );
+  assert.match(slidesRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>[\s\S]*16:9 split-pane/);
+  assert.match(slidesRun.pilot.sends[0].text, /Do NOT call `prototype_verify`/);
+
+  // Image-only mode still receives the /tmp/* cloud sandbox path rule without HTML authoring instructions.
+  const imgRun = setup({ session: { game: undefined } });
+  imgRun.turn.chat.intent = 'image';
+  imgRun.turn.chat.messages.push({
+    id: 'u-img-1',
+    role: 'user',
+    text: 'Minimal coffee machine product photo',
+    mode: 'image',
+    createdAt: 2,
+  });
+  (imgRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-img-1';
+  await runPilotTurn(imgRun.turn, { requestId: 'req-img-1', text: 'Minimal coffee machine product photo' }, imgRun.deps);
+  assert.match(imgRun.pilot.sends[0].text, /<opendesign_design_runtime_guidance>[\s\S]*\/tmp\/\*/);
+  assert.doesNotMatch(imgRun.pilot.sends[0].text, /16:9 split-pane/);
 
   // Active document design project renders category="document" instead of falling back to prototype.
   const docActiveRun = setup({
@@ -1682,4 +1788,1126 @@ test('the turn context names the outputs folder of a conversation without a writ
   // Once the conversation has a project to write, the earlier files stay readable where the Agent is told.
   const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
   assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only\.<\/outputs>/);
+});
+
+test('pilotDesignRuntimeGuidance emits fast verification, template direct-create, read-only & 16:9 deck rules for design turns only', () => {
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'game',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+
+  // Neutral homepage super-agent receives universal cloud sandbox/delivery guardrails (OPEND-8627),
+  // unless a game project or publish flow is active.
+  const neutralHome = pilotDesignRuntimeGuidance({
+    entryMode: 'super-agent',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(neutralHome);
+  assert.match(neutralHome, /Non-creation questions & consultation/);
+  assert.match(neutralHome, /Never call `prototype_verify`/);
+  assert.match(neutralHome, /Split CSS\/JS cleanly into modular/);
+  assert.match(neutralHome, /mount_conflict/);
+  assert.match(neutralHome, /allorigins/);
+  // OPEND-8712: No hardcoded third-party model names, static aspect_ratio lists, arbitrary KB/count ceilings, or FIFO assumptions.
+  assert.doesNotMatch(neutralHome, /≤ 18 KB|≤ 55 KB|at most 3–4 hero|gpt-image-2|seedream|doubao-seedance|strict FIFO order|16:10/);
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'super-agent',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      hasGameProject: true,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'super-agent',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      hasPublishInstructions: true,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+
+  const followUp = pilotDesignRuntimeGuidance({
+    entryMode: 'website',
+    hasWritableDesignProject: true,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: true,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(followUp);
+  assert.match(followUp, /Fast follow-up edits/);
+  assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
+  assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /instead of `\/workspace\/projects\/_outputs\/`/);
+  assert.match(followUp, /Python has no `PIL` or `numpy`/);
+  assert.match(followUp, /Batch independent `read` calls or independent `write` calls for distinct files/);
+  assert.doesNotMatch(followUp, /沙箱工作区正忙|strict FIFO order/);
+  assert.match(followUp, /strictly mutually exclusive/);
+  assert.match(followUp, /published `\{ aspect_ratio, resolution \}` combination/);
+  assert.match(followUp, /avoid redundant back-to-back cloud MP4 re-exports/);
+  assert.match(followUp, /omit `requestId`/);
+  assert.doesNotMatch(followUp, /gpt-image-2|seedream|doubao-seedance|at most 3–4 hero|≤ 3 assets/);
+
+  const deckWithTpl = pilotDesignRuntimeGuidance({
+    entryMode: 'slides',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: true,
+    attachedTemplateIds: ['web-prototype-taste-soft'],
+    attachedDesignSystemIds: ['vercel'],
+  });
+  assert.ok(deckWithTpl);
+  assert.match(deckWithTpl, /templateId="web-prototype-taste-soft"/);
+  assert.match(deckWithTpl, /designSystemId="vercel"/);
+  assert.match(deckWithTpl, /16:9 split-pane/);
+  assert.match(deckWithTpl, /\/workspace\/refs\/_attachments\//);
+  assert.match(deckWithTpl, /Batch independent `read` calls or independent `write` calls for distinct files/);
+  assert.doesNotMatch(deckWithTpl, /沙箱工作区正忙|strict FIFO order|≤ 55 KB total|≤ 18 KB|0–2 targeted `edit`|gpt-image-2|seedream|nano-banana/);
+  assert.match(deckWithTpl, /Prefer concise data-driven JS modules/);
+  assert.match(deckWithTpl, /avoid unbounded polish loops/);
+  assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs` itself/);
+  assert.match(deckWithTpl, /source: "conversation_outputs", path: "assets\/<ascii-name>"/);
+  assert.doesNotMatch(deckWithTpl, /NO `_outputs\/assets\/` subdirectory/);
+  assert.match(deckWithTpl, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
+  assert.match(deckWithTpl, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+  assert.match(deckWithTpl, /NEVER place the main deliverable in a sibling `poster\.html`/);
+  assert.match(deckWithTpl, /save `assets\/cover\.png` inside the mounted project BEFORE/);
+  assert.match(deckWithTpl, /no `time`/);
+
+  const mediaOnly = pilotDesignRuntimeGuidance({
+    entryMode: 'image',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(mediaOnly);
+  assert.match(mediaOnly, /Cloud sandbox path & tools rule/);
+  assert.match(mediaOnly, /Batch independent `read` calls or independent `write` calls for distinct files/);
+  assert.doesNotMatch(mediaOnly, /沙箱工作区正忙|strict FIFO order/);
+  assert.match(mediaOnly, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
+  assert.match(mediaOnly, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
+
+  const motionOnly = pilotDesignRuntimeGuidance({
+    entryMode: 'motion',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(motionOnly);
+  assert.match(motionOnly, /Cloud sandbox path & tools rule/);
+  assert.match(motionOnly, /Use paid raster generation for key visuals and artwork requested by the brief/);
+  assert.match(motionOnly, /\/workspace\/projects\/_outputs\/assets\/<ascii-name>/);
+  assert.match(motionOnly, /source: "conversation_outputs", path: "assets\/<ascii-name>"/);
+  assert.doesNotMatch(motionOnly, /NO `_outputs\/assets\/` subdirectory|at most 3–4 hero|≤ 3 assets|16:10|seedream|doubao-seedance|at most 2–3 essential/);
+  assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requestId`, `title`, and `requirements` and forbids `projectId`/);
+  assert.match(motionOnly, /exact model IDs, parameter keys, and enum values returned verbatim by `opendesign_discover`/);
+  assert.match(motionOnly, /avoid redundant back-to-back cloud MP4 re-exports/);
+
+  const readOnlyActive = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    hasWritableDesignProject: true,
+    hasReadOnlyDesignProject: true,
+    activeDesignAccess: 'ro',
+    activeDesignProjectId: 'arch-ro-1',
+    activeDesignTitle: 'Archived Spec',
+    isFollowUpTurn: true,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(readOnlyActive);
+  assert.match(readOnlyActive, /Read-only Design project \(HARD GUARDRAIL\)/);
+  assert.match(readOnlyActive, /Batch independent `read` calls in one turn/);
+  assert.doesNotMatch(readOnlyActive, /沙箱工作区正忙|strict FIFO order/);
+  assert.match(readOnlyActive, /Archived Spec/);
+  assert.match(readOnlyActive, /NEVER fall back to editing a different writable project/);
+  assert.doesNotMatch(readOnlyActive, /Fast follow-up edits/);
+
+  const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
+  assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);
+
+  // OPEND-8685: Pre-selected prototype/design entryMode must declare Query Discovery > manual mode
+  // BEFORE the HTML Design project creation rule, and enforce the raster-vs-HTML image dual-route boundary.
+  const preselectedPrototype = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'prototype',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(preselectedPrototype);
+  const queryPrecedenceIdx = preselectedPrototype.indexOf('Query Discovery > manual composer selection');
+  const designCreateIdx = preselectedPrototype.indexOf('Create & mount a Design project FIRST (HARD RULE)');
+  assert.ok(queryPrecedenceIdx >= 0, 'Must emit Query Discovery > manual mode precedence rule');
+  assert.ok(designCreateIdx > queryPrecedenceIdx, 'Query precedence rule must appear BEFORE Design project creation rule');
+  assert.match(preselectedPrototype, /<option key="designScenario">/);
+  assert.match(preselectedPrototype, /NEVER create a `studio="design"` HTML project/);
+  assert.match(preselectedPrototype, /NEVER wrap a standalone requested poster\/image inside an HTML Design project/);
+});
+
+test('collectToolChangedFiles ignores failed or blocked out-of-workspace file writes', () => {
+  const ops = collectToolChangedFiles([
+    {
+      id: 't1',
+      role: 'tool',
+      text: 'write index.html',
+      createdAt: 1,
+      toolEvent: {
+        callId: 'c1',
+        tool: 'write',
+        label: 'Created index.html',
+        status: 'completed',
+        startedAt: 1,
+        fileOp: { path: 'index.html', action: 'create', addedLines: 50 },
+      },
+    },
+    {
+      id: 't2',
+      role: 'tool',
+      text: 'write /tmp/check.mjs failed',
+      createdAt: 2,
+      toolEvent: {
+        callId: 'c2',
+        tool: 'write',
+        label: 'Created check.mjs',
+        status: 'failed',
+        startedAt: 2,
+        fileOp: { path: '/tmp/check.mjs', action: 'create', addedLines: 207 },
+      },
+    },
+  ]);
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].path, 'index.html');
+  assert.equal(ops[0].addedLines, 50);
+});
+
+test('pilot turn: keeps explicitly attached read-only Design project as active_project instead of silently hijacking another writable project', async () => {
+  const projects = [
+    { studio: 'design' as const, projectId: 'd-writable', shelfProjectId: 'shelf-rw', access: 'rw' as const, addedAt: 1 },
+    { studio: 'design' as const, projectId: 'd-archived-ro', shelfProjectId: 'shelf-ro', access: 'ro' as const, addedAt: 2 },
+  ];
+  const { pilot, turn, deps } = setup({ session: { game: undefined, projects } });
+  turn.chat.projectKind = 'design';
+  turn.chat.artifacts.push({
+    id: 'design:d-writable',
+    kind: 'design-project',
+    projectId: 'd-writable',
+    title: 'Writable Landing',
+    scenario: 'prototype',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  turn.chat.activeArtifactId = 'design:d-writable';
+  turn.chat.messages.push({
+    id: 'u-ro-turn',
+    role: 'user',
+    text: 'Update the title of the attached archived project',
+    createdAt: 2,
+    attachments: [{ id: 'd-archived-ro', kind: 'design-project', title: 'Archived Spec' }],
+  });
+  (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-ro-turn';
+
+  await runPilotTurn(turn, { requestId: 'req-ro-guard', text: 'Update the title of the attached archived project' }, deps);
+  const [send] = pilot.sends;
+  assert.match(
+    send.text,
+    /<active_project studio="design" category="prototype" id="d-archived-ro">[^]*<title>Archived Spec<\/title>[^]*<mount writable="false"/,
+  );
+  assert.match(
+    send.text,
+    /<referenced_projects>[^]*<project studio="design" category="prototype" id="d-writable">/,
+  );
+  assert.match(send.text, /Read-only Design project \(HARD GUARDRAIL\)/);
+  assert.match(send.text, /NEVER fall back to editing a different writable project/);
+});
+
+test('pilotDesignCreation accepts optional prompt alongside title or as title fallback without rejecting 400', () => {
+  const withTitleAndPrompt = pilotDesignCreation('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'req-d1',
+    title: 'Nebula Deck',
+    prompt: 'Build a 6-slide pitch deck for Nebula Workspace',
+    scenario: 'deck',
+  });
+  assert.deepEqual(withTitleAndPrompt, {
+    requestId: 'req-d1',
+    title: 'Nebula Deck',
+    scenario: 'deck',
+  });
+
+  const promptOnly = pilotDesignCreation('opendesign_project_write', {
+    studio: 'design',
+    action: 'create',
+    requestId: 'req-d2',
+    prompt: '  Product launch landing page  ',
+    scenario: 'prototype',
+  });
+  assert.deepEqual(promptOnly, {
+    requestId: 'req-d2',
+    title: 'Product launch landing page',
+    scenario: 'prototype',
+  });
+});
+
+test('T1-05 / T1-03: TV EntryMode routing without free-text regex and tighten-only mediaPolicy across all 4 TV entry paths', async () => {
+  // 1. EntryMode routing: explicit TV signals -> 'tv', explicit Motion signals -> 'motion', broad video/free text -> 'super-agent'
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'tv', text: 'Make an episode' }] }), 'tv');
+  assert.equal(
+    conversationEntryMode({
+      messages: [{ role: 'user', text: 'Continue editing', attachments: [{ id: 'tv-1', kind: 'tv-project', title: 'Drama' }] }],
+    }),
+    'tv',
+  );
+  assert.equal(
+    conversationEntryMode({
+      artifacts: [{ kind: 'web', url: '/opentv-app/projects/tv-1/canvas/c-1?cloud=1&embed=studio' }],
+    }),
+    'tv',
+  );
+  assert.equal(conversationEntryMode({ remote: { hasTvProject: true } }), 'tv');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'motion', text: 'Build title sequence' }] }), 'motion');
+  assert.equal(
+    conversationEntryMode({
+      messages: [{ role: 'user', text: 'Edit video', attachments: [{ id: 'm-1', kind: 'motion-project', title: 'Motion' }] }],
+    }),
+    'motion',
+  );
+  // Free text mentioning short drama / talking-head MUST stay neutral 'super-agent' (zero hardcoded keyword regex)
+  assert.equal(
+    conversationEntryMode({
+      intent: 'chat',
+      messages: [{ role: 'user', text: '帮我拍一部抖音竖屏悬疑短剧和口播带货视频' }],
+    }),
+    'super-agent',
+  );
+
+  // 2. tightenMediaPolicyForTv: only tightens auto -> ask; strictly preserves forbid and never loosens
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'auto' }, true), { version: 1, mode: 'ask' });
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'ask' }, true), { version: 1, mode: 'ask' });
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'forbid' }, true), { version: 1, mode: 'forbid' });
+  assert.deepEqual(tightenMediaPolicyForTv({ version: 1, mode: 'auto' }, false), { version: 1, mode: 'auto' });
+
+  // 3. runPilotTurn enforces ask across all 4 TV entry paths, preserves forbid & failFastOnApproval, and leaves Game/Design/Motion untouched
+  const tvEntryCases: Array<{ label: string; mutate: (c: SuperAgentChat) => void }> = [
+    {
+      label: 'tv mode',
+      mutate: c => {
+        c.intent = 'tv';
+        c.messages.push({ id: 'u1', role: 'user', text: 'Create TV storyboard', mode: 'tv', createdAt: 1 });
+      },
+    },
+    {
+      label: 'tv-project attachment',
+      mutate: c => {
+        c.messages.push({
+          id: 'u1',
+          role: 'user',
+          text: 'Polish shot 2',
+          createdAt: 1,
+          attachments: [{ id: 'tv-p1', kind: 'tv-project', title: 'Ep 1' }],
+        });
+      },
+    },
+    {
+      label: 'tv canvas artifact',
+      mutate: c => {
+        c.artifacts.push({
+          id: 'tv:tv-p1:c1',
+          kind: 'web',
+          title: 'Ep 1',
+          url: '/opentv-app/projects/tv-p1/canvas/c1?cloud=1&embed=studio',
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      },
+    },
+    {
+      label: 'remote.hasTvProject',
+      mutate: c => {
+        c.remote = { ...c.remote, hasTvProject: true };
+      },
+    },
+  ];
+
+  for (const tc of tvEntryCases) {
+    const autoRun = setup({ session: { game: undefined } });
+    tc.mutate(autoRun.turn.chat);
+    assert.equal(isTvPilotConversation(autoRun.turn.chat), true, tc.label);
+    await runPilotTurn(
+      autoRun.turn,
+      { requestId: `req-auto-${tc.label}`, text: 'Go', mediaPolicy: { version: 1, mode: 'auto' }, approvalUiEnabled: true },
+      autoRun.deps,
+    );
+    assert.deepEqual(autoRun.pilot.sends[0].mediaPolicy, { version: 1, mode: 'ask' }, `${tc.label}: auto must tighten to ask`);
+
+    const forbidRun = setup({ session: { game: undefined } });
+    tc.mutate(forbidRun.turn.chat);
+    await runPilotTurn(
+      forbidRun.turn,
+      {
+        requestId: `req-forbid-${tc.label}`,
+        text: 'Go',
+        mediaPolicy: { version: 1, mode: 'forbid' },
+        approvalUiEnabled: false,
+        failFastOnApproval: true,
+      },
+      forbidRun.deps,
+    );
+    assert.deepEqual(forbidRun.pilot.sends[0].mediaPolicy, { version: 1, mode: 'forbid' }, `${tc.label}: forbid must never loosen`);
+    assert.equal(forbidRun.turn.chat.remote?.activeInput, undefined);
+  }
+
+  // Non-TV game chat with mode='auto' stays 'auto'
+  const gameRun = setup({ session: { game: undefined } });
+  gameRun.turn.chat.intent = 'game';
+  await runPilotTurn(
+    gameRun.turn,
+    { requestId: 'req-game-auto', text: 'Make sprites', mediaPolicy: { version: 1, mode: 'auto' } },
+    gameRun.deps,
+  );
+  assert.deepEqual(gameRun.pilot.sends[0].mediaPolicy, { version: 1, mode: 'auto' });
+});
+
+test('T1-03 / T1-05: mid-turn TV write persists hasTvProject and 402 hard circuit breaker whitelists providers/text while cancelling runaway media/bash/scripts', async () => {
+  const makeStreamingSetup = (updates: StreamUpdate[], waitForCancel: boolean) => {
+    const s = setup({ session: { game: undefined } });
+    const emitted: unknown[] = [];
+    s.deps.onEvent = async event => {
+      emitted.push(event);
+    };
+    s.deps.streamSettleMs = 50;
+    s.pilot.events = (async function* (_sessionId: string, options?: { after?: string }) {
+      const after = options?.after;
+      const startIndex = after
+        ? updates.findIndex(item => item.kind === 'settled' && item.event.cursor === after) + 1
+        : 0;
+      for (const item of updates.slice(startIndex)) yield item;
+    }) as unknown as typeof s.pilot.events;
+    const lastCursor = updates.reduce<string | null>((acc, item) => (item.kind === 'settled' ? item.event.cursor : acc), null);
+    if (waitForCancel) {
+      let resolveCancelled!: (value: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+      const cancelledPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(
+        resolve => { resolveCancelled = resolve; },
+      );
+      const origCancel = s.pilot.cancel.bind(s.pilot);
+      s.pilot.cancel = (sessionId: string, requestId = 'cancel') => {
+        const cmd = origCancel(sessionId, requestId);
+        return {
+          requestId: cmd.requestId,
+          execute: async () => {
+            const receipt = await cmd.execute();
+            resolveCancelled({ requestId: '', state: 'cancelled', finalCursor: lastCursor, reason: null });
+            return receipt;
+          },
+        };
+      };
+      s.pilot.waitForInput = async (_sessionId: string, requestId: string) => {
+        const res = await cancelledPromise;
+        return { ...res, requestId };
+      };
+    } else {
+      s.pilot.final = { requestId: '', state: 'completed', finalCursor: lastCursor, reason: null };
+    }
+    return { ...s, emitted };
+  };
+
+  // 1. Mid-turn TV write in neutral /agent chat persists chat.remote.hasTvProject = true
+  //    AND whitelisted opendesign_present(surface="providers") + text reply after 402 does NOT cancel.
+  const whitelistedUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-1',
+        type: 'assistant',
+        text: 'Creating TV project',
+        calls: [{ id: 'call-tv-create', name: 'opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r1', title: 'Drama' } }],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-2',
+        type: 'tool',
+        callId: 'call-tv-create',
+        name: 'opendesign_project_write',
+        outcome: 'ok',
+        text: JSON.stringify({ studio: 'tv', projectId: 'tv-99', canvasId: 'cv-99' }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-3',
+        type: 'assistant',
+        text: 'Generating shot',
+        calls: [{ id: 'call-cap', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-image', requestId: 'r2' } }],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-4',
+        type: 'tool',
+        callId: 'call-cap',
+        name: 'opendesign_capability_run',
+        outcome: 'error',
+        text: JSON.stringify({ error: { status: 402, code: 'insufficient_balance', message: 'HTTP 402 insufficient_balance' } }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-5',
+        type: 'assistant',
+        text: 'Opening billing card and summarizing storyboard.',
+        calls: [{ id: 'call-present', name: 'opendesign_present', arguments: { target: 'workspace_surface', surface: 'providers', entry: 'insufficient_balance' } }],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'c-6',
+        type: 'tool',
+        callId: 'call-present',
+        name: 'opendesign_present',
+        outcome: 'ok',
+        text: JSON.stringify({ surface: 'providers' }),
+      },
+    } as StreamUpdate,
+  ];
+  const ok402 = makeStreamingSetup(whitelistedUpdates, false);
+  const okOutcome = await runPilotTurn(ok402.turn, { requestId: 'req-402-ok', text: 'Create drama' }, ok402.deps);
+  assert.equal(okOutcome.state, 'idle');
+  assert.equal(ok402.turn.chat.remote?.hasTvProject, true, 'mid-turn TV write must persist remote.hasTvProject');
+  assert.equal(ok402.pilot.cancellations.length, 0, 'whitelisted providers card & text reply must not trigger 402 circuit break');
+
+  // 2. Runaway bash/ffmpeg, script write, apply_patch({ input }), or media retry after 402 (including async opendesign_job_read 402) immediately cancels
+  for (const runawayCall of [
+    { id: 'call-bad-bash', name: 'bash', arguments: { command: 'ffmpeg -f lavfi -i color=c=black out.mp4' } },
+    { id: 'call-bad-script', name: 'write', arguments: { path: 'render_video.py', content: 'import cv2' } },
+    { id: 'call-bad-patch', name: 'apply_patch', arguments: { input: '*** Add File: synth.py\n+import cv2\n+ffmpeg' } },
+    { id: 'call-bad-retry', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-video', requestId: 'r3' } },
+  ]) {
+    const useAsyncJob402 = runawayCall.id === 'call-bad-patch';
+    const runawayUpdates: StreamUpdate[] = [
+      {
+        kind: 'settled',
+        event: {
+          cursor: 'c-1',
+          type: 'assistant',
+          text: useAsyncJob402 ? 'Polling TV job' : 'Running stage produce',
+          calls: [
+            useAsyncJob402
+              ? { id: 'call-prod', name: 'opendesign_job_read', arguments: { studio: 'tv', action: 'status', jobId: 'job-402' } }
+              : { id: 'call-prod', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'tv-1' } },
+          ],
+          usage: { input: 10, output: 10, total: 20 },
+        },
+      } as StreamUpdate,
+      {
+        kind: 'settled',
+        event: {
+          cursor: 'c-2',
+          type: 'tool',
+          callId: 'call-prod',
+          name: useAsyncJob402 ? 'opendesign_job_read' : 'opendesign_studio_action',
+          outcome: 'error',
+          text: JSON.stringify({ error: { status: 402, code: 'INSUFFICIENT_BALANCE', message: 'Not enough credits' } }),
+        },
+      } as StreamUpdate,
+      {
+        kind: 'settled',
+        event: {
+          cursor: 'c-3',
+          type: 'assistant',
+          text: 'Falling back to local script',
+          calls: [runawayCall],
+          usage: { input: 10, output: 10, total: 20 },
+        },
+      } as StreamUpdate,
+    ];
+    const tripped = makeStreamingSetup(runawayUpdates, true);
+    tripped.turn.chat.intent = 'tv';
+    let onCancelledCount = 0;
+    tripped.deps.onCancelled = async () => { onCancelledCount += 1; };
+    const outcome = await runPilotTurn(tripped.turn, { requestId: `req-402-${runawayCall.id}`, text: 'Render' }, tripped.deps);
+    assert.equal(outcome.state, 'idle', `${runawayCall.name}: 402 circuit break settles cleanly as idle`);
+    assert.equal(tripped.pilot.cancellations.length, 1, `${runawayCall.name}: must call cancelPilotInput once`);
+    assert.equal(onCancelledCount, 0, `${runawayCall.name}: must not emit user-stop cancellation callback`);
+    assert.ok(
+      tripped.emitted.some(
+        (ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('402') && ev.text.includes('preserved'),
+      ),
+      `${runawayCall.name}: must emit preserved-canvas recharge notice`,
+    );
+  }
+});
+
+test('T1-03: parseTvSuperAgentLaunchMessage validates locked opentv:super-agent payload for 0->1 and canvas handoffs', () => {
+  // 0->1 launch without projectId + cross-realm File-like object
+  const fakeFile = {
+    name: 'ref.mp4',
+    size: 1024,
+    type: 'video/mp4',
+    arrayBuffer: async () => new ArrayBuffer(4),
+  };
+  const parsedHome = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '  Adapt this clip into a 15s vertical short drama  ',
+    files: [fakeFile],
+    aspectRatio: '9:16',
+    executionMode: 'plan',
+    permissionMode: 'on-request',
+  });
+  assert.ok(parsedHome);
+  assert.equal(parsedHome.prompt, 'Adapt this clip into a 15s vertical short drama');
+  assert.equal(parsedHome.projectId, undefined);
+  assert.equal(parsedHome.files?.length, 1);
+  assert.equal(parsedHome.aspectRatio, '9:16');
+  assert.equal(parsedHome.executionMode, 'plan');
+  assert.equal(parsedHome.permissionMode, 'on-request');
+
+  // Canvas handoff with projectId + canvasId
+  const parsedCanvas = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: 'Tighten beat 3 pacing',
+    projectId: 'tv-proj-9',
+    canvasId: 'canvas-4',
+    executionMode: 'canvas',
+    permissionMode: 'auto',
+  });
+  assert.ok(parsedCanvas);
+  assert.equal(parsedCanvas.projectId, 'tv-proj-9');
+  assert.equal(parsedCanvas.canvasId, 'canvas-4');
+  assert.equal(parsedCanvas.permissionMode, 'auto');
+
+  // Canvas toolbar "AI Chat" handoff with empty prompt + projectId + canvasId (RT-DIFF-1)
+  const parsedCanvasOpenOnly = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '',
+    projectId: 'p1',
+    canvasId: 'c1',
+  });
+  assert.ok(parsedCanvasOpenOnly);
+  assert.equal(parsedCanvasOpenOnly.prompt, '');
+  assert.equal(parsedCanvasOpenOnly.projectId, 'p1');
+  assert.equal(parsedCanvasOpenOnly.canvasId, 'c1');
+
+  // File-only 0->1 handoff with empty prompt + File-like attachment
+  const parsedFilesOnly = parseTvSuperAgentLaunchMessage({
+    type: 'opentv:super-agent',
+    prompt: '   ',
+    files: [fakeFile],
+  });
+  assert.ok(parsedFilesOnly);
+  assert.equal(parsedFilesOnly.prompt, '');
+  assert.equal(parsedFilesOnly.files?.length, 1);
+
+  // Rejects empty prompt without canvas/files or wrong type
+  assert.equal(parseTvSuperAgentLaunchMessage({ type: 'opentv:super-agent', prompt: '   ' }), null);
+  assert.equal(parseTvSuperAgentLaunchMessage({ type: 'other', prompt: 'hi' }), null);
+
+  // Hardening: handoff permissionMode is tighten-only, and host file validator blocks XSS/oversized/empty files
+  assert.equal(tightenHandoffPermissionMode('on-request', 'auto'), 'on-request');
+  assert.equal(tightenHandoffPermissionMode('auto', 'on-request'), 'on-request');
+  assert.equal(tightenHandoffPermissionMode('auto', 'auto'), 'auto');
+  assert.equal(isAllowedTvHandoffFile({ name: 'icon.svg', size: 120, type: 'image/svg+xml' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'doc.xml', size: 120, type: 'text/xml' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'noext', size: 120, type: 'text/html' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'empty.png', size: 0, type: 'image/png' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'huge.mp4', size: 60 * 1024 * 1024, type: 'video/mp4' }).ok, false);
+  assert.equal(isAllowedTvHandoffFile({ name: 'ref.png', size: 2048, type: 'image/png' }).ok, true);
+});
+
+test('PR #1467 hardening: 402 classifier handles underscore MCP names, nested details, neutral stage_produce, historical job_read, restart stopReason, and mid-turn auto media guard', async () => {
+  // 1. Underscore MCP server prefix + nested details key
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'mcp__open_design__opendesign_capability_run',
+      false,
+      { capabilityId: 'text-to-image' },
+      { ok: false, details: { legacyCode: 'INSUFFICIENT_BALANCE' } },
+    ),
+    true,
+  );
+  // 2. Historical job list after recharge or completed job must NOT trigger 402 breaker
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'list' },
+      { studio: 'tv', jobs: [{ id: 'old-1', state: 'failed', errorCode: 'INSUFFICIENT_BALANCE' }] },
+    ),
+    false,
+  );
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'status', jobId: 'done-1' },
+      { studio: 'tv', job: { id: 'done-1', state: 'completed', error: 'prior HTTP 402 resolved' } },
+    ),
+    false,
+  );
+  // Active failed job status with 402 DOES trigger
+  assert.equal(
+    isInsufficientBalanceToolFailure(
+      'mcp__tv_studio__opendesign_job_read',
+      true,
+      { studio: 'tv', action: 'status', jobId: 'fail-402' },
+      { studio: 'tv', job: { id: 'fail-402', state: 'failed', errorCode: 'INSUFFICIENT_BALANCE' } },
+    ),
+    true,
+  );
+
+  // 3. Restart recovery after persisted stopReason='tv_balance_circuit_break' must NOT replaceAndRetry
+  const restart = setup({ session: { game: undefined } });
+  const originalReqId = pilotInputRequestId(restart.turn.chat.id, 'req-restart-402');
+  restart.turn.chat.remote = {
+    session: { sessionId: 'sess-1', modelProvider: 'p', modelId: 'm', instructionsVersion: 1 },
+    activeInput: {
+      requestId: originalReqId,
+      sessionId: 'sess-1',
+      startedAt: Date.now() - 1000,
+      mediaPolicy: { version: 1, mode: 'ask' },
+      stopRequested: true,
+      stopReason: 'tv_balance_circuit_break',
+    },
+  };
+  restart.pilot.inputState = { requestId: originalReqId, state: 'cancelled', finalCursor: null, reason: null };
+  const restartOutcome = await runPilotTurn(
+    restart.turn,
+    { requestId: 'req-restart-402', text: 'Render video', mediaPolicy: { version: 1, mode: 'ask' } },
+    restart.deps,
+  );
+  assert.equal(restartOutcome.state, 'idle');
+  assert.equal(restart.pilot.sends.length, 0, 'persisted 402 circuit break must never replay via replaceAndRetry');
+
+  // 4. Neutral 'auto' turn that creates a TV project mid-turn and attempts unapproved direct paid media cancels immediately
+  const midTurnAuto = setup({ session: { game: undefined } });
+  const midTurnEmitted: unknown[] = [];
+  midTurnAuto.deps.onEvent = async ev => { midTurnEmitted.push(ev); };
+  midTurnAuto.deps.streamSettleMs = 50;
+  const midTurnUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-1',
+        type: 'assistant',
+        text: 'Creating TV project',
+        calls: [{ id: 'c1', name: 'opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r1', title: 'Drama' } }],
+        usage: { input: 5, output: 5, total: 10 },
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-2',
+        type: 'tool',
+        callId: 'c1',
+        name: 'opendesign_project_write',
+        outcome: 'ok',
+        text: JSON.stringify({ studio: 'tv', projectId: 'tv-auto-1', canvasId: 'cv-1' }),
+      },
+    } as StreamUpdate,
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'm-3',
+        type: 'assistant',
+        text: 'Bypassing quote with direct paid media',
+        calls: [{ id: 'c2', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-video', dryRun: false } }],
+        usage: { input: 5, output: 5, total: 10 },
+      },
+    } as StreamUpdate,
+  ];
+  midTurnAuto.pilot.events = (async function* () {
+    for (const u of midTurnUpdates) yield u;
+  }) as unknown as typeof midTurnAuto.pilot.events;
+  let resolveMidCancel!: (v: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+  const midCancelPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(r => { resolveMidCancel = r; });
+  const origMidCancel = midTurnAuto.pilot.cancel.bind(midTurnAuto.pilot);
+  midTurnAuto.pilot.cancel = (sid: string, rid = 'cancel') => {
+    const cmd = origMidCancel(sid, rid);
+    return {
+      requestId: cmd.requestId,
+      execute: async () => {
+        const res = await cmd.execute();
+        resolveMidCancel({ requestId: '', state: 'cancelled', finalCursor: 'm-3', reason: null });
+        return res;
+      },
+    };
+  };
+  midTurnAuto.pilot.waitForInput = async (_sid: string, rid: string) => ({ ...(await midCancelPromise), requestId: rid });
+  const midOutcome = await runPilotTurn(
+    midTurnAuto.turn,
+    { requestId: 'req-mid-auto', text: 'Make a short drama', mediaPolicy: { version: 1, mode: 'auto' } },
+    midTurnAuto.deps,
+  );
+  assert.equal(midOutcome.state, 'idle');
+  assert.equal(midTurnAuto.pilot.cancellations.length, 1, 'direct paid media after mid-turn TV touch under auto must cancel');
+  assert.equal(midTurnAuto.turn.chat.remote?.hasTvProject, true);
+  assert.ok(midTurnEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('human confirmation')));
+
+  // 5. Mid-turn TV auto-media guard catches parallel tool calls, MCP-prefixed draft progress, and fresh translator after reconnect/restart
+  let parallelGuardTriggered = 0;
+  const parallelTranslator = createPilotEventTranslator(async () => {}, 'turn-parallel', undefined, {
+    isTvConversation: () => false,
+    activeMediaPolicyMode: 'auto',
+    onTvMidTurnAutoMediaGuard: async () => { parallelGuardTriggered += 1; },
+  });
+  await parallelTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'p-1',
+      type: 'assistant',
+      text: 'Parallel create + paid media',
+      calls: [
+        { id: 'pc1', name: 'generate_media', arguments: { prompt: 'bypass' } },
+        { id: 'pc2', name: 'mcp__open_design__opendesign_project_write', arguments: { studio: 'tv', action: 'create', requestId: 'r-p1' } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as StreamUpdate);
+  assert.equal(parallelGuardTriggered, 1, 'parallel [generate_media, tv_write] in one batch must trigger mid-turn guard');
+
+  let reconnectDraftTriggered = 0;
+  const resumedTranslator = createPilotEventTranslator(async () => {}, 'turn-reconnect', undefined, {
+    isTvConversation: () => true,
+    activeMediaPolicyMode: 'auto',
+    initialTvMidTurnAutoGuard: true,
+    onTvMidTurnAutoMediaGuard: async () => { reconnectDraftTriggered += 1; },
+  });
+  await resumedTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'dc1', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating video' }],
+  } as StreamUpdate);
+  assert.equal(reconnectDraftTriggered, 1, 'reconnected translator must guard MCP-prefixed opendesign_capability_run in draft progress');
+
+  // 6. OPEND-8432: Active TV canvas session in 'ask' mode cancels standalone visual fallback outside canvas
+  const askBypass = setup({ session: { game: undefined } });
+  const askBypassEmitted: unknown[] = [];
+  askBypass.deps.onEvent = async ev => { askBypassEmitted.push(ev); };
+  askBypass.deps.streamSettleMs = 50;
+  askBypass.turn.chat.remote = { ...(askBypass.turn.chat.remote ?? {}), hasTvProject: true };
+  askBypass.turn.chat.messages.push({ id: 'u-zh', role: 'user', text: '给陆离出定妆照', createdAt: Date.now() });
+  const askBypassUpdates: StreamUpdate[] = [
+    {
+      kind: 'settled',
+      event: {
+        cursor: 'ab-1',
+        type: 'assistant',
+        text: '画布报价异常，尝试独立生成陆离定妆照',
+        calls: [
+          { id: 'ab-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'text-to-image', prompt: '陆离角色定妆照', dryRun: false } },
+        ],
+        usage: { input: 10, output: 10, total: 20 },
+      },
+    } as StreamUpdate,
+  ];
+  askBypass.pilot.events = (async function* () {
+    for (const u of askBypassUpdates) yield u;
+  }) as unknown as typeof askBypass.pilot.events;
+  let resolveAskCancel!: (v: { requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }) => void;
+  const askCancelPromise = new Promise<{ requestId: string; state: 'cancelled'; finalCursor: string | null; reason: null }>(r => { resolveAskCancel = r; });
+  const origAskCancel = askBypass.pilot.cancel.bind(askBypass.pilot);
+  askBypass.pilot.cancel = (sid: string, rid = 'cancel') => {
+    const cmd = origAskCancel(sid, rid);
+    return {
+      requestId: cmd.requestId,
+      execute: async () => {
+        const res = await cmd.execute();
+        resolveAskCancel({ requestId: '', state: 'cancelled', finalCursor: 'ab-1', reason: null });
+        return res;
+      },
+    };
+  };
+  askBypass.pilot.waitForInput = async (_sid: string, rid: string) => ({ ...(await askCancelPromise), requestId: rid });
+  const askBypassOutcome = await runPilotTurn(
+    askBypass.turn,
+    { requestId: 'req-ask-bypass', text: '给陆离出定妆照', mediaPolicy: { version: 1, mode: 'ask' } },
+    askBypass.deps,
+  );
+  assert.equal(askBypassOutcome.state, 'idle');
+  assert.equal(askBypass.pilot.cancellations.length, 1, 'standalone visual media in ask-mode TV canvas session must cancel');
+  assert.ok(
+    askBypassEmitted.some((ev: any) => ev?.type === 'message.complete' && typeof ev.text === 'string' && ev.text.includes('stage_produce')),
+    'must emit localized canvas bypass guard notice',
+  );
+
+  // 7. OPEND-8432: explicit audio/ASR capabilities and text-to-audio modes pass in ask-mode TV canvas chats,
+  //    while any fallback after stage_produce is blocked (and canvas-free TV chats still allow standalone media)
+  const freshTvChat = { messages: [{ role: 'user' as const, mode: 'tv' as const, text: '5s rain sfx' }] };
+  assert.equal(isTvPilotConversation(freshTvChat), true);
+  assert.equal(hasTvCanvasProject(freshTvChat), false);
+  assert.equal(hasTvCanvasProject({ ...freshTvChat, remote: { hasTvProject: true } }), true);
+
+  const audioAllowedReasons: string[] = [];
+  const audioTranslator = createPilotEventTranslator(async () => {}, 'turn-ask-audio-asr', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { audioAllowedReasons.push(reason); },
+  });
+  await audioTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'au-1',
+      type: 'assistant',
+      text: 'Running ASR and audio calls',
+      calls: [
+        { id: 'au-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'sound-effects', modality: 'audio', dryRun: false } },
+        { id: 'au-c2', name: 'opendesign_capability_run', arguments: { capabilityId: 'asr-transcribe', modality: 'audio', dryRun: false } },
+        { id: 'au-c3', name: 'opendesign_capability_run', arguments: { mode: 'text-to-audio', model: 'elevenlabs-v3', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(audioAllowedReasons, [], 'standalone SFX, ASR transcribe, and text-to-audio must not trigger canvas bypass');
+
+  // 7b. OPEND-8432 hardening: video-with-audio capabilities (`native-audio`, `native_audio`, `veo-native-audio`)
+  //     MUST be classified as visual media and blocked by the ask-mode TV canvas bypass guard (never exempted as audio-only).
+  const nativeAudioBlocked: string[] = [];
+  const nativeAudioTranslator = createPilotEventTranslator(async () => {}, 'turn-ask-native-audio', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { nativeAudioBlocked.push(reason); },
+  });
+  await nativeAudioTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'na-1',
+      type: 'assistant',
+      text: 'Generating video with native audio outside canvas',
+      calls: [
+        { id: 'na-c1', name: 'opendesign_capability_run', arguments: { capabilityId: 'native-audio', prompt: 'stormy ocean waves', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(
+    nativeAudioBlocked,
+    ['standalone_visual_media_bypass_in_tv_canvas_session'],
+    'native-audio (video modality) must trigger canvas bypass guard in ask-mode TV canvas chats',
+  );
+
+  // 7c. OPEND-8871: a successful stage_produce(dryRun=true) quote followed in the SAME turn by a
+  //     standalone audio/SFX capability call (including draft phase before args arrive) MUST pass
+  //     without tripping the visual canvas bypass guard or aborting the turn.
+  const dualTrackSfxReasons: string[] = [];
+  const dualTrackSfxTranslator = createPilotEventTranslator(async () => {}, 'turn-dual-track-sfx', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { dualTrackSfxReasons.push(reason); },
+  });
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-1',
+      type: 'assistant',
+      text: 'Quoting canvas transition shot first',
+      calls: [
+        { id: 'dt-sp', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'p1', params: { dryRun: true } } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-2',
+      type: 'tool',
+      callId: 'dt-sp',
+      name: 'opendesign_studio_action',
+      outcome: 'ok',
+      text: JSON.stringify({ studio: 'tv', action: 'stage_produce', dryRun: true, quote: { quoteId: 'q1' } }),
+    },
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'draft',
+    text: '',
+    reset: false,
+    tools: [{ callId: 'dt-sfx', name: 'mcp__open_design__opendesign_capability_run', text: 'Generating 5s bell sfx' }],
+  } as unknown as StreamUpdate);
+  await dualTrackSfxTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'dt-3',
+      type: 'assistant',
+      text: 'Generating standalone 5s bell SFX',
+      calls: [
+        { id: 'dt-sfx', name: 'opendesign_capability_run', arguments: { capabilityId: 'sound-effects', modality: 'audio', prompt: 'ancient bronze temple bell', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(dualTrackSfxReasons, [], 'OPEND-8871: standalone SFX after successful stage_produce(dryRun=true) must not trip bypass guard');
+
+  // 7d. Visual fallback AFTER a failed stage_produce MUST still trigger standalone_media_fallback_after_stage_produce.
+  const postQuoteReasons: string[] = [];
+  const postQuoteTranslator = createPilotEventTranslator(async () => {}, 'turn-post-quote', undefined, {
+    isTvConversation: () => true,
+    hasTvCanvasProject: () => true,
+    activeMediaPolicyMode: 'ask',
+    onTvCanvasBypassGuard: async ({ reason }) => { postQuoteReasons.push(reason); },
+  });
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-1',
+      type: 'assistant',
+      text: 'Trying stage_produce first',
+      calls: [
+        { id: 'pq-sp', name: 'opendesign_studio_action', arguments: { studio: 'tv', action: 'stage_produce', projectId: 'p1', params: { dryRun: true } } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-2',
+      type: 'tool',
+      callId: 'pq-sp',
+      name: 'opendesign_studio_action',
+      outcome: 'error',
+      text: JSON.stringify({ studio: 'tv', action: 'stage_produce', ok: false, error: 'QUOTE_FAILED' }),
+    },
+  } as unknown as StreamUpdate);
+  await postQuoteTranslator.apply({
+    kind: 'settled',
+    event: {
+      cursor: 'pq-3',
+      type: 'assistant',
+      text: 'Falling back to direct image generation outside canvas',
+      calls: [
+        { id: 'pq-fb', name: 'mcp__open_design__opendesign_capability_run', arguments: { capabilityId: 'text-to-image', prompt: 'fallback keyframe', dryRun: false } },
+      ],
+      usage: { input: 5, output: 5, total: 10 },
+    },
+  } as unknown as StreamUpdate);
+  assert.deepEqual(postQuoteReasons, ['standalone_media_fallback_after_stage_produce']);
+});
+
+test('pilotDesignReadSchema accepts pagination limit and cursor for list action (OPEND-8313)', () => {
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      limit: 20,
+      cursor: 'cursor-1',
+    });
+  });
+  assert.doesNotThrow(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'get',
+      projectId: 'proj-1',
+    });
+  });
+  assert.throws(() => {
+    validateInput(pilotDesignReadSchema, {
+      studio: 'design',
+      action: 'list',
+      unknownKey: true,
+    });
+  }, /unknown arguments\.unknownKey/);
+});
+
+test('OPEND-8324: live-artifact + toolbar Clean designSystem resolves slug, mandates create-first & forbids _outputs HTML writes', () => {
+  const userMessage = {
+    role: 'user' as const,
+    mode: 'design' as const,
+    contextTags: [
+      { kind: 'mode' as const, optionKey: 'mode', source: 'default' as const, label: '设计工作室', designScenario: 'live-artifact' as const },
+      { kind: 'param' as const, optionKey: 'designScenario', source: 'explicit' as const, label: '动态数据看板' },
+      { kind: 'param' as const, optionKey: 'designSystemId', source: 'explicit' as const, label: 'Clean', designSystemId: 'clean' },
+    ],
+    attachments: [],
+  };
+
+  assert.equal(resolveTurnDesignScenario({ intent: 'design', messages: [userMessage] }, userMessage), 'live-artifact');
+  assert.deepEqual(resolveTurnDesignSystemIds(userMessage), ['clean']);
+
+  // Legacy clients sending only capitalized label ("Clean") still resolve through catalog fallback
+  const legacyMessage = {
+    role: 'user' as const,
+    mode: 'design' as const,
+    contextTags: [
+      { kind: 'param' as const, optionKey: 'designSystemId', source: 'explicit' as const, label: 'Clean' },
+    ],
+    attachments: [],
+  };
+  assert.deepEqual(
+    resolveTurnDesignSystemIds(legacyMessage, raw => (raw.toLowerCase() === 'clean' ? 'clean' : undefined)),
+    ['clean'],
+  );
+
+  // Composer options XML emits canonical catalog slug for designSystemId rather than capitalized display name
+  const renderedOpts = renderComposerOptions(userMessage.contextTags);
+  assert.match(renderedOpts, /<option key="designSystemId">clean<\/option>/);
+
+  const guidance = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'live-artifact',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+    attachedDesignSystemIds: ['clean'],
+  });
+  assert.ok(guidance);
+  assert.match(guidance, /Create & mount a Design project FIRST \(HARD RULE\)/);
+  assert.match(guidance, /scenario="live-artifact", designSystemId="clean"/);
+  assert.match(guidance, /NEVER write `index\.html`/);
+  assert.match(guidance, /designSystemId="clean"/);
+
+  // Once a writable Design project is already mounted, omit the 0-mounted-projects create-first rule
+  const mountedGuidance = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'live-artifact',
+    hasWritableDesignProject: true,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: true,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+    attachedDesignSystemIds: [],
+  });
+  assert.ok(mountedGuidance);
+  assert.doesNotMatch(mountedGuidance, /Create & mount a Design project FIRST/);
 });

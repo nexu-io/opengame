@@ -30,6 +30,7 @@ import {
   extractErrorMessage,
   isScenarioConflictError,
 } from './stepUtils';
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiDownload2Line, RiEqualizerLine, RiExternalLinkLine, RiFileCopyLine, RiMovieLine, RiPlugLine, RiSaveLine, RiSparklingLine, RiVoiceprintLine } from 'open-design-ui/icons';
 
 function initialBriefValues(
   fields: readonly ScenarioBriefField[],
@@ -377,10 +378,10 @@ export function BriefStep({
 
   const exportMenuExtras = (
     <>
-      <MenuItem icon={<RemixIcon name="file-copy-line" size={14} />} onClick={() => void handleCopyBrief()}>
+      <MenuItem icon={<RiFileCopyLine size={14} />} onClick={() => void handleCopyBrief()}>
         {t('Copy brief')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={handleDownloadBrief}>
+      <MenuItem icon={<RiDownload2Line size={14} />} onClick={handleDownloadBrief}>
         {t('Download brief.md')}
       </MenuItem>
     </>
@@ -451,10 +452,10 @@ export function BriefStep({
                 />
                 {arrayVal.length > 1 && (
                   <IconButton
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     variant="ghost"
                     aria-label={t('Remove item')}
-                    icon={<RemixIcon name="close-line" size={14} />}
+                    icon={<RiCloseLine size={14} />}
                     onClick={() => {
                       const next = arrayVal.filter((_, i) => i !== idx);
                       updateField(field.id, next);
@@ -466,8 +467,8 @@ export function BriefStep({
             {arrayVal.length < 5 && (
               <Button
                 variant="ghost"
-                size="sm"
-                icon={<RemixIcon name="add-line" size={14} />}
+                size="xs"
+                icon={<RiAddLine size={14} />}
                 onClick={() => updateField(field.id, [...(arrayVal.length ? arrayVal : ['']), ''])}
               >
                 {t('Add item')}
@@ -508,8 +509,8 @@ export function BriefStep({
             <div className="om-step-toolbar-group">
               <Button
                 variant="ghost"
-                size="sm"
-                icon={<RemixIcon name="save-line" size={14} />}
+                size="xs"
+                icon={<RiSaveLine size={14} />}
                 loading={savingRevision}
                 onClick={() => void handleSaveRevision()}
               >
@@ -528,18 +529,18 @@ export function BriefStep({
               <div className="om-step-segmented" role="group" aria-label={t('Brief editor mode')}>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   aria-pressed={false}
-                  icon={<RemixIcon name="sparkling-line" size={13} />}
+                  icon={<RiSparklingLine size={13} />}
                   onClick={() => setEditorMode('guided')}
                 >
                   {t('Fill in the blanks')}
                 </Button>
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   aria-pressed={true}
-                  icon={<RemixIcon name="equalizer-line" size={13} />}
+                  icon={<RiEqualizerLine size={13} />}
                   onClick={() => {}}
                 >
                   {t('All fields')}
@@ -558,10 +559,10 @@ export function BriefStep({
           <div className="om-step-disclosure-row">
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               className="om-step-disclosure-trigger"
               aria-expanded={scriptExpanded}
-              icon={<RemixIcon name={scriptExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
+              icon={(scriptExpanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />)}
               onClick={() => setScriptExpanded(prev => !prev)}
             >
               <span>
@@ -571,8 +572,8 @@ export function BriefStep({
             {!scriptExpanded && (
               <Button
                 variant="ghost"
-                size="sm"
-                icon={<RemixIcon name="sparkling-line" size={14} />}
+                size="xs"
+                icon={<RiSparklingLine size={14} />}
                 loading={generatingScript}
                 onClick={() => void handleGenerateScriptOutline()}
               >
@@ -585,7 +586,7 @@ export function BriefStep({
               <div className="om-step-section-head">
                 <div className="om-brief-composer-lead">
                   <span className="om-brief-composer-icon" data-tone="audio" aria-hidden="true">
-                    <RemixIcon name="voiceprint-line" size={16} />
+                    <RiVoiceprintLine size={16} />
                   </span>
                   <div>
                     <h3 className="om-step-section-title">{t('Episode script')}</h3>
@@ -595,8 +596,8 @@ export function BriefStep({
                 <div className="om-step-toolbar-group">
                   <Button
                     variant="secondary"
-                    size="sm"
-                    icon={<RemixIcon name="sparkling-line" size={14} />}
+                    size="xs"
+                    icon={<RiSparklingLine size={14} />}
                     loading={generatingScript}
                     onClick={() => void handleGenerateScriptOutline()}
                   >
@@ -604,8 +605,8 @@ export function BriefStep({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    icon={<RemixIcon name="plug-line" size={14} />}
+                    size="xs"
+                    icon={<RiPlugLine size={14} />}
                     onClick={() => void handleCopyScriptHandoff()}
                   >
                     {t('Write script via MCP')}
@@ -626,8 +627,8 @@ export function BriefStep({
               <div className="om-step-actions-end">
                 <Button
                   variant="secondary"
-                  size="sm"
-                  icon={<RemixIcon name="save-line" size={14} />}
+                  size="xs"
+                  icon={<RiSaveLine size={14} />}
                   loading={savingScript}
                   disabled={!scriptText.trim()}
                   onClick={() => void handleSaveScript()}
@@ -665,10 +666,10 @@ export function BriefStep({
           <div className="om-step-disclosure-row">
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               className="om-step-disclosure-trigger"
               aria-expanded={geminiExpanded}
-              icon={<RemixIcon name={geminiExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
+              icon={(geminiExpanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />)}
               onClick={() => setGeminiExpanded(prev => !prev)}
             >
               <span>
@@ -699,7 +700,7 @@ export function BriefStep({
                 <div className="om-step-section-head">
                   <div className="om-brief-composer-lead">
                     <span className="om-brief-composer-icon" data-tone="video" aria-hidden="true">
-                      <RemixIcon name="sparkling-line" size={16} />
+                      <RiSparklingLine size={16} />
                     </span>
                     <div>
                       <h3 className="om-step-section-title">{t('Gemini 4 availability')}</h3>
@@ -708,8 +709,8 @@ export function BriefStep({
                   </div>
                   <Button
                     variant="secondary"
-                    size="sm"
-                    icon={<RemixIcon name="plug-line" size={14} />}
+                    size="xs"
+                    icon={<RiPlugLine size={14} />}
                     onClick={() => nav.openProviders('gemini')}
                   >
                     {t('Connect Gemini')}
@@ -718,13 +719,13 @@ export function BriefStep({
                 {geminiCatalogFailed ? (
                   <div className="om-step-inline-error">
                     <span>{t('Could not check model availability.')}</span>
-                    <Button variant="ghost" size="sm" onClick={retryGeminiCatalog}>{t('Retry')}</Button>
+                    <Button variant="ghost" size="xs" onClick={retryGeminiCatalog}>{t('Retry')}</Button>
                   </div>
                 ) : !geminiCatalog ? (
                   <Skeleton className="om-step-availability-skeleton" />
                 ) : geminiServedModels.length > 0 ? (
                   <div className="om-step-status-row">
-                    <RemixIcon name="checkbox-circle-fill" size={16} />
+                    <RiCheckboxCircleFill size={16} />
                     <span>{t('{count} Gemini 4 models ready', { count: geminiServedModels.length })}</span>
                   </div>
                 ) : (
@@ -740,7 +741,7 @@ export function BriefStep({
                 <div className="om-step-section-head">
                   <div className="om-brief-composer-lead">
                     <span className="om-brief-composer-icon" data-tone="video" aria-hidden="true">
-                      <RemixIcon name="movie-line" size={16} />
+                      <RiMovieLine size={16} />
                     </span>
                     <div>
                       <h3 className="om-step-section-title">{t('Gemini 4 Neon inspiration')}</h3>
@@ -749,8 +750,8 @@ export function BriefStep({
                   </div>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    icon={<RemixIcon name="external-link-line" size={14} />}
+                    size="xs"
+                    icon={<RiExternalLinkLine size={14} />}
                     onClick={() => nav.openModelHub('gemini-4')}
                   >
                     {t('Open Gemini 4 hub')}
@@ -785,10 +786,10 @@ export function BriefStep({
         <section className="om-step-disclosure" aria-label={t('Step prompts')}>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             className="om-step-disclosure-trigger"
             aria-expanded={promptsExpanded}
-            icon={<RemixIcon name={promptsExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
+            icon={(promptsExpanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />)}
             onClick={() => setPromptsExpanded(prev => !prev)}
           >
             <span>
@@ -814,8 +815,8 @@ export function BriefStep({
               <div className="om-step-disclosure-actions">
                 <Button
                   variant="secondary"
-                  size="sm"
-                  icon={<RemixIcon name="check-line" size={14} />}
+                  size="xs"
+                  icon={<RiCheckLine size={14} />}
                   loading={applyingPrompts}
                   onClick={() => void handleApplyAllPrompts()}
                 >
@@ -846,7 +847,7 @@ export function BriefStep({
                 <p>{entries.join(' · ') || t('Empty brief snapshot')}</p>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   onClick={() => void handleRestoreBrief(savedBrief)}
                 >
                   {t('Restore')}
@@ -860,7 +861,7 @@ export function BriefStep({
                 <p>{scriptOut.text.slice(0, 180)}{scriptOut.text.length > 180 ? '…' : ''}</p>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   onClick={() => {
                     setScriptText(scriptOut.text);
                     scriptDirtyRef.current = false;

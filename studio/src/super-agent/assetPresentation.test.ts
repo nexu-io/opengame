@@ -3,6 +3,7 @@ import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import {
   collapseSupersededProjectArtifacts,
   dedupeTurnProjectArtifacts,
+  presentChatArtifacts,
 } from './assetPresentation';
 
 function gameArtifact(
@@ -145,5 +146,74 @@ describe('project artifact deduplication', () => {
 
     const deduped = dedupeTurnProjectArtifacts([oldRev, imageAsset, readyRev, newerReadyRev]);
     expect(deduped.map(item => item.id)).toEqual(['game:p1@5', 'asset:img-1:v1']);
+  });
+
+  it('deduplicates workspace pilot-asset media cards superseded by an archived library asset in the same turn', () => {
+    const pilotImg: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-1:assets/wabi-sabi-lamp-hero-16x9.png',
+      kind: 'asset-image',
+      title: 'Wabi-sabi plaster desk lamp — 16:9 product image',
+      filePath: 'assets/wabi-sabi-lamp-hero-16x9.png',
+      previewUrl: '/cloud-api/super-agent/file-content?path=assets/wabi-sabi-lamp-hero-16x9.png',
+      url: '/cloud-api/super-agent/file-content?path=assets/wabi-sabi-lamp-hero-16x9.png',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    };
+    const archivedImg: SuperAgentArtifact = {
+      id: 'asset:ab1ea84e:v1',
+      kind: 'asset-image',
+      assetId: 'ab1ea84e',
+      versionId: 'v1',
+      title: 'wabi-sabi-lamp-hero-16x9',
+      url: '/motion-api/assets/ab1ea84e/versions/v1/file',
+      createdAt: 1_200,
+      updatedAt: 1_200,
+    };
+    const distinctImg: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-1:assets/another-angle.png',
+      kind: 'asset-image',
+      title: 'Another angle',
+      filePath: 'assets/another-angle.png',
+      url: '/cloud-api/super-agent/file-content?path=assets/another-angle.png',
+      createdAt: 1_300,
+      updatedAt: 1_300,
+    };
+
+    const singleTurn = dedupeTurnProjectArtifacts([pilotImg, archivedImg]);
+    expect(singleTurn).toHaveLength(1);
+    expect(singleTurn[0].id).toBe('asset:ab1ea84e:v1');
+    expect(singleTurn[0].previewUrl).toBe(pilotImg.previewUrl);
+
+    const multiTurn = dedupeTurnProjectArtifacts([pilotImg, archivedImg, distinctImg]);
+    expect(multiTurn.map(item => item.id)).toEqual(['asset:ab1ea84e:v1', distinctImg.id]);
+  });
+
+  it('OPEND-8473: presentChatArtifacts collapses duplicate pilot-asset and archived library media tabs while preserving localized title', () => {
+    const pilotVideo: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-1:assets/kitten-play-ball.mp4',
+      kind: 'asset-video',
+      title: '小猫玩球',
+      filePath: 'assets/kitten-play-ball.mp4',
+      previewUrl: '/cloud-api/super-agent/file-content?path=assets/kitten-play-ball.mp4',
+      url: '/cloud-api/super-agent/file-content?path=assets/kitten-play-ball.mp4',
+      createdAt: 1_000,
+      updatedAt: 1_000,
+    };
+    const archivedVideo: SuperAgentArtifact = {
+      id: 'asset:vid-1:v1',
+      kind: 'asset-video',
+      assetId: 'vid-1',
+      versionId: 'v1',
+      title: 'kitten-play-ball',
+      url: '/motion-api/assets/vid-1/versions/v1/file',
+      createdAt: 1_200,
+      updatedAt: 1_200,
+    };
+    const presented = presentChatArtifacts([pilotVideo, archivedVideo]);
+    expect(presented.artifacts).toHaveLength(1);
+    expect(presented.artifacts[0].id).toBe('asset:vid-1:v1');
+    expect(presented.artifacts[0].title).toBe('小猫玩球');
+    expect(presented.artifacts[0].assetId).toBe('vid-1');
+    expect(presented.replaced.get(pilotVideo.id)).toBe(archivedVideo.id);
   });
 });

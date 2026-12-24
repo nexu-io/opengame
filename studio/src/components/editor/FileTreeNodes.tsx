@@ -1,14 +1,7 @@
 import { Button } from "open-design-ui/button";
+import { ContextMenuItem, ContextMenuSeparator } from "open-design-ui/context-menu";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useState, useCallback, useMemo, useRef, useEffect } from "react";
-import {
-  PencilSimple,
-  Copy,
-  Trash,
-  FilePlus,
-  FolderSimplePlus,
-  FolderSimple,
-} from "../../icons/RemixIcons";
 import { ChevronDown, ChevronRight } from "../../icons/SystemIcons";
 import {
   FileIcon,
@@ -20,14 +13,13 @@ import {
   type InlineInputState,
   DIM,
 } from "./FileTreeIcons";
-import { menuClasses } from "../ui/menuStyle";
+import { PositionedContextMenu } from "../ui/PositionedContextMenu";
+import { RiDeleteBinLine, RiEditLine, RiFileAddLine, RiFileCopyLine, RiFolderAddLine, RiFolderLine } from "open-design-ui/icons";
 
 export type { ContextMenuState, InlineInputState };
 export { buildTree, sortChildren, isActiveInSubtree } from "./FileTreeIcons";
 
 const SZ_ICON = 14;
-const ROW = `${menuClasses.row} ${menuClasses.rowEnabled} flex items-center gap-2 active:bg-neutral-700`;
-const DANGER_ROW = `${menuClasses.row} ${menuClasses.rowDanger} flex items-center gap-2 active:bg-danger/25`;
 
 // ── Context Menu Component ──
 
@@ -49,51 +41,9 @@ export function ContextMenu({
   onDelete: (path: string) => void;
 }) {
   const { t } = useI18n();
-  const menuRef = useRef<HTMLDivElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    restoreFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const firstItem = menuRef.current?.querySelector("button");
-    if (firstItem instanceof HTMLElement) firstItem.focus();
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEscape);
-      restoreFocusRef.current?.focus();
-    };
-  }, [onClose]);
-
-  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") {
-      return;
-    }
-    const menu = menuRef.current;
-    if (!menu) return;
-    e.preventDefault();
-    const items = Array.from(menu.querySelectorAll("button"));
-    if (items.length === 0) return;
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    let next = 0;
-    if (e.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
-    else if (e.key === "ArrowUp") {
-      next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
-    } else if (e.key === "End") next = items.length - 1;
-    items[next]?.focus();
-  };
-
-  const adjustedX = Math.min(state.x, window.innerWidth - 180);
-  const adjustedY = Math.min(state.y, window.innerHeight - 200);
+  const adjustedX = Math.max(8, Math.min(state.x, window.innerWidth - 180));
+  const adjustedY = Math.max(8, Math.min(state.y, window.innerHeight - 200));
 
   const parentPath = state.targetIsFolder
     ? state.targetPath
@@ -102,87 +52,94 @@ export function ContextMenu({
       : "";
 
   return (
-    <div
-      ref={menuRef}
-      role="menu"
-      onKeyDown={handleMenuKeyDown}
-      className={`${menuClasses.panel} fixed z-50 min-w-[160px]`}
-      style={{ left: adjustedX, top: adjustedY }}
+    <PositionedContextMenu
+      left={adjustedX}
+      top={adjustedY}
+      onClose={onClose}
+      aria-label={t("File actions")}
+      className="min-w-40"
     >
       {state.targetIsFolder && (
         <>
-          <button
-            role="menuitem"
-            className={ROW}
+          <ContextMenuItem
+            closeOnClick={false}
+            className="gap-2"
+            icon={<RiFileAddLine size={14} className="text-text-muted" />}
             onClick={() => {
               onNewFile(state.targetPath);
               onClose();
             }}
           >
-            <FilePlus size={12} weight="duotone" className="text-neutral-500" />
-            {t("New File")}</button>
-          <button
-            role="menuitem"
-            className={ROW}
+            {t("New File")}
+          </ContextMenuItem>
+          <ContextMenuItem
+            closeOnClick={false}
+            className="gap-2"
+            icon={<RiFolderAddLine size={14} className="text-text-muted" />}
             onClick={() => {
               onNewFolder(state.targetPath);
               onClose();
             }}
           >
-            <FolderSimplePlus size={12} weight="duotone" className="text-neutral-500" />
-            {t("New Folder")}</button>
-          <div className={menuClasses.divider} />
+            {t("New Folder")}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
         </>
       )}
       {!state.targetIsFolder && (
         <>
-          <button
-            role="menuitem"
-            className={ROW}
+          <ContextMenuItem
+            closeOnClick={false}
+            className="gap-2"
+            icon={<RiFileAddLine size={14} className="text-text-muted" />}
             onClick={() => {
               onNewFile(parentPath);
               onClose();
             }}
           >
-            <FilePlus size={12} weight="duotone" className="text-neutral-500" />
-            {t("New File")}</button>
-          <div className={menuClasses.divider} />
+            {t("New File")}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
         </>
       )}
-      <button
-        role="menuitem"
-        className={ROW}
+      <ContextMenuItem
+        closeOnClick={false}
+        className="gap-2"
+        icon={<RiEditLine size={14} className="text-text-muted" />}
         onClick={() => {
           onRename(state.targetPath);
           onClose();
         }}
       >
-        <PencilSimple size={12} weight="duotone" className="text-neutral-500" />
-        {t("Rename")}</button>
+        {t("Rename")}
+      </ContextMenuItem>
       {!state.targetIsFolder && (
-        <button
-          role="menuitem"
-          className={ROW}
+        <ContextMenuItem
+          closeOnClick={false}
+          className="gap-2"
+          icon={<RiFileCopyLine size={14} className="text-text-muted" />}
           onClick={() => {
             onDuplicate(state.targetPath);
             onClose();
           }}
         >
-          <Copy size={12} weight="duotone" className="text-neutral-500" />
-          {t("Duplicate")}</button>
+          {t("Duplicate")}
+        </ContextMenuItem>
       )}
-      <div className={menuClasses.divider} />
-      <button
-        role="menuitem"
-        className={DANGER_ROW}
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        tone="danger"
+        closeOnClick={false}
+        className="gap-2"
+        icon={<RiDeleteBinLine size={14} />}
         onClick={() => {
           onDelete(state.targetPath);
           onClose();
         }}
       >
-        <Trash size={12} weight="duotone" />
-        {t("Delete")}</button>
-    </div>
+        {t("Delete")}
+      </ContextMenuItem>
+    </PositionedContextMenu>
   );
 }
 
@@ -262,7 +219,7 @@ export function InlineInput({
       style={{ paddingLeft: `${8 + depth * 12 + (isFolder ? 0 : 14)}px` }}
     >
       {isFolder ? (
-        <FolderSimple size={SZ_ICON} weight="duotone" className={`shrink-0 ${DIM}`} />
+        <RiFolderLine size={SZ_ICON} className={`shrink-0 ${DIM}`} />
       ) : (
         <FileIcon path={value} />
       )}

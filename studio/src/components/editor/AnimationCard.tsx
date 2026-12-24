@@ -1,5 +1,4 @@
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GsapAnimation } from "@hyperframes/core/gsap-parser";
@@ -23,6 +22,7 @@ import {
   BOOLEAN_PROPS,
 } from "./AnimationCardParts";
 import type { AnimationKeyframeTarget } from "../../hooks/gsapTweenSynth";
+import { RiArrowDownSFill } from "open-design-ui/icons";
 
 interface AnimationCardProps extends GsapAnimationEditCallbacks {
   animation: GsapAnimation;
@@ -229,7 +229,7 @@ export const AnimationCard = memo(function AnimationCard({
         >
           {easeLabel}
         </span>
-        <RemixIcon name="arrow-down-s-fill" size={10} className={`shrink-0 transition-transform ${flat ? "text-panel-text-5" : "text-neutral-500"} ${expanded ? "" : "-rotate-90"}`} />
+        <RiArrowDownSFill size={10} className={`shrink-0 transition-transform ${flat ? "text-panel-text-5" : "text-neutral-500"} ${expanded ? "" : "-rotate-90"}`} />
       </Button>
 
       {expanded && (

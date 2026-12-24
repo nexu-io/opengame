@@ -1,7 +1,7 @@
 import { NB3_LITE_MODEL } from '../../../shared/signup-grant';
 import { defaultSignupGrantImageModel, signupGrantImageModel, type SignupGrantOffer, type SignupGrantUsage } from '../../../shared/signup-grant';
 import { capabilitySupportsModel, findCapability, type CapabilityDefinition } from '../../../shared/capability-registry';
-import { isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, modelReferenceLimit, type Modality, type Model, type ProviderState } from '../../../shared/gateway';
 import { imageFeatures } from '../../../shared/image-features';
 import { videoFeatures } from '../../../shared/video-features';
 import { isFeatureScene, sceneFeature, sceneVideoFeature, supportsScene, type StudioDestination, type StudioScene } from './creativeStudios';
@@ -23,12 +23,13 @@ export function selectModelForHub(
   if (!isModelHubId(hubId) || !models.length) return undefined;
   const availableProviders = new Set(
     providers
-      .filter(item => item.available && item.mediaEntitlement !== 'not-included')
+      .filter(item => item.available && (item.mediaEntitlement !== 'not-included' || hasFreeWalletMediaAccess(item)))
       .map(item => item.id),
   );
   const freeHosted = hubId === 'nano-banana-3' && (
     !providers.length || providers.some(provider => provider.id === 'opendesign'
-      && provider.credentialSource === 'environment' && (provider.plan === 'free' || provider.plan === 'go'
+      && provider.credentialSource === 'environment' && !hasFreeWalletMediaAccess(provider)
+      && (provider.plan === 'free' || provider.plan === 'go'
         || (provider.mediaEntitlement === 'unknown' && (!provider.signupGrantState || provider.signupGrantState === 'unknown'))))
   );
   const matches = models.filter(model =>
@@ -165,7 +166,7 @@ export function creationModels(
     : undefined;
   const nb3Hub = templateModelId === 'hub:nano-banana-3';
   const nb3Provider = providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
-  const nb3Strict = nb3Hub && (!nb3Provider || nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free');
+  const nb3Strict = nb3Hub && (!nb3Provider || (!hasFreeWalletMediaAccess(nb3Provider) && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free')));
   const grantDefault = defaultSignupGrantImageModel(grant ?? guestGrant);
   const grantPreferred = grantDefault && (guestGrant ? compatible : liveGrantModels).find(model =>
     model.provider === 'opendesign' && (model.modelId === grantDefault.modelId || model.modelId === grantDefault.publicModelId));
@@ -175,7 +176,15 @@ export function creationModels(
       ?? available.find(model => model.id === gateway?.status.routes[modality]) ?? available[0]
       ?? templateMatch(accountPreviews, true) ?? recommended(accountPreviews) ?? accountPreviews[0]
       ?? (scene ? templateMatch(compatible) ?? templateMatch(compatible, allowScenePlaceholders) ?? recommended(compatible) ?? compatible[0] : undefined);
-  const preferred = pinned ?? (modelId && !featureScene ? undefined : automatic);
+  const staleCloudPreviewPin = Boolean(
+    modelId
+    && !pinned
+    && usesLiveOpenDesignCatalog
+    && modelId.startsWith('opendesign:')
+    && !compatible.some(model => model.id === modelId)
+    && automatic,
+  );
+  const preferred = pinned ?? (modelId && !featureScene && !staleCloudPreviewPin ? undefined : automatic);
   const selected = available.find(model => model.id === preferred?.id);
   const choices = scene ? compatible : available;
   return { available, selected, choices, compatible, preferred, automatic, accountPrompt };

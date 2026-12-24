@@ -3,9 +3,9 @@ import { useI18n } from "../../i18n/I18n";
  * Right-click context menu for a selected canvas element.
  *
  * Mirrors the look, positioning, and dismiss behavior of
- * player/components/ClipContextMenu.tsx — portaled to document.body,
- * overflow-adjusted, dismissed on outside-click or Escape via
- * useContextMenuDismiss.
+ * player/components/ClipContextMenu.tsx — built on PositionedContextMenu
+ * (`open-design-ui/context-menu`), portaled to the Studio portal container,
+ * overflow-adjusted, and dismissed on outside-click or Escape.
  *
  * ── Wiring (z-order persistence) ─────────────────────────────────────────────
  * Z-index changes are resolved against the live iframe DOM via
@@ -24,17 +24,16 @@ import { useI18n } from "../../i18n/I18n";
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { memo } from "react";
-import { createPortal } from "react-dom";
+import { memo, useRef } from "react";
+import { ContextMenuItem, ContextMenuSeparator } from "open-design-ui/context-menu";
 import type { DomEditSelection } from "./domEditing";
-import { useContextMenuDismiss } from "../../hooks/useContextMenuDismiss";
 import {
   isZOrderActionEnabled,
   resolveZOrderStep,
   type ZOrderAction,
   type ZOrderPatch,
 } from "./canvasContextMenuZOrder";
-import { menuClasses } from "../ui/menuStyle";
+import { PositionedContextMenu } from "../ui/PositionedContextMenu";
 import { keyHint, useStudioKeys } from "../../player/components/studioShortcuts";
 
 interface CanvasContextMenuProps {
@@ -123,7 +122,7 @@ function ZActionIcon({ action }: { action: ZAction }) {
       strokeWidth="1.2"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className="mr-2 shrink-0"
+      className="shrink-0"
       aria-hidden="true"
     >
       {Z_ACTION_ICONS[action].map((d) => (
@@ -152,7 +151,7 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
 }: CanvasContextMenuProps) {
   const { t } = useI18n();
   const keys = useStudioKeys();
-  const menuRef = useContextMenuDismiss(onClose);
+  const actedOnPointerDownRef = useRef(false);
 
   // Gate each item group on the presence of its persist handler. Without the
   // handler the action can't be persisted, so showing it would be a dead-end:
@@ -175,7 +174,11 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
   const el = selection.element;
 
   function handleZAction(action: ZAction) {
-    if (isolatedZActions) { isolatedZActions[action]?.(); onClose(); return; }
+    if (isolatedZActions) {
+      isolatedZActions[action]?.();
+      onClose();
+      return;
+    }
     if (!onApplyZIndex) return;
     // Resolved BEFORE the commit path mutates live styles. `crossed` is always
     // resolved (not only for the flash): the host mirrors it into a lane move.
@@ -205,7 +208,7 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
   // REACT tree (not the DOM tree), so a click on any menu control would otherwise
   // bubble into the overlay's onPointerDown / onMouseDown handlers — which
   // preventDefault() to start a marquee and re-resolve the selection. That
-  // preventDefault cancels the button's own click and the item action never runs.
+  // preventDefault cancels the item's own click and the action never runs.
   //
   // Stop pointer/mouse propagation at the menu root so overlay gesture handlers
   // never see these events, and drive the item actions on pointerDown (which
@@ -214,11 +217,13 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
     e.stopPropagation();
   };
 
-  return createPortal(
-    <div
-      ref={menuRef}
-      className={`${menuClasses.panel} fixed z-200 min-w-[180px]`}
-      style={{ left: adjustedX, top: adjustedY }}
+  return (
+    <PositionedContextMenu
+      left={adjustedX}
+      top={adjustedY}
+      onClose={onClose}
+      aria-label={t("Element actions")}
+      className="min-w-45"
       onPointerDown={stopBubble}
       onMouseDown={stopBubble}
       onClick={stopBubble}
@@ -230,54 +235,65 @@ export const CanvasContextMenu = memo(function CanvasContextMenu({
     >
       {hasZActions &&
         Z_ACTIONS.map(({ action, label }) => {
-          const enabled = isolatedZActions ? Boolean(isolatedZActions[action]) : isZOrderActionEnabled(el, action);
+          const enabled = isolatedZActions
+            ? Boolean(isolatedZActions[action])
+            : isZOrderActionEnabled(el, action);
           return (
-            <button
+            <ContextMenuItem
               key={action}
-              type="button"
-              className={`w-full flex items-center px-3 py-1.5 text-xs text-left ${
-                enabled
-                  ? "text-neutral-300 hover:bg-neutral-800 cursor-pointer"
-                  : "text-neutral-600 cursor-not-allowed"
-              }`}
               disabled={!enabled}
+              closeOnClick={false}
+              className="gap-2"
+              icon={<ZActionIcon action={action} />}
               // Act on pointerDown, not click: a pointerDown that reaches the
               // overlay/document would otherwise re-select or dismiss the menu
               // before the trailing click fires. Running here guarantees the
               // action lands. Guard `button === 0` so a right-press is ignored.
               onPointerDown={(e) => {
-                if (e.button !== 0) return;
+                if (e.button !== 0 || !enabled) return;
                 e.preventDefault();
                 e.stopPropagation();
+                actedOnPointerDownRef.current = true;
+                handleZAction(action);
+              }}
+              onClick={() => {
+                if (actedOnPointerDownRef.current) {
+                  actedOnPointerDownRef.current = false;
+                  return;
+                }
                 if (enabled) handleZAction(action);
               }}
             >
-              {/* Icon inherits the item's text color via currentColor, so the
-                  disabled muted tone applies to both icon and label. */}
-              <ZActionIcon action={action} />
               <span>{label}</span>
-            </button>
+            </ContextMenuItem>
           );
         })}
 
-      {hasDivider && <div className={menuClasses.divider} />}
+      {hasDivider && <ContextMenuSeparator />}
 
       {hasDelete && (
-        <button
-          type="button"
-          className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-danger-ink hover:bg-neutral-800 cursor-pointer text-left"
+        <ContextMenuItem
+          tone="danger"
+          closeOnClick={false}
+          shortcut={keyHint("deleteSelectedAlt", keys)}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
             e.preventDefault();
             e.stopPropagation();
+            actedOnPointerDownRef.current = true;
+            handleDelete();
+          }}
+          onClick={() => {
+            if (actedOnPointerDownRef.current) {
+              actedOnPointerDownRef.current = false;
+              return;
+            }
             handleDelete();
           }}
         >
           <span>{t("Delete")}</span>
-          <span className="text-neutral-500 text-[10px] ml-3">{keyHint("deleteSelectedAlt", keys)}</span>
-        </button>
+        </ContextMenuItem>
       )}
-    </div>,
-    document.body,
+    </PositionedContextMenu>
   );
 });

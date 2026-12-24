@@ -712,6 +712,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
         oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL,
         oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
         cache,
+        transientRetryDelayMs: 0,
         fetcher: async (input, init) => {
           const url = new URL(String(input));
           if (url.pathname === '/api/internal/identity/ba_selected') {
@@ -867,17 +868,18 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       }
       for (const status of [400, 403, 503]) {
         rejection = status;
+        const expectedAttempts = status === 503 ? 2 : 1;
         for (const Accept of ['text/html', 'application/json']) {
           const before = attempts;
           const response = await app.request(request, { headers: { ...headers, Accept } });
-          assert.equal(attempts, before + 1);
+          assert.equal(attempts, before + expectedAttempts);
           if (status === 503) {
             assert.equal(response.status, 303);
             const bound = new URL(response.headers.get('location')!, PUBLIC_ORIGIN);
             assert.ok(bound.searchParams.get('expectedSession'));
             assert.equal(bound.searchParams.get('expectedExternalWorkspaceId'), 'ws_selected');
             assert.equal((await app.request(bound.pathname + bound.search, { headers })).status, 503);
-            assert.equal(attempts, before + 1);
+            assert.equal(attempts, before + expectedAttempts);
           } else {
             assert.equal(response.status, status);
             assert.equal(response.headers.has('location'), false);

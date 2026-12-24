@@ -3,6 +3,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
+import { isModelRunnableOnProvider } from '../../../shared/gateway';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
 import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
@@ -140,10 +141,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     return () => { active = false; clearInterval(timer); };
   }, [projectId, request]);
   const choices = data?.models.filter(m => m.modality === mediaKind && (!editing || m.supportsImageReference) && (kind !== 'voice' || m.mode === 'text-to-speech') && (kind !== 'music' || m.mode !== 'text-to-speech')) ?? [];
-  const available = (model: Model) => {
-    const provider = data?.status.providers.find(p => p.id === model.provider);
-    return Boolean(provider?.available && provider.mediaEntitlement !== 'not-included');
-  };
+  const available = (model: Model) => isModelRunnableOnProvider(model, data?.status.providers ?? []);
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
   let parsedExtra: Record<string, unknown> | undefined;

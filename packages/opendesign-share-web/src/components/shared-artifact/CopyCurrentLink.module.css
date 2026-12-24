@@ -1,0 +1,75 @@
+/* V5 share popover: its own white surface, visible edge and compact shadow.
+   Keep this elevation local; composer/detail CardShell styling is unchanged. */
+.panel {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 280px;
+  padding: 12px;
+  border: 1px solid var(--share-color-border);
+  background: #ffffff;
+  box-shadow: var(--share-shadow-card);
+  color: var(--share-color-ink);
+  font-weight: 400;
+}
+.panel:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.address {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: var(--share-radius-md);
+  background: #fff;
+  color: var(--share-color-subtle);
+  font-size: 12.5px;
+  line-height: 30px;
+}
+/* Color/text come from Button's dark-pill variant; this keeps the site's
+   own shape (8px radius, not the pill radius other dark-pill sites use). */
+.button {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--share-radius-md);
+  font-size: 13px;
+  cursor: pointer;
+}
+.button:focus-visible,
+.address:focus-visible {
+  outline: 2px solid var(--share-color-ink);
+  outline-offset: 2px;
+}
+.button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.description {
+  margin: 0;
+  padding: 0 4px;
+  color: var(--share-color-muted);
+  font-size: 12px;
+}
+.feedback {
+  color: var(--share-color-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.feedback:empty {
+  display: none;
+}

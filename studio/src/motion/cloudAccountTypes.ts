@@ -7,6 +7,10 @@ export interface CloudWorkspaceSummary {
   name: string;
   role: 'owner' | 'admin' | 'editor' | 'viewer';
   externalWorkspaceId?: string | null;
+  workspaceType?: 'personal' | 'team';
+  lifecycleState?: string;
+  effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown';
+  memberCount?: number | null;
 }
 
 export interface CloudAccountSummary extends AccountSummary {
@@ -21,6 +25,8 @@ export interface CloudAccountSummary extends AccountSummary {
   mediaEntitlement?: 'included' | 'not-included' | 'unknown';
   signupGrant?: SignupGrant | null;
   hasBalance?: boolean;
+  walletBalanceUsd?: string | null;
+  hasWalletBalance?: boolean;
   signupGrantUsage?: SignupGrantUsage;
   modelGateway?: {
     provider: string;
@@ -51,6 +57,8 @@ export interface CloudSummaryApiResponse {
     plan?: string;
     mediaEntitlement?: 'included' | 'not-included' | 'unknown';
     hasBalance?: boolean;
+    walletBalanceUsd?: string | number | null;
+    hasWalletBalance?: boolean;
     signupGrant?: unknown;
     signupGrantUsage?: unknown;
     balanceUsd?: number | null;

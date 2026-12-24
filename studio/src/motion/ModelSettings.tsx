@@ -1,6 +1,9 @@
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { CloudModelSettings } from './CloudModelSettings';
+import { Badge } from 'open-design-ui/badge';
+import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -9,7 +12,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { type DirectoryModel, type ProviderConnection, type ProviderDirectory } from '../../../shared/provider-directory';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
 import { Select } from '../components/ui/Select';
 import { useToast } from '../hooks/useToast';
@@ -23,6 +25,7 @@ import { modelDisplayLabel, modelMediaCapabilities, shouldShowInlineModelId } fr
 import { ModelCatalog } from './ModelCatalog';
 import { apiKeyError, apiUrlError, providerNameError } from './settingsValidation';
 import { AccountStatus, UpgradeGuide, upgradePlan, useAccountSignIn } from './AccountSettings';
+import { RiAccountCircleLine, RiAddLine, RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiExternalLinkLine, RiEyeLine, RiEyeOffLine, RiFilter3Line, RiInformationLine, RiMore2Line, RiRefreshLine, RiSearchLine } from "open-design-ui/icons";
 export { kindLabels, modelKindLabel } from './ModelEditor';
 const categories = [{ id: 'all', label: 'All providers' }, { id: 'configured', label: 'Configured' }, { id: 'multimodal', label: 'Multimodal' }, { id: 'language', label: 'Language' }, { id: 'media', label: 'Media' }, { id: 'local', label: 'Local' }, { id: 'custom', label: 'Custom' }];
 type Change = (action: () => Promise<unknown>, message: string) => Promise<boolean>;
@@ -129,35 +132,35 @@ function LocalModelSettings({ onClose, openAccount, initialCategory = 'all', pro
     return <Tooltip label={`${item.label} · ${roleHint}`} wrap key={item.id}><Button variant="plain" aria-label={`${item.label} · ${roleHint}${providerListStatus(item) ? ` · ${t(providerListStatus(item) === 'available' ? 'Available' : 'Disabled')}` : ''}`} className="om-nav-item om-provider-item" data-status={providerListStatus(item)} onClick={() => select(item.id)} aria-current={item.id === selected ? 'page' : undefined}>
       <ProviderAvatar name={item.label} provider={item} /><span className="om-provider-item-name">{item.label}<small className="sr-only">{roleHint}</small></span>
       {official && <span className="om-badge om-official-badge">{t('Official')}</span>}
-      {providerListStatus(item) === 'available' ? <span className="om-status-dot" role="img" aria-label={t('Available')} /> : providerListStatus(item) === 'disabled' ? <span className="om-badge">{t('Disabled')}</span> : null}
+      {providerListStatus(item) === 'available' ? <Badge dot variant="success" size="sm" label={t('Available')} className="om-status-dot shrink-0" /> : providerListStatus(item) === 'disabled' ? <span className="om-badge">{t('Disabled')}</span> : null}
     </Button></Tooltip>;
   };
   return <section className="om-provider-settings" data-detail={detailOpen} aria-label={t('Model providers')}>
     <aside className="om-provider-list">
-      <div className="om-provider-search"><label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search providers…')} aria-label={t('Search providers')} /></label>
-        <Menu tooltip={t('Filter providers')} className="om-filter-menu" modal={false} aria-label={t('Filter providers')} trigger={<IconButton variant="ghost" className="motion-icon-button" aria-label={t('Filter providers')} icon={<RemixIcon name="filter-3-line" size={17} />} />}>
+      <div className="om-provider-search"><Input size="default" type="search" prefix={<RiSearchLine size={15} className="text-text-muted" />} value={query} onValueChange={setQuery} placeholder={t('Search providers…')} aria-label={t('Search providers')} />
+        <Menu tooltip={t('Filter providers')} className="om-filter-menu" modal={false} aria-label={t('Filter providers')} trigger={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Filter providers')} icon={<RiFilter3Line size={17} />} />}>
           <MenuRadioGroup value={category} onValueChange={value => { tracking.reportSettingsClick('provider_list', 'provider_filter'); setCategory(String(value)); }}>{categories.map(item => <MenuRadioItem value={item.id} key={item.id}>{item.id === 'language' ? modelKindLabel('text', t, locale) : t(item.label)}</MenuRadioItem>)}</MenuRadioGroup><MenuSeparator /><div className="om-menu-caption">{t('Status')}</div><MenuRadioGroup value={status} onValueChange={value => setStatus(String(value))}>{[['all', 'All statuses'], ['enabled', 'Enabled'], ['disabled', 'Disabled'], ['configured', 'Configured'], ['unconfigured', 'Not configured']].map(([id, label]) => <MenuRadioItem key={id} value={id}>{t(label)}</MenuRadioItem>)}</MenuRadioGroup><MenuSeparator /><div className="om-menu-caption">{t('API protocol')}</div><MenuRadioGroup value={protocol} onValueChange={value => setProtocol(String(value))}>{[['all', 'All protocols'], ['openai', 'OpenAI compatible'], ['anthropic', 'Anthropic'], ['google', 'Google Gemini'], ['media', 'Media'], ['account', 'Your account'], ['agent', 'Local Agent']].map(([id, label]) => <MenuRadioItem key={id} value={id}>{t(label)}</MenuRadioItem>)}</MenuRadioGroup>
         </Menu>
       </div>
-      <div className="om-provider-list-caption"><span className="om-eyebrow">{category === 'language' ? modelKindLabel('text', t, locale) : t(categories.find(item => item.id === category)?.label ?? 'All providers')} · {providers.length}</span>{(category !== 'all' || query || status !== 'all' || protocol !== 'all') && <Tooltip label={t('Clear filters')} wrap><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Clear filters')} onClick={() => { setQuery(''); setCategory('all'); setStatus('all'); setProtocol('all'); }} icon={<RemixIcon name="close-line" size={14} />} /></Tooltip>}</div>
-      <div className="om-settings-tags om-provider-filter-tags">{status !== 'all' && <Button variant="plain" className="om-badge" onClick={() => setStatus('all')}>{t(({ enabled: 'Enabled', disabled: 'Disabled', configured: 'Configured', unconfigured: 'Not configured' } as Record<string, string>)[status])}<RemixIcon name="close-line" size={12} /></Button>}{protocol !== 'all' && <Button variant="plain" className="om-badge" onClick={() => setProtocol('all')}>{protocol}<RemixIcon name="close-line" size={12} /></Button>}</div>
+      <div className="om-provider-list-caption"><span className="om-eyebrow">{category === 'language' ? modelKindLabel('text', t, locale) : t(categories.find(item => item.id === category)?.label ?? 'All providers')} · {providers.length}</span>{(category !== 'all' || query || status !== 'all' || protocol !== 'all') && <Tooltip label={t('Clear filters')} wrap><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Clear filters')} onClick={() => { setQuery(''); setCategory('all'); setStatus('all'); setProtocol('all'); }} icon={<RiCloseLine size={14} />} /></Tooltip>}</div>
+      <div className="om-settings-tags om-provider-filter-tags">{status !== 'all' && <Button variant="plain" className="om-badge" onClick={() => setStatus('all')}>{t(({ enabled: 'Enabled', disabled: 'Disabled', configured: 'Configured', unconfigured: 'Not configured' } as Record<string, string>)[status])}<RiCloseLine size={12} /></Button>}{protocol !== 'all' && <Button variant="plain" className="om-badge" onClick={() => setProtocol('all')}>{protocol}<RiCloseLine size={12} /></Button>}</div>
       <div className="om-provider-list-state">{directory.error ? <SettingsError retry={directory.refresh} /> : !directory.data ? <SettingsLoading /> : null}</div>
       <nav aria-label={t('Providers')} className="om-provider-items">
         {showSidebarGroups ? <>
           {officialProviders.map(renderProviderItem)}
-          <div className="om-provider-divider" role="separator" />
+          <Divider className="om-provider-divider my-1" />
           {otherProviders.map(renderProviderItem)}
         </> : providers.map(renderProviderItem)}
         {directory.data && !providers.length && <p className="om-empty om-muted">{t('No matching providers')}</p>}
       </nav>
-      <Button variant="plain" className="om-button om-add-provider" onClick={() => { tracking.reportSettingsClick('provider_list', 'add_provider'); setAdding(true); }}><RemixIcon name="add-line" size={16} />{t('Add provider')}</Button>
+      <Button variant="plain" className="om-button om-add-provider" onClick={() => { tracking.reportSettingsClick('provider_list', 'add_provider'); setAdding(true); }}><RiAddLine size={16} />{t('Add provider')}</Button>
     </aside>
     <div className="om-provider-detail">
-      <Button variant="plain" className="om-button om-provider-back" onClick={closeDetail}><RemixIcon name="arrow-left-line" size={16} />{t('Providers')}</Button>
+      <Button variant="plain" className="om-button om-provider-back" onClick={closeDetail}><RiArrowLeftLine size={16} />{t('Providers')}</Button>
       {directory.error ? <SettingsError retry={directory.refresh} /> : !directory.data ? <SettingsLoading /> : provider ? <ProviderDetail key={provider.id} provider={provider} data={directory.data} openAccount={openAccount} showToast={toast.showToast} onRemoved={() => { setSelected('account'); closeDetail(); }} /> : <div className="om-empty">{t('Select a provider')}</div>}
     </div>
     {adding && <AddProvider onClose={() => setAdding(false)} onAdded={id => { setAdding(false); setCategory('all'); setQuery(''); select(id); notifyProvidersChanged(); toast.showToast(t('Provider added'), 'info'); }} showToast={toast.showToast} />}
-    {onClose && <Button variant="ghost" className="om-button h-auto" onClick={onClose}>{t('Back to editor')}</Button>}
+    {onClose && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>{t('Back to editor')}</Button>}
     <StudioToastViewport {...toast} />
   </section>;
 }
@@ -244,7 +247,7 @@ function AccountProviderHeader({ provider, openAccount, showToast }: { provider:
           <p className="om-muted om-provider-meta">{meta}</p>
         </div>
       </div>
-      {provider.configured && openAccount && !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>{t('Manage account')}<RemixIcon name="arrow-right-line" size={14} /></Button>}
+      {provider.configured && openAccount && !showStatusGuide && !showUpgradeGuide && !showBillingRecovery && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>{t('Manage account')}<RiArrowRightLine size={14} /></Button>}
     </header>
     {showStatusGuide ? <AccountStatus account={account!} busy={busy} action={action} showToast={showToast} onOpenBrowserSignIn={trackBrowserSignIn} v2Page="settings" />
       : showUpgradeGuide ? <UpgradeGuide plan={plan!} subscription={subscription} v2Page="settings" />
@@ -254,20 +257,20 @@ function AccountProviderHeader({ provider, openAccount, showToast }: { provider:
         {billingUnavailable && upgradeEntry && <p className="om-muted">{t('Multimodal generation requires OpenDesign Plus or above.')}</p>}
         <div className="om-settings-actions">
           {subscription.button('manage_subscription')}{subscription.link}
-          <Button variant="ghost" className="om-button h-auto" disabled={refreshing} aria-busy={refreshing} onClick={() => void retryBilling()}>{t('Refresh')}</Button>
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={refreshing} aria-busy={refreshing} onClick={() => void retryBilling()}>{t('Refresh')}</Button>
         </div>
       </section>
       : showSignInFallback ? <div className="om-card om-account-callout">
-        <span className="om-account-callout-icon" aria-hidden="true"><RemixIcon name="account-circle-line" size={22} /></span>
+        <span className="om-account-callout-icon" aria-hidden="true"><RiAccountCircleLine size={22} /></span>
         <div className="om-account-callout-body">
           <h2 className="om-subtitle">{t('One account. Your models, together.')}</h2>
           <p className="om-muted">{t('Sign in with OpenDesign to sync your models, subscription and usage.')}</p>
         </div>
         <div className="om-account-callout-action">
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void action('login')}>{t('Sign in with OpenDesign')}</Button>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void action('login')}>{t('Sign in with OpenDesign')}</Button>
         </div>
       </div>
-      : advisoryReason ? <div className="om-provider-notice" role="note"><RemixIcon name="information-line" size={16} /><span>{t(advisoryReason)}</span></div>
+      : advisoryReason ? <div className="om-provider-notice" role="note"><RiInformationLine size={16} /><span>{t(advisoryReason)}</span></div>
       : null}
   </>;
 }
@@ -312,34 +315,34 @@ function ProviderDetail({ provider, data, openAccount, showToast, onRemoved }: {
     </header>}
     {provider.protocol === 'account' ? null
       : provider.protocol === 'agent' ? <div className="om-provider-notice om-agent-status-bar" role="status">
-        <RemixIcon name={provider.available ? 'checkbox-circle-line' : 'information-line'} size={16} />
+        {provider.available ? <RiCheckboxCircleLine size={16} /> : <RiInformationLine size={16} />}
         <span className="om-agent-status-copy">{t(provider.reason)}</span>
-        <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void change(() => gatewayRequest(`settings/providers/${provider.id}/sync`, 'POST', {}), 'Agent status refreshed')}><RemixIcon name="refresh-line" size={14} />{t(busy ? 'Working…' : 'Refresh status')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void change(() => gatewayRequest(`settings/providers/${provider.id}/sync`, 'POST', {}), 'Agent status refreshed')}><RiRefreshLine size={14} />{t(busy ? 'Working…' : 'Refresh status')}</Button>
       </div>
-      : provider.setupRequired ? <div className="om-card om-card-stack"><h2 className="om-subtitle">{t('Dedicated integration required')}</h2><p className="om-muted">{t(provider.reason)}</p>{provider.website && <a className="om-button" href={provider.website} target="_blank" rel="noreferrer">{t('Provider website')}<RemixIcon name="external-link-line" size={14} /></a>}</div>
+      : provider.setupRequired ? <div className="om-card om-card-stack"><h2 className="om-subtitle">{t('Dedicated integration required')}</h2><p className="om-muted">{t(provider.reason)}</p>{provider.website && <a className="om-button" href={provider.website} target="_blank" rel="noreferrer">{t('Provider website')}<RiExternalLinkLine size={14} /></a>}</div>
       : <form noValidate ref={validation.formRef} className="om-provider-form" onSubmit={event => { event.preventDefault(); if (!validation.validate()) return; void change(async () => {
         await gatewayRequest(`settings/providers/${provider.id}`, 'PUT', { ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}), ...(!fixedOrigin ? { baseUrl: baseUrl.trim() } : {}), ...(provider.custom ? { label } : {}) }); validation.reset(); setApiKey(''); setVisible(false);
       }, 'Provider settings saved'); }}>
         {provider.verification === 'rejected' && <p className="om-muted" role="alert">{t('Credentials or permissions rejected; update the key')}</p>}
-        {nonMediaProtocolNotice && <div className="om-provider-notice" role="note"><RemixIcon name="information-line" size={16} /><span>{t('This protocol currently syncs models and saves text defaults only; image, video and audio generation are not executed through it.')}</span></div>}
+        {nonMediaProtocolNotice && <div className="om-provider-notice" role="note"><RiInformationLine size={16} /><span>{t('This protocol currently syncs models and saves text defaults only; image, video and audio generation are not executed through it.')}</span></div>}
         {provider.custom && <TextField label={t('Provider name')} value={label} onChange={setLabel} error={validation.errors.label} required />}
-        <label className="om-label">{t('API key')}<span className="om-field"><input type={visible ? 'text' : 'password'} aria-label={`${provider.label} API key`} aria-invalid={Boolean(validation.errors.apiKey) || undefined} aria-describedby={validation.errors.apiKey ? keyErrorId : undefined} autoComplete="off" spellCheck={false} value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={t(provider.configured ? 'Key saved · enter to replace' : 'Paste your API key')} /><Tooltip label={t(visible ? 'Hide API key' : 'Show API key')} wrap><IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t(visible ? 'Hide API key' : 'Show API key')} onClick={() => setVisible(value => !value)} icon={<RemixIcon name={visible ? 'eye-off-line' : 'eye-line'} size={16} />} /></Tooltip></span><small id={keyErrorId} className="om-field-error" role={validation.errors.apiKey ? 'alert' : undefined}>{validation.errors.apiKey ? t(validation.errors.apiKey) : null}</small></label>
-        <div className="om-settings-row"><span className="om-muted">{t(provider.credentialSource === 'environment' ? 'Using environment key' : 'Keys stay on this computer and are never returned by the API.')}</span>{provider.website && <a href={provider.website} target="_blank" rel="noreferrer" className="om-text-link" onClick={() => tracking.reportSettingsClick('provider_detail', 'get_api_key', { provider })}>{t('Get API key')}<RemixIcon name="external-link-line" size={13} /></a>}</div>
+        <label className="om-label">{t('API key')}<span className="om-field"><input type={visible ? 'text' : 'password'} aria-label={`${provider.label} API key`} aria-invalid={Boolean(validation.errors.apiKey) || undefined} aria-describedby={validation.errors.apiKey ? keyErrorId : undefined} autoComplete="off" spellCheck={false} value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={t(provider.configured ? 'Key saved · enter to replace' : 'Paste your API key')} /><Tooltip label={t(visible ? 'Hide API key' : 'Show API key')} wrap><IconButton size="xs" variant="ghost" type="button" className="motion-icon-button" aria-label={t(visible ? 'Hide API key' : 'Show API key')} onClick={() => setVisible(value => !value)} icon={(visible ? <RiEyeOffLine size={16} /> : <RiEyeLine size={16} />)} /></Tooltip></span><small id={keyErrorId} className="om-field-error" role={validation.errors.apiKey ? 'alert' : undefined}>{validation.errors.apiKey ? t(validation.errors.apiKey) : null}</small></label>
+        <div className="om-settings-row"><span className="om-muted">{t(provider.credentialSource === 'environment' ? 'Using environment key' : 'Keys stay on this computer and are never returned by the API.')}</span>{provider.website && <a href={provider.website} target="_blank" rel="noreferrer" className="om-text-link" onClick={() => tracking.reportSettingsClick('provider_detail', 'get_api_key', { provider })}>{t('Get API key')}<RiExternalLinkLine size={13} /></a>}</div>
         {!fixedOrigin && <TextField label={t('API base URL')} value={baseUrl} onChange={setBaseUrl} error={validation.errors.baseUrl} type="url" required placeholder="https://api.example.com/v1" />}
-        <div className="om-settings-row"><div className="om-settings-actions"><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy || !apiKey.trim() && baseUrl === provider.baseUrl && label === provider.label}>{t(busy ? 'Saving…' : 'Save settings')}</Button>
-          {provider.credentialSource === 'stored' && <Button variant="ghost" className="om-button h-auto" type="button" disabled={busy} onClick={() => void change(async () => { await gatewayRequest(`settings/providers/${provider.id}`, 'PUT', { apiKey: null }); setApiKey(''); }, 'Saved key removed')}>{t('Remove saved key')}</Button>}</div>
-          {provider.docs && <a className="om-text-link" href={provider.docs} target="_blank" rel="noreferrer">{t('Usage guide')}<RemixIcon name="external-link-line" size={13} /></a>}
+        <div className="om-settings-row"><div className="om-settings-actions"><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy || !apiKey.trim() && baseUrl === provider.baseUrl && label === provider.label}>{t(busy ? 'Saving…' : 'Save settings')}</Button>
+          {provider.credentialSource === 'stored' && <Button size="sm" variant="ghost" className="om-button h-auto" type="button" disabled={busy} onClick={() => void change(async () => { await gatewayRequest(`settings/providers/${provider.id}`, 'PUT', { apiKey: null }); setApiKey(''); }, 'Saved key removed')}>{t('Remove saved key')}</Button>}</div>
+          {provider.docs && <a className="om-text-link" href={provider.docs} target="_blank" rel="noreferrer">{t('Usage guide')}<RiExternalLinkLine size={13} /></a>}
         </div>
       </form>}
     {!provider.setupRequired && <section className="om-model-section" aria-label={t('Models')}>
       <div className="om-settings-row"><h2 className="om-subtitle">{t('Models')}{!hasMultipleKinds && <> <span className="om-muted">{models.length}</span></>}</h2>
-        {provider.protocol !== 'agent' && <div className="om-settings-actions"><Button variant="ghost" className="om-button h-auto" disabled={busy || !provider.configured} onClick={() => void change(() => gatewayRequest(`settings/providers/${provider.id}/sync`, 'POST', {}), 'Models synced')}><RemixIcon name="refresh-line" size={15} />{t(busy ? 'Working…' : 'Sync models')}</Button>
-          {provider.protocol !== 'account' && <Tooltip label={t('Add model')} wrap><IconButton variant="plain" className="om-button" aria-label={t('Add model')} onClick={() => setAddModel(true)} icon={<RemixIcon name="add-line" size={17} />} /></Tooltip>}</div>}
+        {provider.protocol !== 'agent' && <div className="om-settings-actions"><Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy || !provider.configured} onClick={() => void change(() => gatewayRequest(`settings/providers/${provider.id}/sync`, 'POST', {}), 'Models synced')}><RiRefreshLine size={15} />{t(busy ? 'Working…' : 'Sync models')}</Button>
+          {provider.protocol !== 'account' && <Tooltip label={t('Add model')} wrap><IconButton variant="plain" className="om-button" aria-label={t('Add model')} onClick={() => setAddModel(true)} icon={<RiAddLine size={17} />} /></Tooltip>}</div>}
       </div>
       <ModelCatalog models={models} defaultIds={defaultIds} render={model => <ModelRow key={model.id} model={model} provider={provider} selected={data.defaults[model.kind] === model.id} busy={busy} change={change} edit={() => setEditing(model)} />} />
     </section>}
-    {provider.custom && <div className="om-settings-row om-provider-remove"><span className="om-muted">{t('Remove this provider and its saved models from this workspace.')}</span><Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => setRemoving(true)}>{t('Delete provider')}</Button></div>}
-    {removing && <SettingsDialog title={t('Delete provider')} onClose={() => setRemoving(false)}><p className="om-muted">{t('This removes the saved key and models. Existing project media is kept.')}</p><div className="om-settings-actions"><Button variant="ghost" className="om-button h-auto" onClick={() => setRemoving(false)}>{t('Cancel')}</Button><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void change(() => gatewayRequest(`settings/providers/${provider.id}`, 'DELETE'), 'Provider deleted').then(ok => { if (ok) onRemoved(); })}>{t('Delete')}</Button></div></SettingsDialog>}
+    {provider.custom && <div className="om-settings-row om-provider-remove"><span className="om-muted">{t('Remove this provider and its saved models from this workspace.')}</span><Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => setRemoving(true)}>{t('Delete provider')}</Button></div>}
+    {removing && <SettingsDialog title={t('Delete provider')} onClose={() => setRemoving(false)}><p className="om-muted">{t('This removes the saved key and models. Existing project media is kept.')}</p><div className="om-settings-actions"><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRemoving(false)}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void change(() => gatewayRequest(`settings/providers/${provider.id}`, 'DELETE'), 'Provider deleted').then(ok => { if (ok) onRemoved(); })}>{t('Delete')}</Button></div></SettingsDialog>}
     {editing && <ModelEditor provider={provider} model={editing} onClose={() => setEditing(null)} save={input => change(() => gatewayRequest('settings/models', 'PATCH', input), 'Model updated')} />}
     {addModel && <ModelEditor provider={provider} onClose={() => setAddModel(false)} save={input => change(() => gatewayRequest(`settings/providers/${provider.id}/models`, 'POST', input), 'Model added')} />}
   </div>;
@@ -363,8 +366,8 @@ function ModelRow({ model, provider, selected, busy, change, edit }: { model: Di
       {capabilityHints.length > 0 && <small className="om-muted om-model-capabilities">{capabilityHints.join(' · ')}</small>}
     </div>
     <span className="om-badge om-model-kind-badge">{modelKindLabel(model.kind, t, locale)}</span>
-    <Button variant="ghost" className="om-button h-auto om-model-default-button" data-active={selected || undefined} aria-pressed={selected} disabled={busy || !model.enabled || !provider.available || !executable} aria-label={t('Use {model} as default', { model: displayLabel })} onClick={() => void change(() => gatewayRequest('settings/default-model', 'PUT', { kind: model.kind, model: selected ? null : model.id }), 'Default model updated')}>{selected ? <><RemixIcon name="check-line" size={14} />{t('Default')}</> : t('Use model')}</Button>
-    {canEditModel && <Menu tooltip={t('Model options')} modal={false} trigger={<IconButton variant="ghost" className="motion-icon-button" aria-label={t('Model options')} icon={<RemixIcon name="more-2-line" size={16} />} />}><MenuItem onClick={edit}>{t('Edit model')}</MenuItem>{provider.protocol !== 'media' && <><MenuSeparator /><MenuItem onClick={() => void change(() => gatewayRequest('settings/models', 'PUT', { id: model.id, enabled: !model.enabled }), 'Model updated')}>{t(model.enabled ? 'Disable model' : 'Enable model')}</MenuItem><MenuItem onClick={() => void change(() => gatewayRequest('settings/models', 'PUT', { id: model.id, enabled: null }), 'Model removed')}>{t('Remove model')}</MenuItem></>}</Menu>}
+    <Button size="sm" variant="ghost" className="om-button h-auto om-model-default-button" data-active={selected || undefined} aria-pressed={selected} disabled={busy || !model.enabled || !provider.available || !executable} aria-label={t('Use {model} as default', { model: displayLabel })} onClick={() => void change(() => gatewayRequest('settings/default-model', 'PUT', { kind: model.kind, model: selected ? null : model.id }), 'Default model updated')}>{selected ? <><RiCheckLine size={14} />{t('Default')}</> : t('Use model')}</Button>
+    {canEditModel && <Menu tooltip={t('Model options')} modal={false} trigger={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Model options')} icon={<RiMore2Line size={16} />} />}><MenuItem onClick={edit}>{t('Edit model')}</MenuItem>{provider.protocol !== 'media' && <><MenuSeparator /><MenuItem onClick={() => void change(() => gatewayRequest('settings/models', 'PUT', { id: model.id, enabled: !model.enabled }), 'Model updated')}>{t(model.enabled ? 'Disable model' : 'Enable model')}</MenuItem><MenuItem onClick={() => void change(() => gatewayRequest('settings/models', 'PUT', { id: model.id, enabled: null }), 'Model removed')}>{t('Remove model')}</MenuItem></>}</Menu>}
   </div>;
 }
 function TextField({ label, value, onChange, type = 'text', required, placeholder, error }: { label: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; placeholder?: string; error?: string }) {
@@ -383,6 +386,6 @@ function AddProvider({ onClose, onAdded, showToast }: { onClose: () => void; onA
     <TextField label={t('API base URL')} value={baseUrl} onChange={setBaseUrl} error={validation.errors.baseUrl} type="url" required placeholder="https://api.example.com/v1" />
     <small className="om-muted">{t('Include the API version or path prefix used by your provider.')}</small>
     {baseUrl && <p className="om-inset om-muted om-endpoint-preview">{t('Model catalogue')}: {baseUrl.replace(/\/+$/, '')}/models</p>}
-    <div className="om-dialog-actions"><Button variant="ghost" type="button" className="om-button h-auto" disabled={busy} onClick={onClose}>{t('Cancel')}</Button><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy}>{t(busy ? 'Adding…' : 'Add provider')}</Button></div>
+    <div className="om-dialog-actions"><Button size="sm" variant="ghost" type="button" className="om-button h-auto" disabled={busy} onClick={onClose}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy}>{t(busy ? 'Adding…' : 'Add provider')}</Button></div>
   </form></SettingsDialog>;
 }

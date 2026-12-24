@@ -72,6 +72,14 @@ export interface GameStore {
 export interface GameOwner {
   workspaceId: string;
   userId: string;
+  memberId?: string | null;
+}
+
+export interface GameVisibilityRecord {
+  readonly gameId: string;
+  readonly workspaceId: string;
+  readonly ownerUserId: string;
+  readonly visibility: 'private' | 'team';
 }
 
 /** Every person's games, read only, for services that serve games by ID alone such as play, publish and search. */
@@ -79,6 +87,14 @@ export interface GameReadersByOwner {
   forOwner(owner: GameOwner): Pick<GameStore, 'read' | 'ids'>;
   /** The people who keep a game with this ID, in a stable order. */
   ownersOf(gameId: string): Promise<GameOwner[]>;
+  /** Updates a game's visibility (`private` | `team`) inside a workspace when supported by the backing store. */
+  updateVisibility?(
+    workspaceId: string,
+    actorUserId: string,
+    gameId: string,
+    visibility: 'private' | 'team',
+    options?: { workspaceType?: 'personal' | 'team'; canManageOthers?: boolean },
+  ): Promise<GameVisibilityRecord | null>;
 }
 
 /** The game stores of every person. */

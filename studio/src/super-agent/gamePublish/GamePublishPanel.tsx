@@ -6,7 +6,6 @@ import { downloadPackage } from './gamePackage';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../../motion/AccountSettings';
 import { YEAR_END_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
 import { routeUpgradeClick } from '../../motion/upgradeRouting';
@@ -35,6 +34,7 @@ import {
   isChinaStoreComplianceReason,
 } from '../../../../shared/game-audit-summary';
 import './gamePublish.css';
+import { RiAlertFill, RiArrowLeftSLine, RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiErrorWarningLine, RiExternalLinkLine, RiEyeOffLine, RiGamepadLine, RiLoader4Line, RiLoginBoxLine, RiRefreshLine, RiShieldCheckLine, RiSparklingLine } from 'open-design-ui/icons';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
 
@@ -157,13 +157,13 @@ export function GamePublishPanel({
     <header className="om-gp-head">
       {back && (
         <Button variant="plain" type="button" className="om-gp-back" onClick={back.onClick}>
-          <RemixIcon name="arrow-left-s-line" size={15} />
+          <RiArrowLeftSLine size={15} />
           <span>{back.label}</span>
         </Button>
       )}
       <h2 className="om-gp-title">{title}</h2>
       <Button variant="plain" type="button" className="om-gp-close" aria-label={t('Close')} onClick={close}>
-        <RemixIcon name="close-line" size={16} />
+        <RiCloseLine size={16} />
       </Button>
     </header>
   );
@@ -273,7 +273,7 @@ export function GamePublishPanel({
           {coverUrl && !coverFailed ? (
             <img src={coverUrl} alt="" onError={() => setCoverFailed(true)} />
           ) : (
-            <span className="om-gp-hero-placeholder"><RemixIcon name="gamepad-line" size={22} /></span>
+            <span className="om-gp-hero-placeholder"><RiGamepadLine size={22} /></span>
           )}
           <div>
             <strong>{session.gameTitle}</strong>
@@ -443,7 +443,7 @@ function GameComplianceBanner({
         data-testid="game-publish-compliance-banner"
         role="status"
       >
-        <RemixIcon name="loader-4-line" size={15} className="om-gp-compliance-spin" />
+        <RiLoader4Line size={15} className="om-gp-compliance-spin" />
         <div className="om-gp-compliance-copy">
           <strong>{t(chinaStore ? 'Checking copyright and China store compliance…' : 'Checking base copyright & technical readiness…')}</strong>
         </div>
@@ -459,7 +459,7 @@ function GameComplianceBanner({
         data-testid="game-publish-compliance-banner"
         role="status"
       >
-        <RemixIcon name="error-warning-line" size={15} className="om-gp-compliance-icon" />
+        <RiErrorWarningLine size={15} className="om-gp-compliance-icon" />
         <span className="om-gp-compliance-clean-text">{t('Compliance check unavailable')}</span>
         <Button
           variant="plain"
@@ -469,7 +469,7 @@ function GameComplianceBanner({
           title={t('Re-check')}
           onClick={() => setRunSeq(n => n + 1)}
         >
-          <RemixIcon name="refresh-line" size={13} />
+          <RiRefreshLine size={13} />
         </Button>
       </div>
     );
@@ -484,7 +484,7 @@ function GameComplianceBanner({
         data-tone="success"
         data-testid="game-publish-compliance-banner"
       >
-        <RemixIcon name="shield-check-line" size={15} className="om-gp-compliance-icon" />
+        <RiShieldCheckLine size={15} className="om-gp-compliance-icon" />
         <div className="om-gp-compliance-clean-copy">
           <span className="om-gp-compliance-clean-text">
             {t(chinaStore ? 'Passed copyright & China store compliance check' : 'Base copyright & technical check passed')}
@@ -503,7 +503,7 @@ function GameComplianceBanner({
           title={t('Re-check')}
           onClick={() => setRunSeq(n => n + 1)}
         >
-          <RemixIcon name="refresh-line" size={13} />
+          <RiRefreshLine size={13} />
         </Button>
       </div>
     );
@@ -535,7 +535,7 @@ function GameComplianceBanner({
         <div className="om-gp-compliance-headline">
           <span className="om-gp-compliance-badge">
             <span className="om-gp-compliance-beacon" aria-hidden="true" />
-            <RemixIcon name="alert-fill" size={12} />
+            <RiAlertFill size={12} />
             <span>{t(badgeKey)}</span>
           </span>
           <strong className="om-gp-compliance-msg">{t(messageKey)}</strong>
@@ -548,7 +548,7 @@ function GameComplianceBanner({
           title={t('Re-check')}
           onClick={() => setRunSeq(n => n + 1)}
         >
-          <RemixIcon name="refresh-line" size={13} />
+          <RiRefreshLine size={13} />
         </Button>
       </div>
       {reasonLabelKeys.length > 0 && (
@@ -583,12 +583,12 @@ function GameComplianceBanner({
       >
         {sent ? (
           <>
-            <RemixIcon name="check-line" size={14} />
+            <RiCheckLine size={14} />
             <span>{t('Sent to Agent')}</span>
           </>
         ) : (
           <>
-            <RemixIcon name={isTemplateRisk ? 'alert-fill' : 'sparkling-line'} size={14} />
+            {isTemplateRisk ? <RiAlertFill size={14} /> : <RiSparklingLine size={14} />}
             <span>{t(actionLabelKey)}</span>
           </>
         )}
@@ -693,7 +693,7 @@ function OpenDesignChoice({
       {liveUrl ? (
         <>
           <div className="om-gp-od-line" data-done>
-            <RemixIcon name="checkbox-circle-fill" size={14} />
+            <RiCheckboxCircleFill size={14} />
             <span className="om-gp-od-line-text">{t('Live on OpenDesign')}</span>
             <CompactLink url={liveUrl} accountState={shareStatus?.accountState ?? account?.state} onNotify={onNotify} />
           </div>
@@ -748,7 +748,7 @@ function OpenDesignChoice({
             disabled={signingIn || authorizing}
             onClick={() => void startPanelSignIn()}
           >
-            <RemixIcon name={authorizing ? 'loader-4-line' : 'login-box-line'} size={14} className={authorizing ? 'animate-spin motion-reduce:animate-none' : undefined} />
+            {authorizing ? <RiLoader4Line size={14} className={authorizing ? 'animate-spin motion-reduce:animate-none' : undefined} /> : <RiLoginBoxLine size={14} className={authorizing ? 'animate-spin motion-reduce:animate-none' : undefined} />}
             <span>{authorizing ? t('Waiting for sign-in…') : t('Sign in with OpenDesign')}</span>
           </Button>
         </div>
@@ -758,7 +758,7 @@ function OpenDesignChoice({
         <div className="om-gp-monetization-card" data-tone="upgrade" data-testid="game-publish-unlisted-hook">
           <div className="om-gp-monetization-copy">
             <strong>
-              <RemixIcon name="eye-off-line" size={13} />
+              <RiEyeOffLine size={13} />
               <span>{t('Unlisted link (private playtest)')}</span>
             </strong>
             <span>{t('Free links are shared in the community. Upgrade to Go+ to keep playtest links unlisted.')}</span>
@@ -771,16 +771,16 @@ function OpenDesignChoice({
             onClick={handleUpgradeClick}
             onAuxClick={event => { if (event.button === 1) handleUpgradeClick(event); }}
           >
-            <RemixIcon name="sparkling-line" size={13} />
+            <RiSparklingLine size={13} />
             <span>{campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Go+')}</span>
-            <RemixIcon name="external-link-line" size={12} />
+            <RiExternalLinkLine size={12} />
           </a>
         </div>
       )}
 
       {isPaidPlan && (
         <div className="om-gp-unlisted-badge" data-testid="game-publish-unlisted-unlocked">
-          <RemixIcon name="shield-check-line" size={13} />
+          <RiShieldCheckLine size={13} />
           <span>{t('Unlisted playtest links unlocked on your plan')}</span>
         </div>
       )}

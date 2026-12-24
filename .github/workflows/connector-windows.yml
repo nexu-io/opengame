@@ -26,13 +26,13 @@ jobs:
         with:
           node-version: '26.11.1'
           package-manager-cache: false
-      - if: github.event.pull_request.head.repo.full_name == github.repository && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe' && github.base_ref != 'feat/site-merge-1222'
+      - if: github.event.pull_request.head.repo.full_name == github.repository && github.base_ref != 'main' && github.base_ref != 'cloud/main' && github.base_ref != 'pilot/mfe' && github.base_ref != 'feat/site-merge-1222' && github.base_ref != 'cloud/opendesign'
         shell: bash
         env:
           OPENGAME_NPM_REGISTRY: ${{ vars.OPENGAME_NPM_REGISTRY }}
         run: sh scripts/cloud-npm-ci.sh --include=optional
       - name: Install the locked public connector on the hosted Windows runner
-        if: github.event.pull_request.head.repo.full_name != github.repository || github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe' || github.base_ref == 'feat/site-merge-1222'
+        if: github.event.pull_request.head.repo.full_name != github.repository || github.base_ref == 'main' || github.base_ref == 'cloud/main' || github.base_ref == 'pilot/mfe' || github.base_ref == 'feat/site-merge-1222' || github.base_ref == 'cloud/opendesign'
         shell: pwsh
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'sign-in-component'

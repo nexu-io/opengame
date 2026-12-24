@@ -150,27 +150,27 @@ export function AutoCaptionsPanel({ visible = true }: { visible?: boolean }) {
       const subtitles = await file.text(); if (alive.current) await write({ command: 'caption_add', subtitles, timelineStart: usePlayerStore.getState().currentTime });
     }); }} />
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-      {!transcriptServiceAvailable ? <p role="status" data-deferred-p2="true" className="text-step-12 text-text-2">{t('Cloud speech recognition is coming in Phase 2. You can import SRT or VTT subtitles now.')}</p> : loading ? <Skeleton className="h-24 w-full" /> : failed ? <div role="alert" className="flex flex-col gap-2"><p>{t('Could not load transcripts')}</p><Button onClick={() => void refresh()}>{t('Retry')}</Button></div> : <>
+      {!transcriptServiceAvailable ? <p role="status" data-deferred-p2="true" className="text-step-12 text-text-2">{t('Cloud speech recognition is coming in Phase 2. You can import SRT or VTT subtitles now.')}</p> : loading ? <Skeleton className="h-24 w-full" /> : failed ? <div role="alert" className="flex flex-col gap-2"><p>{t('Could not load transcripts')}</p><Button size="sm" onClick={() => void refresh()}>{t('Retry')}</Button></div> : <>
         <label className="flex min-w-0 flex-col gap-2 text-step-11 text-text-2">{t('Source media')}
           <Select label={t('Source media')} value={source} disabled={disabled || !sources.length} options={sources.length ? sources.map(item => ({ value: item.path, label: item.path.split('/').pop()! })) : [{ value: '', label: t('Import audio / video') }]} onCommit={value => { setSource(value); setReady(null); setJob(null); }} />
         </label>
-        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => mediaInput.current?.click()}>{t('Import audio / video')}</Button>
+        <Button size="xs" variant="ghost" disabled={disabled} onClick={() => mediaInput.current?.click()}>{t('Import audio / video')}</Button>
         <label className="flex min-w-0 flex-col gap-2 text-step-11 text-text-2">{t('Spoken language')}
           <Select label={t('Spoken language')} value={language} disabled={disabled} onCommit={setLanguage} options={[['auto', 'Detect language'], ['zh', 'Chinese'], ['en', 'English'], ['ja', 'Japanese'], ['ko', 'Korean'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German']].map(([value, label]) => ({ value, label: t(label) }))} />
         </label>
         <p className="text-step-11 leading-relaxed text-text-3">{t('Recognize speech in video, voiceovers or music with vocals. Captions are placed on the timeline.')}</p>
         <details><summary className="cursor-pointer text-step-11 text-text-3">{t('Recognition settings')}</summary><div className="mt-2 flex flex-col gap-2">
           {!!models.length && <Select label={t('Transcription model')} value={model} disabled={disabled} options={models.map(item => ({ value: item.id, label: item.label }))} onCommit={setModel} />}
-          <Button size="sm" disabled={disabled} onClick={() => chrome?.openModelSettings()}>{t(model ? 'Model settings' : 'Connect speech model')}</Button>
+          <Button size="xs" disabled={disabled} onClick={() => chrome?.openModelSettings()}>{t(model ? 'Model settings' : 'Connect speech model')}</Button>
           <p className="text-step-11 text-text-3">{t('Audio is sent to your selected provider. Provider charges may apply.')}</p>
         </div></details>
       </>}
-      {running && <div role="status" className="flex flex-col gap-2"><p>{t('Recognizing speech…')}</p><div className="om-progress" role="progressbar" aria-label={t('Transcription progress')} aria-valuemin={0} aria-valuemax={Math.max(1, job.totalChunks)} aria-valuenow={job.completedChunks}><span style={{ transform: `scaleX(${job.completedChunks / Math.max(1, job.totalChunks)})` }} /></div><Button size="sm" disabled={busy} onClick={() => void act(async () => { const result = await transcriptRequest<{ job: TranscriptionJob }>({ command: 'cancel', projectId: shell.projectId, jobId: job.id }); if (alive.current) setJob(result.job); })}>{t('Cancel transcription')}</Button></div>}
-      {ready && <Button size="sm" variant="ghost" onClick={() => { useCaptionWorkspace.getState().select(shell.projectId, ready.source.path, ready.id); useDockLayoutStore.getState().activatePanel('transcript'); }}>{t('Edit transcript')}</Button>}
+      {running && <div role="status" className="flex flex-col gap-2"><p>{t('Recognizing speech…')}</p><div className="om-progress" role="progressbar" aria-label={t('Transcription progress')} aria-valuemin={0} aria-valuemax={Math.max(1, job.totalChunks)} aria-valuenow={job.completedChunks}><span style={{ transform: `scaleX(${job.completedChunks / Math.max(1, job.totalChunks)})` }} /></div><Button size="xs" disabled={busy} onClick={() => void act(async () => { const result = await transcriptRequest<{ job: TranscriptionJob }>({ command: 'cancel', projectId: shell.projectId, jobId: job.id }); if (alive.current) setJob(result.job); })}>{t('Cancel transcription')}</Button></div>}
+      {ready && <Button size="xs" variant="ghost" onClick={() => { useCaptionWorkspace.getState().select(shell.projectId, ready.source.path, ready.id); useDockLayoutStore.getState().activatePanel('transcript'); }}>{t('Edit transcript')}</Button>}
     </div>
     <div className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
-      {transcriptServiceAvailable && <Button variant="primary" disabled={disabled || loading || failed || !source} onClick={() => ready ? void addReady(ready) : void submit()}>{t(busy ? 'Working…' : ready ? 'Add captions to video' : model ? 'Generate captions' : 'Connect speech model')}</Button>}
-      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => subtitleInput.current?.click()}>{t('Import SRT / VTT')}</Button>
+      {transcriptServiceAvailable && <Button size="sm" variant="primary" disabled={disabled || loading || failed || !source} onClick={() => ready ? void addReady(ready) : void submit()}>{t(busy ? 'Working…' : ready ? 'Add captions to video' : model ? 'Generate captions' : 'Connect speech model')}</Button>}
+      <Button size="xs" variant="ghost" disabled={disabled} onClick={() => subtitleInput.current?.click()}>{t('Import SRT / VTT')}</Button>
     </div>
   </div>;
 }

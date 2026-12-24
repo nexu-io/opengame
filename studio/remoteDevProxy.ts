@@ -20,6 +20,20 @@ export const DEFAULT_CLOUD_SHELL_TAGS: readonly string[] = [
   '<meta name="cloud-features" content="gameStudio,designStudio">',
 ];
 
+/**
+ * Vite dev proxy path regexes routed to local `opendesign-api` (`APP_DEV_OPENDESIGN_API_ORIGIN`).
+ * Covers both canonical `/api/design/*` routes and legacy workspace archive routes.
+ */
+export const OPENDESIGN_API_PROXY_PATTERNS: readonly string[] = [
+  '^/api/design/',
+  '^/api/workspaces/[^/]+/archives/',
+];
+
+export function buildOpenDesignApiProxyEntries<T>(designApiProxy: T | undefined): Record<string, T> {
+  if (!designApiProxy) return {};
+  return Object.fromEntries(OPENDESIGN_API_PROXY_PATTERNS.map(pattern => [pattern, designApiProxy]));
+}
+
 /** Validate and normalize a remote cloud origin (HTTP or HTTPS, no credentials, path, query, or hash). */
 export function parseRemoteOrigin(raw: string): URL {
   const trimmed = raw.trim();
@@ -166,6 +180,54 @@ export function mergeCookieHeader(
   ingest(browserCookie);
   ingest(normalizedExtra);
   return [...merged.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
+// A manual override belongs only to the local browser that applied it. The
+// remote session stays in the Vite process. Never forward a loopback handle.
+export const DEV_AUTH_COOKIE = 'om_dev_proxy';
+
+export function devProxyCookies(header: string | undefined, owner: string | undefined) {
+  let matches = false;
+  const cookies = [];
+  for (const entry of header?.split(';') ?? []) {
+    const pair = entry.trim();
+    if (pair.startsWith(DEV_AUTH_COOKIE + '=')) {
+      matches = Boolean(owner) && pair === DEV_AUTH_COOKIE + '=' + owner;
+    } else if (pair) {
+      cookies.push(pair);
+    }
+  }
+  return { matches, upstream: cookies.join('; ') || undefined };
+}
+
+// Only the remote Studio backend needs browser provenance rewritten. A local
+// OpenTV API checks writes against the original Studio loopback origin.
+export function devProxyOriginHeaders(
+  headers: { origin?: string; referer?: string },
+  remoteOrigin?: string,
+) {
+  const { origin, referer } = headers;
+  if (!remoteOrigin) return { origin, referer };
+  const ref = referer && URL.parse(referer);
+  return {
+    origin: origin && remoteOrigin,
+    referer: referer && (ref ? remoteOrigin + ref.pathname + ref.search : remoteOrigin + '/'),
+  };
+}
+
+export function devProxyAuthHeaders(
+  headers: { cookie?: string; authorization?: string },
+  local: boolean,
+  owner: string | undefined,
+  token: string,
+  extraCookie: string,
+) {
+  const { matches, upstream } = devProxyCookies(headers.cookie, owner);
+  if (!local || (owner && !matches)) return { cookie: upstream };
+  if (token && !headers.authorization) {
+    return { cookie: upstream, authorization: /^Bearer\s+/i.test(token) ? token : `Bearer ${token}` };
+  }
+  return { cookie: mergeCookieHeader(upstream, extraCookie) };
 }
 
 /** Minimal `.env.local` parser supporting comments, optional `export`, and single/double quotes. */

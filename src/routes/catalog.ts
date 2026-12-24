@@ -10,6 +10,7 @@ import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
+import { resolvePreloadLocale } from '../entrypoints/route-preloads.ts';
 import {
   normalizeCatalogAssetPath,
   type CatalogHead,
@@ -371,14 +372,24 @@ export function createCatalogRoutes(deps: CatalogRoutesDeps): Hono<CatalogRouteE
     if (c.req.method === 'HEAD') {
       return buildHeadResponse(await catalog.headTemplateAsset(rawId, assetPath));
     }
+    const explicitLocale = c.req.query('locale') || undefined;
+    const isGuidePreview = assetPath === 'preview.html' && c.req.query('raw') !== '1';
+    const resolvedLocale = explicitLocale ?? (isGuidePreview ? (resolvePreloadLocale(c.req.header('accept-language')) ?? 'en') : undefined);
     const resolved = await catalog.resolveSourceAsset(rawId, assetPath, {
       raw: c.req.query('raw') === '1',
       stage: c.req.query('stage') === '1',
       download: c.req.query('download') === '1',
       forceRedirect: c.req.query('redirect') === '1',
-      locale: c.req.query('locale') || undefined,
+      locale: resolvedLocale,
     });
-    return buildAssetResponse(resolved, c.req.header('if-none-match'));
+    const response = buildAssetResponse(resolved, c.req.header('if-none-match'));
+    if (isGuidePreview && !explicitLocale) {
+      const vary = response.headers.get('vary');
+      if (!vary || !/\baccept-language\b/i.test(vary)) {
+        response.headers.set('Vary', vary ? `${vary}, Accept-Language` : 'Accept-Language');
+      }
+    }
+    return response;
   };
 
   app.get(`${base}/templates/:id/source/*`, (c) => handleSourceAsset(c, 'templates-source'));

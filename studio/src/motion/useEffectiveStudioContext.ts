@@ -3,7 +3,7 @@ import type { ScenarioId } from '../../../shared/scenarios';
 import type { SoundTabId } from './soundTabs';
 import type { StudioDestination } from './studioDestinations';
 
-type ActiveStudioContext = 'game' | 'motion' | 'design' | 'ads' | null;
+export type ActiveStudioContext = 'game' | 'tv' | 'motion' | 'design' | 'ads' | null;
 
 let rememberedStudioContext: ActiveStudioContext = null;
 const studioContextListeners = new Set<() => void>();
@@ -28,7 +28,7 @@ function getRememberedStudioContext() {
  * so both the persistent top bar highlight and the left rail's "Create" action
  * stay anchored to the user's current studio context.
  */
-function resolveActiveStudioContext({
+export function resolveActiveStudioContext({
   specialty,
   motionActive,
   designActive,
@@ -41,6 +41,7 @@ function resolveActiveStudioContext({
   scenarioActive?: ScenarioId | 'hub' | null;
   activeChatIntent?: string | null;
 }): ActiveStudioContext {
+  if (specialty?.id === 'tv') return 'tv';
   if (specialty?.id === 'game') return 'game';
   if (specialty?.id === 'ads') return 'ads';
   if (motionActive) return 'motion';
@@ -106,7 +107,7 @@ export function useEffectiveStudioContext({
     || currentPage === 'plugins'
     || Boolean(cinemaActive)
     || Boolean(shortDramaActive)
-    || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'ads')
+    || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'tv' && specialty.id !== 'ads')
     || Boolean(soundTab)
     || Boolean(destination)
     || (currentPage === 'agent' && !activeChatId && !designActive)

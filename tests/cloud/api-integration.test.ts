@@ -62,7 +62,7 @@ import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
 import { compThumbnailKey, derivedAssetKey, exportKey, projectCompFilmstripKey, thumbnailKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/index.ts';
-import { modelsGeneratePath } from '../../gateway/account-paths.ts';
+import { modelsGeneratePath, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import { generateDeterministicPng, MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
@@ -70,6 +70,7 @@ import type { WelcomeBootstrapService } from '../../src/services/welcome-bootstr
 import type { GamePlayContentSource } from '../../src/services/game-ports.ts';
 import { embedFilmstripComment, FILMSTRIP_HEADER_RENDER_KEY, FILMSTRIP_HEADER_SHA256 } from '../../src/studio/engine/composition-filmstrip-sprite.ts';
 import { processMediaGenerateJob } from '../../src/workers/media-generate.ts';
+import { metricsRegistry, resetMetricsForTests } from '../../src/observability/metrics.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 import {
   type Row,
@@ -2758,7 +2759,7 @@ describe('Cloud API Entrypoint — Health Probes', () => {
 describe('Cloud API Entrypoint — Auth Isolation & First-Access Welcome Bootstrap', () => {
   it('offers workspace media and owned games to external OpenGame clients independently of Pilot', async (t) => {
     const { app, authStore, config, db, gateway, eventBus, storage, library } = createApiFixture({ config: { APP_PRODUCT: 'opengame', AUTH_MODE: 'oidc' } });
-    const names = ['openmotion_media_use', 'openmotion_assets_use', 'opendesign_project_read', 'opendesign_project_write', 'opendesign_file_read', 'opendesign_file_write', 'opendesign_present'];
+    const names = ['openmotion_media_use', 'openmotion_assets_use', 'opendesign_project_read', 'opendesign_project_write', 'opendesign_file_read', 'opendesign_file_write', 'opendesign_studio_action', 'opendesign_verify', 'opendesign_present'];
     for (const path of ['/api/health', '/motion-api/health']) {
       const health = await (await app.request(path)).json();
       assert.equal(health.mcp.protocol, 1);
@@ -3818,12 +3819,23 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
     assert.equal(spaRes.status, studioBuilt ? 200 : 503);
     if (studioBuilt) {
       const spaHtml = await spaRes.text();
+      assert.match(spaHtml, /<html lang="en"/);
       assert.match(spaHtml, /<title>OpenDesign — AI Game &amp; Video Studio<\/title>/);
+      assert.match(spaHtml, /<meta property="og:locale" content="en_US" \/>/);
       const descriptions = [...spaHtml.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]+)"/g)];
       assert.equal(descriptions.length, 3);
       assert.equal(new Set(descriptions.map(([, description]) => description)).size, 1);
       assert.match(descriptions[0][1], /^AI Game &amp; Video Studio/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
+      // Unsupported browser languages (e.g. Thai) fall back to English; supported Chinese serves zh-CN (OPEND-8526).
+      const thaiHtml = await (await app.request('/explore', { headers: { 'Accept-Language': 'th-TH,th;q=0.9' } })).text();
+      assert.match(thaiHtml, /<html lang="en"/);
+      assert.match(thaiHtml, /<meta property="og:locale" content="en_US" \/>/);
+      assert.match(thaiHtml, /<meta property="og:description" content="AI Game &amp; Video Studio/);
+      const zhHtml = await (await app.request('/explore', { headers: { 'Accept-Language': 'zh-CN,zh;q=0.9' } })).text();
+      assert.match(zhHtml, /<html lang="zh-CN"/);
+      assert.match(zhHtml, /<meta property="og:locale" content="zh_CN" \/>/);
+      assert.match(zhHtml, /<meta property="og:description" content="AI 游戏与视频创作工作室/);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
       assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
       const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data', APP_GAME_SHELL_ENABLED: 'true' } });
@@ -8717,6 +8729,23 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
       const expired = signDesignPreviewToken({ projectId: PROJECT_ID, workspaceId: PROJECT_ID, userId: PROJECT_ID, nowMs: Date.now() - 2 * 3600_000 }, secret).token;
       assert.equal((await app.request(raw(PROJECT_ID, expired))).status, 401, 'an expired token is refused');
 
+      // Thumbnail iframes (`?thumb=1`) get a sandboxed transparent HTML sentinel that posts
+      // `om:thumb-auth-expired` to the parent instead of exposing raw 401 JSON in the card (OPEND-8724).
+      const expiredThumb = await app.request(`${raw(PROJECT_ID, expired)}?rev=1&thumb=1`);
+      assert.equal(expiredThumb.status, 401);
+      assert.equal(expiredThumb.headers.get('set-cookie'), null);
+      assert.match(expiredThumb.headers.get('content-type') ?? '', /^text\/html\b/i);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+      assert.match(expiredThumb.headers.get('content-security-policy') ?? '', /frame-ancestors https:\/\/motion\.example\.test/);
+      const thumbBody = await expiredThumb.text();
+      assert.match(thumbBody, /om:thumb-auth-expired/);
+      assert.doesNotMatch(thumbBody, /UNAUTHORIZED/);
+
+      const expiredThumbHead = await app.request(`${raw(PROJECT_ID, expired)}?thumb=1`, { method: 'HEAD' });
+      assert.equal(expiredThumbHead.status, 401);
+      assert.equal(await expiredThumbHead.text(), '');
+
       // The app origin never serves project pages, and the routes that need a headless browser or the person's own
       // computer stay deferred.
       for (const [method, url] of [
@@ -8947,6 +8976,185 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
     assert.equal(otherOAuth.result?.isError, true);
     assert.match(JSON.stringify(otherOAuth.result), /PROJECT_NOT_FOUND/);
     assert.equal(pgClient.rows('jobs').find((row) => row.request_id === 'req-oauth-design-other-1'), undefined);
+  });
+
+  it('propagates trusted synthetic markers through media job admission to suppress P0 persistence metrics while ignoring untrusted markers', async (t) => {
+    resetMetricsForTests();
+    const probeToken = 'prod-synthetic-probe-token-0123456789';
+    const { app, db, pgClient, authStore, gateway, config, storage, library, eventBus } = createApiFixture({
+      config: {
+        APP_DEPLOYMENT_MODE: 'cloud',
+        APP_TRACKING_ENV: 'production',
+        AUTH_MODE: 'oidc',
+        PAT_AUTH_ENABLED: 'false',
+        MODEL_GATEWAY_MODE: 'opendesign',
+        OPENDESIGN_INTERNAL_API_TOKEN: 'test-internal-token-1234567890123456',
+        PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test',
+        SYNTHETIC_PROBE_TOKEN: probeToken,
+      },
+      deps: {
+        amrIdentity: {
+          isOneTapConfigured: () => false,
+          verifyAndEnrichAuthContext: async (_store: unknown, auth: AuthContext) => auth,
+          lookupIdentity: async (oidcSub: string) => ({
+            kind: 'ok',
+            data: { active: true, authUserId: oidcSub, appUserId: oidcSub },
+          }),
+        } as never,
+      },
+    });
+    authStore.seedWorkspace({
+      userId: config.DEV_USER_ID,
+      workspaceId: config.DEV_WORKSPACE_ID,
+      oidcSub: 'synthetic-probe-user',
+      role: 'owner',
+      slug: 'dev-workspace',
+      name: 'Local Dev Workspace',
+    });
+    const session = await createBrowserSession(authStore, {
+      userId: config.DEV_USER_ID,
+      workspaceId: config.DEV_WORKSPACE_ID,
+    });
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Origin: config.APP_PUBLIC_ORIGIN,
+      Cookie: `${SESSION_COOKIE_NAME}=${session.token}`,
+      'x-forwarded-for': '203.0.113.10',
+    };
+    t.mock.method(library, 'put', async () => {
+      throw new Error('Simulated Shelf outage during save');
+    });
+
+    const getMetricValue = async (name: string, labels: Record<string, string>) => {
+      const families = await metricsRegistry.getMetricsAsJSON();
+      const family = families.find((f) => f.name === name);
+      return family?.values.find((entry) =>
+        Object.entries(labels).every(([k, v]) => entry.labels[k] === v),
+      )?.value;
+    };
+
+    const worker = {
+      db,
+      storage,
+      library,
+      eventBus,
+      gateway,
+      logger: SILENT_LOGGER,
+      workerId: 'media-synthetic-test',
+      product: 'opendesign',
+      surface: 'cloud',
+      generateThumbnailBuffer: async () => null,
+    };
+
+    // 1) Trusted synthetic request via /motion-api/models/generate sets inputPayload.isSynthetic=true and suppresses P0 metrics.
+    const trustedModelsRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'x-od-synthetic': '1',
+        'x-od-synthetic-token': probeToken,
+      },
+      body: JSON.stringify({
+        modality: 'image',
+        model: 'opendesign:mock-image-1',
+        prompt: 'Trusted synthetic probe via REST',
+        requestId: 'synthetic-trusted-rest-1',
+      }),
+    });
+    assert.equal(trustedModelsRes.status, 202);
+    const { job: { id: trustedRestJobId } } = (await trustedModelsRes.json()) as { job: { id: string } };
+    const trustedRestRow = pgClient.rows('jobs').find((row) => row.id === trustedRestJobId);
+    assert.equal((trustedRestRow?.input_payload as Record<string, unknown>)?.isSynthetic, true);
+
+    await assert.rejects(
+      processMediaGenerateJob(worker, 'generate_media', { jobId: trustedRestJobId, workspaceId: config.DEV_WORKSPACE_ID }),
+      /Simulated Shelf outage during save/,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_asset_persist_total', {
+        outcome: 'failed_exhausted',
+        failure_code: 'storage_failed',
+        product: 'opendesign',
+        surface: 'cloud',
+        stability_module: 'multimodal',
+      }),
+      undefined,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      undefined,
+    );
+
+    // 2) Trusted synthetic request via /motion-api/phase1/call (openmotion_assets_use) also propagates isSynthetic=true.
+    const trustedPhase1Res = await app.request(phaseOneCallPath, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'x-od-synthetic': '1',
+        'x-od-synthetic-token': probeToken,
+      },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          modality: 'image',
+          model: 'opendesign:mock-image-1',
+          prompt: 'Trusted synthetic probe via phase1',
+          requestId: 'synthetic-trusted-phase1-1',
+        },
+      }),
+    });
+    assert.equal(trustedPhase1Res.status, 200);
+    const { job: { id: trustedPhase1JobId } } = (await trustedPhase1Res.json()) as { job: { id: string } };
+    const trustedPhase1Row = pgClient.rows('jobs').find((row) => row.id === trustedPhase1JobId);
+    assert.equal((trustedPhase1Row?.input_payload as Record<string, unknown>)?.isSynthetic, true);
+
+    // 3) Untrusted proxied request with spoofed header & body markers MUST NOT set isSynthetic and MUST record P0 failure metrics.
+    const untrustedRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: {
+        ...authHeaders,
+        'x-od-synthetic': '1',
+        'x-od-synthetic-token': 'wrong-token-value-00000000000000',
+      },
+      body: JSON.stringify({
+        modality: 'image',
+        model: 'opendesign:mock-image-1',
+        prompt: 'Untrusted spoofed synthetic request',
+        requestId: 'synthetic-untrusted-rest-1',
+        isSynthetic: true,
+        is_synthetic: 1,
+      }),
+    });
+    assert.equal(untrustedRes.status, 202);
+    const { job: { id: untrustedJobId } } = (await untrustedRes.json()) as { job: { id: string } };
+    const untrustedRow = pgClient.rows('jobs').find((row) => row.id === untrustedJobId);
+    assert.equal((untrustedRow?.input_payload as Record<string, unknown>)?.isSynthetic, undefined);
+
+    await assert.rejects(
+      processMediaGenerateJob(worker, 'generate_media', { jobId: untrustedJobId, workspaceId: config.DEV_WORKSPACE_ID }),
+      /Simulated Shelf outage during save/,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_asset_persist_total', {
+        outcome: 'failed_exhausted',
+        failure_code: 'storage_failed',
+        product: 'opendesign',
+        surface: 'cloud',
+        stability_module: 'multimodal',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      1,
+    );
   });
 
   it('stays deferred without the isolated preview origin', async () => {

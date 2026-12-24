@@ -53,6 +53,8 @@ export interface LibraryFilePutFileInput {
   sha256: string;
   sizeBytes: number;
   contentType: string;
+  /** Optional Shelf commit idempotency key override (defaults to `og-library-put:<versionId>`). */
+  requestId?: string;
 }
 
 export interface LibraryFileStore {
@@ -64,6 +66,8 @@ export interface LibraryFileStore {
     filename: string;
     body: Uint8Array;
     contentType: string;
+    /** Optional Shelf commit idempotency key override (defaults to `og-library-put:<versionId>`). */
+    requestId?: string;
   }): Promise<LibraryFileLocation>;
   /**
    * Streams a file on disk into Shelf CAS (`headBlob` + `uploadBlob`) and commits it by `blobSha256`, avoiding
@@ -73,7 +77,12 @@ export interface LibraryFileStore {
   /** The file's bytes in order, in pieces of at most `LIBRARY_READ_CHUNK_BYTES`; only `range` when given. */
   read(location: LibraryFileLocation, range?: LibraryByteRange): AsyncIterable<Uint8Array>;
   /** Removes a file from the workspace's library project. Files of games and attachments are never removed. */
-  remove(workspaceId: string, location: Pick<LibraryFileLocation, 'projectId' | 'path'>, versionId: string): Promise<void>;
+  remove(
+    workspaceId: string,
+    location: Pick<LibraryFileLocation, 'projectId' | 'path'>,
+    versionId: string,
+    options?: { requestId?: string },
+  ): Promise<void>;
 }
 
 /** The Shelf create request ID of a workspace's library project; a retried create never makes two. */
@@ -316,7 +325,7 @@ export class ShelfLibraryFileStore implements LibraryFileStore {
   }
 
   private async commitPut(
-    input: { workspaceId: string; assetId: string; versionId: string; filename: string },
+    input: { workspaceId: string; assetId: string; versionId: string; filename: string; requestId?: string },
     fallbackSize: number,
     buildCommitFields: (path: string) => Pick<Parameters<ShelfClient['commit']>[0], 'puts' | 'wirePuts'>,
   ): Promise<LibraryFileLocation> {
@@ -333,7 +342,7 @@ export class ShelfLibraryFileStore implements LibraryFileStore {
       commitFn: async (projectId) => {
         const result = await shelf.commit({
           projectId,
-          requestId: `og-library-put:${input.versionId}`,
+          requestId: input.requestId ?? `og-library-put:${input.versionId}`,
           ...buildCommitFields(path),
         });
         const file = result.files.find(entry => entry.path === path);
@@ -403,13 +412,18 @@ export class ShelfLibraryFileStore implements LibraryFileStore {
     }
   }
 
-  async remove(workspaceId: string, location: Pick<LibraryFileLocation, 'projectId' | 'path'>, versionId: string): Promise<void> {
+  async remove(
+    workspaceId: string,
+    location: Pick<LibraryFileLocation, 'projectId' | 'path'>,
+    versionId: string,
+    options?: { requestId?: string },
+  ): Promise<void> {
     const owned = await workspaceOwnsLibraryProject(this.db, workspaceId, location.projectId);
     if (!owned) return;
     try {
       await this.shelf().commit({
         projectId: location.projectId,
-        requestId: `og-library-delete:${versionId}`,
+        requestId: options?.requestId ?? `og-library-delete:${versionId}`,
         deletes: [location.path],
       });
     } catch (error) {

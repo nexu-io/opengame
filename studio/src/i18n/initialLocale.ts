@@ -90,10 +90,10 @@ export function readSavedStudioLocale(): Locale | undefined {
   return isLocale(saved) ? saved : undefined;
 }
 
-export function resolveLocaleChoice(saved: string | null, cloud: boolean): { locale: Locale; explicit: boolean } {
+export function resolveLocaleChoice(saved: string | null, _cloud: boolean): { locale: Locale; explicit: boolean } {
   if (isLocale(saved)) return { locale: saved, explicit: true };
   const detected = browserLocale();
-  const locale: Locale = detected ?? (cloud ? 'en' : 'zh-CN');
+  const locale: Locale = detected ?? 'en';
   return { locale, explicit: Boolean(detected) };
 }
 

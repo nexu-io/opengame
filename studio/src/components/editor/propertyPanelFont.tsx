@@ -22,8 +22,8 @@ import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
 import { runWhenInputIdle } from "./overlayFrameLoop";
 import { studioApiFetch } from "../../utils/studioApiFetch";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { SelectArrow } from "../ui/SelectArrow";
+import { RiLoader4Line } from "open-design-ui/icons";
 
 /* ------------------------------------------------------------------ */
 /*  Font helper functions                                              */
@@ -433,7 +433,7 @@ export function FontFamilyField({
 
   const fontLoadingIndicator = importingFonts ? (
     <span role="status" aria-label={t("Loading")} className="flex shrink-0 text-panel-text-5">
-      <RemixIcon name="loader-4-line" size={10} className="animate-spin motion-reduce:animate-none" />
+      <RiLoader4Line size={10} className="animate-spin motion-reduce:animate-none" />
     </span>
   ) : null;
 

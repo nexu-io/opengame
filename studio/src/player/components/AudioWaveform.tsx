@@ -16,7 +16,7 @@ import { decimatePeaks, loudnessToOpacity } from "./audioWaveformPeaks";
 import { ClipFadesContext, type ClipFadeShape } from "./TimelineClipFades";
 import { loadWaveform, UnavailableAudioError } from "../lib/audioWaveformLoader";
 import { Tooltip } from "../../components/ui/Tooltip";
-import { WarningIcon } from "../../icons/RemixIcons";
+import { RiAlertLine } from "open-design-ui/icons";
 
 export interface AudioWaveformProps {
   audioUrl: string;
@@ -292,7 +292,7 @@ export const AudioWaveform = memo(function AudioWaveform({
                 aria-label={errorLabel}
                 className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1 rounded-sm bg-black/60 px-1 py-0.5 text-[11px] leading-tight text-white"
               >
-                <WarningIcon size={12} className="shrink-0" />
+                <RiAlertLine size={12} className="shrink-0" />
                 <span className="truncate">{errorLabel}</span>
               </span>
             </Tooltip>

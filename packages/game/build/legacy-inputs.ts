@@ -11,7 +11,7 @@ const editorKernel = /(?:^|\/)(?:packages\/edit-core\/|(?:editor-runtime|editor-
 // Only the reviewed helpers and event builders can cross this boundary.
 // Their imports, including the reporting transport, still pass through the gate.
 const sharedLeaves = new Set([
-  "requestTimeout", "assetUploadError", "balanceFormat", "pageTracking", "exploreTracking", "yearEndTracking", "yearEndFlagships", "useTemplateImpressions",
+  "requestTimeout", "assetUploadError", "balanceFormat", "pageTracking", "exploreTracking", "yearEndTracking", "yearEndFlagships", "useTemplateImpressions", "teamInvite",
 ].map((name) => normalizePath(resolve(import.meta.dirname, "../../../studio/src/motion", name + ".ts"))));
 
 sharedLeaves.add(normalizePath(resolve(import.meta.dirname, "../../../studio/src/i18n/assetUploadMessages.ts")));

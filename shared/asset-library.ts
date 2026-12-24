@@ -60,6 +60,7 @@ export type AssetVersion = {
 export type LibraryAsset = {
   id: string; name: string; modality: AssetModality; createdAt: number; updatedAt: number;
   currentVersionId: string; versions: AssetVersion[]; trashedAt?: number;
+  visibility?: 'private' | 'team'; ownerUserId?: string | null;
 };
 export type LibraryGeneration = {
   assetId?: string; title?: string; parentVersionId?: string;
@@ -68,6 +69,7 @@ export type LibraryGeneration = {
 };
 export type AssetListInput = {
   modality?: AssetModality; audioKind?: AudioKind; source?: AssetVersionSource; query?: string; trash?: boolean;
+  visibility?: 'private' | 'team';
   sort?: 'newest' | 'oldest' | 'name'; offset?: number; limit?: number;
 };
 export const assetVersion = (asset: LibraryAsset, versionId = asset.currentVersionId) => asset.versions.find(version => version.id === versionId);

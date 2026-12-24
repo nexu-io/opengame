@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OPENTV_API_PREFIX } from '../../../packages/opentv-contracts';
 import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { resourceAttachmentKey } from '../../../shared/super-agent';
 import { clearDesignCatalogCache } from '../design/designClient';
@@ -584,5 +585,80 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     expect(requestedUrls.some(url => url.includes('/phase1/call'))).toBe(false);
     expect(requestedUrls.some(url => url.includes('/design/projects'))).toBe(false);
     expect(requestedUrls.some(url => url.includes('/projects'))).toBe(false);
+  });
+
+  it('includes OpenTV tv-project references in both @ mentions and assets-projects (motion-workspace) views', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+
+    const requestedUrls: string[] = [];
+    const baseFetch = createCloudFetchStub(requestedUrls);
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes(`${OPENTV_API_PREFIX}/projects`)) {
+        requestedUrls.push(url);
+        return jsonResponse({
+          projects: [
+            { id: 'tv-proj-changan', title: "赛博长安 / Cyber Chang'an", updatedAt: '2026-12-21T10:00:00.000Z' },
+          ],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    // 1. `@` mention search finds TV projects by Chinese title
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ComposerMentionMenu
+            open
+            source="at"
+            anchorRef={{ current: anchor }}
+            query="赛博"
+            category="all"
+            selected={[]}
+            activeArtifacts={[]}
+            conversations={[]}
+            currentChatId="chat-tv-mention"
+            onQueryChange={vi.fn()}
+            onSelectItem={vi.fn()}
+            onUploadFiles={vi.fn()}
+            onUploadFolder={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 120));
+    });
+    await flush(8);
+    expect(document.body.textContent ?? '').toContain("赛博长安 / Cyber Chang'an");
+
+    // 2. `motion-workspace` (`assets-projects` category) also includes TV projects
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <ComposerMentionMenu
+            open
+            source="motion-workspace"
+            anchorRef={{ current: anchor }}
+            query=""
+            category="all"
+            selected={[]}
+            activeArtifacts={[]}
+            conversations={[]}
+            currentChatId="chat-tv-mention"
+            onQueryChange={vi.fn()}
+            onSelectItem={vi.fn()}
+            onUploadFiles={vi.fn()}
+            onUploadFolder={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush(8);
+    expect(document.body.textContent ?? '').toContain("赛博长安 / Cyber Chang'an");
   });
 });

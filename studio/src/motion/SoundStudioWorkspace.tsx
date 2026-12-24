@@ -57,6 +57,7 @@ import { useAudioWaveforms } from './useAudioWaveforms';
 import { useVoiceAudition } from './voicePreviews';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import './soundStudio.css';
+import { RiAddLine, RiArrowRightLine, RiArrowRightUpLine, RiCloseLine, RiDeleteBinLine, RiDownload2Line, RiErrorWarningLine, RiFileCopyLine, RiInformationLine, RiLoader4Line, RiMoreFill, RiPauseFill, RiPlayFill, RiSearchLine, RiSparklingLine, RiUpload2Line } from 'open-design-ui/icons';
 
 type AudioTypeFilter = 'all' | AudioKind;
 
@@ -167,7 +168,7 @@ function SoundGeneratingRow({
       aria-busy="true"
     >
       <span className="om-sound-row-spinner" aria-hidden="true">
-        <RemixIcon name="loader-4-line" size={16} className="om-busy-icon" />
+        <RiLoader4Line size={16} className="om-busy-icon" />
       </span>
 
       <div className="om-sound-row-info">
@@ -198,11 +199,11 @@ function SoundGeneratingRow({
             className="om-nav-item om-sound-row-action"
             aria-label={t('Recreate')}
             onClick={() => onRecreate(job)}
-            icon={<RemixIcon name="sparkling-line" size={15} />}
+            icon={<RiSparklingLine size={15} />}
           />
         </Tooltip>
         {working && (
-          <Button
+          <Button size="sm"
             type="button"
             variant="ghost"
             className="om-button h-auto om-sound-row-pill-btn"
@@ -268,7 +269,7 @@ function SoundFailedRow({
       <div className="om-sound-failed-main">
         <div className="om-sound-failed-badges">
           <span className="om-sound-failed-pill" data-tone={cancelled ? 'muted' : 'danger'} role="status">
-            <RemixIcon name={cancelled ? 'close-line' : 'error-warning-line'} size={14} />
+            {cancelled ? <RiCloseLine size={14} /> : <RiErrorWarningLine size={14} />}
             <span>{t(cancelled ? 'Cancelled' : 'Failed')}</span>
           </span>
           <FailureCardGateButton
@@ -283,7 +284,7 @@ function SoundFailedRow({
           />
           {job.savePending && onRetrySave && (
             <Tooltip label={t('Retry saving without generating again.')} wrap>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="ghost"
                 className="om-button h-auto om-sound-row-pill-btn"
@@ -295,7 +296,7 @@ function SoundFailedRow({
             </Tooltip>
           )}
           {resumable && onResume && (
-            <Button
+            <Button size="sm"
               type="button"
               variant="ghost"
               className="om-button h-auto om-sound-row-pill-btn"
@@ -325,7 +326,7 @@ function SoundFailedRow({
                   aria-label={t('Failure details')}
                   aria-expanded={showError}
                   onClick={() => setShowError(v => !v)}
-                  icon={<RemixIcon name="information-line" size={14} />}
+                  icon={<RiInformationLine size={14} />}
                 />
               </Tooltip>
             )}
@@ -343,16 +344,16 @@ function SoundFailedRow({
               className="om-nav-item om-sound-row-action"
               aria-label={t('Recreate')}
               onClick={() => onRecreate(job)}
-              icon={<RemixIcon name="sparkling-line" size={15} />}
+              icon={<RiSparklingLine size={15} />}
             />
           </Tooltip>
-          <Button
+          <Button size="sm"
             type="button"
             variant="ghost"
             className="om-button h-auto om-sound-row-pill-btn"
             onClick={onDismiss}
           >
-            <RemixIcon name="delete-bin-line" size={14} />
+            <RiDeleteBinLine size={14} />
             <span>{t('Delete')}</span>
           </Button>
         </div>
@@ -396,7 +397,7 @@ function SoundSoonPreview({
                 {index > 0 && (
                   <span className="om-sound-pipeline-connector" aria-hidden="true">
                     <span className="om-sound-pipeline-line" />
-                    <RemixIcon name="arrow-right-line" size={14} />
+                    <RiArrowRightLine size={14} />
                   </span>
                 )}
                 <div className="om-sound-pipeline-node" data-engine={index === 1 || undefined}>
@@ -414,14 +415,14 @@ function SoundSoonPreview({
         <div className="om-sound-soon-footer">
           <ComingSoonGuide compact showStatus={false} />
           {pivot && (
-            <Button
+            <Button size="sm"
               type="button"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => onPivot(pivot.id as SoundLiveTabId)}
             >
               <span>{t('Open {tab}', { tab: t(pivot.label) })}</span>
-              <RemixIcon name="arrow-right-line" size={14} />
+              <RiArrowRightLine size={14} />
             </Button>
           )}
         </div>
@@ -431,7 +432,7 @@ function SoundSoonPreview({
 }
 
 export function SoundStudioWorkspace({
-  active,
+  active, readOnly = false,
   studio,
   draft,
   setDraft,
@@ -458,7 +459,7 @@ export function SoundStudioWorkspace({
   onNotify,
   onDownload,
 }: {
-  active: boolean;
+  active: boolean; readOnly?: boolean;
   studio: StudioCreation;
   draft: AssetDraft;
   setDraft: Dispatch<SetStateAction<AssetDraft>>;
@@ -469,12 +470,12 @@ export function SoundStudioWorkspace({
   updatingAssets: Set<string>;
   mobileView: 'library' | 'create';
   setMobileView: Dispatch<SetStateAction<'library' | 'create'>>;
-  onUploadClick: () => void;
+  onUploadClick?: () => void;
   onPickReference?: () => void;
   onUploadReference?: () => void;
-  onDropFiles: (files: File[]) => void;
+  onDropFiles?: (files: File[]) => void;
   onOpenAsset: (asset: LibraryAsset) => void;
-  onTrashAsset: (assetId: string) => Promise<boolean>;
+  onTrashAsset?: (assetId: string) => Promise<boolean>;
   onCancelJob: (job: GenerationJob) => void;
   onRetrySave: (job: GenerationJob) => Promise<void>;
   onResumeJob: (job: GenerationJob) => Promise<void>;
@@ -1062,7 +1063,7 @@ export function SoundStudioWorkspace({
             data-playing={isPlaying || undefined}
             aria-label={t(isPlaying ? 'Pause {name}' : 'Play {name}', { name: asset.name })}
             onClick={() => player.playTrack(track)}
-            icon={<RemixIcon name={isPlaying ? 'pause-fill' : 'play-fill'} size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} />}
+            icon={(isPlaying ? <RiPauseFill size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} /> : <RiPlayFill size={16} className={!isPlaying ? 'om-sound-play-glyph' : undefined} />)}
           />
         </Tooltip>
 
@@ -1114,16 +1115,9 @@ export function SoundStudioWorkspace({
         <span className="om-sound-row-duration">{formatTrackDuration(trackDuration)}</span>
 
         <div className="om-sound-row-actions">
-          {version.prompt && (
+          {!readOnly && version.prompt && (
             <Tooltip label={t('Recreate')}>
-              <IconButton
-                type="button"
-                variant="plain"
-                className="om-nav-item om-sound-row-action"
-                aria-label={t('Recreate')}
-                onClick={() => reuseTrack(track)}
-                icon={<RemixIcon name="sparkling-line" size={15} />}
-              />
+              <IconButton type="button" variant="plain" className="om-nav-item om-sound-row-action" aria-label={t('Recreate')} onClick={() => reuseTrack(track)} icon={<RiSparklingLine size={15} />} />
             </Tooltip>
           )}
           <Tooltip label={t('Download')}>
@@ -1134,7 +1128,7 @@ export function SoundStudioWorkspace({
               aria-label={t('Download')}
               onClick={onDownload}
             >
-              <RemixIcon name="download-2-line" size={15} />
+              <RiDownload2Line size={15} />
             </a>
           </Tooltip>
           <Menu
@@ -1148,37 +1142,31 @@ export function SoundStudioWorkspace({
                 variant="plain"
                 className="om-nav-item om-sound-row-action"
                 aria-label={t('More actions')}
-                icon={<RemixIcon name="more-fill" size={15} />}
+                icon={<RiMoreFill size={15} />}
               />
             }
           >
             <MenuItem
               className="om-sound-row-menu-item"
-              icon={<RemixIcon name="arrow-right-up-line" size={14} />}
+              icon={<RiArrowRightUpLine size={14} />}
               onClick={() => onOpenAsset(asset)}
             >
               {t('Asset details')}
             </MenuItem>
             <MenuItem
               className="om-sound-row-menu-item"
-              icon={<RemixIcon name="file-copy-line" size={14} />}
+              icon={<RiFileCopyLine size={14} />}
               onClick={() => copyAssetRef(track)}
             >
               {t('Copy asset reference')}
             </MenuItem>
-            <MenuSeparator />
-            <MenuItem
+            {!readOnly && onTrashAsset && <><MenuSeparator /><MenuItem
               className="om-sound-row-menu-item"
               tone="danger"
               disabled={isSaving}
-              icon={<RemixIcon name="delete-bin-line" size={14} />}
-              onClick={() => {
-                if (player.track?.id === track.id) player.close();
-                void onTrashAsset(asset.id);
-              }}
-            >
-              {t('Move to trash')}
-            </MenuItem>
+              icon={<RiDeleteBinLine size={14} />}
+              onClick={() => { if (player.track?.id === track.id) player.close(); void onTrashAsset(asset.id); }}
+            >{t('Move to trash')}</MenuItem></>}
           </Menu>
         </div>
       </div>
@@ -1186,8 +1174,8 @@ export function SoundStudioWorkspace({
   };
 
   return (
-    <div className="om-sound-studio" data-mobile-view={isSoonTab ? 'library' : mobileView} data-sound-tab={activeTab} data-soon-tab={isSoonTab || undefined}>
-      {!isSoonTab && (
+    <div className="om-sound-studio" data-mobile-view={isSoonTab || readOnly ? 'library' : mobileView} data-sound-tab={activeTab} data-soon-tab={isSoonTab || undefined}>
+      {!isSoonTab && !readOnly && (
         <div className="om-assets-view-switch" role="group" aria-label={t('Sound Studio views')}>
           <div className="om-choice-tabs">
             <Button type="button" variant="plain" className="om-nav-item" aria-pressed={mobileView === 'create'} onClick={() => setMobileView('create')}>
@@ -1201,7 +1189,7 @@ export function SoundStudioWorkspace({
       )}
 
       <div className="om-assets-library om-sound-layout">
-        {!isSoonTab && (
+        {!isSoonTab && !readOnly && (
           <ResizablePane
             className="om-creator-pane om-sound-composer-pane"
             storageKey="motion-studio-controls-width"
@@ -1236,7 +1224,7 @@ export function SoundStudioWorkspace({
           data-drag-active={dragActive || undefined}
           aria-label={t('Audio workspace')}
           onDragOver={event => {
-            if (!isSoonTab && event.dataTransfer.types.includes('Files')) {
+            if (!isSoonTab && !readOnly && onDropFiles && event.dataTransfer.types.includes('Files')) {
               event.preventDefault();
               if (!dragActive) setDragActive(true);
             }
@@ -1246,7 +1234,7 @@ export function SoundStudioWorkspace({
           }}
           onDrop={event => {
             setDragActive(false);
-            if (!isSoonTab && event.dataTransfer.files.length) {
+            if (!isSoonTab && !readOnly && onDropFiles && event.dataTransfer.files.length) {
               event.preventDefault();
               if (guestLibrary) requestLibrarySignIn();
               else onDropFiles(Array.from(event.dataTransfer.files));
@@ -1293,7 +1281,7 @@ export function SoundStudioWorkspace({
                   )}
 
                   <label className="om-field om-sound-search">
-                    <RemixIcon name="search-line" size={15} />
+                    <RiSearchLine size={15} />
                     <input
                       type="search"
                       aria-label={t('Search audio')}
@@ -1318,27 +1306,22 @@ export function SoundStudioWorkspace({
                   </div>
                 </div>
 
-                <div className="om-sound-toolbar-actions">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="om-button h-auto"
-                    disabled={uploading}
-                    onClick={guestLibrary ? requestLibrarySignIn : onUploadClick}
-                  >
-                    <RemixIcon name="upload-2-line" size={15} />
-                    <span>{t(uploading ? 'Uploading…' : 'Upload')}</span>
-                  </Button>
-                </div>
+                {!readOnly && onUploadClick && (
+                  <div className="om-sound-toolbar-actions">
+                    <Button size="sm" type="button" variant="ghost" className="om-button h-auto" disabled={uploading} onClick={guestLibrary ? requestLibrarySignIn : onUploadClick}>
+                      <RiUpload2Line size={15} /><span>{t(uploading ? 'Uploading…' : 'Upload')}</span>
+                    </Button>
+                  </div>
+                )}
               </header>
 
               <main className="om-sound-content">
                 <section className="om-sound-section om-sound-library-section" aria-label={t('Audio library')}>
                   {guestLibrary ? <AssetsGuestEmptyState /> : browser.error && streamEntries.length === 0 ? (
                     <div className="om-empty om-sound-state-box">
-                      <RemixIcon name="error-warning-line" size={28} />
+                      <RiErrorWarningLine size={28} />
                       <p>{t('Could not load assets')}</p>
-                      <Button type="button" variant="ghost" className="om-button h-auto" onClick={browser.retry}>
+                      <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={browser.retry}>
                         {t('Retry')}
                       </Button>
                     </div>
@@ -1400,7 +1383,7 @@ export function SoundStudioWorkspace({
 
                       {browser.data && (browser.page > 0 || browser.data.nextOffset !== null) && (
                         <div className="om-asset-pagination">
-                          <Button
+                          <Button size="sm"
                             type="button"
                             variant="ghost"
                             className="om-button h-auto"
@@ -1410,7 +1393,7 @@ export function SoundStudioWorkspace({
                             {t('Previous')}
                           </Button>
                           <span className="om-muted">{browser.page + 1}</span>
-                          <Button
+                          <Button size="sm"
                             type="button"
                             variant="ghost"
                             className="om-button h-auto"
@@ -1424,9 +1407,9 @@ export function SoundStudioWorkspace({
                     </>
                   ) : hasFilters && !showStarters ? (
                     <div className="om-empty om-sound-state-box">
-                      <RemixIcon name="search-line" size={28} />
+                      <RiSearchLine size={28} />
                       <h2 className="om-subtitle">{t('No matching assets')}</h2>
-                      <Button
+                      <Button size="sm"
                         type="button"
                         variant="ghost"
                         className="om-button h-auto"
@@ -1459,7 +1442,7 @@ export function SoundStudioWorkspace({
                                 { name: t(featuredRecipe.title) },
                               )}
                               onClick={() => player.playTrack(featuredDemoTrack)}
-                              icon={<RemixIcon name={player.track?.id === featuredDemoTrack.id && player.playing ? 'pause-fill' : 'play-fill'} size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} />}
+                              icon={(player.track?.id === featuredDemoTrack.id && player.playing ? <RiPauseFill size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} /> : <RiPlayFill size={16} className={!(player.track?.id === featuredDemoTrack.id && player.playing) ? 'om-sound-play-glyph' : undefined} />)}
                             />
                           </Tooltip>
                           <div className="om-sound-row-info">
@@ -1492,17 +1475,11 @@ export function SoundStudioWorkspace({
                           <span className="om-sound-row-duration">
                             {formatTrackDuration(featuredRecipe.durationSeconds ?? 37)}
                           </span>
-                          <div className="om-sound-row-actions">
-                            <Button
-                              type="button"
-                              variant="plain"
-                              className="om-nav-item om-sound-use-btn"
-                              onClick={() => applyStarterPrompt('music', t(featuredRecipe.prompt), t('Prompt loaded into editor'))}
-                            >
-                              <RemixIcon name="add-line" size={14} />
-                              {t('Use')}
+                          {!readOnly && <div className="om-sound-row-actions">
+                            <Button type="button" variant="plain" className="om-nav-item om-sound-use-btn" onClick={() => applyStarterPrompt('music', t(featuredRecipe.prompt), t('Prompt loaded into editor'))}>
+                              <RiAddLine size={14} />{t('Use')}
                             </Button>
-                          </div>
+                          </div>}
                         </div>
 
                         {SOUND_MUSIC_RECIPES.slice(1).map(recipe => (
@@ -1511,15 +1488,9 @@ export function SoundStudioWorkspace({
                               <strong>{t(recipe.title)}</strong>
                               <p className="om-sound-row-desc">{t(recipe.prompt)}</p>
                             </div>
-                            <Button
-                              type="button"
-                              variant="plain"
-                              className="om-nav-item om-sound-use-btn"
-                              onClick={() => applyStarterPrompt('music', t(recipe.prompt), t('Prompt loaded into editor'))}
-                            >
-                              <RemixIcon name="add-line" size={14} />
-                              {t('Use')}
-                            </Button>
+                            {!readOnly && <Button type="button" variant="plain" className="om-nav-item om-sound-use-btn" onClick={() => applyStarterPrompt('music', t(recipe.prompt), t('Prompt loaded into editor'))}>
+                              <RiAddLine size={14} />{t('Use')}
+                            </Button>}
                           </div>
                         ))}
                       </div>
@@ -1537,15 +1508,9 @@ export function SoundStudioWorkspace({
                               </div>
                               <p className="om-sound-row-desc">{t(starter.prompt)}</p>
                             </div>
-                            <Button
-                              type="button"
-                              variant="plain"
-                              className="om-nav-item om-sound-use-btn"
-                              onClick={() => applySfxStarter(starter)}
-                            >
-                              <RemixIcon name="add-line" size={14} />
-                              {t('Use')}
-                            </Button>
+                            {!readOnly && <Button type="button" variant="plain" className="om-nav-item om-sound-use-btn" onClick={() => applySfxStarter(starter)}>
+                              <RiAddLine size={14} />{t('Use')}
+                            </Button>}
                           </div>
                         ))}
                       </div>
@@ -1565,31 +1530,18 @@ export function SoundStudioWorkspace({
                                 </div>
                                 <p className="om-sound-row-desc">{localized}</p>
                               </div>
-                              <Button
-                                type="button"
-                                variant="plain"
-                                className="om-nav-item om-sound-use-btn"
-                                onClick={() => applyStarterPrompt('speech', localized, t('Script loaded into editor'))}
-                              >
-                                <RemixIcon name="add-line" size={14} />
-                                {t('Use')}
-                              </Button>
+                              {!readOnly && <Button type="button" variant="plain" className="om-nav-item om-sound-use-btn" onClick={() => applyStarterPrompt('speech', localized, t('Script loaded into editor'))}>
+                                <RiAddLine size={14} />{t('Use')}
+                              </Button>}
                             </div>
                           );
                         })}
                       </div>
                     )}
 
-                    <Button
-                      type="button"
-                      variant="plain"
-                      className="om-sound-drop-cue"
-                      disabled={uploading}
-                      onClick={guestLibrary ? requestLibrarySignIn : onUploadClick}
-                    >
-                      <RemixIcon name="upload-2-line" size={15} />
-                      <span>{t('Drop audio files here')}</span>
-                    </Button>
+                    {!readOnly && onUploadClick && <Button type="button" variant="plain" className="om-sound-drop-cue" disabled={uploading} onClick={guestLibrary ? requestLibrarySignIn : onUploadClick}>
+                      <RiUpload2Line size={15} /><span>{t('Drop audio files here')}</span>
+                    </Button>}
                   </section>
                 )}
               </main>

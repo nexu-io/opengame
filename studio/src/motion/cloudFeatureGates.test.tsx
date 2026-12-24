@@ -307,6 +307,14 @@ describe('Cloud Phase 1 feature gates', () => {
     await mountApp(path);
     expect(location.pathname + location.search).toBe(path);
     expect(container.querySelector('#mcp-title')).not.toBeNull();
+    expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
+    const mcpNavBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-app-sidebar button')].find(
+      btn => btn.getAttribute('aria-label') === 'MCP' || btn.textContent?.trim() === 'MCP',
+    ) ?? null;
+    expect(mcpNavBtn).not.toBeNull();
+    expect(mcpNavBtn?.getAttribute('data-active')).toBe('true');
+    expect(container.querySelector('.om-app-sidebar [data-studio="motion"]')?.getAttribute('data-active')).toBeNull();
   });
 
   it('keeps local OpenGame setup links and Settings available', async () => {

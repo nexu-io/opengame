@@ -104,6 +104,42 @@ describe('creating a conversation together with its first message (OPEND-6641)',
     const kept = await service.get(created.id);
     assert.equal(kept.messages.length, 1);
   }));
+
+  it('uses the higher per-pod active conversation ceiling in cloud mode and respects SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD', () => fixture(async store => {
+    const prevMode = process.env.APP_DEPLOYMENT_MODE;
+    const prevCap = process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD;
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD = '12';
+    try {
+      const service = new SuperAgentConversations(store);
+      const internals = service as unknown as Internals;
+      for (let index = 0; index < 8; index += 1) internals.active.set(`cloud-busy-${index}`, {});
+
+      // With 8 active conversations (< 12 cloud cap), the limit check must NOT reject with the desktop 4-conversation error.
+      let caught: Error | null = null;
+      try {
+        await service.createAndStart({ engine: 'pilot', requestId: 'cloud-send-under-cap' }, firstTurn('cloud-send-under-cap'), runtime);
+      } catch (err) {
+        caught = err as Error;
+      }
+      assert.ok(
+        !caught || !/Finish an active conversation before starting another/.test(caught.message),
+        `cloud mode should allow >4 concurrent conversations per pod (got: ${caught?.message})`,
+      );
+
+      // Exceeding the configured cloud pod cap (12) still enforces the ceiling.
+      for (let index = 8; index < 13; index += 1) internals.active.set(`cloud-busy-${index}`, {});
+      await assert.rejects(
+        service.createAndStart({ engine: 'pilot', requestId: 'cloud-send-over-cap' }, firstTurn('cloud-send-over-cap'), runtime),
+        /Finish an active conversation before starting another/,
+      );
+    } finally {
+      if (prevMode === undefined) delete process.env.APP_DEPLOYMENT_MODE;
+      else process.env.APP_DEPLOYMENT_MODE = prevMode;
+      if (prevCap === undefined) delete process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD;
+      else process.env.SUPER_AGENT_CLOUD_MAX_ACTIVE_PER_POD = prevCap;
+    }
+  }));
 });
 
 describe('Choice Card live display filtering and turn completion extraction', () => {

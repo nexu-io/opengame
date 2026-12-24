@@ -2,9 +2,9 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { Tab, TabPanel, Tabs, TabsIndicator, TabsList } from '../components/ui/Tabs';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { McpCopyFallback } from './McpCopyFallback';
 import { formatMcpAgentPrompt, localizedMcpExample, mcpShowcaseModules, type McpShowcaseModule, type McpShowcaseSlide } from './mcpShowcaseData';
+import { RiArrowLeftLine, RiArrowRightLine, RiFileCopyLine } from 'open-design-ui/icons';
 
 function FeatureModuleCarousel({
   module,
@@ -116,7 +116,7 @@ function FeatureModuleCarousel({
             aria-label={t('Previous showcase')}
             onClick={() => step(-1)}
           >
-            <RemixIcon name="arrow-left-line" size={18} />
+            <RiArrowLeftLine size={18} />
           </Button>
 
           <article className="om-mcp-carousel-card">
@@ -154,7 +154,7 @@ function FeatureModuleCarousel({
                     data-copied={copiedId === current.id || undefined}
                     onClick={() => void handleCopy()}
                   >
-                    <RemixIcon name="file-copy-line" size={15} />
+                    <RiFileCopyLine size={15} />
                     <span>{t(copiedId === current.id ? 'Copied' : 'Copy instruction')}</span>
                   </Button>
                 </div>
@@ -176,7 +176,7 @@ function FeatureModuleCarousel({
             aria-label={t('Next showcase')}
             onClick={() => step(1)}
           >
-            <RemixIcon name="arrow-right-line" size={18} />
+            <RiArrowRightLine size={18} />
           </Button>
         </div>
 

@@ -8,6 +8,7 @@ import {
   type BrowserObservabilityConfig,
 } from '@openmotion/observability/config';
 import {
+  DEFAULT_MAX_ERRORS_PER_SESSION,
   addObservabilityBreadcrumb,
   captureBrowserException,
   captureReactBoundaryError,
@@ -23,6 +24,7 @@ import {
   waitForBrowserObservabilityReady,
   type SentryBrowserSdkLike,
 } from '@openmotion/observability/browser';
+import { browserRequest } from './diagnosticRequests';
 
 const TEST_DSN = 'https://publickey@sentry.example.invalid/42';
 
@@ -284,6 +286,95 @@ describe('@openmotion/observability/browser', () => {
     expect(sdk.captureReactException).not.toHaveBeenCalled();
   });
 
+  it('captures fatal captureStudioRenderCrash at 100% when enabled while honoring 0 kill-switch and privacy isolation', async () => {
+    const sampleCases = [
+      { errorSampleRate: 0, random: 0, expectedSends: 0 },
+      { errorSampleRate: 1, random: 0.9999, expectedSends: 1 },
+      { errorSampleRate: 0.25, random: 0.5, expectedSends: 1 },
+      { errorSampleRate: 0.25, random: 0.1, expectedSends: 1 },
+    ];
+    for (const testCase of sampleCases) {
+      resetBrowserObservabilityForTests();
+      const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(testCase.random);
+      const { sdk } = createFakeSdk();
+      const sendEvent = vi.fn();
+      const beforeSend = vi.fn((event: unknown) => event);
+      vi.mocked(sdk.init).mockReturnValue({
+        sendEvent,
+        getOptions: () => ({ beforeSend, sampleRate: testCase.errorSampleRate }),
+      } as unknown as ReturnType<typeof sdk.init>);
+      try {
+        initBrowserObservability({
+          sdk,
+          config: {
+            dsn: TEST_DSN,
+            environment: 'production',
+            tracesSampleRate: 0.02,
+            errorSampleRate: testCase.errorSampleRate,
+          },
+        });
+        const secretError = new Error('super-secret-user-text');
+        captureStudioRenderCrash(secretError, 'RouteErrorBoundary');
+        await Promise.resolve();
+        expect(beforeSend).toHaveBeenCalledTimes(testCase.expectedSends);
+        expect(sendEvent).toHaveBeenCalledTimes(testCase.expectedSends);
+        expect(JSON.stringify([beforeSend.mock.calls, sendEvent.mock.calls])).not.toContain('super-secret-user-text');
+      } finally {
+        randomSpy.mockRestore();
+      }
+    }
+  });
+
+  it('samples non-fatal errors before Lens session quota so dropped events never starve fatal render crashes', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    let capturedOptions: Record<string, unknown> | undefined;
+    vi.mocked(sdk.init).mockImplementation((opts) => {
+      capturedOptions = opts as Record<string, unknown>;
+      return {
+        sendEvent,
+        getOptions: () => opts,
+      } as unknown as ReturnType<typeof sdk.init>;
+    });
+    expect(
+      initBrowserObservability({
+        sdk,
+        config: {
+          dsn: TEST_DSN,
+          environment: 'production',
+          tracesSampleRate: 0,
+          errorSampleRate: 0.1,
+        },
+      }),
+    ).toBe(true);
+
+    const options = capturedOptions!;
+    expect(options.sampleRate).toBe(1);
+    const beforeSend = options.beforeSend as (event: Record<string, unknown>, hint?: unknown) => unknown;
+
+    // 20 sampled-out non-fatal errors (Math.random >= 0.1) drop BEFORE charging Lens's 15-error quota
+    const highRandom = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        expect(beforeSend({ message: `dropped-non-fatal-${i}` }, {})).toBeNull();
+      }
+      // Fatal render crash still captures at 100% even when Math.random >= 0.1 and after 20 sampled-out errors
+      captureStudioRenderCrash(new Error('fatal'), 'RouteErrorBoundary');
+      await Promise.resolve();
+      expect(sendEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      highRandom.mockRestore();
+    }
+
+    // Surviving non-fatal error (Math.random < 0.1) still passes and gets scrubbed
+    const lowRandom = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      expect(beforeSend({ message: 'kept-non-fatal' }, {})).not.toBeNull();
+    } finally {
+      lowRandom.mockRestore();
+    }
+  });
+
   it('fails closed cleanly if the lazy Sentry SDK chunk fails to load', async () => {
     (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY] = {
       dsn: TEST_DSN,
@@ -304,7 +395,8 @@ describe('@openmotion/observability/browser', () => {
       dsn: TEST_DSN,
       environment: 'production',
       release: 'openmotion@1.0.0',
-      tracesSampleRate: 0.25,
+      tracesSampleRate: 0.02,
+      errorSampleRate: 0.25,
       previewOrigin: 'https://preview.openmotion.example.com',
       appVersion: '1.0.0',
       deploymentMode: 'cloud-container',
@@ -324,7 +416,10 @@ describe('@openmotion/observability/browser', () => {
     expect(options.release).toBe('openmotion@1.0.0');
     expect(options.sendDefaultPii).toBe(false);
     expect(options.propagateTraceparent).toBe(true);
-    expect(options.tracesSampleRate).toBe(0.25);
+    expect(options.tracesSampleRate).toBe(0.02);
+    // SDK sampleRate stays 1 when errorSampleRate > 0 because sampling runs in beforeSend
+    // ahead of Lens's per-session quota check (preventing Sentry v11 quota burn and double-sampling).
+    expect(options.sampleRate).toBe(1);
     expect(sdk.browserTracingIntegration).toHaveBeenCalledWith(
       expect.objectContaining({
         shouldCreateSpanForRequest: expect.any(Function),
@@ -338,12 +433,22 @@ describe('@openmotion/observability/browser', () => {
       targets.some((t) => t instanceof RegExp && t.test('https://s3.example.com/bucket/object')),
     ).toBe(false);
 
-    // beforeSend filters noise & preview origin, sanitizes URLs, and caps session error volume at 50
+    // beforeSend filters stackless/offline noise & preview origin while keeping first-party crashes and wrapped chains.
     const beforeSend = options.beforeSend as (
       event: Record<string, unknown>,
       hint?: Record<string, unknown>,
     ) => Record<string, unknown> | null;
     expect(beforeSend({ message: 'ResizeObserver loop limit exceeded' })).toBeNull();
+    expect(beforeSend({ message: 'Script error.' })).toBeNull();
+    expect(beforeSend({ message: 'Non-Error promise rejection captured with value: undefined' })).toBeNull();
+    expect(beforeSend({ exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] } })).toBeNull();
+    expect(beforeSend({ exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded' }] } })).toBeNull();
+    expect(beforeSend({ exception: { values: [{ type: 'NotAllowedError', value: "play() failed because the user didn't interact" }] } })).toBeNull();
+    expect(beforeSend({
+      exception: { values: [{ type: 'Error', value: 'safari ext', stacktrace: { frames: [{ filename: 'webkit-masked-url://hidden/' }] } }] },
+    })).toBeNull();
+    expect(beforeSend({ tags: { error_source: 'http_client', http_status: '501' } })).toBeNull();
+    expect(beforeSend({ tags: { error_source: 'http_client', http_status: '402' } })).toBeNull();
     expect(
       beforeSend({
         exception: {
@@ -360,19 +465,81 @@ describe('@openmotion/observability/browser', () => {
       }),
     ).toBeNull();
 
-    const sanitized = beforeSend({
+    // First-party Studio stacks, ErrorBoundary failures, and wrapped exception chains must never be dropped as noise.
+    const studioFrame = { filename: 'https://apps.open-design.ai/editor-assets/index-abc12345.js', lineno: 42, colno: 17 };
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+    const samplePassSpy = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    let keptCount = 0;
+    try {
+      expect(beforeSend({
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch', stacktrace: { frames: [studioFrame] } }] },
+      })).not.toBeNull();
+      keptCount++;
+      expect(beforeSend({
+        exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded', stacktrace: { frames: [studioFrame] } }] },
+      })).not.toBeNull();
+      keptCount++;
+      expect(beforeSend({
+        exception: {
+          values: [
+            { type: 'TypeError', value: 'Failed to fetch' },
+            { type: 'Error', value: 'Studio boot failed', stacktrace: { frames: [studioFrame] } },
+          ],
+        },
+      })).not.toBeNull();
+      keptCount++;
+
+      onLineSpy.mockReturnValue(false);
+      // Offline browser drops raw unwrapped fetch TypeError even with a frame, unless it hit an ErrorBoundary.
+      expect(beforeSend({
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch', stacktrace: { frames: [studioFrame] } }] },
+      })).toBeNull();
+      expect(beforeSend({
+        tags: { error_boundary: 'StudioErrorBoundary' },
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch', stacktrace: { frames: [studioFrame] } }] },
+      })).not.toBeNull();
+      keptCount++;
+    } finally {
+      onLineSpy.mockRestore();
+    }
+
+    // beforeSendTransaction drops transactions from previewOrigin (options passed as 3rd argument).
+    const beforeSendTransaction = options.beforeSendTransaction as (
+      event: Record<string, unknown>,
+      hint?: Record<string, unknown>,
+    ) => Record<string, unknown> | null;
+    expect(
+      beforeSendTransaction({ request: { url: 'https://preview.openmotion.example.com/api/projects/p1/preview' } }),
+    ).toBeNull();
+
+    // Real first-party errors preserve line/column numbers for OPEND-7606 sourcemap resolution.
+    const realCrash = beforeSend({
       message: 'Failed fetch https://motion.example.com/api/projects/p1/preview?preview_token=secret999',
+      exception: {
+        values: [{
+          type: 'TypeError',
+          value: 'Cannot read properties of undefined',
+          stacktrace: { frames: [studioFrame] },
+        }],
+      },
       request: { cookies: { om_session: 'secret' }, data: { body: 'private' } },
     });
-    expect(sanitized).not.toBeNull();
-    expect(String(sanitized?.message)).not.toContain('secret999');
-    expect((sanitized?.request as Record<string, unknown>)?.cookies).toBeUndefined();
+    expect(realCrash).not.toBeNull();
+    keptCount++;
+    expect(String(realCrash?.message)).not.toContain('secret999');
+    expect((realCrash?.request as Record<string, unknown>)?.cookies).toBeUndefined();
+    const preservedFrame = (realCrash?.exception as { values?: Array<{ stacktrace?: { frames?: Array<{ lineno?: number; colno?: number }> } }> })?.values?.[0]?.stacktrace?.frames?.[0];
+    expect(preservedFrame).toMatchObject({ lineno: 42, colno: 17 });
 
-    // 49 more allowed events hit the 50-event session cap; 51st is dropped
-    for (let i = 0; i < 49; i++) {
-      expect(beforeSend({ message: `err-${i}` })).not.toBeNull();
+    // Remaining allowed events hit the tightened 15-event per-session cap; next event is dropped.
+    try {
+      for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - keptCount; i++) {
+        expect(beforeSend({ message: `err-${i}` })).not.toBeNull();
+      }
+      expect(beforeSend({ message: 'err-over-cap' })).toBeNull();
+    } finally {
+      samplePassSpy.mockRestore();
     }
-    expect(beforeSend({ message: 'err-over-cap' })).toBeNull();
 
     // beforeBreadcrumb drops Sentry ingest URLs
     const beforeBreadcrumb = options.beforeBreadcrumb as (
@@ -388,11 +555,12 @@ describe('@openmotion/observability/browser', () => {
     expect(typeof rootHandlers.onRecoverableError).toBe('function');
     expect('onCaughtError' in rootHandlers).toBe(false);
 
-    // Boundary capture and non-PII context tagging
+    // Boundary capture and non-PII context tagging (scoped so error_boundary never leaks globally)
     expect(
       captureReactBoundaryError(new Error('crash'), { componentStack: '\n in Timeline' }, 'StudioErrorBoundary'),
     ).toBe('react-evt-1');
     expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', 'StudioErrorBoundary');
+    expect(sdk.setTag).toHaveBeenCalledWith('error_boundary', undefined);
     expect(sdk.captureReactException).toHaveBeenCalledWith(expect.any(Error), {
       componentStack: '\n in Timeline',
     });
@@ -480,7 +648,7 @@ describe('@openmotion/observability/browser', () => {
     }
   });
 
-  it('captures first-party HTTP 4xx/5xx and Studio bundles while skipping storage redirects and previewOrigin', async () => {
+  it('captures unexpected 5xx HTTP errors (excluding 4xx/501) and Studio bundles while skipping storage redirects and previewOrigin', async () => {
     const happyDomCtrl = (globalThis as unknown as { happyDOM?: { setURL: (url: string) => void } }).happyDOM;
     const prevHref = window.location.href;
     happyDomCtrl?.setURL('https://app.open-design.ai/studio');
@@ -533,20 +701,28 @@ describe('@openmotion/observability/browser', () => {
       return `evt-${captured.length}`;
     }) as unknown as SentryBrowserSdkLike['captureException'];
 
+    const motionApiBase = '/motion-api';
+    const motionPath = (suffix: string) => `${motionApiBase}${suffix}`;
     const origFetch = window.fetch;
     window.fetch = (async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes('/motion-api/projects/broken')) {
+      if (url.endsWith('/projects/broken')) {
         return new Response('Bad Gateway', {
           status: 502,
           statusText: 'Bad Gateway',
           headers: { 'x-request-id': 'req-502-abc' },
         });
       }
-      if (url.includes('/motion-api/projects/missing')) {
+      if (url.endsWith('/projects/missing')) {
         return new Response('Not Found', { status: 404, statusText: 'Not Found' });
       }
-      if (url.includes('/motion-api/assets/a1/versions/v1/file')) {
+      if (url.endsWith('/projects/not-implemented')) {
+        return new Response('Not Implemented', { status: 501, statusText: 'Not Implemented' });
+      }
+      if (url.endsWith('/billing/insufficient')) {
+        return new Response('Payment Required', { status: 402, statusText: 'Payment Required' });
+      }
+      if (url.endsWith('/assets/a1/versions/v1/file')) {
         return new Response('Forbidden', { status: 403 });
       }
       if (url.includes('preview.openmotion.example.com')) {
@@ -578,12 +754,18 @@ describe('@openmotion/observability/browser', () => {
         }),
       ).toBe(true);
 
-      // 1. HTTP error capture (5xx -> error, 4xx -> warning; skips storage redirects, previewOrigin, /t/events)
-      await window.fetch('/motion-api/projects/broken');
-      await window.fetch('/motion-api/projects/missing');
-      await window.fetch('/motion-api/assets/a1/versions/v1/file');
-      await window.fetch('https://preview.openmotion.example.com/api/render');
-      await window.fetch('/t/events');
+      // 1. HTTP error capture (unexpected 5xx only; skips 4xx, 501, storage redirects, previewOrigin, /t/events)
+      for (const probeUrl of [
+        motionPath('/projects/broken'),
+        motionPath('/projects/missing'),
+        motionPath('/projects/not-implemented'),
+        motionPath('/billing/insufficient'),
+        motionPath('/assets/a1/versions/v1/file'),
+        'https://preview.openmotion.example.com/api/render',
+        '/t/events',
+      ]) {
+        await browserRequest(probeUrl);
+      }
 
       // 2. Only Studio bundle URLs should reach the SDK.
       const cdnImg = document.createElement('img');
@@ -608,7 +790,7 @@ describe('@openmotion/observability/browser', () => {
       dispatchResourceError(thirdPartyImg);
 
       const httpCaptures = captured.filter((c) => c.tags.error_source === 'http_client');
-      expect(httpCaptures).toHaveLength(2);
+      expect(httpCaptures).toHaveLength(1);
       expect(httpCaptures[0]).toMatchObject({
         level: 'error',
         tags: {
@@ -619,15 +801,6 @@ describe('@openmotion/observability/browser', () => {
           request_id: 'req-502-abc',
         },
         fingerprint: ['http-client-error', 'GET', '502', '/motion-api/projects/broken'],
-      });
-      expect(httpCaptures[1]).toMatchObject({
-        level: 'warning',
-        tags: {
-          error_source: 'http_client',
-          http_method: 'GET',
-          http_status: '404',
-          http_status_class: '4xx',
-        },
       });
 
       const resourceCaptures = captured.filter((c) => c.tags.error_source === 'resource_load');
@@ -645,5 +818,68 @@ describe('@openmotion/observability/browser', () => {
       resetBrowserObservabilityForTests();
       if (prevHref) happyDomCtrl?.setURL(prevHref);
     }
+  });
+
+  it('scopes error_boundary to the boundary capture so subsequent stackless noise is still dropped', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    const globalTags: Record<string, string | undefined> = {};
+    let activeScopeTags: Record<string, string | undefined> | null = null;
+    const emitted: Array<Record<string, unknown>> = [];
+
+    sdk.setTag = vi.fn((key: string, value: unknown) => {
+      globalTags[key] = value === undefined ? undefined : String(value);
+    }) as unknown as SentryBrowserSdkLike['setTag'];
+    sdk.withScope = vi.fn((cb: (scope: { setTag: (k: string, v: unknown) => void }) => void) => {
+      const localTags: Record<string, string | undefined> = { ...globalTags };
+      activeScopeTags = localTags;
+      try {
+        cb({
+          setTag: (k: string, v: unknown) => {
+            localTags[k] = v === undefined ? undefined : String(v);
+          },
+        });
+      } finally {
+        activeScopeTags = null;
+      }
+    }) as unknown as SentryBrowserSdkLike['withScope'];
+
+    const sendThroughBeforeSend = (event: Record<string, unknown>) => {
+      const mergedTags: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(activeScopeTags ?? globalTags)) {
+        if (v !== undefined) mergedTags[k] = v;
+      }
+      const beforeSend = getOptions()!.beforeSend as (ev: Record<string, unknown>) => Record<string, unknown> | null;
+      const eventTags = event.tags as Record<string, unknown> | undefined;
+      const result = beforeSend({ ...event, tags: eventTags ? { ...mergedTags, ...eventTags } : mergedTags });
+      if (result) emitted.push(result);
+      return result;
+    };
+
+    sdk.captureReactException = vi.fn((error: Error) => {
+      sendThroughBeforeSend({ exception: { values: [{ type: error.name, value: error.message }] } });
+      return 'react-scoped-1';
+    }) as unknown as SentryBrowserSdkLike['captureReactException'];
+
+    expect(
+      initBrowserObservability({
+        sdk,
+        config: { dsn: TEST_DSN, environment: 'production', tracesSampleRate: 0.02, errorSampleRate: 1 },
+      }),
+    ).toBe(true);
+
+    // 1. Fire a React boundary error: its scoped event carries error_boundary and is kept.
+    expect(
+      captureReactBoundaryError(new TypeError('Failed to fetch'), { componentStack: '\n in Studio' }, 'StudioErrorBoundary'),
+    ).toBe('react-scoped-1');
+    expect(emitted).toHaveLength(1);
+    expect((emitted[0]?.tags as Record<string, unknown>)?.error_boundary).toBe('StudioErrorBoundary');
+    expect(globalTags.error_boundary).toBeUndefined();
+
+    // 2. Subsequent unrelated stackless noise must NOT inherit error_boundary and must be dropped.
+    expect(sendThroughBeforeSend({ message: 'Script error.' })).toBeNull();
+    expect(sendThroughBeforeSend({ message: 'Non-Error promise rejection captured with value: undefined' })).toBeNull();
+    expect(sendThroughBeforeSend({ exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] } })).toBeNull();
+    expect(sendThroughBeforeSend({ exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded' }] } })).toBeNull();
+    expect(emitted).toHaveLength(1);
   });
 });

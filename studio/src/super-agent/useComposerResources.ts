@@ -1,7 +1,11 @@
+import { apiPath } from '../../../shared/public-base';
 import { embeddedEditors } from '../gameHostBoundary/editor';
+import { gameFetch } from '../gameHostBoundary/api';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { designRoutes } from '../../../shared/design-project';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
+import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
 import { fetchWorkspaceResources, subscribeSuperAgentCacheOwner, superAgentCacheOwner } from './superAgentClient';
 import { designSkillToAttachment, loadCloudMotionTemplatesForMention, loadPublicDesignTemplates, motionTemplateToAttachment } from './composerCatalog';
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -9,10 +13,144 @@ import { useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { designClient } from '../design/designClient';
 import { gameApi } from '../motion/game/gameCatalogRuntime';
 import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
+import { useAccountSummary } from '../motion/AccountSettings';
+
+type TvProjectSummary = {
+  id?: string;
+  projectId?: string;
+  title?: string;
+  name?: string;
+  createdAt?: string | number;
+  updatedAt?: string | number;
+};
+
+const TV_PROJECTS_CACHE_TTL_MS = 15_000;
+const tvProjectsCache = new Map<string, { expiresAt: number; items: SuperAgentResourceAttachment[] }>();
+
+export function clearTvReferenceProjectsCache(): void {
+  tvProjectsCache.clear();
+}
+
+export async function fetchTvProjectOverview(
+  projectId: string,
+  workspaceId?: string | null,
+  options?: { needCanvasId?: boolean },
+): Promise<{ title?: string; canvasId?: string } | null> {
+  const pid = projectId.trim();
+  if (!pid) return null;
+  try {
+    const validWs = readValidTvWorkspaceId(workspaceId);
+    const headers = validWs ? { [OPENTV_WORKSPACE_HEADER]: validWs } : undefined;
+    const res = await gameFetch(apiPath(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}`), {
+      credentials: 'include',
+      ...(headers ? { headers } : {}),
+    });
+    if (!res.ok) return null;
+    const raw = (await res.json().catch(() => {
+      // fail-open: malformed OpenTV project payload falls back to default title/canvas
+      return null;
+    })) as
+      | {
+          project?: { name?: string; title?: string; activeCanvasId?: string; canvases?: Array<{ id?: string }> };
+          name?: string;
+          title?: string;
+          activeCanvasId?: string;
+          canvases?: Array<{ id?: string }>;
+        }
+      | null;
+    const proj = raw?.project ?? raw;
+    const title = (proj?.name ?? proj?.title ?? '').trim() || undefined;
+    let canvasId = (proj?.activeCanvasId ?? proj?.canvases?.[0]?.id ?? '').trim() || undefined;
+    if (!canvasId && options?.needCanvasId) {
+      const canvasesRes = await gameFetch(apiPath(`${OPENTV_API_PREFIX}/projects/${encodeURIComponent(pid)}/canvases`), {
+        credentials: 'include',
+        ...(headers ? { headers } : {}),
+      });
+      if (canvasesRes.ok) {
+        const canvasesData = (await canvasesRes.json().catch(() => {
+          // fail-open: malformed OpenTV canvases payload leaves canvasId unresolved
+          return null;
+        })) as
+          | { canvases?: Array<{ id?: string }> }
+          | Array<{ id?: string }>
+          | null;
+        const list = Array.isArray(canvasesData) ? canvasesData : canvasesData?.canvases;
+        const firstId = list?.find(c => typeof c?.id === 'string' && c.id.trim())?.id?.trim();
+        if (firstId) canvasId = firstId;
+      }
+    }
+    return { ...(title ? { title } : {}), ...(canvasId ? { canvasId } : {}) };
+  } catch {
+    // fail-open: OpenTV project metadata lookup is best-effort during companion open
+    return null;
+  }
+}
+
+/**
+ * Fetches cloud OpenTV workspace projects for SuperAgent `@` / quick-open references.
+ * Fails open to `[]` when OpenTV is not mounted or unavailable so other studios never break.
+ */
+export async function fetchTvReferenceProjects(
+  workspaceId?: string,
+  options?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
+): Promise<SuperAgentResourceAttachment[]> {
+  try {
+    const validWs = readValidTvWorkspaceId(workspaceId);
+    const cacheKey = options?.cacheKey ? `${options.cacheKey}:${validWs ?? 'default'}` : undefined;
+    if (cacheKey && !options?.bypassCache) {
+      const hit = tvProjectsCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        return hit.items;
+      }
+    }
+    const res = await gameFetch(apiPath(`${OPENTV_API_PREFIX}/projects`), {
+      credentials: 'include',
+      ...(options?.signal ? { signal: options.signal } : {}),
+      ...(validWs ? { headers: { [OPENTV_WORKSPACE_HEADER]: validWs } } : {}),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => {
+      // fail-open: malformed OpenTV projects payload should not block other Studio references
+      return null;
+    })) as { projects?: TvProjectSummary[] } | null;
+    if (!Array.isArray(data?.projects)) return [];
+    const out: SuperAgentResourceAttachment[] = [];
+    for (const item of data.projects) {
+      const id = (item.id ?? item.projectId ?? '').trim();
+      if (!id) continue;
+      const title = (item.title ?? item.name ?? id).trim() || id;
+      const rawUpdated = item.updatedAt ?? item.createdAt;
+      const updatedAt =
+        typeof rawUpdated === 'number' && Number.isFinite(rawUpdated)
+          ? rawUpdated
+          : typeof rawUpdated === 'string' && rawUpdated
+            ? Date.parse(rawUpdated)
+            : undefined;
+      out.push({
+        kind: 'tv-project',
+        id,
+        title,
+        subtitle: 'Short Drama Studio',
+        ...(typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? { updatedAt } : {}),
+      });
+    }
+    if (cacheKey) {
+      tvProjectsCache.set(cacheKey, { expiresAt: Date.now() + TV_PROJECTS_CACHE_TTL_MS, items: out });
+    }
+    return out;
+  } catch {
+    // fail-open: OpenTV may be unmounted, aborted, or unavailable in this environment
+    return [];
+  }
+}
 
 // The mixed resource catalog includes public templates and applies a global result cap.
 // Read each project list before filtering so templates cannot crowd out workspace projects.
-async function loadReferenceProjects() {
+async function loadReferenceProjects(
+  cloud: boolean,
+  workspaceId?: string,
+  tvOptions?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
+) {
   const results = await Promise.allSettled([
     ...(embeddedEditors ? [designClient.listProjects({ trashed: false }).then(({ projects }) => projects
       .filter(project => !project.trashedAt)
@@ -27,6 +165,7 @@ async function loadReferenceProjects() {
         updatedAt: project.openedAt ?? project.createdAt,
       }))),
     ] : []),
+    ...(cloud ? [fetchTvReferenceProjects(workspaceId, tvOptions)] : []),
     gameApi.catalog().then(({ games }) => games
       .filter(game => game.source === 'mine')
       .map((game): SuperAgentResourceAttachment => ({
@@ -42,7 +181,15 @@ async function loadReferenceProjects() {
 type CatalogKind = 'projects' | 'skills' | 'templates';
 export type ComposerSubmenuKind = CatalogKind | 'asset' | 'brand-kit';
 
-async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, guest: boolean, query: string) {
+async function loadResources(
+  kind: CatalogKind,
+  locale: string,
+  cloud: boolean,
+  guest: boolean,
+  query: string,
+  workspaceId?: string,
+  tvOptions?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
+) {
   if (guest && kind === 'projects') return { items: [], failed: false };
   if (embeddedEditors && cloud && kind === 'templates') {
     const lists = await Promise.allSettled([
@@ -58,7 +205,7 @@ async function loadResources(kind: CatalogKind, locale: string, cloud: boolean, 
     const { skills } = await designClient.listSkills();
     return { items: skills.map(designSkillToAttachment), failed: false };
   }
-  if (kind === 'projects') return loadReferenceProjects();
+  if (kind === 'projects') return loadReferenceProjects(cloud, workspaceId, tvOptions);
   const kinds = kind === 'skills' ? ['workflow', 'skills'] : ['templates'];
   const results = await Promise.allSettled(kinds.map(category =>
     fetchWorkspaceResources({ kind: category, limit: 1000, locale }),
@@ -73,6 +220,10 @@ export function useComposerResources(kind: ComposerSubmenuKind, open: boolean, l
   const cloud = useCloudDisklessMode();
   const guest = useIsKnownCloudGuest();
   const epoch = useCloudAccountEpoch();
+  const { account } = useAccountSummary({ eager: false });
+  const activeWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  );
   const owner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, superAgentCacheOwner);
   const templateQuery = cloud && kind === 'templates' ? query.trim() : '';
   const libraryKind = kind === 'asset' || kind === 'brand-kit' ? kind : null;
@@ -83,8 +234,14 @@ export function useComposerResources(kind: ComposerSubmenuKind, open: boolean, l
     setResult(null);
     if (!open || kind === 'asset' || kind === 'brand-kit') return;
     let cancelled = false;
+    const controller = new AbortController();
+    const tvCacheKey = `${owner}:${epoch}`;
     const load = () => {
-      void loadResources(kind, locale, cloud, guest, templateQuery).then(next => {
+      void loadResources(kind, locale, cloud, guest, templateQuery, activeWorkspaceId, {
+        signal: controller.signal,
+        cacheKey: tvCacheKey,
+        bypassCache: attempt > 0,
+      }).then(next => {
         if (!cancelled) setResult(next);
       }).catch(() => {
         if (!cancelled) setResult({ items: [], failed: true });
@@ -94,9 +251,10 @@ export function useComposerResources(kind: ComposerSubmenuKind, open: boolean, l
     if (!timer) load();
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [open, kind, locale, attempt, cloud, guest, epoch, owner, templateQuery]);
+  }, [open, kind, locale, attempt, cloud, guest, epoch, owner, templateQuery, activeWorkspaceId]);
   if (libraryKind) {
     const { state, loadingMore, loadMore, retry } = library;
     const ready = state.status === 'ready';

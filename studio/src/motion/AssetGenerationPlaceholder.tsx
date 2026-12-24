@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import { assetThumbnailUrl } from '../../../shared/asset-library';
 import { resumableJob, type GenerationJob, type Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { Tooltip } from '../components/ui/Tooltip';
 import { WorkingIndicator } from './AssetCreationVisuals';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
@@ -11,6 +10,7 @@ import type { Fields } from './reporting';
 import { formatElapsed, formatJobParameterSpecs, formatJobTime, modelDisplayLabel } from './generationLabels';
 import { formatGenerationJobError } from './jobErrors';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
+import { RiArrowRightUpLine, RiCloseLine, RiErrorWarningLine, RiPauseLine, RiRefreshLine } from 'open-design-ui/icons';
 
 function useElapsedMs(startedAt: number, active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -175,7 +175,7 @@ export function AssetGenerationPlaceholder({
                 aria-label={t('Cancel')}
                 onClick={() => onCancel(job)}
               >
-                <RemixIcon name="close-line" size={14} />
+                <RiCloseLine size={14} />
               </Button>
             </Tooltip>
           ) : onDismiss ? (
@@ -187,7 +187,7 @@ export function AssetGenerationPlaceholder({
                 aria-label={t('Dismiss')}
                 onClick={() => onDismiss(job.id)}
               >
-                <RemixIcon name="close-line" size={14} />
+                <RiCloseLine size={14} />
               </Button>
             </Tooltip>
           ) : null}
@@ -197,10 +197,7 @@ export function AssetGenerationPlaceholder({
           {working || done ? (
             <WorkingIndicator />
           ) : (
-            <RemixIcon
-              name={job.state === 'failed' ? 'error-warning-line' : 'pause-line'}
-              size={22}
-            />
+            (job.state === 'failed' ? <RiErrorWarningLine size={22} /> : <RiPauseLine size={22} />)
           )}
           <span className="om-placeholder-status-line" role="status">{statusLine}</span>
           {accountImage && job.download && !done && (
@@ -235,12 +232,12 @@ export function AssetGenerationPlaceholder({
               )}
               {job.prompt && onReusePrompt && (
                 <Button variant="plain" className="om-gen-action-pill" onClick={() => onReusePrompt(job.prompt)}>
-                  <RemixIcon name="refresh-line" size={12} />{t('Reuse prompt')}
+                  <RiRefreshLine size={12} />{t('Reuse prompt')}
                 </Button>
               )}
               {result && (
                 <Button variant="plain" className="om-gen-action-pill" onClick={() => onView(job)}>
-                  {t('View asset')}<RemixIcon name="arrow-right-up-line" size={12} />
+                  {t('View asset')}<RiArrowRightUpLine size={12} />
                 </Button>
               )}
             </div>

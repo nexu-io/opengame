@@ -6,8 +6,15 @@ import { cleanupMounted, mountHost, trackedRoot } from '../components/ui/mountHo
 import { ensureLocaleNamespaces, I18nProvider, LOCALE_STORAGE_KEY, translate, type Locale } from '../i18n/I18n';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { readStudioUiPreferences } from '../utils/studioUiPreferences';
-import { ApplicationAccountMenu } from './ApplicationChrome';
+import { ApplicationAccountMenu, readWorkspaceHandoffTarget, workspaceSwitchExitHref } from './ApplicationChrome';
+import {
+  clearRecoveredWorkspaceDraft,
+  readRecoveredWorkspaceDraft,
+  registerWorkspaceSwitchDirtyCheck,
+  stashRecoveredWorkspaceDraft,
+} from '../../../shared/workspace-switch-guard';
 import { getHostedAccountState, resetAccountSummaryCacheForTest } from './AccountSettings';
+import { subscribePrivateCacheInvalidation } from './swrCache';
 import { BLACK_FRIDAY_ENDS_AT, BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 import { SettingsCenter } from './SettingsCenter';
 import { resetMotionTrackingForTests } from './tracking';
@@ -751,9 +758,10 @@ it.each([
   ['free', 'Free plan', true],
   ['plus', 'Plus plan', true],
   ['max', 'Max plan', false],
-  ['go_max', 'Go_max plan', false],
-  ['go max', 'Go max plan', false],
-  ['go_plus', 'Go_plus plan', true],
+  ['go_max', 'Go Max plan', false],
+  ['go max', 'Go Max plan', false],
+  ['go_plus', 'Go Plus plan', true],
+  ['ultra_400', 'Ultra 400 plan', false],
 ])('keeps the header avatar bare on the %s plan and offers an upgrade in the menu only below the top plan outside campaign', async (plan, label, upgrade) => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(BLACK_FRIDAY_ENDS_AT + 60_000);
@@ -881,5 +889,446 @@ it('follows the Year-End account row checkout as a hosted checkout under Cloud W
   } finally {
     setCachedCloudDisklessMode(null);
     vi.useRealTimers();
+  }
+});
+
+it('switches workspaces through a single CAS /api/account/workspaces/switch call and renders the registered workspace icon (OPEND-8266 / OPEND-8285)', async () => {
+  const fetchCalls: Array<{ url: string; body: unknown }> = [];
+  const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    fetchCalls.push({
+      url: String(input),
+      body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+    });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  const accountChanged = vi.fn();
+  window.addEventListener('motion:account-changed', accountChanged);
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      user: { name: 'Alice' },
+      activeWorkspace: {
+        id: 'ws-personal',
+        slug: 'personal',
+        name: 'Personal',
+        role: 'owner',
+        externalWorkspaceId: 'ext-personal',
+        workspaceType: 'personal',
+        effectiveWriteAccess: 'writable',
+      },
+      workspaces: [
+        {
+          id: 'ws-personal',
+          slug: 'personal',
+          name: 'Personal',
+          role: 'owner',
+          externalWorkspaceId: 'ext-personal',
+          workspaceType: 'personal',
+        },
+        {
+          id: 'ws-team',
+          slug: 'design-squad',
+          name: 'Design Squad',
+          role: 'editor',
+          externalWorkspaceId: 'ext-team',
+          workspaceType: 'team',
+        },
+      ],
+    };
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" />
+      </I18nProvider>,
+    );
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const menu = document.querySelector('[role="menu"]')!;
+    expect(menu.querySelector('[data-odui-icon="building-line"]')).toBeNull();
+    expect(menu.querySelector('[data-odui-icon="stack-line"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Invite members');
+    const wsTrigger = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      el => el.textContent?.includes('Workspace'),
+    );
+    expect(wsTrigger).toBeTruthy();
+    await click(wsTrigger);
+    await settle();
+    const teamItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(
+      el => el.textContent?.includes('Design Squad'),
+    );
+    expect(teamItem).toBeTruthy();
+    await click(teamItem);
+    await vi.waitFor(() => expect(accountChanged).toHaveBeenCalledTimes(1));
+    // Single authoritative write with CAS expectedWorkspaceId; no second Design select call (OPEND-8266 review #01).
+    expect(fetchCalls.filter(call => !call.url.startsWith('/motion-api/tracking'))).toEqual([
+      {
+        url: '/api/account/workspaces/switch',
+        body: { workspaceId: 'ws-team', expectedWorkspaceId: 'ws-personal' },
+      },
+    ]);
+  } finally {
+    window.removeEventListener('motion:account-changed', accountChanged);
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not broadcast switch success on 409 CAS conflict and triggers silent account resync', async () => {
+  const fetchStub = vi.fn(async () => new Response(JSON.stringify({ ok: false, code: 'WORKSPACE_SWITCH_CONFLICT' }), {
+    status: 409,
+    headers: { 'Content-Type': 'application/json' },
+  }));
+  vi.stubGlobal('fetch', fetchStub);
+  const accountChanged = vi.fn();
+  const accountResync = vi.fn();
+  window.addEventListener('motion:account-changed', accountChanged);
+  window.addEventListener('motion:account-resync', accountResync);
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      user: { name: 'Alice' },
+      activeWorkspace: {
+        id: 'ws-personal',
+        slug: 'personal',
+        name: 'Personal',
+        role: 'owner',
+        externalWorkspaceId: 'ext-personal',
+        workspaceType: 'personal',
+        effectiveWriteAccess: 'writable',
+      },
+      workspaces: [
+        { id: 'ws-personal', slug: 'personal', name: 'Personal', role: 'owner', externalWorkspaceId: 'ext-personal', workspaceType: 'personal' },
+        { id: 'ws-team', slug: 'design-squad', name: 'Design Squad', role: 'editor', externalWorkspaceId: 'ext-team', workspaceType: 'team' },
+      ],
+    };
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" />
+      </I18nProvider>,
+    );
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const wsTrigger = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      el => el.textContent?.includes('Workspace'),
+    );
+    await click(wsTrigger);
+    await settle();
+    const teamItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(
+      el => el.textContent?.includes('Design Squad'),
+    );
+    await click(teamItem);
+    await vi.waitFor(() => expect(accountResync).toHaveBeenCalledTimes(1));
+    expect(accountChanged).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('motion:account-changed', accountChanged);
+    window.removeEventListener('motion:account-resync', accountResync);
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hides Invite members when the active workspace is read-only or viewer-scoped', async () => {
+  accountHook.account = {
+    state: 'signed-in',
+    user: { name: 'Alice' },
+    activeWorkspace: {
+      id: 'ws-team',
+      slug: 'design-squad',
+      name: 'Design Squad',
+      role: 'owner',
+      externalWorkspaceId: 'ext-team',
+      workspaceType: 'team',
+      effectiveWriteAccess: 'read_only',
+    },
+    workspaces: [
+      {
+        id: 'ws-team',
+        slug: 'design-squad',
+        name: 'Design Squad',
+        role: 'owner',
+        externalWorkspaceId: 'ext-team',
+        workspaceType: 'team',
+      },
+    ],
+  };
+  mountHost(
+    <I18nProvider initialLocale="en">
+      <ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" />
+    </I18nProvider>,
+  );
+  await settle();
+  await click(document.querySelector('[aria-label="Account menu"]'));
+  expect(document.body.textContent).not.toContain('Invite members');
+});
+
+it('prompts before switching workspace when dirty drafts exist and aborts if user cancels (review #03)', async () => {
+  const fetchStub = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+  const confirmStub = vi.fn(() => false);
+  vi.stubGlobal('fetch', fetchStub);
+  vi.stubGlobal('confirm', confirmStub);
+  const unregister = registerWorkspaceSwitchDirtyCheck('test-composer', () => ({
+    label: 'composer',
+    text: 'Unsent prompt draft',
+    attachmentCount: 1,
+  }));
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      user: { name: 'Alice' },
+      activeWorkspace: {
+        id: 'ws-personal',
+        slug: 'personal',
+        name: 'Personal',
+        role: 'owner',
+        externalWorkspaceId: 'ext-personal',
+        workspaceType: 'personal',
+        effectiveWriteAccess: 'writable',
+      },
+      workspaces: [
+        { id: 'ws-personal', slug: 'personal', name: 'Personal', role: 'owner', externalWorkspaceId: 'ext-personal', workspaceType: 'personal' },
+        { id: 'ws-team', slug: 'design-squad', name: 'Design Squad', role: 'editor', externalWorkspaceId: 'ext-team', workspaceType: 'team' },
+      ],
+    };
+    mountHost(
+      <I18nProvider initialLocale="en">
+        <ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" />
+      </I18nProvider>,
+    );
+    await settle();
+    await click(document.querySelector('[aria-label="Account menu"]'));
+    const wsTrigger = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+      el => el.textContent?.includes('Workspace'),
+    );
+    await click(wsTrigger);
+    await settle();
+    const teamItem = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(
+      el => el.textContent?.includes('Design Squad'),
+    );
+    await click(teamItem);
+    await settle();
+    expect(confirmStub).toHaveBeenCalledTimes(1);
+    const nonTrackingCalls = fetchStub.mock.calls.filter(
+      (call: unknown[]) => !String(call[0]).startsWith('/motion-api/tracking'),
+    );
+    expect(nonTrackingCalls).toEqual([]);
+
+    clearRecoveredWorkspaceDraft();
+    stashRecoveredWorkspaceDraft({ text: 'Recovered prompt text', attachmentCount: 2, sourceOwner: 'cloud:1' });
+    expect(readRecoveredWorkspaceDraft()).toMatchObject({
+      text: 'Recovered prompt text',
+      attachmentCount: 2,
+      sourceOwner: 'cloud:1',
+    });
+    clearRecoveredWorkspaceDraft();
+  } finally {
+    unregister();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('exits workspace-scoped entity routes before broadcasting motion:account-changed on workspace switch (OPEND-8451)', async () => {
+  expect(workspaceSwitchExitHref('https://example.test/agent/853efcea-6506-5b00-ab03-bd55899763f9')).toBe('/agent');
+  expect(workspaceSwitchExitHref('https://example.test/design/projects/proj-123')).toBe('/design');
+  expect(workspaceSwitchExitHref('https://example.test/editor/motion-proj-1?session=s1')).toBe('/motion');
+  expect(workspaceSwitchExitHref('https://example.test/assets/asset-9')).toBe('/assets');
+  expect(workspaceSwitchExitHref('https://example.test/scenarios/ads/run-1')).toBe('/scenarios');
+  expect(workspaceSwitchExitHref('https://example.test/studios/tv/proj-1/canvas')).toBe('/studios/tv');
+  expect(workspaceSwitchExitHref('https://example.test/explore')).toBeNull();
+  expect(workspaceSwitchExitHref('https://example.test/agent')).toBeNull();
+  expect(workspaceSwitchExitHref('https://example.test/design')).toBeNull();
+  expect(workspaceSwitchExitHref('https://example.test/settings/account')).toBeNull();
+
+  const originalHref = window.location.href;
+  window.history.replaceState(null, '', '/agent/chat-old-ws-1');
+  let pathnameOnCacheInvalidation = '';
+  let pathnameOnAccountChanged = '';
+  const unsubscribeCache = subscribePrivateCacheInvalidation(() => {
+    if (!pathnameOnCacheInvalidation) pathnameOnCacheInvalidation = window.location.pathname;
+  });
+  const onAccountChanged = () => {
+    pathnameOnAccountChanged = window.location.pathname;
+  };
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === '/api/account/workspaces/switch' || url === '/motion-api/account/workspaces/switch') {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          activeWorkspace: { id: 'ws-2', slug: 'personal', name: "Amy's workspace", role: 'owner', externalWorkspaceId: 'ext-ws-2' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url === '/api/design/workspaces/select') {
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response('Not Found', { status: 404 });
+  });
+  window.addEventListener('motion:account-changed', onAccountChanged);
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'free',
+      billingUnavailable: false,
+      user: { name: 'Amy', email: 'amy@example.test' },
+      activeWorkspace: { id: 'ws-1', slug: 'max', name: 'max', role: 'member', externalWorkspaceId: 'ext-ws-1' },
+      workspaces: [
+        { id: 'ws-1', slug: 'max', name: 'max', role: 'member', externalWorkspaceId: 'ext-ws-1' },
+        { id: 'ws-2', slug: 'personal', name: "Amy's workspace", role: 'owner', externalWorkspaceId: 'ext-ws-2' },
+      ],
+    };
+    mountHost(<I18nProvider initialLocale="zh-CN"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    await click(document.querySelector('[aria-label="账户菜单"]') ?? document.querySelector('[aria-label="Account menu"]'));
+    const wsTrigger = document.querySelector('[data-odui-icon="stack-line"]')!.closest<HTMLElement>('[role="menuitem"], button')!;
+    await click(wsTrigger);
+    const secondWs = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(el => el.textContent?.includes("Amy's workspace"))!;
+    await click(secondWs);
+    await vi.waitFor(() => expect(pathnameOnAccountChanged).toBe('/agent'));
+    expect(pathnameOnCacheInvalidation).toBe('/agent');
+    expect(window.location.pathname).toBe('/agent');
+  } finally {
+    unsubscribeCache();
+    window.removeEventListener('motion:account-changed', onAccountChanged);
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', originalHref);
+  }
+});
+
+it('bypasses stale billing cache on window focus return after leaving the tab to refresh workspace directory (ODC-48)', async () => {
+  accountHook.account = {
+    state: 'signed-in',
+    userId: 'u-1',
+    authMode: 'oidc',
+    plan: 'ultra_400',
+    billingUnavailable: false,
+    user: { name: 'Elian', email: 'elian@example.test' },
+    activeWorkspace: { id: 'ws-1', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-1' },
+    workspaces: [{ id: 'ws-1', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-1' }],
+  };
+  mountHost(<I18nProvider initialLocale="zh-CN"><ApplicationAccountMenu settings={null} openSettings={() => {}} trackingPage="explore" /></I18nProvider>);
+  await settle();
+  accountHook.refresh.mockClear();
+
+  // Simulate user switching away to AMR Console tab and returning within the 10s cache window.
+  await act(async () => {
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(accountHook.refresh).toHaveBeenCalledWith(true, false);
+});
+
+it('consumes ?workspaceId handoff on signed-in Studio entry, switches active workspace, and cleans URL (OPEND-8687)', async () => {
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio?workspaceId=ws-team-1&foo=bar#top')).toEqual({
+    requestedWorkspaceId: 'ws-team-1',
+    cleanHref: '/studio?foo=bar#top',
+  });
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio?workspaceId=ws-team-1')).toEqual({
+    requestedWorkspaceId: 'ws-team-1',
+    cleanHref: '/studio',
+  });
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio/design/projects/p1?workspaceId=ws-team-1')).toBeNull();
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/oauth/authorize?workspaceId=ws-team-1')).toBeNull();
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/opentv-app/projects/1?workspaceId=ws-team-1')).toBeNull();
+  expect(readWorkspaceHandoffTarget('https://open-design.ai/studio?workspaceId=ws-team-1&embed=1')).toBeNull();
+
+  const originalHref = window.location.href;
+  window.history.replaceState(null, '', '/?workspaceId=ext-ws-team&utm=invite');
+  const switchCalls: Array<{ path: string; body: unknown }> = [];
+  let cacheInvalidations = 0;
+  const unsubscribeCache = subscribePrivateCacheInvalidation(() => {
+    cacheInvalidations += 1;
+  });
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/account/workspaces/switch')) {
+      switchCalls.push({ path: url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          activeWorkspace: {
+            id: 'ws-team-local',
+            slug: 'design-team',
+            name: 'Design Team',
+            role: 'member',
+            externalWorkspaceId: 'ext-ws-team',
+            workspaceType: 'team',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response('Not Found', { status: 404 });
+  });
+  try {
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'free',
+      billingUnavailable: false,
+      user: { name: 'Amy', email: 'amy@example.test' },
+      activeWorkspace: { id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' },
+      workspaces: [{ id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' }],
+    };
+    accountHook.refresh.mockClear();
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await vi.waitFor(() => expect(cacheInvalidations).toBeGreaterThan(0));
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0]?.path.endsWith('/account/workspaces/switch')).toBe(true);
+    expect(switchCalls[0]?.body).toEqual({
+      workspaceId: 'ext-ws-team',
+      expectedWorkspaceId: 'ws-personal',
+    });
+    expect(window.location.search).toBe('?utm=invite');
+    expect(accountHook.refresh).toHaveBeenCalledWith(true, true);
+  } finally {
+    unsubscribeCache();
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', originalHref);
+  }
+});
+
+it('cleans ?workspaceId without switching when already active and fails open on 403 (OPEND-8687)', async () => {
+  const originalHref = window.location.href;
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ code: 'WORKSPACE_FORBIDDEN' }), { status: 403 }));
+  let cacheInvalidations = 0;
+  const unsubscribeCache = subscribePrivateCacheInvalidation(() => {
+    cacheInvalidations += 1;
+  });
+  try {
+    // Already active -> zero fetch calls, URL cleaned
+    window.history.replaceState(null, '', '/?workspaceId=ext-ws-personal');
+    accountHook.account = {
+      state: 'signed-in',
+      userId: 'u-1',
+      authMode: 'oidc',
+      plan: 'free',
+      billingUnavailable: false,
+      user: { name: 'Amy', email: 'amy@example.test' },
+      activeWorkspace: { id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' },
+      workspaces: [{ id: 'ws-personal', slug: 'personal', name: 'Personal workspace', role: 'owner', externalWorkspaceId: 'ext-ws-personal' }],
+    };
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Unauthorized workspace -> 403 fail-open, URL cleaned, no workspace cache invalidation
+    cleanupMounted();
+    cacheInvalidations = 0;
+    window.history.replaceState(null, '', '/?workspaceId=ext-ws-forbidden');
+    mountHost(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>);
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(window.location.search).toBe('');
+    expect(cacheInvalidations).toBe(0);
+  } finally {
+    unsubscribeCache();
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', originalHref);
   }
 });

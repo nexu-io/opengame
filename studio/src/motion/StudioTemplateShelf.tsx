@@ -3,7 +3,6 @@ import { useState, type RefObject } from 'react';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n, type Locale } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useExploreTemplates } from './ExploreTemplates';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { useTemplatePlayback } from './useTemplatePlayback';
@@ -11,8 +10,9 @@ import { useLoadMoreOnScroll } from './useLoadMoreOnScroll';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import './sceneDiscovery.css';
 import '../../../packages/design-system/studio/discovery.css';
+import { RiArrowRightLine } from 'open-design-ui/icons';
 
-const collections = { shorts: 'short-form', marketing: 'ads', ads: 'ads', explainer: 'all', '3d': 'all', game: 'all' } as const;
+const collections = { shorts: 'short-form', marketing: 'ads', ads: 'ads', explainer: 'all', '3d': 'all', game: 'all', tv: 'all' } as const;
 
 // The catalogue searches the localized title, tags and description returned for this locale.
 const explainerTerms: Record<Locale, string> = {
@@ -49,7 +49,7 @@ export function StudioTemplateShelf({ studio, root, active }: {
   const title = t('Templates');
   return <section className="om-studio-template-shelf" data-studio={studio} aria-label={title}>
     <header><h2 className="om-title">{title}</h2>
-      <Button variant="ghost" type="button" className="om-button h-auto" onClick={event => openLibrary(event.currentTarget)}>{t('Template library')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+      <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={event => openLibrary(event.currentTarget)}>{t('Template library')}<RiArrowRightLine size={16} /></Button>
     </header>
     <div className="om-studio-template-grid">
       {items.map(item => <TemplateGalleryCard key={item.id} template={item} active={playing.has(item.id)} onPriority={setPriority}
@@ -57,7 +57,7 @@ export function StudioTemplateShelf({ studio, root, active }: {
     </div>
     {items.length > 0 && <span className="sr-only" aria-live="polite">{t('{count} templates', { count: items.length })}</span>}
     {templates.loading && <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>{[0, 1, 2, 3].map(n => <Skeleton key={n} />)}</div>}
-    {templates.error ? <div className="om-discovery-empty"><span>{t('Templates could not be loaded.')}</span><Button variant="ghost" className="om-button h-auto" onClick={templates.retry}>{t('Retry')}</Button></div>
+    {templates.error ? <div className="om-discovery-empty"><span>{t('Templates could not be loaded.')}</span><Button size="sm" variant="ghost" className="om-button h-auto" onClick={templates.retry}>{t('Retry')}</Button></div>
       : hasMore ? <div ref={sentinel} className="om-shelf-sentinel" aria-hidden="true" />
       : !templates.loading && !items.length && <p className="om-muted">{t('No templates available. Open the library or try again later.')}</p>}
   </section>;

@@ -3,10 +3,10 @@ import { useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
 import { useToast } from "../../hooks/useToast";
 import { StudioToastViewport } from "../StudioToastViewport";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { Button } from "open-design-ui/button";
 import { IconButton, Tooltip } from "../ui";
 import { MediaPreviewPlayer } from "./MediaPreviewPlayer";
+import { RiCloseLine, RiMusic2Line } from "open-design-ui/icons";
 
 /** Independent media playback: never writes the composition's playhead or settings. */
 export function AssetPreviewDialog({ url, kind, name, onClose, onAdd }: {
@@ -41,13 +41,13 @@ export function AssetPreviewDialog({ url, kind, name, onClose, onAdd }: {
         className={`fixed top-1/2 left-1/2 z-150 flex ${audioMode ? "motion-asset-audio-preview h-[min(280px,85dvh)] w-[min(640px,90vw)]" : "h-[min(600px,85dvh)] w-[min(800px,90vw)]"} -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface text-text-1 shadow-menu outline-none`}
         onKeyDown={event => event.stopPropagation()}>
         <div className={`${audioMode ? "motion-audio-preview-header " : ""}flex shrink-0 items-center justify-between gap-3 px-3 py-2`}>
-          {audioMode && <span className="motion-audio-preview-icon" aria-hidden="true"><RemixIcon name="music-2-line" size={18} /></span>}
+          {audioMode && <span className="motion-audio-preview-icon" aria-hidden="true"><RiMusic2Line size={18} /></span>}
           <Tooltip label={name} wrap><Dialog.Title className={`${audioMode ? "flex-1 " : ""}min-w-0 truncate text-step-14 font-semibold`}>{name}</Dialog.Title></Tooltip>
           <div className="flex shrink-0 items-center gap-2">
-            {onAdd && <Button type="button" variant="primary" loading={adding} onClick={add}>
+            {onAdd && <Button size="sm" type="button" variant="primary" loading={adding} onClick={add}>
               {t(adding ? "Adding…" : "Use")}
             </Button>}
-            <Dialog.Close render={<IconButton className="shrink-0" aria-label={t("Close preview")} icon={<RemixIcon name="close-line" size={16} />} />} />
+            <Dialog.Close render={<IconButton size="xs" className="shrink-0" aria-label={t("Close preview")} icon={<RiCloseLine size={16} />} />} />
           </div>
         </div>
         <MediaPreviewPlayer key={`${kind}:${url}`} url={url} kind={kind} name={name} />

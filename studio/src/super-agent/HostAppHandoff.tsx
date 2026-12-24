@@ -2,9 +2,9 @@ import { Button } from 'open-design-ui/button';
 import { useEffect } from 'react';
 import { hostAppLabel } from '../../../shared/host-default-agent';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { send, type Fields } from '../motion/reporting';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { RiArrowGoBackLine, RiExternalLinkLine, RiFileCopyLine } from 'open-design-ui/icons';
 
 type Click = Fields<'ui_click'>;
 const trackedHosts = new Set<string>(['codex', 'claude', 'deepseek', 'chatgpt']);
@@ -44,7 +44,7 @@ export function HostAppHandoff({ hostAgent, idea, onCopied, onConfigure }: {
   const prompt = hostAppPrompt(t, idea);
   return (
     <div className="om-sa-agent-banner om-sa-host-handoff" data-host={hostAgent}>
-      <RemixIcon name="arrow-go-back-line" size={15} />
+      <RiArrowGoBackLine size={15} />
       <span className="om-sa-host-handoff-text">
         <strong>{t('Continue in {host}', { host })}</strong>
         <small>{t('You opened OpenGame from {host}. It can keep building with the OpenGame MCP, so you do not need to install a command-line Agent first.', { host })}</small>
@@ -58,7 +58,7 @@ export function HostAppHandoff({ hostAgent, idea, onCopied, onConfigure }: {
             void copyTextToClipboard(prompt).then(onCopied);
           }}
         >
-          <RemixIcon name="file-copy-line" size={14} />
+          <RiFileCopyLine size={14} />
           {t('Copy prompt for {host}', { host })}
         </Button>
         {hostAgent === 'codex' && (
@@ -68,7 +68,7 @@ export function HostAppHandoff({ hostAgent, idea, onCopied, onConfigure }: {
             title={t('Needs the Codex desktop app. Opens a new chat with the instruction filled in; press send yourself.')}
             onClick={() => send('ui_click', { ...studio, element: 'open_in_codex', ...targetAgent(hostAgent) })}
           >
-            <RemixIcon name="external-link-line" size={14} />
+            <RiExternalLinkLine size={14} />
             {t('Open in Codex')}
           </a>
         )}

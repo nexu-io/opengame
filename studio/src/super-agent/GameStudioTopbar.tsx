@@ -15,6 +15,7 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { resourceIcon } from './ResourcePickerDialog';
+import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiCloseLine, RiFullscreenExitLine, RiFullscreenLine, RiGlobalLine, RiRefreshLine, RiSearchLine } from 'open-design-ui/icons';
 
 export type GameStudioTabId = 'preview' | 'code' | 'cloud';
 
@@ -238,13 +239,13 @@ export function GameStudioTopbar({
         {activeView === 'preview' && (embeddedEditors || !['web', 'motion-project', 'design-project'].includes(activeArtifact?.kind ?? '')) && (
           <>
             <Tooltip label={t('Reload')}>
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Reload')}
                 disabled={!activeArtifact}
                 onClick={onReload}
-                icon={<RemixIcon name="refresh-line" size={14} />}
+                icon={<RiRefreshLine size={14} />}
               />
             </Tooltip>
             {audioNode}
@@ -261,23 +262,23 @@ export function GameStudioTopbar({
               {embeddedEditors && isWebOrNewTab && (
                 <div className="om-sa-nav-btns">
                   <Tooltip label={t('Back')}>
-                    <IconButton
+                    <IconButton size="xs"
                       variant="ghost"
                       className="motion-icon-button"
                       aria-label={t('Back')}
                       disabled={activeArtifact?.kind !== 'web' || !canGoBack}
                       onClick={onBack}
-                      icon={<RemixIcon name="arrow-left-line" size={14} />}
+                      icon={<RiArrowLeftLine size={14} />}
                     />
                   </Tooltip>
                   <Tooltip label={t('Forward')}>
-                    <IconButton
+                    <IconButton size="xs"
                       variant="ghost"
                       className="motion-icon-button"
                       aria-label={t('Forward')}
                       disabled={activeArtifact?.kind !== 'web' || !canGoForward}
                       onClick={onForward}
-                      icon={<RemixIcon name="arrow-right-line" size={14} />}
+                      icon={<RiArrowRightLine size={14} />}
                     />
                   </Tooltip>
                 </div>
@@ -322,7 +323,7 @@ export function GameStudioTopbar({
                         {openTabs.length}
                       </span>
                     )}
-                    <RemixIcon name="arrow-down-s-line" size={13} className="om-sa-device-caret" />
+                    <RiArrowDownSLine size={13} className="om-sa-device-caret" />
                   </Button>
                 }
               >
@@ -336,7 +337,7 @@ export function GameStudioTopbar({
                       onSubmitAddress(addressDraft);
                     }}
                   >
-                    <RemixIcon name={normalizedDraft ? 'global-line' : 'search-line'} size={14} />
+                    {normalizedDraft ? <RiGlobalLine size={14} /> : <RiSearchLine size={14} />}
                     <input
                       ref={urlInputRef}
                       data-panel-search-input=""
@@ -359,7 +360,7 @@ export function GameStudioTopbar({
                           onAddressDraftChange('');
                           urlInputRef.current?.focus();
                         }}
-                        icon={<RemixIcon name="close-line" size={12} />}
+                        icon={<RiCloseLine size={12} />}
                       />
                     )}
                   </form>
@@ -378,7 +379,7 @@ export function GameStudioTopbar({
                               onSubmitAddress(normalizedDraft);
                             }}
                           >
-                            <RemixIcon name="global-line" size={14} />
+                            <RiGlobalLine size={14} />
                             <span className="om-sa-suggest-query">{normalizedDraft}</span>
                             <small>{t('Open URL')}</small>
                           </Button>
@@ -393,7 +394,7 @@ export function GameStudioTopbar({
                               onSubmitAddress(trimmedDraft);
                             }}
                           >
-                            <RemixIcon name="search-line" size={14} />
+                            <RiSearchLine size={14} />
                             <span className="om-sa-suggest-query">{trimmedDraft}</span>
                             <small>{t('Search the web')}</small>
                           </Button>
@@ -445,7 +446,7 @@ export function GameStudioTopbar({
                                     <strong>{tabTitle}</strong>
                                     <small>{tabSubtitle(tab, t)}</small>
                                   </span>
-                                  {isCurrent && <RemixIcon name="check-line" size={14} className="om-sa-game-tab-check" />}
+                                  {isCurrent && <RiCheckLine size={14} className="om-sa-game-tab-check" />}
                                 </Button>
                                 <IconButton
                                   variant="plain"
@@ -458,7 +459,7 @@ export function GameStudioTopbar({
                                     }
                                     onCloseTab(tab.id);
                                   }}
-                                  icon={<RemixIcon name="close-line" size={12} />}
+                                  icon={<RiCloseLine size={12} />}
                                 />
                               </div>
                             );
@@ -479,7 +480,7 @@ export function GameStudioTopbar({
                           onNewTab();
                         }}
                       >
-                        <RemixIcon name="add-line" size={14} />
+                        <RiAddLine size={14} />
                         <span>{t('New tab')}</span>
                       </Button>
                     </div>
@@ -523,24 +524,26 @@ export function GameStudioTopbar({
         )}
 
         <div className="om-sa-viewer-win-actions">
-          <Tooltip label={t(expanded ? 'Restore viewer' : 'Expand viewer')}>
-            <IconButton
+          <Tooltip label={t(expanded ? 'Exit fullscreen' : 'Expand viewer')}>
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
-              aria-label={t(expanded ? 'Restore viewer' : 'Expand viewer')}
+              aria-label={t(expanded ? 'Exit fullscreen' : 'Expand viewer')}
               onClick={onToggleExpand}
-              icon={<RemixIcon name={expanded ? 'fullscreen-exit-line' : 'fullscreen-line'} size={15} />}
+              icon={(expanded ? <RiFullscreenExitLine size={15} /> : <RiFullscreenLine size={15} />)}
             />
           </Tooltip>
-          <Tooltip label={t('Close viewer')}>
-            <IconButton
-              variant="ghost"
-              className="motion-icon-button om-sa-close-viewer"
-              aria-label={t('Close viewer')}
-              onClick={onClosePane}
-              icon={<RemixIcon name="close-line" size={16} />}
-            />
-          </Tooltip>
+          {!expanded && (
+            <Tooltip label={t('Close viewer')}>
+              <IconButton size="xs"
+                variant="ghost"
+                className="motion-icon-button om-sa-close-viewer"
+                aria-label={t('Close viewer')}
+                onClick={onClosePane}
+                icon={<RiCloseLine size={16} />}
+              />
+            </Tooltip>
+          )}
           <SessionActions viewer />
         </div>
       </div>

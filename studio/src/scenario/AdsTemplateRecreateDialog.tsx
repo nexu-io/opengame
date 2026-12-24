@@ -5,12 +5,12 @@ import type { AssetReference } from '../../../shared/asset-library';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { useDialogBehavior } from '../components/ui/useDialogBehavior';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import '../motion/sceneDiscovery.css';
 import { reportAdsClick, reportAdsRecreateModalShown } from './adsTracking';
 import { formatKitStyleTitle } from './adsKitStyleCatalog';
 import type { CuratedAdTemplate } from './curatedAdTemplates';
 import { MARKETPLACE_TEMPLATE_IDS } from './marketplaceImageTemplates';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiCheckLine, RiCloseLine, RiFileCopyLine } from 'open-design-ui/icons';
 
 const RATIO_META: Record<string, { css: string; portrait?: boolean }> = {
   '3:4': { css: '3 / 4', portrait: true },
@@ -174,7 +174,7 @@ export function AdsTemplateRecreateDialog({
             aria-label={t('Previous showcase')}
             onClick={() => onStep?.(-1)}
           >
-            <RemixIcon name="arrow-left-s-line" size={22} />
+            <RiArrowLeftSLine size={22} />
           </Button>
         )}
 
@@ -225,7 +225,7 @@ export function AdsTemplateRecreateDialog({
                       aria-label={t('Previous showcase')}
                       onClick={() => onStep?.(-1)}
                     >
-                      <RemixIcon name="arrow-left-s-line" size={18} />
+                      <RiArrowLeftSLine size={18} />
                     </Button>
                     <Button
                       type="button"
@@ -234,7 +234,7 @@ export function AdsTemplateRecreateDialog({
                       aria-label={t('Next showcase')}
                       onClick={() => onStep?.(1)}
                     >
-                      <RemixIcon name="arrow-right-s-line" size={18} />
+                      <RiArrowRightSLine size={18} />
                     </Button>
                   </div>
                 )}
@@ -245,7 +245,7 @@ export function AdsTemplateRecreateDialog({
                   aria-label={t('Close')}
                   onClick={onClose}
                 >
-                  <RemixIcon name="close-line" size={18} />
+                  <RiCloseLine size={18} />
                 </Button>
               </div>
             </div>
@@ -268,7 +268,7 @@ export function AdsTemplateRecreateDialog({
                   className="om-hub-lightbox-copy"
                   onClick={handleCopyPrompt}
                 >
-                  <RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={13} />
+                  {copied ? <RiCheckLine size={13} /> : <RiFileCopyLine size={13} />}
                   <span>{copied ? t('Copied') : t('Copy')}</span>
                 </Button>
               </div>
@@ -336,7 +336,7 @@ export function AdsTemplateRecreateDialog({
             aria-label={t('Next showcase')}
             onClick={() => onStep?.(1)}
           >
-            <RemixIcon name="arrow-right-s-line" size={22} />
+            <RiArrowRightSLine size={22} />
           </Button>
         )}
       </div>

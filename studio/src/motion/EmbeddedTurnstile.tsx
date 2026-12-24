@@ -126,7 +126,7 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
     {loading && appearance === 'always' && <Skeleton style={{ height: size === 'compact' ? 150 : 65, width: '100%' }} />}
     {failed && <>
       <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
-      <Button type="button" variant="ghost" onClick={() => setRetry(value => value + 1)}>{t('Retry')}</Button>
+      <Button size="sm" type="button" variant="ghost" onClick={() => setRetry(value => value + 1)}>{t('Retry')}</Button>
     </>}
   </div>;
 }

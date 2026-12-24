@@ -1,7 +1,7 @@
 import { IconButton } from "open-design-ui/icon-button";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Slider } from "open-design-ui/slider";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/I18n";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { Tooltip } from "../ui";
 import { VolumeControl } from "../../player/components/VolumeControl";
 import { SpeedMenu } from "../../player/components/SpeedMenu";
@@ -12,6 +12,7 @@ import { mediaCrossOriginForUrl } from "./mediaCrossOrigin";
 import "../../../../packages/design-system/studio/discovery.css";
 import "../../styles/playerControls.css";
 import "./audioPreview.css";
+import { RiPauseFill, RiPlayFill, RiRepeatLine } from "open-design-ui/icons";
 
 export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform, onError }: {
   url: string; kind: "video" | "audio" | "image"; name: string; autoPlay?: boolean;
@@ -21,6 +22,7 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
   const mediaCrossOrigin = mediaCrossOriginForUrl(url);
   const { t } = useI18n();
   const media = useRef<HTMLMediaElement | null>(null);
+  const lastSeekRef = useRef<number | null>(null);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -48,14 +50,33 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
     onEnded: () => setPlaying(false),
     onError: () => { setFailed(true); onError?.(); },
   };
-  const seek = <input type="range" min={0} max={duration} step={waveform ? 0.1 : "any"} value={Math.min(time, duration)} disabled={!duration || failed}
-    aria-label={t("Seek preview")} aria-valuetext={formatTime(time)} data-studio-control="seek-preview" className="w-full"
-    style={{ "--preview-progress": `${duration ? time / duration * 100 : 0}%` } as CSSProperties}
-    onChange={event => {
-      if (!media.current) return;
-      media.current.currentTime = event.currentTarget.valueAsNumber;
-      setTime(media.current.currentTime);
-    }} />;
+  const handleSeek = (next: number) => {
+    if (!media.current) return;
+    media.current.currentTime = next;
+    setTime(media.current.currentTime);
+  };
+  const seek = (
+    <div data-studio-control="seek-preview" className="w-full">
+      <Slider
+        label={t("Seek preview")}
+        min={0}
+        max={duration > 0 ? duration : 1}
+        step={waveform ? 0.1 : 0.01}
+        value={duration > 0 ? Math.min(time, duration) : 0}
+        disabled={!duration || failed}
+        onPreview={(next) => {
+          lastSeekRef.current = next;
+          handleSeek(next);
+        }}
+        onCommit={(next) => {
+          const duplicate = lastSeekRef.current === next;
+          lastSeekRef.current = null;
+          if (!duplicate) handleSeek(next);
+        }}
+        className="w-full data-disabled:cursor-default data-disabled:opacity-30"
+      />
+    </div>
+  );
   return <>
     <div className={`${audioMode ? "motion-audio-preview-surface " : ""}mx-3 flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-md bg-[var(--motion-inset)]`}>
       {failed ? <p role="alert" className="text-step-12 text-text-2">{t("Preview failed to load")}</p>
@@ -74,13 +95,13 @@ export function MediaPreviewPlayer({ url, kind, name, autoPlay = true, waveform,
       <div className={audioMode ? "motion-player-control-row motion-player-control-row-lg" : "motion-player-control-row"}>
         <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-text-2">{formatTime(time)} / {formatTime(duration)}</span>
         <Tooltip label={t(playing ? "Pause" : "Play")}><IconButton variant="plain" type="button" aria-label={t(playing ? "Pause" : "Play")} onClick={toggle} disabled={failed}
-          className={`${audioMode ? "motion-audio-preview-play " : ""}flex h-7 w-8 items-center justify-center justify-self-center rounded-md hover:bg-hover disabled:opacity-30`} icon={<RemixIcon name={playing ? "pause-fill" : "play-fill"} size={20} />} /></Tooltip>
+          className={`${audioMode ? "motion-audio-preview-play " : ""}flex h-7 w-8 items-center justify-center justify-self-center rounded-md hover:bg-hover disabled:opacity-30`} icon={(playing ? <RiPauseFill size={20} /> : <RiPlayFill size={20} />)} /></Tooltip>
         <div className="motion-player-secondary flex min-w-0 items-center justify-self-end">
           <VolumeControl audioVolume={volume} audioMuted={muted} setAudioVolume={setVolume} setAudioMuted={setMuted} disabled={failed} />
           <span className="flex items-center gap-[inherit]">
             <SpeedMenu playbackRate={rate} setPlaybackRate={setRate} disabled={failed} />
             <Tooltip label={t(loop ? "Disable loop playback" : "Enable loop playback")}><IconButton variant="plain" type="button" aria-label={t(loop ? "Disable loop playback" : "Enable loop playback")} aria-pressed={loop} onClick={() => setLoop(!loop)} disabled={failed}
-              className="flex h-7 w-7 items-center justify-center rounded-md hover:bg-hover" icon={<RemixIcon name="repeat-line" size={16} />} /></Tooltip>
+              className="flex size-7 items-center justify-center rounded-md hover:bg-hover" icon={<RiRepeatLine size={16} />} /></Tooltip>
           </span>
         </div>
       </div>

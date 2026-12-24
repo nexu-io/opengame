@@ -794,7 +794,7 @@
 }
 
 .om-design-thumb-art { position: absolute; inset: 0; }
-.om-design-card-thumb iframe {
+.om-design-thumb-art > iframe {
   position: absolute;
   top: 0;
   left: 0;

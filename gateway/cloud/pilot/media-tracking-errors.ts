@@ -9,6 +9,10 @@ import type {
   V2Outcome,
 } from '../../../tracking/v2/enums.ts';
 import { policyRejectionFailure, type PolicyRejectionPhase } from '../../../tracking/v2/policy-rejection.ts';
+import {
+  PAID_MEDIA_APPROVAL_ERROR_CODES,
+  classifyPaidMediaApprovalError,
+} from './approval-errors.ts';
 
 const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
 
@@ -19,6 +23,7 @@ const PILOT_INTERNAL_ERROR_CODES = new Set([
   'outbound_host_denied',
   'paid_generation_forbidden',
   'paid_media_forbidden',
+  ...PAID_MEDIA_APPROVAL_ERROR_CODES,
   'storage_failed',
   'media_save_failed',
   'project_write_failed',
@@ -132,6 +137,52 @@ export function classifyPilotMediaFailure(
       outcome: 'failure',
       failureStage: 'upstream',
       failureCode: 'insufficient_balance',
+      failureCategory: 'user',
+    };
+  }
+
+  // OPEND-8434: Hard-isolate interactive paid-media approval & per-turn policy outcomes
+  // BEFORE checking `permission_denied`, because Pilot wraps them with
+  // `[media_error:permission_denied]` and they are NOT missing-plan entitlement errors.
+  const approvalError = classifyPaidMediaApprovalError(outputObj, rawErrorText);
+  if (approvalError) {
+    if (approvalError.kind === 'approval_declined' || approvalError.kind === 'approval_cancelled') {
+      return { outcome: 'cancelled' };
+    }
+    if (approvalError.kind === 'approval_expired') {
+      return {
+        outcome: 'failure',
+        failureStage: 'validation',
+        failureCode: 'timeout',
+        failureCategory: 'user',
+      };
+    }
+    if (approvalError.kind === 'approval_unavailable') {
+      return {
+        outcome: 'failure',
+        failureStage: 'upstream',
+        failureCode: 'upstream_error',
+        failureCategory: 'infra',
+      };
+    }
+    if (approvalError.kind === 'policy_forbidden') {
+      return {
+        outcome: 'failure',
+        failureStage: 'validation',
+        failureCode: 'policy_blocked',
+        failureCategory: 'user',
+      };
+    }
+  }
+
+  if (
+    explicitCode === 'signup_grant_unsupported_operation' ||
+    lower.includes('signup_grant_unsupported_operation')
+  ) {
+    return {
+      outcome: 'failure',
+      failureStage: 'validation',
+      failureCode: 'entitlement_required',
       failureCategory: 'user',
     };
   }

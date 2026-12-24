@@ -307,3 +307,16 @@ test('designIsolatedSnapshotCsp sandboxes HTML and SVG/XML snapshot responses', 
 
   assert.equal(designIsolatedSnapshotCsp('text/css; charset=utf-8', origin), undefined);
 });
+
+test('designCatalog().system resolves case-insensitive slugs, prefixed IDs, and exact titles while blocking traversal (OPEND-8324)', () => {
+  resetDesignCatalogCache();
+  const catalog = designCatalog();
+  for (const input of ['clean', 'Clean', 'CLEAN', 'catalog:clean', 'design-system:Clean']) {
+    const resolved = catalog.system(input);
+    assert.ok(resolved, `expected "${input}" to resolve to clean design system`);
+    assert.equal(resolved.id, 'clean');
+  }
+  assert.equal(catalog.system('../clean'), null);
+  assert.equal(catalog.system('clean/../../etc'), null);
+  assert.equal(catalog.system('does-not-exist-xyz'), null);
+});

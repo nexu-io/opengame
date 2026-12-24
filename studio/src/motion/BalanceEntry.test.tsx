@@ -110,4 +110,6 @@ it('names the plan under the account name', () => {
   expect(planLabel('free', t)).toBe('免费版');
   expect(planLabel('plus', t)).toBe('Plus 套餐');
   expect(planLabel('Pro', t)).toBe('Pro 套餐');
+  expect(planLabel('ultra_400', t)).toBe('Ultra 400 套餐');
+  expect(planLabel('go_max', t)).toBe('Go Max 套餐');
 });

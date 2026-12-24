@@ -293,11 +293,11 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       return (await response.json()).result;
     };
     const invoke = (name: string, args: Record<string, unknown>, actor = auth) => rpc('tools/call', { name, arguments: args }, actor);
-    const [projects, create, files, write, present] = ['opendesign_project_read', 'opendesign_project_write', 'opendesign_file_read',
-      'opendesign_file_write', 'opendesign_present'] as const;
+    const [projects, create, files, write, studioAction, verify, present] = ['opendesign_project_read', 'opendesign_project_write', 'opendesign_file_read',
+      'opendesign_file_write', 'opendesign_studio_action', 'opendesign_verify', 'opendesign_present'] as const;
     const listed = (await rpc('tools/list', {})).tools;
     assert.deepEqual(listed.map((tool: { name: string }) => tool.name), [
-      'openmotion_media_use', 'openmotion_assets_use', projects, create, files, write, present,
+      'openmotion_media_use', 'openmotion_assets_use', projects, create, files, write, studioAction, verify, present,
     ]);
     assert.equal(listed.find((tool: { name: string }) => tool.name === 'openmotion_media_use')?.annotations.readOnlyHint, true);
     const assetsTool = listed.find((tool: { name: string }) => tool.name === 'openmotion_assets_use');
@@ -307,10 +307,10 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       assert.equal(listed.find((tool: { name: string }) => tool.name === name)?.annotations.destructiveHint, true);
     }
     const namesFor = async (actor: AuthContext) => (await rpc('tools/list', {}, actor)).tools.map((tool: { name: string }) => tool.name);
-    assert.deepEqual(await namesFor({ ...auth, scopes: ['mcp:tools', 'projects:read'] }), [projects, files, present]);
-    assert.deepEqual(await namesFor({ ...auth, scopes: ['mcp:tools', 'projects:write'] }), [create, write, present]);
+    assert.deepEqual(await namesFor({ ...auth, scopes: ['mcp:tools', 'projects:read'] }), [projects, files, studioAction, verify, present]);
+    assert.deepEqual(await namesFor({ ...auth, scopes: ['mcp:tools', 'projects:write'] }), [create, write, studioAction, present]);
     assert.deepEqual(await namesFor({ ...auth, scopes: ['mcp:tools', 'media:generate'] }), ['openmotion_assets_use']);
-    assert.deepEqual(await namesFor({ ...auth, role: 'viewer' }), ['openmotion_media_use', 'openmotion_assets_use', projects, files, present]);
+    assert.deepEqual(await namesFor({ ...auth, role: 'viewer' }), ['openmotion_media_use', 'openmotion_assets_use', projects, files, studioAction, verify, present]);
     assert.deepEqual(await namesFor({ ...auth, scopes: ['projects:read'] }), []);
 
     const list = { studio: 'game', action: 'list' };
@@ -343,12 +343,12 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
     assert.deepEqual(calls, expected);
 
     const invalid: Array<[string, Record<string, unknown>]> = [
-      [projects, { ...get, studio: 'design' }], [projects, { ...list, projectId: 'game-1' }], [projects, { ...list, action: 'get' }],
+      [projects, { ...get, studio: 'motion' }], [projects, { ...list, projectId: 'game-1' }], [projects, { ...list, action: 'get' }],
       [create, { ...createArgs, action: 'remove' }], [files, { ...inventory, path: 'index.html' }], [files, { ...inventory, action: 'read' }],
       [write, { ...edit, files: [] }], [write, { ...edit, expectedVersionId: '' }], [write, { ...edit, action: 'import_asset' }],
       [write, { ...edit, files: [{ path: 'index.html', content: 123 }] }], [write, { ...edit, userId: 'another-user' }],
       [present, share], [present, { ...share, action: 'publish' }], [present, { ...publish, projectId: undefined }],
-      [present, { ...publish, versionId: '' }], [present, { ...publish, studio: 'design' }], [present, { ...share, action: 'new_link' }],
+      [present, { ...publish, versionId: '' }], [present, { ...publish, studio: 'motion' }], [present, { ...share, action: 'new_link' }],
       [present, { ...status, versionId: 'v1' }], [present, { ...stop, versionId: 'v1' }], [present, { ...resume, versionId: 'v1' }],
       [present, { ...publish, target: 'artifact' }], [present, { ...publish, target: 'workspace_surface' }],
     ];
@@ -469,6 +469,63 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
     assert.equal(dispatch.mock.callCount(), 3);
     assert.equal((await handler.handle(new Request(url), auth)).status, 429);
     assert.deepEqual(costs, [2, 2, 1, 1]);
+  });
+
+  it('isolates pilot_turn MCP handshake/discovery from tool calls with higher workspace concurrency budgets', async (t) => {
+    const config = makeMcpConfig();
+    const auth: AuthContext = {
+      userId: randomUUID(),
+      workspaceId: randomUUID(),
+      role: 'editor',
+      scopes: ['mcp:tools', 'projects:read'],
+      authMode: 'oidc',
+      authMethod: 'pilot_turn',
+      pilotTurn: { chatId: 'chat-1', turnId: 'turn-1' },
+    };
+    const dispatcher = new McpToolDispatcher(config, { gateway: new MockModelGateway() });
+    t.mock.method(dispatcher, 'dispatch', async () => ({ content: [] }));
+    const seen: Array<{ key: string; limit: number; window: number; cost: number }> = [];
+    const handler = new McpStreamableHttpHandler({
+      config,
+      dispatcher,
+      sessionStore: new InMemoryMcpSessionStore(),
+      rateLimiter: {
+        async consume(key, limit, window, cost = 1) {
+          seen.push({ key, limit, window, cost });
+          return { allowed: true, remaining: limit - cost, limit, resetAtMs: 0, retryAfterSec: 0 };
+        },
+      },
+    });
+    const url = 'https://motion.example.test/mcp';
+    const post = (body: unknown) =>
+      handler.handle(
+        new Request(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        auth,
+      );
+
+    await post({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'pilot', version: '1' } },
+    });
+    await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    await post({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'opendesign_project_read', arguments: { studio: 'tv', action: 'list' } },
+    });
+
+    assert.deepEqual(seen, [
+      { key: `mcp:pilot-handshake:${auth.workspaceId}`, limit: 600, window: 60_000, cost: 1 },
+      { key: `mcp:pilot-handshake:${auth.workspaceId}`, limit: 600, window: 60_000, cost: 1 },
+      { key: `mcp:pilot:${auth.workspaceId}`, limit: 600, window: 60_000, cost: 1 },
+    ]);
   });
 
   it('consumes publication approval once across Redis clients without extending its expiry', { skip: !process.env.OPENMOTION_TEST_REDIS_URL }, async () => {

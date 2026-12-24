@@ -45,29 +45,29 @@ it('switches immediately, retains the editor subtree, and remembers the selected
   act(() => root.render(<I18nProvider><EditorState /></I18nProvider>));
   const input = host.querySelector('input')!;
   const preview = host.querySelector('iframe');
-  expect(host.querySelector('h1')?.textContent).toBe('预览');
-  expect(document.documentElement.lang).toBe('zh-CN');
-  act(() => host.querySelector('button')!.click());
   expect(host.querySelector('h1')?.textContent).toBe('Preview');
   expect(document.documentElement.lang).toBe('en');
-  expect(readLocale()).toBe('en');
+  act(() => host.querySelector('button')!.click());
+  expect(host.querySelector('h1')?.textContent).toBe('预览');
+  expect(document.documentElement.lang).toBe('zh-CN');
+  expect(readLocale()).toBe('zh-CN');
   expect(host.querySelector('input')).toBe(input);
   expect(input.value).toBe('Preview');
   expect(host.querySelector('iframe')).toBe(preview);
   expect(preview?.srcdoc).toBe('<h1>Preview</h1>');
-  act(() => window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'zh-CN' })));
-  expect(host.querySelector('h1')?.textContent).toBe('预览');
+  act(() => window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'en' })));
+  expect(host.querySelector('h1')?.textContent).toBe('Preview');
 });
 
-it('falls back to Chinese for unsupported preferences and switches when persistence is unavailable', () => {
+it('falls back to English for unsupported preferences and switches when persistence is unavailable (OPEND-8526)', () => {
   localStorage.setItem(LOCALE_STORAGE_KEY, 'invalid');
-  expect(readLocale()).toBe('zh-CN');
+  expect(readLocale()).toBe('en');
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
-  expect(readLocale()).toBe('zh-CN');
+  expect(readLocale()).toBe('en');
   act(() => root.render(<I18nProvider><EditorState /></I18nProvider>));
   act(() => host.querySelector('button')!.click());
-  expect(host.querySelector('h1')?.textContent).toBe('Preview');
+  expect(host.querySelector('h1')?.textContent).toBe('预览');
 });
 
 it.each(languages)('preserves authored values, commits and section identifiers in $locale', ({ locale }) => {
@@ -110,10 +110,10 @@ it('restores and synchronizes every supported preference without replacing edito
     expect(document.documentElement.lang).toBe(locale);
   }
   act(() => window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'unsupported' })));
-  expect(document.documentElement.lang).toBe('zh-CN');
+  expect(document.documentElement.lang).toBe('en');
   act(() => window.dispatchEvent(new StorageEvent('storage', { key: LOCALE_STORAGE_KEY, newValue: 'ja' })));
   act(() => window.dispatchEvent(new StorageEvent('storage', { key: null })));
-  expect(document.documentElement.lang).toBe('zh-CN');
+  expect(document.documentElement.lang).toBe('en');
 });
 
 it.each([
@@ -125,7 +125,8 @@ it.each([
   { preferred: ['pt-PT'], expected: 'pt-BR' },
   { preferred: ['unsupported', 'fr-CA', 'en'], expected: 'fr' },
   { preferred: ['es-MX', 'en'], expected: 'es' },
-  { preferred: ['unsupported'], expected: 'zh-CN' },
+  { preferred: ['th-TH', 'th'], expected: 'en' },
+  { preferred: ['unsupported'], expected: 'en' },
 ])('uses browser preferences $preferred as $expected on first run', ({ preferred, expected }) => {
   vi.spyOn(navigator, 'languages', 'get').mockReturnValue(preferred);
   expect(readLocale()).toBe(expected);

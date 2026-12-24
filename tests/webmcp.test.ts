@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { phase1Tools } from '../shared/phase1-tools.ts';
+import { normalizeToolInput, phase1Tools, validateInput } from '../shared/phase1-tools.ts';
 import { buildOpenMotionWebMcpTools } from '../shared/webmcp-tools.ts';
 import { fixture } from './fixtures.ts';
 import { transport } from './http.ts';
@@ -143,4 +143,19 @@ test('WebMCP normalizes optional null fields before validation just like MCP and
   const res = await assetsTool.execute({ action: 'list', query: null, modality: '', limit: null });
   assert.deepEqual(res, { ok: true });
   assert.deepEqual(sent, [{ name: 'openmotion_assets_use', arguments: { action: 'list' } }]);
+});
+
+test('overloaded asset reads distinguish single and batch inputs without accepting ambiguous calls', () => {
+  const schema = phase1Tools.find(t => t.name === 'openmotion_assets_use')!.inputSchema;
+  const item = { assetId: projectId, versionId: projectId };
+  for (const [payload, other] of [[item, ['items']], [{ items: [item] }, ['assetId', 'versionId']]] as const) {
+    for (const blanks of [{}, ...[null, undefined].map(value => Object.fromEntries(other.map(k => [k, value])))]) {
+      const normalized = normalizeToolInput(schema, { action: ' read ', ...payload, ...blanks, query: null });
+      assert.deepEqual(normalized, { action: 'read', ...payload });
+      assert.doesNotThrow(() => validateInput(schema, normalized));
+    }
+  }
+  const mixed = normalizeToolInput(schema, { action: 'read', ...item, items: [item] });
+  assert.throws(() => validateInput(schema, mixed),
+    { validation_rule: 'invalid_combination' });
 });

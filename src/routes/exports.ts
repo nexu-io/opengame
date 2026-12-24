@@ -4,11 +4,13 @@ import type { ExportExpectation } from '../../shared/export-spec.ts';
 import { assertWorkspaceWritable, hasMinRole, hasScope, isWriteScope, type AuthContext, type PatScope } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
+import { normalizeMotionExportCancelReason } from '../observability/metrics.ts';
 import type { ExportFormat, ExportJobRecord, ExportService } from '../services/export-service.ts';
 
 export interface ExportRoutesDeps {
   readonly exportService: ExportService;
   readonly getAuth?: (c: Context) => AuthContext | undefined;
+  readonly isSynthetic?: (c: Context) => boolean;
   readonly sseKeepaliveMs?: number;
   /**
    * When true, mount only `/exports/:jobId*` routes (skipping `/projects/*` and `/render/*`
@@ -47,18 +49,25 @@ function requireParam(c: Context, name: string): string {
   return value;
 }
 
-async function readOptionalJsonBody(c: Context): Promise<Record<string, unknown>> {
+async function readOptionalJsonBody(
+  c: Context,
+  options: { failOpen?: boolean } = {},
+): Promise<Record<string, unknown>> {
   const contentLength = c.req.header('content-length');
   if (contentLength === '0') return {};
   const contentType = c.req.header('content-type') ?? '';
   if (!contentType.includes('application/json')) return {};
+  const rawText = await c.req.text();
+  if (!rawText.trim()) return {};
   try {
-    const body = await c.req.json();
+    const body = JSON.parse(rawText) as unknown;
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      if (options.failOpen) return {};
       throw new CloudError('INVALID_ARGUMENT', 'Request body must be a JSON object', { status: 400 });
     }
     return body as Record<string, unknown>;
   } catch (error) {
+    if (options.failOpen) return {};
     if (isCloudError(error)) throw error;
     throw new CloudError('INVALID_ARGUMENT', 'Invalid JSON request body', { status: 400 });
   }
@@ -147,6 +156,7 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
       expected: body.expected as ExportExpectation | undefined,
       workId: body.workId as string | undefined,
       exportRoute: 'studio',
+      synthetic: deps.isSynthetic?.(c) === true,
     });
 
     return c.json(
@@ -351,7 +361,12 @@ export function createExportRoutes(deps: ExportRoutesDeps): Hono {
   const handleCancel = async (c: Context) => {
     const auth = resolveAuth(c, deps);
     assertAuthorized(auth, 'exports:write', true);
-    const job = await exportService.cancelExport(auth, requireParam(c, 'jobId'));
+    const body = await readOptionalJsonBody(c, { failOpen: true });
+    const cancelReason = normalizeMotionExportCancelReason(body.cancel_reason ?? body.cancelReason);
+    const job = await exportService.cancelExport(auth, requireParam(c, 'jobId'), {
+      cancelReason,
+      synthetic: deps.isSynthetic?.(c) === true,
+    });
     return c.json({ jobId: job.id, state: job.state, status: mapStudioProgressStatus(job.state), job }, 200);
   };
   app.post('/exports/:jobId/cancel', handleCancel);

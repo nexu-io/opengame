@@ -146,7 +146,7 @@ export function UnifiedEditorOpeningCover({
           <div className="motion-editor-cover-escape">
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               data-testid="editor-asset-loading-skip"
               onClick={onSkip}

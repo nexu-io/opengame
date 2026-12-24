@@ -1,8 +1,8 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type MutableRefObject } from 'react';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import './chipRail.css';
+import { RiArrowLeftSLine, RiArrowRightSLine } from 'open-design-ui/icons';
 
 type ChipRailProps = HTMLAttributes<HTMLDivElement> & {
   /** Class of the chip row itself; the rail adds the one-line scrolling track behaviour. */
@@ -60,7 +60,7 @@ export function ChipRail({ className, trackRef, children, ...rest }: ChipRailPro
           data-edge="start"
           aria-label={t('Scroll left')}
           onClick={() => page(-1)}
-          icon={<RemixIcon name="arrow-left-s-line" size={18} />}
+          icon={<RiArrowLeftSLine size={18} />}
         />
       )}
       <div ref={setTrack} className={`${className} om-chip-rail-track`} {...rest}>{children}</div>
@@ -71,7 +71,7 @@ export function ChipRail({ className, trackRef, children, ...rest }: ChipRailPro
           data-edge="end"
           aria-label={t('Scroll right')}
           onClick={() => page(1)}
-          icon={<RemixIcon name="arrow-right-s-line" size={18} />}
+          icon={<RiArrowRightSLine size={18} />}
         />
       )}
     </div>

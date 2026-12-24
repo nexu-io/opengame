@@ -1,83 +1,81 @@
 import {
-  Check as PhCheck,
-  Clock as PhClock,
-  Eye as PhEye,
-  FilmStrip,
-  Stack,
-  ArrowsOutCardinal,
-  MusicNote,
-  Palette as PhPalette,
-  Minus as PhMinus,
-  Plus as PhPlus,
-  Square as PhSquare,
-  SquareSplitVertical as PhSquareSplitVertical,
-  TextT,
-  X as PhX,
-  Lightning,
-  CaretRight,
-  ClipboardText,
-  ArrowCounterClockwise,
-  Camera as PhCamera,
-  ArrowClockwise,
-  Gear,
-  Scissors as PhScissors,
-  Link as PhLink,
-  Eyedropper as PhEyedropper,
-  Trash as PhTrash,
-  Image as PhImage,
-  BezierCurve,
-  FolderSimple,
-} from "./RemixIcons";
-import type { Icon as LegacyIcon, IconProps as LegacyIconProps } from "./RemixIcons";
+  RiAnticlockwiseLine,
+  RiArrowRightSLine,
+  RiCameraLine,
+  RiCheckLine,
+  RiClipboardLine,
+  RiClockwiseLine,
+  RiCloseLine,
+  RiDragMove2Line,
+  RiDropperLine,
+  RiEyeLine,
+  RiFilmLine,
+  RiFlashlightLine,
+  RiFolderLine,
+  RiImageLine,
+  RiLayoutColumnLine,
+  RiLink,
+  RiMusic2Line,
+  RiPaletteLine,
+  RiPenNibLine,
+  RiScissorsLine,
+  RiSettings3Line,
+  RiStackLine,
+  RiSubtractLine,
+  RiText,
+  RiTimeLine,
+  RiDeleteBinLine,
+  RiAddLine,
+  RiCheckboxBlankLine,
+  type IconComponent,
+  type IconProps as OduiIconProps,
+} from "open-design-ui/icons";
 
-type IconProps = LegacyIconProps & { title?: string };
+type IconProps = OduiIconProps & { alt?: string; weight?: string };
 
-const makeIcon = (Icon: LegacyIcon) => {
-  const Wrapped = ({ title, ...props }: IconProps) => (
-    <Icon alt={title} aria-label={title} aria-hidden={title ? undefined : true} {...props} />
+const makeIcon = (Icon: IconComponent) => {
+  const Wrapped = ({ title, alt, weight: _weight, ...props }: IconProps) => (
+    <Icon title={title ?? alt} {...props} />
   );
   return Wrapped;
 };
 
-// Existing editor names mapped to the shared Remix Icon components.
-export const Check = makeIcon(PhCheck);
-export const Clock = makeIcon(PhClock);
-export const Eye = makeIcon(PhEye);
-export const Film = makeIcon(FilmStrip);
-export const Layers = makeIcon(Stack);
-export const Move = makeIcon(ArrowsOutCardinal);
-export const Music = makeIcon(MusicNote);
-export const Palette = makeIcon(PhPalette);
-export const Minus = makeIcon(PhMinus);
-export const Plus = makeIcon(PhPlus);
-export const Square = makeIcon(PhSquare);
-export const Compare = makeIcon(PhSquareSplitVertical);
-export const Type = makeIcon(TextT);
-export const X = makeIcon(PhX);
-export const Zap = makeIcon(Lightning);
-// Extra icons used in this project (not in lucide's default mapping above)
-export const ChevronDown = ({ title, style, ...props }: IconProps) => {
+// Existing editor names mapped directly to `open-design-ui/icons`.
+export const Check = makeIcon(RiCheckLine);
+export const Clock = makeIcon(RiTimeLine);
+export const Eye = makeIcon(RiEyeLine);
+export const Film = makeIcon(RiFilmLine);
+export const Layers = makeIcon(RiStackLine);
+export const Move = makeIcon(RiDragMove2Line);
+export const Music = makeIcon(RiMusic2Line);
+export const Palette = makeIcon(RiPaletteLine);
+export const Minus = makeIcon(RiSubtractLine);
+export const Plus = makeIcon(RiAddLine);
+export const Square = makeIcon(RiCheckboxBlankLine);
+export const Compare = makeIcon(RiLayoutColumnLine);
+export const Type = makeIcon(RiText);
+export const X = makeIcon(RiCloseLine);
+export const Zap = makeIcon(RiFlashlightLine);
+export const ChevronDown = ({ title, alt, weight: _weight, style, ...props }: IconProps) => {
   const transform = style?.transform ? `${style.transform} rotate(90deg)` : "rotate(90deg)";
   return (
-    <CaretRight
-      alt={title}
-      aria-label={title}
-      aria-hidden={title ? undefined : true}
+    <RiArrowRightSLine
+      title={title ?? alt}
       style={{ ...style, transform }}
       {...props}
     />
   );
 };
-export const ChevronRight = makeIcon(CaretRight);
-export const ClipboardList = makeIcon(ClipboardText);
-export const RotateCcw = makeIcon(ArrowCounterClockwise);
-export const Camera = makeIcon(PhCamera);
-export const RotateCw = makeIcon(ArrowClockwise);
-export const Settings = makeIcon(Gear);
-export const Scissors = makeIcon(PhScissors);
-export const Link = makeIcon(PhLink);
-export const Eyedropper = makeIcon(PhEyedropper);
-export const Trash = makeIcon(PhTrash);
-export const ImageIcon = makeIcon(PhImage);
-export const Vector = makeIcon(BezierCurve);
-export const Folder = makeIcon(FolderSimple);
+export const ChevronRight = makeIcon(RiArrowRightSLine);
+export const ClipboardList = makeIcon(RiClipboardLine);
+export const RotateCcw = makeIcon(RiAnticlockwiseLine);
+export const Camera = makeIcon(RiCameraLine);
+export const RotateCw = makeIcon(RiClockwiseLine);
+export const Settings = makeIcon(RiSettings3Line);
+export const Scissors = makeIcon(RiScissorsLine);
+export const Link = makeIcon(RiLink);
+export const Eyedropper = makeIcon(RiDropperLine);
+export const Trash = makeIcon(RiDeleteBinLine);
+export const ImageIcon = makeIcon(RiImageLine);
+export const Vector = makeIcon(RiPenNibLine);
+export const Folder = makeIcon(RiFolderLine);

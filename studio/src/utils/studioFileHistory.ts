@@ -9,6 +9,8 @@ import type { HistoryTarget } from "@hyperframes/studio-server";
 import type { MutableRefObject } from "react";
 import { serializeStudioFileMutations } from "./studioFileMutationCoordinator";
 import { createStudioSaveHttpError } from "./studioSaveDiagnostics";
+import { runWithStudioFileSaveMode } from "./studioSaveState";
+import type { EditorSaveMode } from "../motion/editorStability";
 
 export type EditContextTarget = HistoryTarget;
 
@@ -61,6 +63,7 @@ interface SaveProjectFilesWithHistoryInput {
   projectId: string;
   label: string;
   continuous?: boolean;
+  saveMode?: EditorSaveMode;
   coalesceKey?: string;
   coalesceMs?: number;
   files: Record<string, (contentInsideFileQueue: string) => string>;
@@ -144,6 +147,7 @@ export async function writeProjectFilesWithHistoryInQueue({
   coalesceKey,
   coalesceMs,
   continuous,
+  saveMode,
   files,
   readFile,
   writeFile,
@@ -199,10 +203,14 @@ export async function writeProjectFilesWithHistoryInQueue({
     for (const path of changedPaths) {
       const expected = diskContent?.[path] ?? snapshots[path].before;
       const command = commandForWrite?.(path);
-      let divergent: void | RebasedFileEdit;
-      if (history) divergent = await writeFile(path, snapshots[path].after, expected, command, history);
-      else if (command) divergent = await writeFile(path, snapshots[path].after, expected, command);
-      else divergent = await writeFile(path, snapshots[path].after, expected);
+      const executeWrite = async (): Promise<void | RebasedFileEdit> => {
+        if (history) return writeFile(path, snapshots[path].after, expected, command, history);
+        if (command) return writeFile(path, snapshots[path].after, expected, command);
+        return writeFile(path, snapshots[path].after, expected);
+      };
+      const divergent = saveMode
+        ? await runWithStudioFileSaveMode(projectId, path, saveMode, executeWrite)
+        : await executeWrite();
       if (divergent) {
         rollbackProjection?.();
         rollbackProjection = undefined;

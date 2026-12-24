@@ -8,7 +8,6 @@ import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, TabPanel, Tabs, TabsList } from '../components/ui/Tabs';
-import { RemixIcon } from '../icons/RemixIcons';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { ExploreShelf } from './ExploreShelf';
 import {
@@ -32,6 +31,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { send, slugField } from './reporting';
 import './homeLanding.css';
+import { RiArrowRightLine, RiArrowRightSLine, RiGamepadLine } from 'open-design-ui/icons';
 
 /** One screen on home: three rows of the four-column 4:3 card grid (with left-side 2x2 leaderboard on All). */
 const PAGE = 8;
@@ -452,7 +452,7 @@ function HomeGameLeaderboardCard({
                     }}
                   >
                     <span>{viewAll}</span>
-                    <RemixIcon name="arrow-right-s-line" size={16} aria-hidden="true" />
+                    <RiArrowRightSLine size={16} aria-hidden="true" />
                   </Button>
                 </div>
               </div>
@@ -560,7 +560,7 @@ export function HomeGameCard({
         </Button>
       </div>
       <span className="om-home-game-play-cue" ref={playCue} aria-hidden="true">
-        <RemixIcon name="gamepad-line" size={15} />
+        <RiGamepadLine size={15} />
         {t('Play now', undefined, 'Explore game')}
       </span>
     </article>
@@ -683,10 +683,10 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
         />
       ))}
     </div>
-    {catalog && matches.length > PAGE && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
+    {catalog && matches.length > PAGE && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
       send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
       trackV2ElementClicked({ page: 'explore', area: 'game_gallery', element: 'cta_secondary', option_value: 'view_all' }, { studio: 'game' });
       onOpenAll();
-    }}>{t('View all')}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+    }}>{t('View all')}<RiArrowRightLine size={16} /></Button>}
   </ExploreShelf>;
 }

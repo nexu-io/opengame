@@ -430,6 +430,35 @@ describe('Signed-in billing recovery without a session proof (OPEND-7768)', () =
     assert.equal(sha256Hex(h.original.token), h.original.tokenHash);
   });
 
+  it('preserves the active team workspace on interactive callback when the browser sends an existing same-user session cookie (OPEND-8380)', async () => {
+    const h = await harness();
+    const cookie = `${SESSION_COOKIE_NAME}=${h.original.token}`;
+    const silentLogin = (await h.html(h.manageSubscription, cookie)).headers.get('location')!;
+    const silent = await h.authorize(silentLogin, cookie);
+    const miss = await h.callback(`error=login_required&state=${encodeURIComponent(silent.state)}`, [cookie, ...silent.attemptCookies]);
+    const hostedLogin = (await h.html(miss.headers.get('location')!, cookie)).headers.get('location')!;
+    const interactive = await h.authorize(hostedLogin, cookie);
+
+    // Real browsers send the existing SameSite=Lax `om_session` cookie on top-level GET /auth/callback.
+    const signedIn = await h.callback(
+      `code=ok&state=${encodeURIComponent(interactive.state)}`,
+      [cookie, ...interactive.attemptCookies],
+    );
+    const newToken = cookieValue(signedIn, SESSION_COOKIE_NAME)!;
+    assert.ok(newToken);
+    assert.equal(
+      await h.sessionWorkspace(newToken),
+      'ws_team',
+      'same-user interactive callback must keep the active team workspace instead of resetting concurrent tabs to personal',
+    );
+
+    const billing = await h.html(signedIn.headers.get('location')!, `${SESSION_COOKIE_NAME}=${newToken}`);
+    assert.equal(billing.status, 302);
+    const target = new URL(h.tickets.at(-1)!.targetPath, CONSOLE);
+    assert.equal(target.searchParams.get('workspaceId'), 'ws_team');
+    assert.equal(await h.sessionWorkspace(newToken), 'ws_team');
+  });
+
   it('forwards aligned checkout plan and interval parameters alongside od_placement_id', async () => {
     const h = await harness();
     await h.cache.set(oneTapSessionProofCacheKey(h.original.tokenHash), 'fresh-proof', 3600);

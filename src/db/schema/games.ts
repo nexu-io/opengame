@@ -14,6 +14,7 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 import { users, workspaces } from './auth.ts';
+import type { ResourceVisibility } from './projects.ts';
 
 export const GAME_INTERACTION_SOURCES = ['template', 'community', 'mine', 'share'] as const;
 export type GameInteractionSource = (typeof GAME_INTERACTION_SOURCES)[number];
@@ -98,7 +99,9 @@ export const workspaceGames = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    ownerMemberId: varchar('owner_member_id', { length: 128 }),
     gameId: varchar('game_id', { length: 160 }).notNull(),
+    visibility: varchar('visibility', { length: 16 }).$type<ResourceVisibility>().notNull().default('private'),
     /** Grows with every save, so two replicas changing the same game do not overwrite each other. */
     version: integer('version').notNull().default(1),
     data: jsonb('data').$type<Record<string, unknown>>().notNull(),
@@ -108,5 +111,10 @@ export const workspaceGames = pgTable(
   (t) => [
     primaryKey({ name: 'pk_games', columns: [t.workspaceId, t.userId, t.gameId] }),
     index('idx_games_game_id').on(t.gameId),
+    index('idx_games_workspace_visibility').on(t.workspaceId, t.visibility, t.gameId),
+    uniqueIndex('uq_games_workspace_game_team')
+      .on(t.workspaceId, t.gameId)
+      .where(sql`${t.visibility} = 'team'`),
+    check('chk_games_visibility', sql`${t.visibility} IN ('private', 'team')`),
   ],
 );

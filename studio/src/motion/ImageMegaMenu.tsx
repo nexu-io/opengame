@@ -20,6 +20,7 @@ import lunarStill from './scene-art/lunar-shot-still.webp';
 import sofaCutout from './scene-art/sofa-cutout.webp';
 import speakerRoom from './scene-art/speaker-room.webp';
 import speakerStudio from './scene-art/speaker-studio.webp';
+import { RiArrowDownSLine, RiArrowRightLine, RiSparklingFill } from 'open-design-ui/icons';
 
 export function MegaMenuColumn({ title, items, footer, visible = 5 }: { title: string; items: ReactNode[]; footer?: ReactNode; visible?: number }) {
   const { t } = useI18n();
@@ -35,7 +36,7 @@ export function MegaMenuColumn({ title, items, footer, visible = 5 }: { title: s
       <div id={id} className="om-media-mega-items" hidden={!expanded}>{expanded && items.slice(visible)}</div>
       <Button variant="plain" className="om-nav-item om-media-mega-more" aria-label={t('More {category}', { category: title })}
         aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        {t('More')}<RemixIcon name="arrow-down-s-line" size={15} />
+        {t('More')}<RiArrowDownSLine size={15} />
       </Button>
     </>}
     {footer}
@@ -80,7 +81,7 @@ function ImageMenuArt({ scene }: { scene: typeof sceneCards[number]['id'] }) {
         <img src={speakerStudio} alt="" /><img className="om-edit-demo-result" src={speakerRoom} alt="" />
       </>}
     </span>
-    {demo === 'edit' && <span className="om-edit-demo-sparkle"><RemixIcon name="sparkling-fill" size={15} /></span>}
+    {demo === 'edit' && <span className="om-edit-demo-sparkle"><RiSparklingFill size={15} /></span>}
   </span>;
 }
 
@@ -177,7 +178,7 @@ export function ImageMegaMenu({ catalog, destination, onNavigate }: {
       </div>
       <Button variant="plain" type="button" className="om-image-mega-bonus-cta" data-testid="image-menu-login-bonus"
         onClick={() => void startSignupGrantLogin('header_signin', 'explore')}>
-        <span>{t('Go to sign in')}</span><RemixIcon name="arrow-right-line" size={13} className="om-image-mega-bonus-arrow" />
+        <span>{t('Go to sign in')}</span><RiArrowRightLine size={13} className="om-image-mega-bonus-arrow" />
       </Button>
     </div>}
   </div>;

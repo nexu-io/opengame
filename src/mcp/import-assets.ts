@@ -22,6 +22,7 @@ import {
   validateStableRequestId,
   type SourceFile,
 } from '../../shared/project-validation.ts';
+import { canReadWorkspaceResource, canWriteWorkspaceResource } from '../auth/resource-visibility.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts'; import type { LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
@@ -246,6 +247,7 @@ export interface ImportAssetsStore {
     source?: 'studio' | 'agent';
     actorKind?: 'user' | 'agent';
     actorName?: string;
+    auth?: AuthContext;
   }): Promise<LibraryAssetZeroCopyResult>;
 }
 
@@ -507,6 +509,48 @@ export function createPgImportAssetsStore(
     },
 
     async commitLibraryAssetZeroCopy(input) {
+      // Cross-project/library reuse guard (OPEND-8266 review #06): verify BOTH source readability
+      // and target writability BEFORE copying Shelf bytes into S3 or mutating target project files.
+      if (input.auth) {
+        const [preAsset] = await db
+          .select({
+            workspaceId: assets.workspaceId,
+            ownerUserId: assets.ownerUserId,
+            visibility: assets.visibility,
+            trashed: assets.trashed,
+          })
+          .from(assets)
+          .where(and(eq(assets.workspaceId, input.workspaceId), eq(assets.id, input.assetId)))
+          .limit(1);
+        if (!preAsset || preAsset.trashed || !canReadWorkspaceResource(input.auth, preAsset)) {
+          throw new CloudError('ASSET_NOT_FOUND', `Library asset ${input.assetId} not found`, {
+            status: 404,
+            applied: false,
+          });
+        }
+        const [preProject] = await db
+          .select({
+            workspaceId: projects.workspaceId,
+            ownerUserId: projects.ownerUserId,
+            visibility: projects.visibility,
+            trashed: projects.trashed,
+          })
+          .from(projects)
+          .where(and(eq(projects.workspaceId, input.workspaceId), eq(projects.id, input.projectId)))
+          .limit(1);
+        if (!preProject || !canReadWorkspaceResource(input.auth, preProject)) {
+          throw new CloudError('PROJECT_NOT_FOUND', `Project ${input.projectId} not found`, {
+            status: 404,
+            applied: false,
+          });
+        }
+        if (!canWriteWorkspaceResource(input.auth, preProject)) {
+          throw new CloudError('FORBIDDEN', 'Only the target project owner can import assets into it', {
+            status: 403,
+            applied: false,
+          });
+        }
+      }
       const [stored] = await db
         .select()
         .from(assetVersions)
@@ -535,9 +579,15 @@ export function createPgImportAssetsStore(
           .for('update')
           .limit(1);
 
-        if (!project) {
+        if (!project || (input.auth && !canReadWorkspaceResource(input.auth, project))) {
           throw new CloudError('PROJECT_NOT_FOUND', `Project ${input.projectId} not found`, {
             status: 404,
+            applied: false,
+          });
+        }
+        if (input.auth && !canWriteWorkspaceResource(input.auth, project)) {
+          throw new CloudError('FORBIDDEN', 'Only the target project owner can import assets into it', {
+            status: 403,
             applied: false,
           });
         }
@@ -553,7 +603,7 @@ export function createPgImportAssetsStore(
           .from(assets)
           .where(and(eq(assets.workspaceId, input.workspaceId), eq(assets.id, input.assetId)))
           .limit(1);
-        if (!asset || asset.trashed) {
+        if (!asset || asset.trashed || (input.auth && !canReadWorkspaceResource(input.auth, asset))) {
           throw new CloudError('ASSET_NOT_FOUND', `Library asset ${input.assetId} not found`, {
             status: 404,
             applied: false,
@@ -1382,6 +1432,7 @@ export class CloudImportAssetsService {
           source: historyActor.source,
           actorKind: historyActor.actorKind,
           actorName: historyActor.actorName,
+          auth,
         });
         if (this.deps.eventBus) {
           const ts = Date.now();

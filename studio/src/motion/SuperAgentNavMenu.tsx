@@ -6,6 +6,7 @@ import gameCover from './scene-art/super-agent/game.webp';
 import imageCover from './scene-art/super-agent/image.webp';
 import videoCover from './scene-art/super-agent/video.webp';
 import type { SuperAgentRouteMode } from './workspacePageRouting';
+import { RiArrowRightSLine } from 'open-design-ui/icons';
 
 const featuredModes = [
   { mode: 'game', label: 'Build a game', poster: gameCover },
@@ -55,7 +56,7 @@ export function SuperAgentNavMenu({ onSelect, title }: { onSelect: (mode: SuperA
       </span>
       <span className="om-audio-menu-spotlight-cta">
         <span>{t('Try now')}</span>
-        <RemixIcon name="arrow-right-s-line" size={16} />
+        <RiArrowRightSLine size={16} />
       </span>
     </Button>
   </div>;

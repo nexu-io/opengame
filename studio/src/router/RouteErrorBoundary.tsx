@@ -4,10 +4,10 @@ import { captureStudioRenderCrash, rememberStudioCrashFrame } from '@openmotion/
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { errorNoticeMessage } from '../components/ui/errorNoticeMessage';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useCommunityLink } from '../motion/CommunityLink';
 import { DiagnosticExport } from '../motion/DiagnosticExport';
 import { recordBrowserDiagnostic } from '../motion/diagnostics';
+import { RiExternalLinkLine } from 'open-design-ui/icons';
 
 /**
  * Page-level boundary for workspace routes outside Settings. A render failure
@@ -42,7 +42,7 @@ function RouteError({ message, retry }: { message: string; retry: () => void }) 
   const { href, platform } = useCommunityLink();
   const community = (
     <a className="om-button" data-route-error-community href={href} target="_blank" rel="noopener noreferrer">
-      {t('Join us on {platform}', { platform })}<RemixIcon name="external-link-line" size={15} />
+      {t('Join us on {platform}', { platform })}<RiExternalLinkLine size={15} />
     </a>
   );
   const note = t('Logs are redacted and stay on your device. Still stuck? Send us the ZIP on {platform}.', { platform });
@@ -50,8 +50,8 @@ function RouteError({ message, retry }: { message: string; retry: () => void }) 
     <div className="om-route-error" data-route-error>
       <RecoveryScreen title={t('This page ran into a problem')} message={message}
         diagnostics={<DiagnosticExport action={community} note={note} />}>
-        <Button variant="ghost" className="om-button h-auto" data-primary onClick={retry}>{t('Try again')}</Button>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => window.location.reload()}>{t('Reload Studio')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={retry}>{t('Try again')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => window.location.reload()}>{t('Reload Studio')}</Button>
       </RecoveryScreen>
     </div>
   );

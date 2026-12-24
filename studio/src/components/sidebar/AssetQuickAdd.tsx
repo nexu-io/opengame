@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { useToast } from "../../hooks/useToast";
 import { useI18n } from "../../i18n/I18n";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { StudioToastViewport } from "../StudioToastViewport";
 import { IconButton, Tooltip } from "../ui";
+import { RiAddLine } from "open-design-ui/icons";
 
 /** Explicit insertion stays separate from the thumbnail's preview and drag gestures. */
 export function AssetQuickAdd({ asset, onAdd, compact = false }: { asset: string; onAdd: (path: string) => unknown; compact?: boolean }) {
@@ -31,9 +31,9 @@ export function AssetQuickAdd({ asset, onAdd, compact = false }: { asset: string
       onPointerUp={event => event.stopPropagation()}
       onClick={event => event.stopPropagation()}>
       <Tooltip label={label} wrap>
-        <IconButton type="button" variant="primary" className="om-media-quick-add"
+        <IconButton size="xs" type="button" variant="primary" className="om-media-quick-add"
           aria-label={label} aria-busy={adding} disabled={adding} draggable={false}
-          icon={<RemixIcon name="add-line" size={compact ? 14 : 16} />}
+          icon={<RiAddLine size={compact ? 14 : 16} />}
           onPointerDown={event => event.stopPropagation()}
           onPointerUp={event => event.stopPropagation()}
           onDragStart={event => { event.preventDefault(); event.stopPropagation(); }}

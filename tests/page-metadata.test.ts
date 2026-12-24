@@ -8,7 +8,7 @@ test('generated entry heads contain one complete metadata set before JavaScript 
   await designTokens(true);
   for (const [file, surface] of [['studio/index.html', 'studio'], ['packages/design-system/index.html', 'design-system']]) {
     const html = await readFile(new URL('../' + file, import.meta.url), 'utf8');
-    assert.ok(html.includes(renderPageMetadata('zh-CN', surface)));
+    assert.ok(html.includes(renderPageMetadata(surface === 'design-system' ? 'zh-CN' : 'en', surface)));
     const head = html.split('</head>')[0];
     for (const key of ['description', 'og:title', 'og:description', 'og:image', 'og:locale', 'twitter:card', 'twitter:title', 'twitter:image']) {
       assert.equal([...head.matchAll(new RegExp(`(?:name|property)="${key}"`, 'g'))].length, 1, `${file}: ${key}`);

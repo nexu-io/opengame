@@ -1,12 +1,12 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { MotionIcon } from './icons';
 import { reportSkillCardOpened } from './pageTracking';
 import { rememberActiveTemplateAttribution } from './entitlementAttribution';
 import { SkillMedia } from './SkillMedia';
 import type { MotionSkill } from './skillCatalog';
 import styles from './BlackFridaySkillCarousel.module.css';
+import { RiArrowRightUpLine } from 'open-design-ui/icons';
 
 const slideDuration = 7000;
 
@@ -86,7 +86,7 @@ export function BlackFridaySkillCarousel({ skills, previewsEnabled, onOpenSkill 
                 <strong>{t(skill.title)}</strong>
                 <span id={descriptionId}>{t(skill.useWhen)}</span>
               </span>
-              <span className="om-gallery-card-arrow" aria-hidden="true"><MotionIcon name="arrow-up-right" size={18} /></span>
+              <span className="om-gallery-card-arrow" aria-hidden="true"><RiArrowRightUpLine size={18} className="motion-icon" /></span>
             </span>
           </>}
         </Button>;

@@ -660,6 +660,7 @@ export { designPreviewHeaders } from './shared/design-catalog-http.ts';
 export type DesignErrorCode =
   | 'INVALID_ARGUMENT'
   | 'NOT_FOUND'
+  | 'FORBIDDEN'
   | 'VERSION_CONFLICT'
   | 'COMMENT_CONFLICT'
   | 'UNSUPPORTED'
@@ -678,11 +679,12 @@ export class DesignError extends Error {
     this.code = code;
     this.status = status ?? (
       code === 'NOT_FOUND' ? 404
-        : code === 'VERSION_CONFLICT' || code === 'COMMENT_CONFLICT' || code === 'DEPLOY_CONFLICT' ? 409
-          : code === 'AUTH_REQUIRED' ? 401
-            : code === 'UNSUPPORTED' ? 501
-              : code === 'DEPLOY_FAILED' ? 502
-                : 400
+        : code === 'FORBIDDEN' ? 403
+          : code === 'VERSION_CONFLICT' || code === 'COMMENT_CONFLICT' || code === 'DEPLOY_CONFLICT' ? 409
+            : code === 'AUTH_REQUIRED' ? 401
+              : code === 'UNSUPPORTED' ? 501
+                : code === 'DEPLOY_FAILED' ? 502
+                  : 400
     );
   }
 }
@@ -1371,7 +1373,7 @@ function starterFiles(scenario: DesignScenarioId, title: string, hasTokensCss: b
   <main>
     <span class="badge">${scenario === 'web-clone' ? 'Website Clone' : scenario === 'mobile-app' ? 'Mobile App' : 'Prototype'}</span>
     <h1>${safeTitle}</h1>
-    <p>This design project is ready for your coding Agent. Use Copy to Agent in Design Studio so Codex or Claude Code can author and iterate on this page through OpenMotion MCP.</p>
+    <p>This design project is ready for your coding Agent. Use Copy to Agent in Design Studio so Codex or Claude Code can author and iterate on this page through OpenDesign MCP.</p>
   </main>
 </body>
 </html>`,
@@ -1748,6 +1750,20 @@ export class DesignProjects {
     return this.local;
   }
 
+  /**
+   * Signs a fresh cloud preview base URL for `projectId` when cloud preview signing is configured,
+   * or returns undefined on desktop or when `projectId` cannot carry a signed preview token (OPEND-8724).
+   */
+  signPreviewBase(projectId: string): string | undefined {
+    if (!this.previewBase) return undefined;
+    try {
+      return this.previewBase(projectId);
+    } catch {
+      // fail-open: non-UUID or unsignable project ids fall back to local raw route without crashing chat reads
+      return undefined;
+    }
+  }
+
   /** Refuses work that needs the person's own computer, which the cloud API cannot do. */
   private requireLocal(what: string): void {
     if (!this.local) throw new DesignError('UNSUPPORTED', `${what} is not available in the cloud yet`, 501);
@@ -1815,12 +1831,12 @@ export class DesignProjects {
     return html ?? null;
   }
 
-  private async appendVersion(stored: StoredProject, snapshot: DesignSnapshot, opts: { source: DesignVersion['source']; summary?: string | null; prompt?: string | null; entry?: string }): Promise<DesignVersion> {
+  private async appendVersion(stored: StoredProject, snapshot: DesignSnapshot, opts: { versionId?: string; source: DesignVersion['source']; summary?: string | null; prompt?: string | null; entry?: string }): Promise<DesignVersion> {
     const retained = await this.files.retain(stored, snapshot);
     const log = await this.records.versions(stored.id);
     const number = (log.versions.at(-1)?.number ?? 0) + 1;
     const version: DesignVersion = {
-      id: randomUUID(),
+      id: opts.versionId ?? randomUUID(),
       label: `v${number}`,
       number,
       createdAt: Date.now(),
@@ -1832,8 +1848,9 @@ export class DesignProjects {
       files: snapshot.files.map(f => ({ path: f.path, sha256: f.sha256, size: f.size })),
       ...retained,
     };
-    await this.records.addVersion(stored.id, version);
-    return version;
+    // The remote store may have already created a version for this Shelf revision.
+    const savedId = await this.records.addVersion(stored.id, version);
+    return savedId ? { ...version, id: savedId } : version;
   }
 
   /** Records a new project with its first files and first version. */
@@ -1905,6 +1922,15 @@ export class DesignProjects {
     return (await this.stored(id, { trashed: false })).shelfProjectId;
   }
 
+  /** Locate a design project's Shelf mount and whether the current actor may edit it in-place. */
+  async locateForAgent(id: string): Promise<{ shelfProjectId?: string; writable: boolean }> {
+    const project = await this.stored(id, { trashed: false });
+    return {
+      ...(project.shelfProjectId ? { shelfProjectId: project.shelfProjectId } : {}),
+      writable: project.writable !== false,
+    };
+  }
+
   /**
    * Records the files an Agent committed to the project's files directly, from a mounted cloud session (OPEND-6489),
    * as an Agent version; `version` is null when the latest version already has these files.
@@ -1912,20 +1938,29 @@ export class DesignProjects {
   async recordAgentChange(
     id: string,
     origin = '',
-    tracking?: { chatId?: string; turnId?: string },
-  ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; contentChanged: boolean }> {
+    tracking?: { chatId?: string; turnId?: string; pilotRequestId?: string },
+  ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; savedVersionId?: string; contentChanged: boolean }> {
     return this.lock(async () => {
       const stored = await this.stored(id, { trashed: false });
-      const snapshot = await this.files.snapshot(stored);
-      const { versions } = await this.records.versions(stored.id);
+      const snapshot = await this.files.snapshot(stored, { agentHead: true });
+      // Presentation and completion may run on separate replicas. Only reuse a save
+      // for this exact chat, Pilot request, project and revision.
+      const versionId = tracking?.chatId && tracking.pilotRequestId
+        ? uuidForRequest('og-design:pilot', JSON.stringify([stored.id, tracking.chatId, tracking.pilotRequestId, snapshot.revision]))
+        : undefined;
+      const { versions, currentVersionId } = await this.records.versions(stored.id);
       const latest = versions.at(-1);
       if (latest && versionRevision(latest) === snapshot.revision) {
-        return { project: await this.hydrate(stored, origin, snapshot), version: null, contentChanged: false };
+        const sameTurn = latest.source === 'agent' && latest.id === versionId && latest.id === currentVersionId;
+        return {
+          project: await this.hydrate(stored, origin, snapshot), version: null, contentChanged: false,
+          ...(sameTurn && { savedVersionId: latest.id }),
+        };
       }
       stored.entry = this.resolveEntryPath(stored.entry, snapshot.files.map(f => f.path)) ?? stored.entry;
       stored.updatedAt = Date.now();
       await this.records.save(stored);
-      const version = await this.appendVersion(stored, snapshot, { source: 'agent', summary: 'Agent edit', entry: stored.entry });
+      const version = await this.appendVersion(stored, snapshot, { versionId, source: 'agent', summary: 'Agent edit', entry: stored.entry });
       const project = await this.hydrate(stored, origin, snapshot);
       // Recording an Agent version for a README, screenshot or new scratch file does not change the design.
       // On blank projects even an edited stylesheet is insufficient while the starter entry is still intact.
@@ -1960,9 +1995,17 @@ export class DesignProjects {
     return this.lock(() => this.idempotent('create', input.requestId, { scenario: receiptScenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
       const cat = designCatalog();
       const template = input.templateId ? cat.template(input.templateId) : null;
-      if (input.templateId && !template) throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found`);
+      if (input.templateId && !template) {
+        const asSystem = cat.system(input.templateId);
+        const hint = asSystem ? ` ("${input.templateId}" is a Design System — pass designSystemId instead of templateId)` : '';
+        throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found${hint}`);
+      }
       const system = input.designSystemId ? cat.system(input.designSystemId) : null;
-      if (input.designSystemId && !system) throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found`);
+      if (input.designSystemId && !system) {
+        const asTemplate = cat.template(input.designSystemId);
+        const hint = asTemplate ? ` ("${input.designSystemId}" is a Design Template — pass templateId instead of designSystemId)` : '';
+        throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found${hint}`);
+      }
 
       const scenario: DesignScenarioId = template ? template.scenario : normalizedInputScenario ?? 'prototype';
       const defaultTitle = template ? template.title : `Untitled ${findDesignScenario(scenario)!.label}`;
@@ -2039,6 +2082,35 @@ export class DesignProjects {
       await this.records.save(stored);
       return this.hydrate(stored, origin);
     }));
+  }
+
+  async updateVisibility(id: string, visibility: unknown, origin = ''): Promise<DesignProjectDetail> {
+    const pid = validateId(id);
+    if (visibility !== 'private' && visibility !== 'team') {
+      throw new DesignError('INVALID_ARGUMENT', 'visibility must be "private" or "team"');
+    }
+    return this.lock(async () => {
+      if (this.records.updateVisibility) {
+        try {
+          const updated = await this.records.updateVisibility(pid, visibility);
+          if (!updated) throw new DesignError('NOT_FOUND', `Design project ${pid} not found`);
+          return this.hydrate(updated, origin);
+        } catch (error) {
+          if (error instanceof DesignError) throw error;
+          const status = Number((error as { status?: unknown })?.status);
+          const message = error instanceof Error ? error.message : 'Failed to update visibility';
+          if (status === 403) throw new DesignError('FORBIDDEN', message, 403);
+          if (status === 404) throw new DesignError('NOT_FOUND', message, 404);
+          if (status === 400) throw new DesignError('INVALID_ARGUMENT', message, 400);
+          throw error;
+        }
+      }
+      const stored = await this.stored(pid, { trashed: false });
+      stored.visibility = visibility;
+      stored.updatedAt = Date.now();
+      await this.records.save(stored);
+      return this.hydrate(stored, origin);
+    });
   }
 
   async duplicate(id: string, input: { title?: string; requestId: string }, origin = ''): Promise<DesignProjectDetail> {
@@ -2473,6 +2545,11 @@ export class DesignProjects {
     return { ...result, changed: result.changed ?? true };
   }
 
+  async reviewSavedComments(id: string, versionId: string, comments: readonly { id: string; body: string }[]): Promise<void> {
+    if (!comments.length || !this.records.reviewSavedComments) return;
+    await this.records.reviewSavedComments(id, versionId, comments);
+  }
+
   async listComments(id: string): Promise<{ comments: DesignComment[]; sourceRevision: string }> {
     const detail = await this.get(id);
     return { comments: await this.records.comments(detail.id), sourceRevision: detail.revision };
@@ -2528,7 +2605,7 @@ export class DesignProjects {
         createdAt: now, updatedAt: now, commentRevision: 1,
       };
       comments.push(comment);
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, { kind: 'create', id: comment.id });
       return { comment, comments };
     }));
   }
@@ -2553,7 +2630,17 @@ export class DesignProjects {
       }
       comment.commentRevision += 1;
       comment.updatedAt = Date.now();
-      await this.records.setComments(pid, comments);
+      try {
+        await this.records.setComments(pid, comments, {
+          kind: 'update', id: commentId,
+          text: input.text === undefined ? undefined : comment.text, status: input.status,
+        });
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'COMMENT_CONFLICT') {
+          throw new DesignError('COMMENT_CONFLICT', error.message);
+        }
+        throw error;
+      }
       return { comment };
     });
   }
@@ -2565,7 +2652,7 @@ export class DesignProjects {
       const idx = comments.findIndex(c => c.id === commentId);
       if (idx === -1) throw new DesignError('NOT_FOUND', `Comment ${commentId} not found`);
       comments.splice(idx, 1);
-      await this.records.setComments(pid, comments);
+      await this.records.setComments(pid, comments, { kind: 'delete', id: commentId });
       return { deletedId: commentId };
     });
   }
@@ -4433,6 +4520,13 @@ export async function designHttp(
   };
   const sendError = (error: unknown) => {
     if (error instanceof DesignError) return sendJson(error.status, { error: { code: error.code, message: error.message.replace(/^[A-Z_]+:\s*/, '') } });
+    const status = Number((error as { status?: unknown })?.status);
+    if (status === 403 || status === 404 || status === 400 || status === 409) {
+      const code = typeof (error as { code?: unknown })?.code === 'string'
+        ? (error as { code: string }).code
+        : status === 403 ? 'FORBIDDEN' : status === 404 ? 'NOT_FOUND' : status === 409 ? 'VERSION_CONFLICT' : 'INVALID_ARGUMENT';
+      return sendJson(status, { error: { code, message: (error as Error)?.message ?? 'Request failed' } });
+    }
     return sendJson(500, { error: { code: 'INVALID_ARGUMENT', message: (error as Error)?.message ?? 'Internal error' } });
   };
   const sendPreviewPreflight = () => {
@@ -4518,6 +4612,12 @@ export async function designHttp(
 
     const projState = /^projects\/([^/]+)\/state$/.exec(sub);
     if (projState && req.method === 'GET') return sendJson(200, await service.state(projState[1]));
+
+    const projVisibility = /^projects\/([^/]+)\/visibility$/.exec(sub);
+    if (projVisibility && req.method === 'PATCH') {
+      const body = await input(req, 8 * 1024);
+      return sendJson(200, { project: await service.updateVisibility(projVisibility[1], body?.visibility, origin) });
+    }
 
     const projAction = /^projects\/([^/]+)\/(duplicate|trash|restore|open-in|reveal)$/.exec(sub);
     if (projAction && req.method === 'POST') {

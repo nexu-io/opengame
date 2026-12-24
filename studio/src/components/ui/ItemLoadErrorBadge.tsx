@@ -1,8 +1,8 @@
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { Button } from "open-design-ui/button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { Tooltip } from "./Tooltip";
+import { RiErrorWarningFill, RiLoader4Line, RiRefreshLine } from "open-design-ui/icons";
 
 export interface ItemLoadErrorBadgeProps {
   /** Custom accessible label / tooltip describing the load failure. */
@@ -67,15 +67,11 @@ export function ItemLoadErrorBadge({
     .join(" ");
 
   const content = reloading ? (
-    <RemixIcon
-      name="loader-4-line"
-      size={12}
-      className="shrink-0 animate-spin motion-reduce:animate-none"
-    />
+    <RiLoader4Line size={12} className="shrink-0 animate-spin motion-reduce:animate-none" />
   ) : (
     <>
-      <RemixIcon name="error-warning-fill" size={12} className="motion-item-error-badge__alert" />
-      <RemixIcon name="refresh-line" size={11} className="motion-item-error-badge__reload" />
+      <RiErrorWarningFill size={12} className="motion-item-error-badge__alert" />
+      <RiRefreshLine size={11} className="motion-item-error-badge__reload" />
     </>
   );
 

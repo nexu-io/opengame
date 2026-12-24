@@ -38,7 +38,7 @@ export function withTemplateAttribution(prompt: string, templateId: string, copy
 }
 
 /** Shared creation brief; source capabilities are resolved after the user submits it. */
-export function formatTemplatePrompt(template: { id: string; title: string }, locale = 'zh-CN', installUrl = 'https://github.com/nexu-io/openmotion'): string {
+export function formatTemplatePrompt(template: { id: string; title: string }, locale = 'en', installUrl = 'https://github.com/nexu-io/openmotion'): string {
   const message = templatePrompts[catalogLocale(Object.keys(templatePrompts), locale, 'en')];
   return fillTemplatePrompt(message, template, installUrl);
 }

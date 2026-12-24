@@ -15,8 +15,8 @@ import { assetMediaUrl } from '../../../shared/asset-library';
 import { gameResourceUrl } from '../gameHostBoundary/api';
 import type { SuperAgentArtifact } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiCloseLine, RiDownload2Line, RiErrorWarningLine, RiExternalLinkLine, RiFolderOpenLine, RiLoader4Line, RiZoomInLine, RiZoomOutLine } from 'open-design-ui/icons';
 
 export const INLINE_AUDIO_EVENT = 'om-sa-inline-audio-play';
 
@@ -404,38 +404,38 @@ export function MediaPreviewLightbox({
             <div className="om-sa-lightbox-actions">
               {hasGalleryNav && (
                 <div className="om-sa-lightbox-control-group" role="group" aria-label={t('Preview')}>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Previous preview')}
                     title={t('Previous preview')}
                     onClick={() => stepIndex(-1)}
-                    icon={<RemixIcon name="arrow-left-s-line" size={16} />}
+                    icon={<RiArrowLeftSLine size={16} />}
                   />
                   <span className="om-sa-lightbox-counter" aria-live="polite">
                     {safeIndex + 1}/{items.length}
                   </span>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Next preview')}
                     title={t('Next preview')}
                     onClick={() => stepIndex(1)}
-                    icon={<RemixIcon name="arrow-right-s-line" size={16} />}
+                    icon={<RiArrowRightSLine size={16} />}
                   />
                 </div>
               )}
 
               {isImage && !failed && (
                 <div className="om-sa-lightbox-control-group" role="group" aria-label={t('Zoom in')}>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Zoom out')}
                     title={t('Zoom out')}
                     disabled={zoom <= LIGHTBOX_ZOOM_MIN}
                     onClick={zoomOut}
-                    icon={<RemixIcon name="zoom-out-line" size={15} />}
+                    icon={<RiZoomOutLine size={15} />}
                   />
                   <Button
                     variant="plain"
@@ -447,14 +447,14 @@ export function MediaPreviewLightbox({
                   >
                     {Math.round(zoom * 100)}%
                   </Button>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Zoom in')}
                     title={t('Zoom in')}
                     disabled={zoom >= LIGHTBOX_ZOOM_MAX}
                     onClick={zoomIn}
-                    icon={<RemixIcon name="zoom-in-line" size={15} />}
+                    icon={<RiZoomInLine size={15} />}
                   />
                 </div>
               )}
@@ -467,11 +467,7 @@ export function MediaPreviewLightbox({
                   disabled={downloadBusy}
                   onClick={() => onDownload(activeItem)}
                 >
-                  <RemixIcon
-                    name={downloadBusy ? 'loader-4-line' : 'download-2-line'}
-                    size={13}
-                    className={downloadBusy ? 'om-sa-deliverable-spin' : undefined}
-                  />
+                  {downloadBusy ? <RiLoader4Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} />}
                   <span>{t('Download')}</span>
                 </Button>
               )}
@@ -486,7 +482,7 @@ export function MediaPreviewLightbox({
                     onOpenInAssets(activeItem.assetId!, activeItem.versionId);
                   }}
                 >
-                  <RemixIcon name="folder-open-line" size={13} />
+                  <RiFolderOpenLine size={13} />
                   <span>{t('Open in Assets')}</span>
                 </Button>
               )}
@@ -500,17 +496,17 @@ export function MediaPreviewLightbox({
                   onOpenArtifactId(activeItem.id);
                 }}
               >
-                <RemixIcon name="external-link-line" size={13} />
+                <RiExternalLinkLine size={13} />
                 <span>{t('Open in Viewer')}</span>
               </Button>
 
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="om-sa-supporting-icon-btn"
                 aria-label={t('Close preview')}
                 title={t('Close preview')}
                 onClick={() => onOpenChange(false)}
-                icon={<RemixIcon name="close-line" size={16} />}
+                icon={<RiCloseLine size={16} />}
               />
             </div>
           </div>
@@ -518,7 +514,7 @@ export function MediaPreviewLightbox({
           <div className="om-sa-lightbox-stage" data-kind={activeItem.kind} data-zoomed={zoom !== 1 || undefined}>
             {failed || !mediaUrl ? (
               <div className="om-sa-lightbox-error" role="alert">
-                <RemixIcon name="error-warning-line" size={24} />
+                <RiErrorWarningLine size={24} />
                 <p>{t(isVideo ? 'Could not load video preview' : 'Could not load image preview')}</p>
                 {mediaUrl && (
                   <Button

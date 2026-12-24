@@ -37,6 +37,8 @@ export interface CloudTrackingBridgeActor {
   readonly clientApp?: V2ClientApp;
   readonly chatId?: string;
   readonly turnId?: string;
+  /** Trusted synthetic patrol request marker; excludes Prometheus business-counter mirroring. */
+  readonly isSynthetic?: boolean;
 }
 
 export interface CloudBridgeWorkCreatedEvent {

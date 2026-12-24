@@ -17,13 +17,19 @@ import {
 import {
   isHostedPackageTarget,
   type HostedPackageTarget,
+  type PilotMediaPolicy,
+  type SuperAgentArtifact,
   type SuperAgentChat,
   type SuperAgentContextTag,
   type SuperAgentMessage,
   type SuperAgentResourceAttachment,
 } from '../../../shared/super-agent.ts';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host.ts';
+import { attachedTvProjectIds } from './attachments.ts';
 import { normalizeGameplayScreenshots, parseGameplayScreenshotPath, type GameCard } from '../../../shared/game-contract.ts';
+import { normalizeDesignScenario, type DesignScenarioId } from '../../../shared/design-project.ts';
 import { projectMountPath, type EntryMode, type ProjectCategory, type ReferenceOwnership } from '../../../shared/agent-projects.ts';
+import { catalogBrandKitId } from './attachments.ts';
 import {
   composerTurnOptions,
   renderTurnContext,
@@ -35,9 +41,25 @@ import {
   type TurnContextProject,
 } from '../../../shared/agent-turn-context.ts';
 import type { ChatProjectRecord } from '../../../src/contracts/agent-chat-projects.ts';
+import {
+  formatTvCanvasSummary,
+  formatTvCanvasTurnContext,
+  TV_CANVAS_CONTEXT_TAG,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  type TvCanvasSummaryInput,
+} from './tv-canvas-summary.ts';
+
+export {
+  formatTvCanvasSummary,
+  formatTvCanvasTurnContext,
+  TV_CANVAS_CONTEXT_TAG,
+  TV_CANVAS_SUMMARY_MAX_BYTES,
+  type TvCanvasSummaryInput,
+};
 
 export const HISTORY_TAG = 'opendesign_compacted_history';
 export const PUBLISH_CONTEXT_TAG = 'opendesign_publish_context';
+export const DESIGN_RUNTIME_GUIDANCE_TAG = 'opendesign_design_runtime_guidance';
 
 export type PilotGame = Pick<
   GameCard,
@@ -53,15 +75,24 @@ function wrap(tag: string, body: string): string {
   return `<${tag}>\n${body}\n</${tag}>`;
 }
 
-type EntryModeContextTag = Pick<SuperAgentContextTag, 'kind'> & { designScenario?: string };
+type EntryModeContextTag = Pick<SuperAgentContextTag, 'kind'> & {
+  optionKey?: string;
+  label?: string;
+  designScenario?: string;
+  designSystemId?: string;
+};
+type EntryModeAttachment = Pick<SuperAgentResourceAttachment, 'kind' | 'id'>;
 type EntryModeMessage = Pick<SuperAgentMessage, 'role'> & {
   mode?: SuperAgentMessage['mode'] | 'poster';
   contextTags?: readonly EntryModeContextTag[];
+  attachments?: readonly EntryModeAttachment[];
 };
 
 export type EntryModeChat = Pick<SuperAgentChat, 'projectKind'> & {
   intent?: SuperAgentChat['intent'] | 'document' | 'poster';
   messages?: readonly EntryModeMessage[];
+  artifacts?: readonly Pick<SuperAgentArtifact, 'kind' | 'url'>[];
+  remote?: Pick<NonNullable<SuperAgentChat['remote']>, 'hasTvProject'>;
 };
 
 const FINE_GRAINED_DESIGN_MODES = new Set<EntryMode>([
@@ -78,10 +109,10 @@ function normalizeIntentToEntryMode(raw: string | undefined): EntryMode | undefi
   switch (raw?.trim().toLowerCase()) {
     case 'game':
       return 'game';
-    case 'video':
     case 'motion':
-    case 'media':
       return 'motion';
+    case 'tv':
+      return 'tv';
     case 'design':
       return 'design';
     case 'slides':
@@ -150,12 +181,19 @@ function designScenarioToEntryMode(scenario: string | undefined): EntryMode | un
   }
 }
 
+function attachmentEntryMode(attachments: readonly EntryModeAttachment[] | undefined): EntryMode | undefined {
+  if (!attachments?.length) return undefined;
+  if (attachedTvProjectIds(attachments as readonly SuperAgentResourceAttachment[]).length > 0) return 'tv';
+  if (attachments.some(att => att.kind === 'motion-project' || att.kind === 'motion-template')) return 'motion';
+  return undefined;
+}
+
 function userMessageEntryMode(message: EntryModeMessage | undefined): EntryMode | undefined {
   if (!message || message.role !== 'user') return undefined;
   const modeTag = message.contextTags?.find(tag => tag.kind === 'mode');
   const fromScenario = designScenarioToEntryMode(modeTag?.designScenario);
   if (fromScenario) return fromScenario;
-  return normalizeIntentToEntryMode(message.mode);
+  return normalizeIntentToEntryMode(message.mode) ?? attachmentEntryMode(message.attachments);
 }
 
 function lastTaggedUserEntryMode(messages: readonly EntryModeMessage[] | undefined): EntryMode | undefined {
@@ -170,7 +208,8 @@ function lastTaggedUserEntryMode(messages: readonly EntryModeMessage[] | undefin
 /**
  * How the user started the conversation (studio or fine-grained composer mode).
  * Preserves fine-grained modes (`slides`, `document`, `poster`, `website`, `visualization`, `coding`, `research`,
- * `image`, `audio`, `brand`) instead of flattening them to `super-agent` or coarse `design`.
+ * `image`, `audio`, `brand`, `tv`) instead of flattening them to `super-agent` or coarse `design`.
+ * Broad `'video'` intent stays neutral `'super-agent'` so L3 routes cleanly across TV, Motion, and Media.
  */
 export function conversationEntryMode(chat: EntryModeChat): EntryMode {
   const kind = chat.projectKind;
@@ -196,8 +235,62 @@ export function conversationEntryMode(chat: EntryModeChat): EntryMode {
   }
   if (intentMode) return intentMode;
 
+  if ((chat.artifacts ?? []).some(artifact => isTvStudioArtifact(artifact))) return 'tv';
+  if (chat.remote?.hasTvProject === true) return 'tv';
+
   if (latestTurnMode) return latestTurnMode;
   return lastTaggedUserEntryMode(chat.messages) ?? 'super-agent';
+}
+
+/**
+ * Determines whether a cloud Pilot conversation belongs to TV Studio across all 4 entry paths:
+ * 1. Explicit TV entry mode (`/studios/tv` launch or `mode: 'tv'`),
+ * 2. Attached `tv-project` resource in the current or prior user messages,
+ * 3. Active/recorded TV canvas artifact on the conversation,
+ * 4. Persisted `chat.remote.hasTvProject` marker set when a `studio="tv"` write tool succeeds mid-turn.
+ */
+export function isTvPilotConversation(
+  chat: EntryModeChat,
+  extraAttachments?: readonly SuperAgentResourceAttachment[],
+): boolean {
+  if (hasTvCanvasProject(chat, extraAttachments)) return true;
+  if (conversationEntryMode(chat) === 'tv') return true;
+  return false;
+}
+
+/**
+ * True when the conversation already has a concrete TV Studio project/canvas context
+ * (persisted `hasTvProject`, attached `tv-project`, or recorded TV canvas artifact) —
+ * distinguishing active TV canvas production sessions from brand-new TV-mode chats
+ * asking for a single standalone audio/reference asset before any canvas exists (OPEND-8432).
+ */
+export function hasTvCanvasProject(
+  chat: EntryModeChat,
+  extraAttachments?: readonly SuperAgentResourceAttachment[],
+): boolean {
+  if (chat.remote?.hasTvProject === true) return true;
+  if (extraAttachments && attachedTvProjectIds(extraAttachments).length > 0) return true;
+  if ((chat.artifacts ?? []).some(artifact => isTvStudioArtifact(artifact))) return true;
+  if ((chat.messages ?? []).some(msg =>
+    msg.role === 'user' && attachedTvProjectIds(msg.attachments as readonly SuperAgentResourceAttachment[] | undefined).length > 0)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Tighten-only paid-media policy guard for TV Studio conversations:
+ * downgrades `'auto'` to `'ask'` so paid media generation always requires human confirmation,
+ * while strictly preserving `'forbid'` (highest precedence) and leaving non-TV conversations untouched.
+ */
+export function tightenMediaPolicyForTv(
+  policy: PilotMediaPolicy,
+  isTv: boolean,
+): PilotMediaPolicy {
+  if (isTv && policy.mode === 'auto') {
+    return { version: 1, mode: 'ask' };
+  }
+  return policy;
 }
 
 /** The composer options the user sent with this turn's message (genre, style, layout and the like). */
@@ -494,6 +587,195 @@ export async function pilotPublishInstructions(
   ].join('\n');
 }
 
+const DESIGN_ENTRY_MODES = new Set<EntryMode>(['design', 'slides', 'document', 'poster', 'website', 'visualization']);
+const SANDBOX_HYGIENE_ENTRY_MODES = new Set<EntryMode>(['image', 'audio', 'motion', 'brand']);
+
+const QUERY_OVER_MANUAL_MODE_AND_IMAGE_ROUTE_RULE =
+  '- **Query Discovery > manual composer selection & `image` dual-route boundary (OPEND-8685)**: Pre-selected GUI mode/scenario chips (`<entry_mode>`, `<option key="mode">`, `<option key="designScenario">`) are default priors only—an explicit deliverable category in the user\'s prompt ALWAYS overrides them (never lock or overwrite the prompt\'s deliverable type with a pre-selected `design` / `prototype` chip). Respect the strict **`image` dual-route boundary**: when the user asks for a standalone poster, cover, key visual, illustration, or image (e.g. magazine promo poster, product visual, store cover) WITHOUT explicitly requesting editable HTML/SVG source or a web page, follow the **media image route**—call `opendesign_capability_run(capabilityId="text-to-image")` directly into `/workspace/projects/_outputs/assets/<ascii-name>`, index via `opendesign_asset_write(action="import", params={ source: "conversation_outputs", path: "assets/<ascii-name>" })`, and present via `opendesign_present(target="artifact", assetId=...)` (NEVER create a `studio="design"` HTML project / `index.html` or wrap the generated image in an HTML frame). Only create an editable HTML/SVG poster project (`scenario="poster"`) when the user explicitly requests editable HTML/SVG source code or interactive web layout.';
+
+const CAPABILITY_RUN_SCHEMA_RULE =
+  'For `opendesign_capability_run`, inspect `opendesign_discover(target="models", action="describe")` first and pass ONLY exact model IDs, parameter keys, and enum values returned verbatim by `opendesign_discover` (never guess unverified aliases, unlisted `aspect_ratio` values, or guessed pixel strings; when passing `parameters.output`, use ONLY an exact published `{ aspect_ratio, resolution }` combination listed by `opendesign_discover`); the ONLY valid top-level fields are `requestId`, `capabilityId`, `model`, `modality`, `mode`, `prompt`, `parameters`, `options`, `sourcePath`, `references`, `filename`, `dryRun` — put ALL model-specific options (`aspect_ratio`, `size`, `output`, `resolution`, `duration`, `format`, etc.) INSIDE `parameters: { ... }` (NEVER as top-level fields, and never pass `params`, `note`, `output_name`, `output_format`, or `projectId` at top-level; if ≥ 2 writable projects are mounted, qualify `filename` as `"projects/<projectId>/assets/<name>"`), keep `model` at top-level (NOT inside `parameters`), and inside `parameters` treat `size`, `output`, and `aspect_ratio`+`resolution` as strictly mutually exclusive (choose ONLY ONE sizing form). Use paid raster generation for key visuals and artwork requested by the brief; prefer crisp inline SVG/CSS for UI icons, badges, and decorative chrome rather than generating unnecessary raster jobs.';
+
+const MOTION_MCP_SCHEMA_RULE =
+  'For `studio="motion"`, `opendesign_project_write(action="create")` requires `requestId`, `title`, and `requirements` and forbids `projectId`; `opendesign_file_write(action="write", studio="motion", projectId=...)` ALWAYS requires `action`, `projectId` (put `projectId` right next to `action`; cloud defaults `studio="motion"`), `expectedRevision`, and `expectedVersionId` — **omit `requestId`** on both `opendesign_file_write` and `opendesign_studio_action(action="export")` (cloud synthesizes a payload-scoped key automatically; never reuse manual labels across edits or exports); `opendesign_project_read` always requires `action` (`"list"|"get"|"versions"`); cloud Motion projects are NOT mounted on `/workspace/` disk (never call `edit` on Motion files); `opendesign_asset_write` paths MUST start with `assets/` (e.g. `assets/clip.mp4`); `opendesign_catalog(kind="craft")` belongs only to `studio="design"`; run `lint` before calling `opendesign_studio_action(studio="motion", action="export")` and avoid redundant back-to-back cloud MP4 re-exports; poll `opendesign_project_read(studio="motion", action="get", projectId=..., exportJobId=...)` concisely without long `bash sleep` + `ffmpeg` frame-extract loops, and call `opendesign_present(target="artifact", studio="motion", projectId=...)` once export completes cleanly.';
+
+const EXTERNAL_URL_FETCH_RULE =
+  'For external URLs or web-clone briefs, run at most ONE quick `bash` probe (≤ 8s) — if the target host is unreachable, timed out, or blocked (403/521/522/timeout), STOP network probing immediately (never loop retries through `allorigins`, `codetabs`, `corsproxy`, or `dns.google`) and design a complete high-craft original page inspired by the brand/brief.';
+
+const SANDBOX_PARALLEL_BATCH_RULE =
+  'Batch independent `read` calls or independent `write` calls for distinct files cleanly when appropriate, run dependent `edit`/`bash` checks in a subsequent turn, never combine `opendesign_project_write(action="create")` with `bash` in the same parallel tool batch (dynamic mounting can collide with an active shell command with `mount_conflict`), and avoid stacking multiple slow `bash` commands in one batch.';
+
+/**
+ * Resolves the explicit Design Studio HTML scenario (`live-artifact`, `mobile-app`, `webgl`, etc.)
+ * from the current turn's mode tag, falling back to the latest tagged user turn in the conversation.
+ */
+export function resolveTurnDesignScenario(
+  chat: EntryModeChat,
+  turnUserMessage?: EntryModeMessage,
+): DesignScenarioId | undefined {
+  const fromMessage = (msg: EntryModeMessage | undefined): DesignScenarioId | undefined => {
+    if (!msg || msg.role !== 'user') return undefined;
+    const modeTag = msg.contextTags?.find(tag => tag.kind === 'mode');
+    return normalizeDesignScenario(modeTag?.designScenario);
+  };
+  const direct = fromMessage(turnUserMessage);
+  if (direct) return direct;
+  const messages = chat.messages;
+  if (!messages?.length) return undefined;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const resolved = fromMessage(messages[i]);
+    if (resolved) return resolved;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves catalog Design System IDs selected on a turn from BOTH `brand-kit` attachments
+ * (`catalog:<id>` / `design-system:<id>`) and toolbar `designSystemId` composer context tags
+ * (preferring the exact `designSystemId` slug, with a catalog lookup fallback for legacy label-only tags).
+ */
+export function resolveTurnDesignSystemIds(
+  message: EntryModeMessage | undefined,
+  resolveSystemId?: (raw: string) => string | undefined,
+): string[] {
+  if (!message) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (raw: string | undefined) => {
+    const trimmed = raw?.trim();
+    if (!trimmed) return;
+    const resolved = resolveSystemId ? (resolveSystemId(trimmed) ?? trimmed) : trimmed;
+    if (!resolved || seen.has(resolved)) return;
+    seen.add(resolved);
+    out.push(resolved);
+  };
+  for (const item of message.attachments ?? []) {
+    if (item.kind !== 'brand-kit') continue;
+    push(catalogBrandKitId(item.id));
+  }
+  for (const tag of message.contextTags ?? []) {
+    if (tag.optionKey !== 'designSystemId') continue;
+    if (typeof tag.designSystemId === 'string' && tag.designSystemId.trim()) {
+      push(tag.designSystemId);
+    } else if (typeof tag.label === 'string' && tag.label.trim()) {
+      const matched = resolveSystemId?.(tag.label);
+      if (matched) push(matched);
+    }
+  }
+  return out;
+}
+
+export function pilotDesignRuntimeGuidance(params: {
+  entryMode: EntryMode;
+  designScenario?: DesignScenarioId;
+  hasWritableDesignProject: boolean;
+  hasReadOnlyDesignProject: boolean;
+  hasGameProject?: boolean;
+  hasPublishInstructions?: boolean;
+  activeDesignAccess?: 'rw' | 'ro';
+  activeDesignProjectId?: string;
+  activeDesignTitle?: string;
+  isFollowUpTurn: boolean;
+  isSlidesDeck: boolean;
+  attachedTemplateIds: readonly string[];
+  attachedDesignSystemIds?: readonly string[];
+}): string | undefined {
+  const attachedDesignSystemIds = params.attachedDesignSystemIds ?? [];
+  const isDesignTurn =
+    DESIGN_ENTRY_MODES.has(params.entryMode)
+    || Boolean(params.designScenario)
+    || params.hasWritableDesignProject
+    || params.hasReadOnlyDesignProject
+    || params.attachedTemplateIds.length > 0
+    || attachedDesignSystemIds.length > 0;
+  if (!isDesignTurn && SANDBOX_HYGIENE_ENTRY_MODES.has(params.entryMode)) {
+    return [
+      `- **Cloud sandbox path & tools rule**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects paths outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (the parent \`/workspace/projects/\` mount is read-only; \`_outputs\` only exists when listed in \`<outputs>\` — when mounted writable, save standalone media that will be indexed via \`opendesign_asset_write\` under \`/workspace/projects/_outputs/assets/<ascii-name>\` using pure-ASCII filenames, and index with \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` WITHOUT \`projectId\`). Whenever \`bash\` (\`ffmpeg\`, \`node -e\`, etc.) creates a temporary resized preview or extracted frame that you plan to inspect with \`read\`, save it directly inside \`/workspace/projects/_outputs/\` (or \`<mounted-project>/assets/\`), inspect it there with \`read\`, and delete the temp copy before finishing; read uploaded user reference files directly inside \`/workspace/refs/_attachments/\`. ${SANDBOX_PARALLEL_BATCH_RULE} Python in this sandbox does not have \`PIL\` or \`numpy\`; use \`node -e\` or \`ffmpeg\`. ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE}`,
+    ].join('\n');
+  }
+  if (!isDesignTurn && params.entryMode === 'super-agent' && !params.hasGameProject && !params.hasPublishInstructions) {
+    return [
+      '- **Non-creation questions & consultation**: If the user is simply greeting, asking what you can do, or asking for planning/scoping advice before requesting a concrete deliverable, answer directly without creating any project or running sandbox tools.',
+      QUERY_OVER_MANUAL_MODE_AND_IMAGE_ROUTE_RULE,
+      '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes. Never call `prototype_verify` or launch `/usr/bin/chromium` / Playwright / `fc-list` loops.',
+      '- **When building HTML/CSS/JS deliverables (prototype, website, dashboard, slide deck, document, HTML poster, or WebGL)**: Your VERY FIRST creation call MUST be `opendesign_project_write(action="create", studio="design", requestId=<unique>, title=<concise title>, scenario=<matching scenario>)`, then write all deliverable files inside the returned `/workspace/projects/<projectId>/` mount directory and present with `opendesign_present(target="artifact", studio="design", projectId=...)`. NEVER write `index.html`, `style.css`, `app.js`, or web project files into `/workspace/projects/_outputs/`, never stop on the starter placeholder, and never frame the main deliverable via `<iframe src="./...">`. Split CSS/JS cleanly into modular `./assets/` files (avoiding bloated monolithic dumps in one tool call), make targeted `edit` fixes when needed without entering unbounded polish loops, and run **at most ONE** fast `node -e` static check (<3s) before calling `opendesign_present`. In-app Cloud Preview runs offline (strict CSP: no external CDN scripts/stylesheets/images and no `eval()`/`new Function()` — use system font stacks, inline SVG, local `./assets/...`, and vanilla JS/DOM). Keep above-the-fold elements visible (`opacity: 1`), add `[hidden] { display: none !important; }`, and for fixed-pixel 16:9 slide decks or posters never wrap `#stage` in `display: grid; place-items: center` with `transform: scale(...)` (use fluid `aspect-ratio` or `position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(...)`). For Design projects, `opendesign_project_write` ONLY supports `action="create"`.',
+      `- **Cloud sandbox path & tools rule**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects paths outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (when \`_outputs\` is mounted writable in \`<outputs>\`, save indexable standalone media under \`/workspace/projects/_outputs/assets/<ascii-name>\` using pure-ASCII filenames and index with \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` WITHOUT \`projectId\`; save temporary \`bash\`/\`ffmpeg\` inspection previews inside \`/workspace/projects/_outputs/\` or \`<mounted-project>/assets/\`, inspect with \`read\`, and delete before finishing; read uploaded files inside \`/workspace/refs/_attachments/\`). Shell is POSIX \`/bin/sh\` (no \`curl\`, no \`file\`, no \`time\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`). ${EXTERNAL_URL_FETCH_RULE} ${SANDBOX_PARALLEL_BATCH_RULE} ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE} Never print raw \`/workspace/...\` sandbox paths in user-facing replies.`,
+    ].join('\n');
+  }
+  if (!isDesignTurn) return undefined;
+
+  const isActiveReadOnly =
+    params.activeDesignAccess === 'ro'
+    || (params.hasReadOnlyDesignProject && !params.hasWritableDesignProject && params.activeDesignAccess !== 'rw');
+
+  if (isActiveReadOnly) {
+    const targetDesc = params.activeDesignTitle && params.activeDesignProjectId
+      ? ` ("${params.activeDesignTitle}", id \`${params.activeDesignProjectId}\`)`
+      : params.activeDesignProjectId
+        ? ` (id \`${params.activeDesignProjectId}\`)`
+        : '';
+    return [
+      `- **Read-only Design project (HARD GUARDRAIL)**: The targeted Design project${targetDesc} is mounted read-only (\`writable="false"\`, e.g., an imported archived project or another teammate's shared team project). NEVER attempt to overwrite it, and **NEVER fall back to editing a different writable project mounted in this conversation** unless the user explicitly names that other project. Explain clearly that this project is read-only and instruct the user to click **Fork** (or ask you to create a brand-new editable copy) before applying changes.`,
+      '- **Cloud sandbox rules**: Batch independent `read` calls in one turn if inspecting multiple files, avoid stacking slow `bash` commands, and do NOT call `prototype_verify` or launch headless Chromium.',
+    ].join('\n');
+  }
+
+  const targetScenario: DesignScenarioId =
+    params.designScenario
+    ?? (params.isSlidesDeck || params.entryMode === 'slides'
+      ? 'deck'
+      : params.entryMode === 'document'
+        ? 'document'
+        : params.entryMode === 'poster'
+          ? 'poster'
+          : params.entryMode === 'visualization'
+            ? 'live-artifact'
+            : 'prototype');
+  const createCallExtras = [
+    ...(params.attachedTemplateIds.length > 0 ? [`, templateId="${params.attachedTemplateIds[0]}"`] : []),
+    ...(attachedDesignSystemIds.length > 0 ? [`, designSystemId="${attachedDesignSystemIds[0]}"`] : []),
+  ].join('');
+  const lines: string[] = [
+    ...(!params.hasWritableDesignProject
+      ? [
+          QUERY_OVER_MANUAL_MODE_AND_IMAGE_ROUTE_RULE,
+          `- **Create & mount a Design project FIRST (HARD RULE)**: 0 writable Design projects are currently mounted in this conversation. Only when the user's prompt actually calls for an HTML/CSS/JS/data deliverable (dashboard, live artifact, interactive prototype, mobile app, slide deck, document, explicitly requested editable HTML poster, website clone, or WebGL scene — NOT a standalone raster poster/cover/image or non-Design media request), your VERY FIRST creation call MUST be \`opendesign_project_write(action="create", studio="design", requestId=<unique>, title=<concise title>, scenario="${targetScenario}"${createCallExtras})\`, then write all deliverable files inside the returned \`/workspace/projects/<projectId>/\` mount directory and present with \`opendesign_present(target="artifact", studio="design", projectId=...)\`. NEVER write \`index.html\`, \`style.css\`, \`app.js\`, \`data.json\`, or web/dashboard project files into \`/workspace/projects/_outputs/\` — \`_outputs\` is ONLY for loose standalone media/temp files and produces NO preview card or Design Studio project.`,
+        ]
+      : []),
+    '- **Runtime precedence (cloud sandbox hard rule)**: This runtime guidance OVERRIDES Skill / Task Profile browser-screenshot verification loops. In this cloud sandbox, `prototype_verify` and headless `/usr/bin/chromium` routinely time out (`browserType.launch: Timeout 12000ms exceeded`) and waste 5–10 minutes. Never call `prototype_verify`.',
+    '- **Complete delivery, modular writes & offline-first preview**: Never stop right after `opendesign_project_write(action="create")` with only the starter placeholder `index.html`. Always write the main deliverable directly into root `index.html` (and split CSS/JS cleanly into modular `./assets/` files) — NEVER place the main deliverable in a sibling `poster.html`/`product-copy.html` and frame it via `<iframe src="./...">` (offline CSP blocks local `<iframe>` framing and blanks the preview). Prefer concise data-driven JS modules over sprawling monolithic dumps in a single tool call, read exact lines before making targeted `edit` patches so `oldText` matches verbatim, and once the files parse cleanly avoid unbounded polish loops before calling `opendesign_present`. In-app Cloud Preview runs offline (`connect-src \'none\'`, `script-src \'unsafe-inline\' blob:` — external CDN `<script>`, `<link rel="stylesheet">` such as `fonts.googleapis.com` / `unpkg.com`, external image URLs, AND `eval()` / `new Function()` are all blocked by CSP): use crisp system font stacks, inline SVG icons, local project files (`./assets/...`), and zero-build vanilla JS/DOM rendering only (NEVER bundle runtime-compiled template frameworks like `vue.global*.js` with `template:` strings, Babel standalone, or Handlebars, which throw `EvalError` and blank the preview). When editing an existing project, preserve its existing entry file type (e.g. `.md` or `index.html`). For Design projects, `opendesign_project_write` ONLY supports `action="create"` (never call `update`, `update_meta`, or `set_status` — edit mounted files directly and call `opendesign_present`), and never pass the `_outputs` folder ID to `opendesign_project_read`. Never print raw `/workspace/...` sandbox paths in user-facing replies.',
+  ];
+  if (params.attachedTemplateIds.length > 0) {
+    lines.push(
+      `- **Attached template ready**: Pass \`templateId="${params.attachedTemplateIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="templates")\` first.`,
+    );
+  }
+  if (attachedDesignSystemIds.length > 0) {
+    lines.push(
+      `- **Attached design system ready**: Pass \`designSystemId="${attachedDesignSystemIds[0]}"\` directly to \`opendesign_project_write(action="create", studio="design", ...)\` — do NOT browse \`opendesign_catalog(kind="design_systems")\` first.`,
+    );
+  }
+  if (params.isFollowUpTurn && params.hasWritableDesignProject) {
+    lines.push(
+      `- **Fast follow-up edits**: For targeted edits (copy, badge, button label, color, typography, or single-section adjustments), edit mounted project files in place (batch related edits instead of 10+ tiny patch loops), never call \`write\`/\`read\`/\`edit\` on \`/tmp/*\` (once a writable project is mounted, \`/workspace/projects/_outputs/\` is read-only/moved to \`/workspace/refs/_outputs/\`, so keep any temp inspection files directly inside \`<mounted-project>/assets/\` instead of \`/workspace/projects/_outputs/\` and remove them before finishing). ${SANDBOX_PARALLEL_BATCH_RULE} Shell is POSIX \`/bin/sh\` (no \`time\` builtin, no \`curl\`, no \`file\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`), run **at most ONE** quick static check (\`node -e\`, <2s — never 5–30 sequential \`bash\` loops), call \`opendesign_present\`, and finish immediately — do NOT call \`prototype_verify\` or launch headless Chromium. ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE}`,
+    );
+  } else {
+    lines.push(
+      `- **Fast static verification & sandbox hygiene (no Chromium / jsdom / bash harness loops)**: Never call \`write\` or \`read\` on \`/tmp/*\` (the harness rejects any path outside \`/workspace/...\` with \`路径超出工程目录\`) and NEVER run \`mkdir\` on \`/workspace/projects/_outputs\` itself (the root \`/workspace/projects/\` mount is read-only for \`mkdir\`; \`_outputs\` only exists when mounted writable in \`<outputs>\`, where indexable standalone media MUST use pure-ASCII filenames under \`/workspace/projects/_outputs/assets/<ascii-name>\`; read uploaded/library files inside \`/workspace/refs/_attachments/\`, read-only projects inside \`/workspace/refs/<projectId>/\`, and writable project files inside \`/workspace/projects/<projectId>/\`; whenever \`bash\`/\`ffmpeg\` creates a temporary preview or extracted frame to inspect with \`read\`, save it directly inside \`/workspace/projects/_outputs/\` or \`<mounted-project>/assets/\` instead of \`/tmp/\`, inspect it there, and remove the temp copy before finishing). ${SANDBOX_PARALLEL_BATCH_RULE} Shell is POSIX \`/bin/sh\` (no bash arrays/process substitution, no \`curl\`, no \`file\`, no \`time\`); Python has no \`PIL\` or \`numpy\` (use \`node -e\` or \`ffmpeg\`, noting sandbox \`ffmpeg\` cannot decode \`.svg\` files). ${EXTERNAL_URL_FETCH_RULE} ${CAPABILITY_RUN_SCHEMA_RULE} ${MOTION_MCP_SCHEMA_RULE} For \`studio="game"\` projects in cloud sandbox, save \`assets/cover.png\` inside the mounted project BEFORE calling \`opendesign_studio_action(studio="game", action="capture_cover")\`. Avoid submitting multiple concurrent \`image-edit\` calls referencing the same newly-generated Design project image, and avoid looping \`opendesign_job_read(action="wait_all")\` indefinitely when a media job stalls without progress — cancel stalled jobs via \`opendesign_job_write(action="cancel")\` and switch to another available model returned by \`opendesign_discover\` or clean inline SVG/CSS artwork. For standalone raster posters/covers, use \`opendesign_capability_run(capabilityId="text-to-image")\` and present the indexed raster image via \`opendesign_present(target="artifact", assetId=...)\` — NEVER wrap a standalone requested poster/image inside an HTML Design project (only deliver editable HTML posters via \`opendesign_present(target="artifact", studio="design", projectId=...)\` when the user explicitly asks for editable HTML/SVG source), NEVER launch \`/usr/bin/chromium\` or \`chromium\` to render/screenshot PNGs or run multi-pass \`_review/*.jpg\` loops, and NEVER claim PNG/PDF/PPTX files were delivered unless you indexed them via \`opendesign_asset_write(action="import", ...)\` (for a mounted project pass \`params={ projectId, path: "assets/<ascii-name>" }\`; for standalone \`_outputs\` pass \`params={ source: "conversation_outputs", path: "assets/<ascii-name>" }\` with NO \`projectId\` — pure-ASCII filenames under \`assets/\` only) AND presented them with \`opendesign_present(target="artifact", assetId=...)\`. Do NOT probe \`jsdom\`/\`playwright\`, do NOT download fonts over the network via \`bash\`, do NOT write \`/tmp/harness.js\` or fake-DOM click simulators, and do NOT run 5–20 sequential \`bash\` contrast/audit/sed loops — verify with **at most ONE** fast \`node -e\` static integrity check (<3s: every local \`<script src>\` / \`<link href>\` / \`<img src>\` exists on disk, balanced HTML/CSS braces, JS parses cleanly), call \`opendesign_present\`, and **finish immediately**. Do NOT call \`prototype_verify\` or launch \`/usr/bin/chromium\` / Playwright / \`fc-list\` loops.`,
+    );
+  }
+  if (params.isSlidesDeck || params.entryMode === 'slides') {
+    lines.push(
+      '- **16:9 split-pane & paused-scripts Deck layout**: Slides are displayed in both a narrow split-pane (~760×700) and a script-paused Speaker Notes mode. NEVER wrap a fixed `1920×1080` `#stage` in `display: grid; place-items: center` with `transform-origin: center` (it pushes slides off-screen to the bottom-right). Size slides fluidly (`aspect-ratio: 16 / 9; width: min(100vw, 177.78vh); height: min(100vh, 56.25vw); margin: auto;` with `cqw`/responsive typography) OR use `position: fixed; left: 50%; top: 50%; transform-origin: center; transform: translate(-50%, -50%) scale(...)` so slides stay centered without clipping at any viewport size.',
+    );
+  } else {
+    lines.push(
+      '- **Visibility, `[hidden]` & fixed-stage Deck/Poster safety**: Keep above-the-fold and near-fold elements visible (`opacity: 1`) on initial load, always include `[hidden] { display: none !important; }` when styling banners/modals/fallbacks with `display: flex` or `grid`, and for ANY fixed-pixel 16:9 slide deck (`1920×1080`) or fixed-pixel poster (`1080×1440`, `1080×1920`, etc.), NEVER wrap the `#stage`/`.stage` in `display: grid; place-items: center` with `transform: scale(...)` (it pushes the canvas halfway off-screen — use fluid `aspect-ratio` or `position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(...)`).',
+    );
+  }
+  return lines.join('\n');
+}
+
 export type PilotInputParts = {
   /** The user's message exactly as sent. */
   text: string;
@@ -501,20 +783,32 @@ export type PilotInputParts = {
   attachments?: string;
   /** Server-generated instructions for this publish turn. */
   publishInstructions?: string;
+  /** Server-generated runtime guardrails for Design Studio turns. */
+  designGuidance?: string;
   /** The turn's `<opendesign_turn_context>` block. */
   turnContext?: string;
+  /** Optional compact TV canvas summary (<= 250 UTF-8 bytes); fail-open when no TV canvas is attached. */
+  tvCanvas?: TvCanvasSummaryInput | string | null;
+  tvAdaptation?: string;
   /** Summary of the earlier conversation; only for a new Pilot session. */
   summary?: string;
 };
 
 /** The text sent as one Pilot input. */
-export function buildPilotInput({ text, attachments, turnContext, publishInstructions, summary }: PilotInputParts): string {
+export function buildPilotInput({ text, attachments, turnContext, tvCanvas, tvAdaptation, publishInstructions, designGuidance, summary }: PilotInputParts): string {
   const blocks = [stripNul(text)];
   if (attachments) blocks.push(stripNul(attachments));
   if (turnContext) blocks.push(stripNul(turnContext));
+  const tvBlock = formatTvCanvasTurnContext(tvCanvas);
+  if (tvBlock) blocks.push(tvBlock);
+  if (tvAdaptation) blocks.push(wrap('opendesign_tv_adaptation', tvAdaptation));
   const publish = stripNul(publishInstructions ?? '').trim();
   if (publish) {
     blocks.push(publish.startsWith(`<${PUBLISH_CONTEXT_TAG}>`) ? publish : wrap(PUBLISH_CONTEXT_TAG, publish));
+  }
+  const design = stripNul(designGuidance ?? '').trim();
+  if (design) {
+    blocks.push(design.startsWith(`<${DESIGN_RUNTIME_GUIDANCE_TAG}>`) ? design : wrap(DESIGN_RUNTIME_GUIDANCE_TAG, design));
   }
   const history = stripNul(summary ?? '').trim();
   if (history) {

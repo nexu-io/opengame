@@ -11,10 +11,10 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tab, Tabs, TabsList } from '../components/ui/Tabs';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { scenarioClient } from './scenarioClient';
 import { scenarioCover } from './scenarioCovers';
 import { makeScenarioRequestId } from './useScenarioRun';
+import { RiAddLine, RiArrowGoBackLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiErrorWarningLine, RiLoader4Line } from 'open-design-ui/icons';
 
 const RUN_HISTORY_KEEP_LATEST = 5;
 const RUN_HISTORY_PAGE_SIZE = 12;
@@ -298,9 +298,9 @@ export function ScenarioRunHistoryDialog({
             <div className="om-scenario-history-dialog-head-actions">
               <Button
                 variant="primary"
-                size="sm"
+                size="xs"
                 type="button"
-                icon={<RemixIcon name="add-line" size={14} />}
+                icon={<RiAddLine size={14} />}
                 onClick={() => {
                   onOpenChange(false);
                   void onNewRun();
@@ -310,10 +310,10 @@ export function ScenarioRunHistoryDialog({
               </Button>
               <IconButton
                 variant="ghost"
-                size="sm"
+                size="xs" className="size-ctl-sm"
                 type="button"
                 aria-label={t('Close')}
-                icon={<RemixIcon name="close-line" size={18} />}
+                icon={<RiCloseLine size={18} />}
                 onClick={() => onOpenChange(false)}
               />
             </div>
@@ -349,10 +349,10 @@ export function ScenarioRunHistoryDialog({
             {view === 'active' && olderToTidy.length > 0 && (
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
                 type="button"
                 loading={tidying}
-                icon={<RemixIcon name="delete-bin-line" size={14} />}
+                icon={<RiDeleteBinLine size={14} />}
                 onClick={() => void handleTidyOlder()}
               >
                 {t('Keep latest {count}', { count: RUN_HISTORY_KEEP_LATEST })}
@@ -369,9 +369,9 @@ export function ScenarioRunHistoryDialog({
               </div>
             ) : error ? (
               <div className="om-scenario-runs-error" role="alert">
-                <RemixIcon name="error-warning-line" size={18} />
+                <RiErrorWarningLine size={18} />
                 <span>{error}</span>
-                <Button variant="secondary" size="sm" type="button" onClick={() => void loadRuns(0, false)}>
+                <Button variant="secondary" size="xs" type="button" onClick={() => void loadRuns(0, false)}>
                   {t('Retry')}
                 </Button>
               </div>
@@ -431,7 +431,7 @@ export function ScenarioRunHistoryDialog({
                           )}
                           {item.pendingJobs > 0 && (
                             <span className="om-badge" data-active="true">
-                              <RemixIcon name="loader-4-line" size={12} className="om-scenario-spin" />
+                              <RiLoader4Line size={12} className="om-scenario-spin" />
                               {t('{count} running', { count: item.pendingJobs })}
                             </span>
                           )}
@@ -458,7 +458,7 @@ export function ScenarioRunHistoryDialog({
                             {!isCurrent && (
                               <Button
                                 variant="secondary"
-                                size="sm"
+                                size="xs"
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => {
@@ -471,32 +471,32 @@ export function ScenarioRunHistoryDialog({
                             )}
                             <IconButton
                               variant="ghost"
-                              size="sm"
+                              size="xs" className="size-ctl-sm"
                               type="button"
                               disabled={isBusy}
                               aria-label={t('Rename draft')}
                               title={t('Rename draft')}
-                              icon={<RemixIcon name="edit-line" size={15} />}
+                              icon={<RiEditLine size={15} />}
                               onClick={() => beginRename(item)}
                             />
                             <IconButton
                               variant="ghost"
-                              size="sm"
+                              size="xs" className="size-ctl-sm"
                               type="button"
                               disabled={isBusy}
                               aria-label={t('Archive draft')}
                               title={t('Archive draft')}
-                              icon={<RemixIcon name="delete-bin-line" size={15} />}
+                              icon={<RiDeleteBinLine size={15} />}
                               onClick={() => void handleSetArchived(item, true)}
                             />
                           </>
                         ) : (
                           <Button
                             variant="secondary"
-                            size="sm"
+                            size="xs"
                             type="button"
                             disabled={isBusy}
-                            icon={<RemixIcon name="arrow-go-back-line" size={14} />}
+                            icon={<RiArrowGoBackLine size={14} />}
                             onClick={() => void handleSetArchived(item, false)}
                           >
                             {t('Restore')}
@@ -513,7 +513,7 @@ export function ScenarioRunHistoryDialog({
               <div className="om-scenario-runs-more">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   loading={loadingMore}
                   onClick={() => void loadRuns(nextOffset, true)}

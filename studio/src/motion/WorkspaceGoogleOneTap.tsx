@@ -1,4 +1,6 @@
 import { buildLoginUrl, getHostedAccountState, useAccountSummary } from './AccountSettings';
+import { navigateToHostedLogin } from './accountLogin';
+import { clearAuthReturnExpectation } from './authRecoveryStore';
 import { useRef, useCallback } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { MotionGoogleOneTap, type RegisteredLoginErrorCode } from './googleOneTap';
@@ -50,11 +52,7 @@ export function WorkspaceGoogleOneTap({
           label: t('Go to sign in'),
           onClick: () => {
             const loginUrl = buildLoginUrl(undefined, reportSignInClick('onetap_prompt', 'onetap_prompt'));
-            if (navigateToLogin) {
-              navigateToLogin(loginUrl);
-            } else {
-              window.location.assign(loginUrl);
-            }
+            void navigateToHostedLogin(loginUrl, { hookId: 'onetap_prompt', onNavigate: navigateToLogin });
           },
         },
       );
@@ -62,6 +60,7 @@ export function WorkspaceGoogleOneTap({
     [dismissToast, showToast, t, navigateToLogin],
   );
   const handleOneTapSuccess = useCallback(() => {
+    clearAuthReturnExpectation();
     if (oneTapErrorToastIdRef.current !== null) {
       dismissToast(oneTapErrorToastIdRef.current);
       oneTapErrorToastIdRef.current = null;

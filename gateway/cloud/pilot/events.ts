@@ -20,6 +20,18 @@ import {
 } from './media-event-metadata.ts';
 export { resolvePilotRemoteMediaEndpoint, type PilotMediaJobState };
 import { outputsRelativePath } from '../shelf/outputs.ts';
+import { classifyPaidMediaApprovalError } from './approval-errors.ts';
+import {
+  createTvStudioTurnPolicy,
+  isForbiddenPost402TvToolCall,
+  isInsufficientBalanceToolFailure,
+  isTvWriteToolCall,
+  normalizePilotToolName,
+  tvDisplayOutput,
+  SHELL_PROGRESS_TOOLS,
+} from './tv-policy.ts';
+
+export { isForbiddenPost402TvToolCall, isInsufficientBalanceToolFailure, isTvWriteToolCall };
 
 export type PilotEventSink = (event: AgentRunEvent) => Promise<void> | void;
 
@@ -101,17 +113,7 @@ const PILOT_MEDIA_TOOLS = new Set([
 /** Pilot's v1 timeline exposes error text, not the tool's internal result details. */
 function mediaPolicyBlock(event: SettledOf<'tool'>, output: unknown): string | undefined {
   if (!PILOT_MEDIA_TOOLS.has(event.name) || event.outcome === 'ok') return undefined;
-  const code = output && typeof output === 'object' && 'code' in output
-    ? output.code
-    : /^(?:\[media_error:permission_denied\]\s*)?(paid_media_forbidden|paid_media_approval_unavailable)\b/i.exec(event.text.trim())?.[1];
-  const normalized = typeof code === 'string' ? code.toLowerCase() : undefined;
-  if (normalized === 'paid_media_forbidden') {
-    return 'Paid media generation is disabled for this message. No paid media request was sent.';
-  }
-  if (normalized === 'paid_media_approval_unavailable') {
-    return 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
-  }
-  return undefined;
+  return classifyPaidMediaApprovalError(output, event.text)?.summary;
 }
 
 const MEDIA_FILE = /^assets\/(?:[^/\0]+\/)*[^/\0]+$/;
@@ -358,8 +360,6 @@ function isStructuredProgressText(text: string): boolean {
   if (!trimmed) return false;
   return trimmed.startsWith('{') || trimmed.startsWith('[');
 }
-
-const SHELL_PROGRESS_TOOLS = new Set(['bash', 'shell', 'exec', 'run_command', 'commandexecution', 'command_execution']);
 
 /**
  * True when Pilot's draft ToolProgress.text is safe to show as a temporary single-line title.
@@ -638,6 +638,28 @@ export type PilotTranslatorContext = {
   outputsFileUrl?: PilotOutputsFileUrl;
   /** Called whenever Pilot emits live media job creation, progress, or completion updates. */
   onMediaJobs?: (jobs: readonly PilotMediaJobUpdate[], source: 'started' | 'progress' | 'finished') => Promise<void> | void;
+  /** Dynamically reports whether this conversation is a TV Studio conversation. */
+  isTvConversation?: () => boolean;
+  /** Dynamically reports whether this conversation already has an active TV project/canvas (OPEND-8432). */
+  hasTvCanvasProject?: () => boolean;
+  /** Immutable paid-media policy mode sent to Pilot for the active turn (`'auto' | 'ask' | 'forbid'`). */
+  activeMediaPolicyMode?: 'auto' | 'ask' | 'forbid';
+  /** Restored across reconnect/restart when this `'auto'` turn already touched a TV project mid-turn. */
+  initialTvMidTurnAutoGuard?: boolean;
+  /** Called immediately when any `studio="tv"` write tool succeeds so the conversation persists `hasTvProject`. */
+  onTvProjectTouched?: () => Promise<void> | void;
+  /** Called when a TV conversation attempts paid media or programmatic synthesis after an HTTP 402 balance failure. */
+  onTvBalanceCircuitBreak?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
+  /**
+   * Called when a neutral `'auto'` turn creates/mutates a TV project mid-turn and then attempts direct paid media
+   * (`opendesign_capability_run` / `generate_media`) in the same turn before `'ask'` policy takes effect.
+   */
+  onTvMidTurnAutoMediaGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
+  /**
+   * Called when a TV canvas session in `'ask'` (or non-`'auto'`) mode attempts to bypass `stage_produce`
+   * by invoking direct standalone media generation (`generate_media` / `opendesign_capability_run`) (OPEND-8432).
+   */
+  onTvCanvasBypassGuard?: (detail: { tool: string; reason: string }) => Promise<boolean | void> | boolean | void;
 };
 
 /** The conversation message that shows a turn's reply number `index`. */
@@ -673,6 +695,16 @@ export function createPilotEventTranslator(
   const lastMediaProgressSig = new Map<string, string>();
   /** Dynamically discovered gameId when a turn creates or duplicates a game mid-turn. */
   let discoveredGameId: string | undefined;
+  const tvPolicy = createTvStudioTurnPolicy({
+    isTvConversation: context.isTvConversation,
+    hasTvCanvasProject: context.hasTvCanvasProject,
+    activeMediaPolicyMode: context.activeMediaPolicyMode,
+    initialTvMidTurnAutoGuard: context.initialTvMidTurnAutoGuard,
+    onTvProjectTouched: context.onTvProjectTouched,
+    onTvBalanceCircuitBreak: context.onTvBalanceCircuitBreak,
+    onTvMidTurnAutoMediaGuard: context.onTvMidTurnAutoMediaGuard,
+    onTvCanvasBypassGuard: context.onTvCanvasBypassGuard,
+  });
   const mountedGames = new Set<string>();
   const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
 
@@ -747,8 +779,11 @@ export function createPilotEventTranslator(
     for (const tool of tools) {
       const safeTitle = tool.text && isSafeDraftToolTitle(tool.name, tool.text) ? clip(tool.text) : undefined;
       await startTool(tool.callId, tool.name, safeTitle);
-      if (PILOT_MEDIA_TOOLS.has(tool.name)) {
-        const updates = extractMediaProgressUpdates(tool, gameId, callArgs.get(tool.callId), context.outputsFileUrl);
+      const draftToolLower = normalizePilotToolName(tool.name);
+      const draftArgs = callArgs.get(tool.callId);
+      await tvPolicy.onDraftTool(tool.name, draftArgs);
+      if (PILOT_MEDIA_TOOLS.has(draftToolLower)) {
+        const updates = extractMediaProgressUpdates(tool, gameId, draftArgs, context.outputsFileUrl);
         if (updates.length > 0) {
           await emitMediaProgress(tool.callId, updates);
         }
@@ -768,9 +803,11 @@ export function createPilotEventTranslator(
       });
     }
     nextMessage();
+    await tvPolicy.onAssistantBatch(event.calls);
     for (const call of event.calls) {
       callArgs.set(call.id, call.arguments);
       await startTool(call.id, call.name, undefined, call.arguments);
+      await tvPolicy.onAssistantToolCall(call.name, call.arguments);
       if (context.onMediaJobs) {
         const initial = initialMediaJobFromCallArgs(call.name, call.id, call.arguments);
         if (initial) {
@@ -793,7 +830,8 @@ export function createPilotEventTranslator(
     lastMediaProgressSig.delete(event.callId);
     // Pilot's result text is the tool's full output; the conversation shows it as the card's Output and reads
     // it the same way as a local runtime's result.
-    const output = toolOutput(event.text);
+    const displayText = tvDisplayOutput(event.name, event.text, args?.studio === 'tv');
+    const output = toolOutput(displayText);
     const ok = event.outcome === 'ok';
     const blocked = mediaPolicyBlock(event, output);
     if (ok && event.name === 'opendesign_project_write' && args?.studio === 'game') {
@@ -807,6 +845,13 @@ export function createPilotEventTranslator(
         mountedGames.add(createdId);
       }
     }
+    await tvPolicy.onToolSettled({
+      toolName: event.name,
+      ok,
+      args,
+      output,
+      rawText: event.text,
+    });
     const gameId = resolveGameId();
     const mediaFiles = generatedMediaFiles(event.name, ok, output, gameId, context.outputsFileUrl);
     const fileOp = mediaFiles[0];
@@ -820,7 +865,7 @@ export function createPilotEventTranslator(
       }
     }
     const hasStructuredOutput = output !== null && typeof output === 'object';
-    const plainSummary = !hasStructuredOutput && event.text.trim() ? clip(event.text) : undefined;
+    const plainSummary = !hasStructuredOutput && displayText.trim() ? clip(displayText) : undefined;
     await sink({
       type: 'tool.finished',
       callId: event.callId,

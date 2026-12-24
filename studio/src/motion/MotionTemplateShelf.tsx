@@ -7,14 +7,12 @@ import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { BrandSeriesCard, BrandStoriesDialog } from './BrandStories';
 import { copyBrandInstruction, downloadMotionGuide } from './brandStoryActions';
 import { groupBrandSeries, rankDiscoverySeries, type BrandSeries } from './brandStoryData';
 import storyStyles from './BrandStories.module.css';
 import { ExploreShelf } from './ExploreShelf';
 import { GalleryFilterPopover, GallerySearchField, GallerySortMenu, matchesGalleryFilters, toggleGalleryFilter, type GalleryFilters } from './GalleryFilters';
-import { MotionIcon } from './icons';
 import { reportCreativeClick, type CreativeArea, type CreativePage } from './exploreTracking';
 import { optionId, send } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
@@ -35,6 +33,7 @@ import { trackMotion } from './tracking';
 import { useLoadMoreOnScroll } from './useLoadMoreOnScroll';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import '../../../packages/design-system/studio/media-detail.css';
+import { RiAddLine, RiArrowRightLine, RiCloseLine } from 'open-design-ui/icons';
 
 const emptyCatalog: GalleryTemplate[] = [];
 
@@ -232,7 +231,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       {!maxItems && countLabel && <span className="om-muted">{countLabel}</span>}
       {conditions.map(({ key, value }) => <Button variant="plain" className="om-button om-filter-pill" key={`${key}:${value}`}
         aria-label={t('Remove filter {value}', { value: t(value) })} onClick={() => applyFilters(toggleGalleryFilter(filters, key, value))}>
-        {t(value)}<MotionIcon name="close" size={12} />
+        {t(value)}<RiCloseLine size={12} className="motion-icon" />
       </Button>)}
       {conditions.length > 0 && <Button variant="plain" className="om-button" onClick={() => applyFilters({})}>{t('Clear filters')}</Button>}
     </div>}
@@ -265,7 +264,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
                 void workspace.create();
               }
             }}>
-            <span className="om-studio-new-project-icon" aria-hidden="true"><RemixIcon name="add-line" size={24} /></span>
+            <span className="om-studio-new-project-icon" aria-hidden="true"><RiAddLine size={24} /></span>
             <strong>{t('New project')}</strong>
             <small>{t('Create blank project')}</small>
           </Button>
@@ -284,7 +283,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
     {visible.length > 0 && <span className="sr-only" aria-live="polite">{t('{count} templates', { count: visible.length })}</span>}
     {catalog && !matches.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {hasMore && <div ref={sentinel} className="om-shelf-sentinel" aria-hidden="true" />}
-    {capped && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={event => {
+    {capped && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={event => {
       if (hasInlineQueryState) {
         reportCreativeClick(tracking.page, tracking.area, 'load_more', { studio: 'motion' });
         setExpanded(true);
@@ -292,16 +291,16 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       }
       openFullLibrary(event.currentTarget);
     }}>
-      {t('View all')}<RemixIcon name="arrow-right-line" size={16} />
+      {t('View all')}<RiArrowRightLine size={16} />
     </Button>}
     {emptySearch ? <div data-search-recovery="">
       <TemplateSearchRecovery visible expanded query={query} context={listContext()} reason="no_results"
         onOpenSkill={onOpenSkill} onExpand={recoveryActivity} onActivity={recoveryActivity} showToast={notify}
         searchAction={<>
-          {suggestion && <Button variant="ghost" className="om-button h-auto" onClick={() => applyFilters(suggestion.next)}>
+          {suggestion && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => applyFilters(suggestion.next)}>
             {t('Remove {condition} · Show {results}', { condition: t(suggestion.value), results: suggestion.count === 1 ? t('1 template') : t('{count} templates', { count: suggestion.count }) })}
           </Button>}
-          <Button variant="ghost" className="om-button h-auto" onClick={() => {
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => {
             reportRecoveryAction('clear_search', recoveryActivity());
             changeQuery('');
             controls.current?.querySelector('input')?.focus();
@@ -335,7 +334,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       onDownload={item => downloadMotionGuide(item, notify)} />}
     <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
     {failed && <div className="om-discovery-empty" role="alert"><span>{t('Templates could not be loaded.')}</span>
-      <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>}
+      <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>}
   </ExploreShelf>;
 }
 

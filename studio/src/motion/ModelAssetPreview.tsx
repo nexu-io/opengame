@@ -167,7 +167,7 @@ function ModelStage({ src, title, animation, onSettled }: Props) {
   }
   return <>
     <div className="om-model-stage om-inspector-stage motion-asset-stage" ref={stage} title={hint} aria-busy={!error && !clips}>
-      {error ? <div className="om-empty" role="status"><span>{t(error)}</span><Button type="button" variant="ghost" onClick={() => { setError(''); setAttempt(n => n + 1); }}>{t('Retry')}</Button></div>
+      {error ? <div className="om-empty" role="status"><span>{t(error)}</span><Button size="sm" type="button" variant="ghost" onClick={() => { setError(''); setAttempt(n => n + 1); }}>{t('Retry')}</Button></div>
         : !clips && <Skeleton className="absolute inset-0" />}
     </div>
     {clips && clips.length > 0 && <div className="om-inspector-footer">

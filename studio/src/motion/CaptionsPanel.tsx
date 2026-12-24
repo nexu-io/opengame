@@ -8,7 +8,6 @@ import { Checkbox } from '../components/ui/Checkbox';
 import { AutoCaptionsPanel } from './AutoCaptionsPanel';
 import { ManualTextPanel } from './ManualTextPanel';
 import { CaptionAppearance } from './CaptionAppearance';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { useStudioShellContext, useStudioPlaybackContext } from '../contexts/StudioContext';
 import { useFileManagerContext } from '../contexts/FileManagerContext';
@@ -21,6 +20,7 @@ import { useCaptionSurfaceActive } from './useCaptionSurfaceActive';
 import { transcriptRequest, type TranscriptList } from './transcriptClient';
 import { useTranscriptServiceAvailable } from './useTranscriptServiceAvailable';
 import { gatewayRequest } from './gatewayClient';
+import { RiClosedCaptioningLine, RiFileTextLine, RiText } from 'open-design-ui/icons';
 
 export function CaptionsPanel() {
   const { projectId, activeCompPath } = useStudioShellContext();
@@ -124,7 +124,7 @@ function CaptionControls() {
     : [['manual', 'Add captions'], ['style', 'Style']];
   return <section aria-label={t('Captions')} className="@container flex h-full min-h-0 flex-col overflow-hidden text-step-12 text-text-1" onKeyDown={event => event.stopPropagation()}>
     <div className="flex shrink-0 flex-wrap gap-1 border-b border-border p-2" role="tablist" aria-label={t('Caption tools')}>
-      {modeTabs.map(([item, label]) => <Button key={item} size="sm" role="tab" aria-selected={mode === item} variant={mode === item ? 'secondary' : 'ghost'} onClick={() => chooseMode(item)}>{t(label)}</Button>)}
+      {modeTabs.map(([item, label]) => <Button key={item} size="xs" role="tab" aria-selected={mode === item} variant={mode === item ? 'secondary' : 'ghost'} onClick={() => chooseMode(item)}>{t(label)}</Button>)}
     </div>
     {transcriptServiceAvailable && <div className={mode === 'auto' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}><AutoCaptionsPanel visible={mode === 'auto'} /></div>}
     {mode === 'manual' ? <ManualTextPanel kind="caption" allowSubtitleImport={!transcriptServiceAvailable} /> : mode === 'style' ? <>
@@ -138,20 +138,20 @@ function CaptionControls() {
         <span>{t(current.settings.visible ? 'Captions visible' : 'Captions hidden')}</span>
       </label>
       <div className="flex items-center gap-1">
-        <Button size="sm" variant="ghost" disabled={blocked || current.locked} onClick={() => updateAppearance({ visible: !current.settings.visible })}>{t(current.settings.visible ? 'Hide' : 'Show')}</Button>
-        <Button size="sm" variant="ghost" aria-label={t('Remove caption track')} disabled={blocked || current.locked} onClick={() => void change(current.id, undefined, true).then(ok => { if (ok && alive.current) setTarget('new'); })}>{t('Remove')}</Button>
+        <Button size="xs" variant="ghost" disabled={blocked || current.locked} onClick={() => updateAppearance({ visible: !current.settings.visible })}>{t(current.settings.visible ? 'Hide' : 'Show')}</Button>
+        <Button size="xs" variant="ghost" aria-label={t('Remove caption track')} disabled={blocked || current.locked} onClick={() => void change(current.id, undefined, true).then(ok => { if (ok && alive.current) setTarget('new'); })}>{t('Remove')}</Button>
       </div>
     </div>}
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3" data-testid="caption-controls">
       {loading ? <div className="flex flex-col gap-3" role="status" aria-label={t('Loading caption tracks')}><Skeleton className="h-8 w-full" /><Skeleton className="h-32 w-full" /></div>
-        : failed ? <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center" role="alert"><p>{t('Could not load caption tracks')}</p><Button onClick={() => void refresh()}>{t('Retry')}</Button></div>
+        : failed ? <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center" role="alert"><p>{t('Could not load caption tracks')}</p><Button size="sm" onClick={() => void refresh()}>{t('Retry')}</Button></div>
         : !(current || doc) ? <div className="m-auto flex max-w-sm flex-col items-center gap-3 py-6 text-center">
-          <span className="flex size-10 items-center justify-center rounded-full bg-bg-2 text-text-3"><RemixIcon name="closed-captioning-line" size={24} /></span>
+          <span className="flex size-10 items-center justify-center rounded-full bg-bg-2 text-text-3"><RiClosedCaptioningLine size={24} /></span>
           <h2 className="text-step-13 font-semibold">{t(listFailed ? 'Could not load transcripts' : 'No caption tracks yet')}</h2>
           <p className="text-step-11 text-text-3">{t('Generate or add captions, then choose their style here.')}</p>
           <div className="flex flex-wrap justify-center gap-2">
-            {(listFailed || transcriptServiceAvailable) && <Button onClick={listFailed ? () => void loadDocuments() : () => chooseMode('auto')}>{t(listFailed ? 'Retry' : 'Auto captions')}</Button>}
-            <Button variant={transcriptServiceAvailable || listFailed ? 'secondary' : 'primary'} onClick={() => chooseMode('manual')}>{t('Add captions')}</Button>
+            {(listFailed || transcriptServiceAvailable) && <Button size="sm" onClick={listFailed ? () => void loadDocuments() : () => chooseMode('auto')}>{t(listFailed ? 'Retry' : 'Auto captions')}</Button>}
+            <Button size="sm" variant={transcriptServiceAvailable || listFailed ? 'secondary' : 'primary'} onClick={() => chooseMode('manual')}>{t('Add captions')}</Button>
           </div>
         </div> : <div className="flex flex-col gap-4">
           {!current && <div className="flex flex-col gap-2 border-b border-border pb-3">
@@ -166,11 +166,11 @@ function CaptionControls() {
     </div>
     {!loading && !failed && (current || doc) && <div className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
       {!current && <div className="flex flex-wrap gap-2">
-        {replacing && <Button variant="ghost" disabled={blocked} onClick={() => setTarget(source)}>{t('Cancel')}</Button>}
-        <Button className="min-w-0 flex-1" variant="primary" disabled={blocked || !doc || tracks.some(track => track.id === source && track.locked)} onClick={() => void apply()}>{t(working ? 'Adding captions…' : replacing ? 'Recreate captions' : 'Add captions to video')}</Button>
+        {replacing && <Button size="sm" variant="ghost" disabled={blocked} onClick={() => setTarget(source)}>{t('Cancel')}</Button>}
+        <Button size="sm" className="min-w-0 flex-1" variant="primary" disabled={blocked || !doc || tracks.some(track => track.id === source && track.locked)} onClick={() => void apply()}>{t(working ? 'Adding captions…' : replacing ? 'Recreate captions' : 'Add captions to video')}</Button>
       </div>}
-      {current && <Button size="sm" variant="ghost" disabled={!editableClip} onClick={editText}><RemixIcon name="text" size={14} />{t('Edit text')}</Button>}
-      {doc && transcriptServiceAvailable && <Button size="sm" variant="ghost" onClick={goTranscript}><RemixIcon name="file-text-line" size={14} />{t('Edit transcript')}</Button>}
+      {current && <Button size="xs" variant="ghost" disabled={!editableClip} onClick={editText}><RiText size={14} />{t('Edit text')}</Button>}
+      {doc && transcriptServiceAvailable && <Button size="xs" variant="ghost" onClick={goTranscript}><RiFileTextLine size={14} />{t('Edit transcript')}</Button>}
     </div>}
     </> : null}
   </section>;

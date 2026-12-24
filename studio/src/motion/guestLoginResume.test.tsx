@@ -302,13 +302,16 @@ it('rotates cross-modality examples on hosted Home and opens the selected exampl
   await mountApp();
   const input = host.querySelector<HTMLTextAreaElement>('.om-home-agent-input')!;
   const first = input.placeholder;
-  expect(first).toBe('Make a Mario-style 2D platformer');
+  expect(first).toBe('What can you build? Suggest a 2-minute starter idea');
   await act(async () => { vi.advanceTimersByTime(2800); });
   const second = input.placeholder;
-  expect(second).toBe('A 15-second launch video for my product');
+  expect(second).toBe('Which casual games are earning the most right now?');
+  await act(async () => { vi.advanceTimersByTime(2800); });
+  const third = input.placeholder;
+  expect(third).toBe('What can Motion Studio make? Show 3 standout examples');
   await act(async () => host.querySelector<HTMLButtonElement>('.om-home-agent button')!.click());
   await settle(() => Boolean(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent));
-  expect(host.querySelector('.om-sa-composer-editor')?.textContent).toBe(second);
+  expect(host.querySelector('.om-sa-stream[data-mode="motion"] .om-sa-composer-editor')?.textContent).toBe(third);
   expect(writes).toEqual([]);
 });
 

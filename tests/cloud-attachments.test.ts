@@ -15,7 +15,9 @@ import {
   PILOT_ATTACHMENTS_MAX_BYTES,
   PILOT_ATTACHMENT_LIMITS,
   PILOT_ATTACHMENT_MESSAGES,
+  attachedDesignProjectIds,
   attachedGameId,
+  catalogBrandKitId,
   libraryAttachmentPath,
   preparePilotAttachments,
   withMotionTitles,
@@ -114,11 +116,13 @@ test('the Shelf store writes each file under its own ID in one workspace project
   assert.equal(await attachments.find({ kind: 'upload', id: 'u-3', name: 'y.txt', relativePath: 'y.txt' }), null);
 
   // Copied into a game's project under the attachments folder; a file already there is not written again.
-  await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }, { from: two.shelf!, contentType: 'text/plain' }]);
+  const copiedFirst = await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }, { from: two.shelf!, contentType: 'text/plain' }]);
+  assert.equal(copiedFirst, true, 'first copy commits new attachment files to Shelf');
   assert.equal(new TextDecoder().decode(shelf.files.get('game-p:.openmotion/attachments/u-1/a/x.txt')), 'first');
   assert.equal(new TextDecoder().decode(shelf.files.get('game-p:.openmotion/attachments/u-2/b/x.txt')), 'second');
   const commits = shelf.commits.length;
-  await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }]);
+  const copiedSecond = await attachments.copyToGame('game-p', [{ from: one.shelf!, contentType: 'text/plain' }]);
+  assert.equal(copiedSecond, false, 'idempotent repeat returns false when nothing was committed');
   assert.equal(shelf.commits.length, commits, 'nothing new to copy');
 
   // A library file recorded at a revision Shelf has since pruned is copied from the latest revision while its etag
@@ -1268,3 +1272,156 @@ test('motion-project attachments and motion editor annotations serialize for clo
   assert.equal((entries[1].selectedElements as Array<{ selector: string }>)[0].selector, '#hero-title');
   assert.doesNotMatch(text, /om_gpt_secret123|omBridge|tok_secret/, 'Motion selection fields redact preview tokens');
 });
+
+test('brand-kit catalog attachments accept both catalog:<id> and design-system:<id> prefixes while still rejecting user brand kits', async () => {
+  assert.equal(catalogBrandKitId('catalog:vercel'), 'vercel');
+  assert.equal(catalogBrandKitId('design-system:vercel'), 'vercel');
+  assert.equal(catalogBrandKitId('user-brand-kit-1'), undefined);
+
+  const catalogLookups: Array<{ kind: string; id: string }> = [];
+  const prepared = await preparePilotAttachments(
+    [
+      { id: 'catalog:vercel', kind: 'brand-kit', title: 'Vercel' },
+      { id: 'design-system:linear', kind: 'brand-kit', title: 'Linear' },
+    ],
+    {
+      upload: async () => null,
+      screenshot: async () => null,
+      hasGame: async () => false,
+      copyToGame: async () => {},
+      catalogEntry: async (kind, id) => {
+        catalogLookups.push({ kind, id });
+        return { title: id === 'vercel' ? 'Vercel' : 'Linear' };
+      },
+    },
+  );
+  assert.ok(prepared);
+  const { text } = await prepared.handOver({ showImages: false });
+  assert.deepEqual(catalogLookups, [
+    { kind: 'design-system', id: 'vercel' },
+    { kind: 'design-system', id: 'linear' },
+  ]);
+  const entries = parse(text);
+  assert.deepEqual(entries, [
+    { type: 'design-system', designSystemId: 'vercel', title: 'Vercel' },
+    { type: 'design-system', designSystemId: 'linear', title: 'Linear' },
+  ]);
+
+  await assert.rejects(
+    preparePilotAttachments(
+      [{ id: 'my-private-kit', kind: 'brand-kit', title: 'Private Kit' }],
+      {
+        upload: async () => null,
+        screenshot: async () => null,
+        hasGame: async () => false,
+        copyToGame: async () => {},
+        catalogEntry: async () => ({ title: 'Private Kit' }),
+      },
+    ),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'brand_kit_unsupported',
+  );
+});
+
+test('design review browser-annotations validate design project membership, emit studio=design & commentId, and extract target project IDs', async () => {
+  const designProjectId = 'design-ann-proj-1';
+  const annotationAttachment: SuperAgentResourceAttachment = {
+    id: 'ann-design-1',
+    kind: 'browser-annotation',
+    title: 'Design Review Comment',
+    subtitle: 'index.html',
+    annotation: {
+      mode: 'design-comment',
+      projectId: designProjectId,
+      revision: '3',
+      commentId: 'cmt_001',
+      filePath: 'index.html',
+      artifactId: designProjectId,
+      artifactKind: 'design-project',
+      comment: 'Update hero headline to Launch 2026',
+    },
+  };
+  assert.deepEqual(attachedDesignProjectIds([annotationAttachment]), [designProjectId]);
+
+  const prepared = await preparePilotAttachments([annotationAttachment], {
+    upload: async () => null,
+    screenshot: async () => null,
+    hasGame: async () => false,
+    hasDesign: async id => id === designProjectId,
+    copyToGame: async () => {},
+  });
+  assert.ok(prepared);
+  const { text } = await prepared.handOver({ showImages: false });
+  const entries = parse(text);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].type, 'preview-annotation');
+  assert.equal(entries[0].studio, 'design');
+  assert.equal(entries[0].projectId, designProjectId);
+  assert.equal(entries[0].commentId, 'cmt_001');
+  assert.equal(entries[0].filePath, 'index.html');
+
+  await assert.rejects(
+    preparePilotAttachments([annotationAttachment], {
+      upload: async () => null,
+      screenshot: async () => null,
+      hasGame: async () => false,
+      hasDesign: async () => false,
+      copyToGame: async () => {},
+    }),
+    (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'design_project_not_found',
+  );
+});
+
+test('OPEND-8595: uploaded-file entries expose uploadId and readChatUploadBytes enforces strict lowercase chatId ownership', () => fixture(async store => {
+  const saved = { ...process.env };
+  const shelf = fakeShelf();
+  setGameShelfForTesting(shelf.client);
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    const service = new SuperAgentConversations(store);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+
+    const chatA = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    const chatB = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+
+    // 1. Upload explicitly scoped to chatA (e.g. uploaded inside an existing conversation)
+    const scopedUpload = await service.saveUploadedFile('F018.png', png, 'image/png', undefined, chatA.id);
+    const prepared = await preparePilotAttachments([scopedUpload], {
+      upload: async id => (id === scopedUpload.id ? { relativePath: 'F018.png', mimeType: 'image/png', sizeBytes: png.length, shelf: null } : null),
+      screenshot: async () => null,
+      hasGame: async () => false,
+      copyToGame: async () => {},
+    });
+    assert.ok(prepared);
+    const entries = parse((await prepared.handOver({ showImages: false })).text);
+    assert.equal(entries[0].type, 'uploaded-file');
+    assert.equal(entries[0].uploadId, scopedUpload.id);
+
+    // Same conversation (even uppercase chatId) reads bytes cleanly
+    const okScoped = await service.readChatUploadBytes(chatA.id.toUpperCase(), scopedUpload.id);
+    assert.equal(okScoped.uploadId, scopedUpload.id);
+    assert.equal(okScoped.filename, 'F018.png');
+    assert.deepEqual(okScoped.bytes, png);
+
+    // Different conversation is rejected with 403 ATTACHMENT_CHAT_MISMATCH
+    await assert.rejects(
+      () => service.readChatUploadBytes(chatB.id, scopedUpload.id),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 403 && err.code === 'ATTACHMENT_CHAT_MISMATCH',
+    );
+
+    // Missing chatId is rejected with 403 UPLOAD_CHAT_REQUIRED
+    await assert.rejects(
+      () => service.readChatUploadBytes('   ', scopedUpload.id),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 403 && err.code === 'UPLOAD_CHAT_REQUIRED',
+    );
+
+    // 2. Draft upload created on landing composer before chatId existed: rejected until attached to chat message history
+    const draftUpload = await service.saveUploadedFile('hero.png', png, 'image/png');
+    await assert.rejects(
+      () => service.readChatUploadBytes(chatB.id, draftUpload.id),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 403 && err.code === 'ATTACHMENT_CHAT_MISMATCH',
+    );
+  } finally {
+    process.env = saved;
+    setGameShelfForTesting(undefined);
+  }
+}));

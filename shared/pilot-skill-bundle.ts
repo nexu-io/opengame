@@ -20,6 +20,7 @@ export const CLOUD_SKILLS = [
   'ppt',
   'prototype',
   'publish',
+  'tv',
   'video',
 ] as const;
 export const DEFAULT_SKILLS_ROOT = path.resolve(import.meta.dirname, '../skills-v2');

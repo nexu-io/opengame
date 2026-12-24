@@ -68,7 +68,7 @@ import { projectMountPath, type ProjectAccess } from '../../../shared/agent-proj
 import type { ChatProjectRecord, ChatProjectStore } from '../../../src/contracts/agent-chat-projects.ts';
 import { chatProjectStoreFor, pilotWriteAccessFor } from '../../chat-project-bindings.ts';
 import { pilotClient } from './client.ts';
-import { attachedGameId, attachedMotionProjectIds } from './attachments.ts';
+import { attachedDesignProjectIds, attachedGameId, attachedMotionProjectIds } from './attachments.ts';
 import { designProjectsFor } from '../../../design-projects.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_VERSION } from './instructions.ts';
 import { splitModelValue } from './models.ts';
@@ -96,6 +96,19 @@ export type PilotSessionGame = { gameId: string; shelfProjectId?: string };
  */
 export const ATTACHMENTS_MOUNT = '_attachments';
 
+/** True when the cloud deployment has wired the independent OpenTV backend over Contract ②. */
+export function isCloudTvStudioEnabled(env: RuntimeEnv = runtimeEnv): boolean {
+  const baseUrl = env.source.OPENTV_INTERNAL_BASE_URL?.trim();
+  const serviceToken = env.source.OPENTV_SUPERAGENT_SERVICE_TOKEN?.trim();
+  return Boolean(baseUrl && serviceToken);
+}
+
+/** Studios enabled for cloud Pilot Agent turns, including `'tv'` when OpenTV Contract ② is configured. */
+export function enabledCloudPilotStudios(env: RuntimeEnv = runtimeEnv): Array<'game' | 'design' | 'motion' | 'tv'> {
+  return isCloudTvStudioEnabled(env)
+    ? [...CLOUD_PILOT_ENABLED_STUDIOS, 'tv']
+    : [...CLOUD_PILOT_ENABLED_STUDIOS];
+}
 export type PilotSession = {
   sessionId: string;
   /**
@@ -128,6 +141,16 @@ export interface PilotSessions {
    * so later sessions of the conversation mount it too (OPEND-6562).
    */
   mountAttachments(turn: PilotTurn, session: PilotSession, shelfProjectId: string): Promise<void>;
+  /**
+   * Refreshes an already-mounted project slot with `remount: true` (never `force: true`) after a direct Shelf
+   * write such as copying turn attachments into a mounted writable game project (OPEND-8585). Best-effort on
+   * dirty-slot conflicts so uncommitted local sandbox edits are never overwritten.
+   */
+  remountProject?(
+    turn: PilotTurn,
+    session: PilotSession,
+    project: Pick<SuperAgentPilotMount, 'projectId' | 'shelfProjectId' | 'access'>,
+  ): Promise<void>;
 }
 
 export type PilotSessionErrorCode =
@@ -171,10 +194,10 @@ export type PilotSessionsDeps = {
   /** Finds one of the workspace's own games; throws when it does not exist. Defaults to the game store. */
   locateGame?: (gameId: string) => Promise<PilotSessionGame>;
   /**
-   * The Shelf project of one of the workspace's own design projects; throws when it does not exist. Defaults to the
-   * design project service bound to `workspaceDir` (OPEND-6489).
+   * The Shelf project of one of the workspace's own design projects (and whether the current actor may edit it in-place);
+   * throws when it does not exist. Defaults to the design project service bound to `workspaceDir` (OPEND-6489).
    */
-  locateDesign?: (projectId: string) => Promise<string | undefined>;
+  locateDesign?: (projectId: string) => Promise<string | { shelfProjectId?: string; writable?: boolean } | undefined>;
   /**
    * Whether the person may still change projects (an editor or above). When they may not, every project is mounted
    * read-only, so the Agent cannot change a game through its sandbox files. Defaults to the check bound to
@@ -398,7 +421,7 @@ export function pilotSessionRequestId(chatId: string, seq: number): string {
 export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
   const getClient = deps.client ?? pilotClient;
   const locateGame = deps.locateGame ?? (gameId => storeGame(deps.workspaceDir, gameId));
-  const locateDesign = deps.locateDesign ?? (projectId => designProjectsFor(deps.workspaceDir).shelfProject(projectId));
+  const locateDesign = deps.locateDesign ?? (projectId => designProjectsFor(deps.workspaceDir).locateForAgent(projectId));
   const log = deps.log ?? ((message, detail) => console.info(`[pilot-sessions] ${message}`, detail));
   const deadlineMs = deps.deadlineMs ?? PILOT_SESSION_DEADLINE_MS;
   const projectStore = deps.projects ?? chatProjectStoreFor(deps.workspaceDir);
@@ -463,23 +486,77 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     }
   }
 
-  /** The design projects attached to the turn's message, with their Shelf projects; each must exist in this workspace. */
-  async function attachedDesigns(turn: PilotTurn): Promise<Array<{ projectId: string; shelfProjectId?: string }>> {
-    const message = turn.turnUserMessageId ? turn.chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
-    const ids = [...new Set((message?.attachments ?? []).flatMap(item => item.kind === 'design-project' && item.id ? [item.id] : []))];
-    return Promise.all(ids.map(async projectId => {
-      let shelfProjectId: string | undefined;
+  /**
+   * The design projects this turn works on, with their Shelf projects:
+   * - Design projects explicitly attached to the turn's message (strict: each must exist in this workspace).
+   * - The currently visible design artifact (`chat.activeArtifactId`), if any (non-strict).
+   * - Otherwise, when no explicit design attachment, visible design artifact, or active game applies,
+   *   the latest design artifact in the conversation (non-strict), matching `turnGame` parity (OPEND-7996).
+   */
+  function normalizeLocatedDesign(
+    located: string | { shelfProjectId?: string; writable?: boolean } | undefined,
+  ): { shelfProjectId?: string; access: 'rw' | 'ro' } {
+    if (typeof located === 'string') {
+      return { shelfProjectId: located, access: 'rw' };
+    }
+    return {
+      ...(located?.shelfProjectId ? { shelfProjectId: located.shelfProjectId } : {}),
+      access: located?.writable === false ? 'ro' : 'rw',
+    };
+  }
+
+  async function turnDesigns(
+    turn: PilotTurn,
+    hasGame: boolean,
+  ): Promise<Array<{ projectId: string; shelfProjectId?: string; access: 'rw' | 'ro' }>> {
+    const { chat } = turn;
+    const message = turn.turnUserMessageId ? chat.messages.find(item => item.id === turn.turnUserMessageId) : undefined;
+    const attachedIds = attachedDesignProjectIds(message?.attachments);
+    const resolved = await Promise.all(attachedIds.map(async projectId => {
+      let located: { shelfProjectId?: string; access: 'rw' | 'ro' };
       try {
-        shelfProjectId = await locateDesign(projectId);
+        located = normalizeLocatedDesign(await locateDesign(projectId));
       } catch (error) {
         throw new PilotSessionError('project_not_found', 'An attached design project no longer exists. Remove it and send again.', { cause: error });
       }
-      return { projectId, ...(shelfProjectId ? { shelfProjectId } : {}) };
+      return { projectId, ...located };
     }));
+    const seen = new Set(resolved.map(item => item.projectId));
+
+    const tryAmbientDesign = async (projectId: string | undefined): Promise<boolean> => {
+      const id = projectId?.trim();
+      if (!id || seen.has(id)) return false;
+      let located: { shelfProjectId?: string; access: 'rw' | 'ro' };
+      try {
+        located = normalizeLocatedDesign(await locateDesign(id));
+      } catch {
+        return false;
+      }
+      if (!located.shelfProjectId) return false;
+      seen.add(id);
+      resolved.push({ projectId: id, ...located });
+      return true;
+    };
+
+    const activeArtifact = chat.activeArtifactId
+      ? chat.artifacts.find(item => item.id === chat.activeArtifactId)
+      : undefined;
+    const addedActive = activeArtifact?.kind === 'design-project'
+      ? await tryAmbientDesign(activeArtifact.projectId)
+      : false;
+
+    if (resolved.length === 0 && !addedActive && !hasGame) {
+      const latestDesign = chat.artifacts.findLast(item => item.kind === 'design-project' && item.projectId);
+      if (latestDesign?.projectId) {
+        await tryAmbientDesign(latestDesign.projectId);
+      }
+    }
+
+    return resolved;
   }
 
   /**
-   * The conversation's projects, after recording the turn's game and attached design and Motion projects as ones
+   * The conversation's projects, after recording the turn's game and active/attached design and Motion projects as ones
    * the conversation edits. For a person who can no longer write (a viewer, OPEND-6489) every project is mounted
    * read-only; the table keeps its access.
    */
@@ -492,8 +569,8 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         access: 'rw',
       });
     }
-    for (const design of await attachedDesigns(turn)) {
-      await projectStore.add(turn.chat.id, { studio: 'design', ...design, access: 'rw' });
+    for (const design of await turnDesigns(turn, Boolean(game))) {
+      await projectStore.add(turn.chat.id, { studio: 'design', ...design });
     }
     // Attached Motion projects were checked when the turn started (OPEND-6673). They stay in the cloud workspace, so
     // they are recorded without a Shelf project and never mounted; the turn context lists them for the Motion tools.
@@ -764,6 +841,29 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       if (current && !current.mounts?.some(item => sameMount(item, mount))) {
         current.mounts = [...(current.mounts ?? []).filter(item => item.projectId !== ATTACHMENTS_MOUNT), mount];
         await deps.persist(turn);
+      }
+    },
+
+    async remountProject(turn, session, project) {
+      const client = requireClient();
+      const signal = turn.abortController?.signal;
+      const deadline = turnDeadline(turn);
+      try {
+        await mountSessionProject(client, session.sessionId, project, deadline, true);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (errorCode(error) === 'not_found' && await sessionGone(client, session.sessionId, deadline)) {
+          throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
+        }
+        // Best-effort refresh: never pass force=true and never fail the turn if the slot has uncommitted local edits
+        // (409 mount_conflict / open_write_handles) or a transient remount error; Pilot's backstop handles recovery.
+        log('Pilot project remount skipped after attachment copy', {
+          chatId: turn.chat.id,
+          sessionId: session.sessionId,
+          projectId: project.projectId,
+          shelfProjectId: project.shelfProjectId,
+          code: errorCode(error) ?? null,
+        });
       }
     },
 

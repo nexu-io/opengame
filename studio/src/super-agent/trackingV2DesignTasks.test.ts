@@ -125,6 +125,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
           V2RouteContext.Provider,
           { value: designCtx },
           createElement(DesignModuleDeck, {
+            explicitSelection: true,
             isHtml: true,
             activeScenario: 'prototype',
             onSelectImage: () => {},
@@ -163,6 +164,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
           V2RouteContext.Provider,
           { value: { ...designCtx, suppressed: true } },
           createElement(DesignModuleDeck, {
+            explicitSelection: true,
             isHtml: true,
             activeScenario: 'prototype',
             onSelectImage: () => {},

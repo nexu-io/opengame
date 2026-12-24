@@ -60,3 +60,8 @@ test('injectThumbPerfGuard shims sandboxed Web Storage and adds a DOMContentLoad
   assert.match(guarded, /DOMContentLoaded/);
   assert.match(guarded, /om:thumb-ready/);
 });
+
+test('injectThumbPerfGuard fast-forwards paused CSS entrance animations past frame 0 to avoid blank thumbnails', () => {
+  const guarded = injectThumbPerfGuard(Buffer.from('<!doctype html><html><head></head><body><h1>AURA 01</h1></body></html>', 'utf8')).toString('utf8');
+  assert.match(guarded, /animation-play-state:paused!important;animation-delay:-9999\.37s!important;transition:none!important;/);
+});

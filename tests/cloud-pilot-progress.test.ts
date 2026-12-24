@@ -231,6 +231,8 @@ test('pilot media policy: only denied media tool results with recognized codes a
   const translator = createPilotEventTranslator(event => { events.push(event); }, 'turn-policy');
   const forbidSummary = 'Paid media generation is disabled for this message. No paid media request was sent.';
   const approvalUnavailableSummary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
+  const approvalExpiredSummary = 'Paid media confirmation timed out before approval. No charge was made—retry the request and click Approve on the confirmation card to continue.';
+  const approvalDeclinedSummary = 'Paid media generation was declined. No paid media request was sent.';
   const cases = [
     { text: '[media_error:permission_denied] Paid_Media_Forbidden: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: 'PAID_MEDIA_APPROVAL_UNAVAILABLE: blocked', name: 'generate_media', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
@@ -239,6 +241,10 @@ test('pilot media policy: only denied media tool results with recognized codes a
     { text: '[media_error:permission_denied] paid_media_forbidden: Paid media generation is disabled.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
     { text: '[media_error:permission_denied] paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_expired: The approval expired', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalExpiredSummary },
+    { text: '{"code":"paid_media_approval_expired","error":"The approval expired"}', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalExpiredSummary },
+    { text: '[media_error:permission_denied] The approval expired.', name: 'generate_media', outcome: 'failed', blocked: true, summary: approvalExpiredSummary },
+    { text: '[media_error:permission_denied] paid_media_approval_declined: User declined', name: 'opendesign_capability_run', outcome: 'failed', blocked: true, summary: approvalDeclinedSummary },
     { text: 'paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: '[media_error:permission_denied] paid_media_forbidden: Paid job mutation is disabled.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: forbidSummary },
     { text: 'paid_media_approval_unavailable: Approval is not available yet.', name: 'opendesign_job_write', outcome: 'failed', blocked: true, summary: approvalUnavailableSummary },
@@ -1354,4 +1360,39 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
   } finally {
     await rm(tmpStoreDir, { recursive: true, force: true });
   }
+});
+
+test('TV output cards omit internal diagnostics on project, asset and one-hop reads', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'tv-read');
+  const failure = { status: 'error', errorMessage: 'private TV diagnostic', errorCode: 'RATE_LIMITED' };
+  for (const [index, name] of ['opendesign_project_read', 'opendesign_asset_read', 'mcp__od__opendesign_project_read'].entries()) {
+    const text = JSON.stringify(index === 2
+      ? { studio: 'tv', targetNode: { data: failure } }
+      : { studio: 'tv', outputs: [{ ...failure, assets: [] }] });
+    await translator.apply({ kind: 'settled', event: settled(String(index), {
+      type: 'tool', callId: String(index), name, outcome: 'ok', text,
+    }) });
+  }
+  const cards = events.filter(event => event.type === 'tool.finished');
+  assert.equal(cards.length, 3);
+  for (const card of cards) {
+    assert.match(JSON.stringify(card), /RATE_LIMITED/);
+    assert.doesNotMatch(JSON.stringify(card), /private TV diagnostic/);
+  }
+});
+
+test('replaying a clipped TV card never displays a partial diagnostic or changes unrelated cards', () => {
+  const preview = '{"studio":"tv","outputs":[{"errorMessage":"private TV diagnostic\n…';
+  const toolEvent = { tool: 'opendesign_project_read', outputPreview: preview };
+  const snapshot = { messages: [
+    { role: 'tool', toolEvent },
+    { role: 'tool', toolEvent: { tool: 'read_file', outputPreview: preview } },
+  ] };
+  const display = (SuperAgentConversations.prototype as unknown as {
+    prepareLiveDisplaySnapshot(chat: typeof snapshot, live: boolean): typeof snapshot;
+  }).prepareLiveDisplaySnapshot(snapshot, false);
+  assert.doesNotMatch(JSON.stringify(display.messages[0]), /private TV diagnostic/);
+  assert.equal(display.messages[1].toolEvent.outputPreview, preview);
+  assert.equal(toolEvent.outputPreview, preview);
 });

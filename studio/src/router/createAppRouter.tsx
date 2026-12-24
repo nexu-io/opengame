@@ -1,6 +1,7 @@
 import { mergedStudioPath, specialtyStudios } from '../../../shared/merged-studio-path';
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  Navigate,
   Outlet,
   useLocation,
   useNavigationType,
@@ -10,6 +11,9 @@ import {
   createMemoryRouter,
   type RouteObject,
 } from 'react-router';
+import { useI18n } from '../i18n/I18n';
+import { isLocale, type Locale } from '../i18n/manifest';
+import { campaignPricingUrl, newCampaignEntryId, productCampaignSource } from '../motion/campaignAttribution';
 import { gameShellEnabled, gameShellTarget } from '../utils/gameShell';
 import { motionLaneEnabled, motionLaneTarget } from '../utils/motionLane';
 import { publicUrl, registerStudioRoutes, studioHref, studioPathname, studioRouterBasename } from '../utils/publicBase';
@@ -45,6 +49,57 @@ function handleFor(id: WorkspaceRouteId): AppRouteHandle {
  * Every semantic path prefix from `shared/spa-routes.ts` plus root `/` renders
  * through the unified App Shell layout while attaching route metadata via `handle`.
  */
+const LOCALIZED_STUDIO_PREFIXES: readonly (readonly [string, Locale])[] = [
+  ['en', 'en'],
+  ['zh', 'zh-CN'],
+  ['zh-CN', 'zh-CN'],
+  ['ja', 'ja'],
+  ['ko', 'ko'],
+  ['de', 'de'],
+  ['fr', 'fr'],
+  ['es', 'es'],
+  ['pt-BR', 'pt-BR'],
+  ['it', 'it'],
+  ['ru', 'ru'],
+  ['tr', 'tr'],
+];
+
+const LOCALIZED_STUDIO_PREFIX_SET = new Set(LOCALIZED_STUDIO_PREFIXES.map(([prefix]) => prefix));
+
+export function isPricingRedirectPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/pricing') return true;
+  const parts = normalized.split('/').filter(Boolean);
+  return parts.length === 2 && LOCALIZED_STUDIO_PREFIX_SET.has(parts[0]) && parts[1] === 'pricing';
+}
+
+export function isLocalizedStudioRedirectPath(pathname: string): boolean {
+  const parts = pathname.split('/').filter(Boolean);
+  return parts.length >= 2 && LOCALIZED_STUDIO_PREFIX_SET.has(parts[0]) && parts[1] === 'studios';
+}
+
+function PricingRedirectRoute({ targetLocale }: { targetLocale?: Locale }) {
+  const { locale } = useI18n();
+  const effectiveLocale = targetLocale ?? locale;
+  useEffect(() => {
+    const target = campaignPricingUrl(effectiveLocale, productCampaignSource('header_pricing'), newCampaignEntryId());
+    if (typeof window !== 'undefined' && target && window.location.href !== target) {
+      window.location.replace(target);
+    }
+  }, [effectiveLocale]);
+  return null;
+}
+
+function LocalizedStudioRedirectRoute({ targetLocale, prefix }: { targetLocale: Locale; prefix: string }) {
+  const { pathname, search, hash, state } = useLocation();
+  const { setLocale } = useI18n();
+  useEffect(() => {
+    if (isLocale(targetLocale)) setLocale(targetLocale);
+  }, [targetLocale, setLocale]);
+  const stripped = pathname.startsWith(`/${prefix}/`) ? pathname.slice(prefix.length + 1) : '/studios/agent';
+  return <Navigate to={`${stripped}${search}${hash}`} replace state={state} />;
+}
+
 export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
   const leaf = (path: string, id: WorkspaceRouteId, element: ReactNode = null): RouteObject => ({
     path,
@@ -88,6 +143,7 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         leaf('cinema/:scene', 'studio'),
         leaf('design', 'design'),
         leaf('design/projects/:projectId', 'design'),
+        leaf('design/prototype', 'design', <LegacyQueryRedirect />),
         leaf('design/:scene', 'design'),
         leaf('sound', 'studio'),
         leaf('sound/:tab', 'studio'),
@@ -106,6 +162,8 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
             caseSensitive: true,
           })),
         ),
+        leaf('studios/tv', 'tv'),
+        leaf('studios/tv/*', 'tv'),
         leaf('studios/:studioId', 'skills'),
         leaf('studios/:studioId/:scene', 'studio'),
         leaf('scenarios', 'scenarios'),
@@ -148,6 +206,11 @@ export function createAppRouteObjects(shellElement: ReactNode): RouteObject[] {
         ] : []),
         leaf('mcp-setup', 'mcp'),
         leaf('mcp-setup/:client', 'mcp'),
+        leaf('pricing', 'explore', <PricingRedirectRoute />),
+        ...LOCALIZED_STUDIO_PREFIXES.flatMap(([prefix, targetLocale]) => [
+          leaf(`${prefix}/studios/*`, 'agent', <LocalizedStudioRedirectRoute targetLocale={targetLocale} prefix={prefix} />),
+          leaf(`${prefix}/pricing`, 'explore', <PricingRedirectRoute targetLocale={targetLocale} />),
+        ]),
         leaf('templates', 'templates'),
         leaf('editor', 'editor'),
         leaf('editor/:projectId', 'editor'),

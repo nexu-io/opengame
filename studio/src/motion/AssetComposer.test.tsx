@@ -401,7 +401,7 @@ it('disables image generation and keeps setup actions in the provider picker', a
   }} />));
   expect(container.textContent).toContain('{provider} needs setup before generating.');
   const setup = container.querySelector('.om-provider-setup[role="status"]')!;
-  expect(setup.querySelector('[data-remix-icon="information-line"]')).not.toBeNull();
+  expect(setup.querySelector('[data-odui-icon="information-line"]')).not.toBeNull();
   expect(submit().textContent).toBe('Generate image');
   expect(submit().disabled).toBe(true);
   await act(async () => submit().click());
@@ -416,7 +416,7 @@ it('disables image generation and keeps setup actions in the provider picker', a
     destination: studioDestination(findMediaStudio('design')!, 'text-to-image', accountModel.id),
   }} />));
   expect(submit().disabled).toBe(true);
-  expect(container.querySelector('.om-provider-setup [data-remix-icon="information-line"]')).not.toBeNull();
+  expect(container.querySelector('.om-provider-setup [data-odui-icon="information-line"]')).not.toBeNull();
   await openSetup('OpenDesign');
   expect(chrome.openAccountSettings).toHaveBeenCalledTimes(1);
   expect(generate).not.toHaveBeenCalled();
@@ -439,7 +439,7 @@ it('disables video generation when the provider needs setup and keeps the provid
   expect(submit.classList.contains('hf-od-primary')).toBe(true);
   expect(submit.classList.contains('om-emerald-cta')).toBe(false);
   expect(submit.disabled).toBe(true);
-  expect(submit.querySelector('[data-remix-icon="sparkling-fill"]')).not.toBeNull();
+  expect(submit.querySelector('[data-odui-icon="sparkling-fill"]')).not.toBeNull();
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
   expect(chrome.openProviderSettings).not.toHaveBeenCalled();
@@ -2642,59 +2642,37 @@ it('retains compatible preview parameters across account-to-Cloud activation, pr
   closeMonetizationGate();
 });
 
-it('opens the 2K Pro gate and closes Generation settings when a Plus user re-clicks a preselected locked 2K option', async () => {
+it('allows 2K and locks 4K for Plus on GPT Image 2, while opening the 2K Pro gate on other Plus models', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { generationOptions } = await import('../../../shared/generation-options');
   const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
   closeMonetizationGate();
-
-  const gptImage2Base: Model = {
-    id: 'account:gpt-image-2',
-    provider: 'account',
-    modelId: 'gpt-image-2',
-    label: 'GPT Image 2',
-    modality: 'image',
-    mode: 'text-to-image',
-    source: 'live',
-    nativeOptions: {
-      profiles: {
-        generations: {
-          profiles: [
-            { aspect_ratio: '16:9', resolution: '2k' },
-            { aspect_ratio: '1:1', resolution: '1k' },
-            { aspect_ratio: '1:1', resolution: '2k' },
-          ],
-          default: { aspect_ratio: '16:9', resolution: '2k' },
-        },
-      },
-    },
+  const base: Model = {
+    id: 'account:gpt-image-2', provider: 'account', modelId: 'gpt-image-2', label: 'GPT Image 2',
+    modality: 'image', mode: 'text-to-image', source: 'live',
+    nativeOptions: { profiles: { generations: { profiles: [{ aspect_ratio: '16:9', resolution: '2k' }, { aspect_ratio: '16:9', resolution: '4k' }, { aspect_ratio: '1:1', resolution: '1k' }], default: { aspect_ratio: '16:9', resolution: '2k' } } } },
   };
-  const gptImage2: Model = { ...gptImage2Base, generationOptions: generationOptions(gptImage2Base) };
-  const plusCatalog = {
-    models: [gptImage2],
-    status: {
-      routes: { image: gptImage2.id },
-      providers: [{ id: 'account', label: 'OpenDesign', available: true, plan: 'plus', mediaEntitlement: 'included' as const }],
-    },
-  };
+  const gptImage2: Model = { ...base, generationOptions: generationOptions(base) };
+  const seedream: Model = { ...base, id: 'account:seedream-5.5', modelId: 'seedream-5.5', label: 'Seedream 5.5', generationOptions: generationOptions(base) };
+  const plusCatalog = { models: [gptImage2, seedream], status: { routes: { image: gptImage2.id }, providers: [{ id: 'account', label: 'OpenDesign', available: true, plan: 'plus', mediaEntitlement: 'included' as const }] } };
+  const studioProps = { catalog: { catalog: plusCatalog, failed: false, retry: vi.fn() }, chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image') };
 
-  await act(async () => root.render(<AssetComposer
-    {...props}
-    draft={{ modality: 'image', model: gptImage2.id, prompt: 'Porcelain cup', references: [] }}
-    studio={{
-      catalog: { catalog: plusCatalog, failed: false, retry: vi.fn() },
-      chooseModel: vi.fn(),
-      remember: vi.fn(),
-      destination: mediaEditorDestination('text-to-image'),
-    }}
-  />));
+  await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', model: gptImage2.id, prompt: 'Porcelain cup', references: [] }} studio={studioProps} />));
+  await openImageSettings();
+  const gpt2k = imageOptions('Resolution').find(el => el.textContent?.includes('2K'))!;
+  const gpt4k = imageOptions('Resolution').find(el => el.textContent?.includes('4K'))!;
+  expect(gpt2k.dataset.locked).toBeUndefined();
+  expect(gpt4k.dataset.locked).toBe('true');
+  await act(async () => gpt4k.click());
+  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '4K' });
+  expect(document.querySelector('.om-image-settings-popover')).toBeNull();
+  closeMonetizationGate();
 
+  await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', model: seedream.id, prompt: 'Porcelain cup', references: [] }} studio={studioProps} />));
   await openImageSettings();
   const locked2k = imageOptions('Resolution').find(el => el.textContent?.includes('2K'))!;
-  expect(locked2k).toBeTruthy();
   expect(locked2k.dataset.locked).toBe('true');
   await act(async () => locked2k.click());
-
   expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
   expect(document.querySelector('.om-image-settings-popover')).toBeNull();
   expect(generate).not.toHaveBeenCalled();
@@ -4108,4 +4086,49 @@ it('reads canonical { page, scene } from V2RouteContext and suppresses sign-in g
     resetTrackingV2ForTests();
     vi.unstubAllGlobals();
   }
+});
+
+it('recovers from a stale guest preview model pin (wan-2.7 -> happywan) and surfaces submitError in the video sidebar (OPEND-8523)', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const happywanLive: Model = {
+    id: 'opendesign:happywan',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    provider: 'opendesign',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+  };
+  generate.mockRejectedValueOnce(new Error('HappyWan upstream rejected this prompt'));
+
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'video', prompt: 'A cinematic ocean wave at sunrise', preferredModel: 'hub:happywan', model: 'opendesign:wan-2.7', references: [] }}
+      studio={{
+        catalog: {
+          catalog: {
+            models: [happywanLive],
+            mode: 'opendesign',
+            status: { routes: { video: happywanLive.id }, providers: [unifiedCloudProvider], agents: [], capabilities: [] },
+          },
+          failed: false,
+          retry: vi.fn(),
+        },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-video', 'opendesign:wan-2.7'),
+      }}
+    />,
+  ));
+
+  const submitBtn = container.querySelector<HTMLButtonElement>('.om-video-sidebar-submit .om-creation-submit-button')!;
+  expect(submitBtn).not.toBeNull();
+  expect(submitBtn.disabled).toBe(false);
+
+  await act(async () => submitBtn.click());
+  expect(generate).toHaveBeenCalledTimes(1);
+  const errorAlert = container.querySelector('.om-composer-submit-error[role="alert"]');
+  expect(errorAlert).not.toBeNull();
+  expect(errorAlert?.textContent).toContain('HappyWan upstream rejected this prompt');
 });

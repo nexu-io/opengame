@@ -178,6 +178,11 @@ export const designClient = {
     const qs = search.toString();
     return requestJson<{ systems: DesignSystemSummary[] }>(`${designRoutes.catalogSystems}${qs ? `?${qs}` : ''}`);
   },
+  getSystem: (id: string, signal?: AbortSignal) =>
+    requestJson<{ system: DesignSystemSummary & { designMd: string; tokensCss: string | null } }>(
+      designRoutes.catalogSystem(id),
+      { signal },
+    ),
   listSkills: (params: { scenario?: string; q?: string } = {}) => {
     const key = designSkillsKey(params);
     if (isClientCacheEnabled()) {
@@ -235,6 +240,11 @@ export const designClient = {
     requestJson<{ project: DesignProjectDetail }>(designRoutes.project(id), {
       method: 'PATCH',
       body: JSON.stringify({ title, expectedTitle, requestId: makeRequestId('rename') }),
+    }),
+  updateProjectVisibility: (id: string, visibility: 'private' | 'team') =>
+    requestJson<{ project: DesignProjectDetail }>(designRoutes.visibility(id), {
+      method: 'PATCH',
+      body: JSON.stringify({ visibility }),
     }),
   duplicateProject: (id: string, title?: string) =>
     requestJson<{ project: DesignProjectDetail }>(designRoutes.projectAction(id, 'duplicate'), {
@@ -352,3 +362,15 @@ export const designClient = {
       body: JSON.stringify({ editorId }),
     }),
 };
+
+let pendingDesignRecreateTemplate: DesignTemplateSummary | null = null;
+
+export function setPendingDesignRecreateTemplate(template: DesignTemplateSummary | null): void {
+  pendingDesignRecreateTemplate = template;
+}
+
+export function consumePendingDesignRecreateTemplate(): DesignTemplateSummary | null {
+  const next = pendingDesignRecreateTemplate;
+  pendingDesignRecreateTemplate = null;
+  return next;
+}

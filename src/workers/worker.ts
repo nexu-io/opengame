@@ -22,8 +22,10 @@ import {
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import {
   METRICS_CONTENT_TYPE,
+  initMotionExportMetrics,
   instrumentBullMqWorker,
   isMetricsScrapeAuthorized,
+  normalizeStabilitySurface,
   registerBullMqQueuesForMetrics,
   renderPrometheusMetrics,
   runWithBullMqJobDuration,
@@ -41,6 +43,7 @@ import {
 } from '../infra/queues.ts';
 import { RedisPrismPublicationIndex } from '../services/prism-publication-index.ts';
 import { setMediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
+import { mcpRecoveryRelayReporter } from '../services/mcp-recovery-reporter.ts';
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
@@ -49,7 +52,7 @@ import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-au
 import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
 import {
-  createMediaDownloadSemaphore,
+  buildSavePendingRetryJobId, createMediaDownloadSemaphore,
   processMediaGenerateJob,
   RedisMediaQueueCoordinationStore,
   type GatewayCallContext,
@@ -68,6 +71,7 @@ import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
 import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import {
   processRenderExportQueueJob,
+  reconcileStalledExportRenderFailure,
   startRenderHealthHeartbeat,
   sweepStaleRenderTempDirs,
   type RenderHealthHeartbeatHandle,
@@ -330,6 +334,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const generateConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const generateStateConn = createRedisClient(config.REDIS_URL, 'command');
   setMediaBalanceCircuitRedis(generateStateConn);
+  const mcpRecovery = mcpRecoveryRelayReporter({ redis: generateStateConn, eventBus, logger });
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const coordination = new RedisMediaQueueCoordinationStore(generateStateConn);
   const downloadSemaphore = createMediaDownloadSemaphore();
@@ -386,8 +391,34 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
                 libraryQuota, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
                 libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC,
                 libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
-                balanceCircuitRedis: generateStateConn, coordination, downloadSemaphore,
+                balanceCircuitRedis: generateStateConn, mcpRecovery, coordination, downloadSemaphore,
                 logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
+                product: config.APP_PRODUCT,
+                surface: 'cloud',
+                savePendingRetryDelaysMs: config.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS,
+                scheduleSavePendingRetry: async ({
+                  jobId: retryJobId,
+                  workspaceId: retryWorkspaceId,
+                  saveRetryCount,
+                  saveRetryCycle,
+                  saveRetryToken,
+                  delayMs,
+                }) => {
+                  await queues.enqueueMediaGenerate(
+                    'retry_save_generation',
+                    {
+                      jobId: retryJobId,
+                      workspaceId: retryWorkspaceId,
+                      saveRetryCount,
+                      ...(saveRetryCycle !== undefined ? { saveRetryCycle } : {}),
+                      ...(saveRetryToken ? { saveRetryToken } : {}),
+                    },
+                    {
+                      jobId: buildSavePendingRetryJobId(retryJobId, saveRetryCycle ?? 1, saveRetryCount),
+                      delay: delayMs,
+                    },
+                  );
+                },
                 maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
                 videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
                 promoteToInFlightPriority: () => job.changePriority({ priority: 0 }),
@@ -453,6 +484,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     await Promise.allSettled(pendingMediaFailures);
     await Promise.allSettled([ingestConn.quit(), generateConn.quit(), generateStateConn.quit(), gcConn.quit()]);
   });
+  shutdown.register('mcp-recovery-reporter', () => mcpRecovery.drain(3000));
   shutdown.register('bullmq-media-workers', async () => {
     await Promise.allSettled(allWorkers.map((worker) => worker.close()));
   });
@@ -531,6 +563,8 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
 }> {
   const { config, db, storage, eventBus, queues, logger, lens, workerId, cloudTracking, workUsableMilestones, shutdown } = deps;
   const concurrency = config.RENDER_CONCURRENCY;
+  const stabilitySurface = normalizeStabilitySurface(config.APP_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'desktop');
+  initMotionExportMetrics(stabilitySurface, { includeQueueWait: true });
 
   const exclusive = Boolean(config.KUBERNETES_SERVICE_HOST) && await dedicatedRenderTmp(config.WORKER_ROLE, os.tmpdir(), logger);
   const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger, exclusive);
@@ -572,7 +606,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
                 {
                   db, storage, queues, eventBus,
                   logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
-                  workerId, cloudTracking, workUsableMilestones, concurrency, tmpBaseDir,
+                  workerId, surface: stabilitySurface, cloudTracking, workUsableMilestones, concurrency, tmpBaseDir,
                   captureWorkers: config.RENDER_CAPTURE_WORKERS,
                   bakeState,
                   shouldYieldCatalogBake,
@@ -623,6 +657,27 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   const pendingFailures = new Set<Promise<void>>();
   renderWorker.on('failed', (job, error) => {
     // BullMQ also emits failed for retries. Only moveToFinished sets finishedOn.
+    if (job?.name === 'export_render' && job.finishedOn) {
+      const pending = (async () => {
+        const exportPayload = validateRenderExportPayload('export_render', job.data);
+        await reconcileStalledExportRenderFailure({
+          db,
+          eventBus,
+          jobId: exportPayload.jobId,
+          workspaceId: exportPayload.workspaceId,
+          projectId: exportPayload.projectId,
+          surface: stabilitySurface,
+          isSynthetic: exportPayload.isSynthetic,
+        });
+      })().catch((reconcileErr) => {
+        logger.error('Could not reconcile stalled export_render failure', {
+          bullJobId: job.id,
+          error: reconcileErr,
+        });
+      });
+      pendingFailures.add(pending);
+      void pending.finally(() => pendingFailures.delete(pending));
+    }
     if (job?.name === 'game_trailer_scoped' && job.finishedOn) {
       const pending = (async () => {
         const delivery = validateRenderExportPayload('game_trailer_scoped', job.data);

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../../icons/RemixIcons';
 import { designBriefPrompt, designScenarios, findDesignScenario, type DesignTemplateSummary } from '../../../../shared/design-project';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { useToast } from '../../hooks/useToast';
@@ -10,11 +10,12 @@ import { trackV2ElementClicked } from '../../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useCloudAccountEpoch, useIsKnownCloudGuest } from '../../utils/cloudRuntime';
-import { designClient } from '../designClient';
+import { designClient, setPendingDesignRecreateTemplate } from '../designClient';
 import { DesignTemplateDetailModal } from '../DesignTemplateDetailModal';
 import { ScaledPreviewThumb } from '../ScaledPreviewThumb';
 import type { DesignTabId } from './DesignSceneTabs';
 import '../design.css';
+import { RiArrowRightUpLine, RiFolderOpenLine } from 'open-design-ui/icons';
 
 /**
  * Design Studio HTML scenarios and live-preview starter template shelf embedded in Explore.
@@ -83,6 +84,12 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
   };
 
   const useWithAgent = async (tpl: DesignTemplateSummary) => {
+    if (onSelectDesignScene) {
+      setPendingDesignRecreateTemplate(tpl);
+      setPreviewIdx(null);
+      onSelectDesignScene(tpl.scenario);
+      return;
+    }
     const prompt = designBriefPrompt({
       scenario: tpl.scenario,
       brief: tpl.examplePrompt || `Adapt the "${tpl.title}" template for my project.`,
@@ -103,7 +110,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
     <div className="om-design-explore-block" data-design-explore-section="">
       <div className="om-design-section-head">
         <span className="om-design-muted">{t('HTML design scenarios · built with your MCP Agent')}</span>
-        <Button type="button" size="sm" variant="ghost" icon={<RemixIcon name="folder-open-line" size={14} />} onClick={() => {
+        <Button type="button" size="xs" variant="ghost" icon={<RiFolderOpenLine size={14} />} onClick={() => {
           trackV2ElementClicked(
             { page: 'explore', area: 'explore_design', element: 'view_all', nav_target: 'studio' },
             { studio: 'design', workType: 'design' },
@@ -116,7 +123,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
 
       <div className="om-design-scenario-grid">
         {designScenarios.map((scenario, idx) => (
-          <Button
+          <Button size="sm"
             key={scenario.id}
             type="button"
             variant="ghost"
@@ -142,7 +149,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                 <span className="om-design-icon-well">
                   <RemixIcon name={scenario.icon} size={17} />
                 </span>
-                <RemixIcon name="arrow-right-up-line" size={15} />
+                <RiArrowRightUpLine size={15} />
               </div>
               <strong className="om-design-card-title">{t(scenario.label)}</strong>
               <p className="om-design-card-desc">{t(scenario.hint)}</p>
@@ -174,7 +181,7 @@ export const ExploreDesignSection = memo(function ExploreDesignSection({
                     />
                     <Button
                       type="button"
-                      size="md"
+                      size="sm"
                       variant="ghost"
                       className="om-button om-design-gallery-action om-design-explore-use"
                       data-primary="media"

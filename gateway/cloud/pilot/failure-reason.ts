@@ -5,7 +5,7 @@ export type PilotTurnFailure = {
   error: string;
   pilotFailure?: SuperAgentPilotFailure;
   /** Internal only. Several Pilot reasons share the same user-facing message. */
-  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR';
+  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR' | 'EMPTY_LENGTH_CAPPED_TURN' | 'WRITE_TRUNCATED_EMPTY_TURN';
 };
 
 /** Keeps the raw Pilot/session failure reason off enumerable fields compared by deepStrictEqual tests. */

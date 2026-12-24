@@ -365,7 +365,7 @@
     /* ============ MOTION ENTRY ============ */
     .reveal { opacity: 0; transform: translateY(18px); filter: blur(6px); transition: opacity 800ms var(--ease), transform 800ms var(--ease), filter 800ms var(--ease); }
     .reveal.is-in { opacity: 1; transform: none; filter: none; }
-    @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; filter: none; transition: none; } }
+    @media (prefers-reduced-motion: reduce), (scripting: none) { .reveal { opacity: 1; transform: none; filter: none; transition: none; } }
   </style>
 </head>
 <body>

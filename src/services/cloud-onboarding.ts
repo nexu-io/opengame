@@ -347,12 +347,14 @@ export async function renderCloudInstallGuide(options: {
 }): Promise<string> {
   const origin = requirePublicOrigin(options.publicOrigin);
   if (options.product === 'opengame') {
-    return `# Connect to OpenGame media
+    return `# Connect to OpenDesign Cloud MCP (Design, Game & Media)
 Configure a remote Streamable HTTP MCP server at ${origin}/mcp and authorize it in your browser.
-For Codex, run \`codex mcp add opengame --url ${origin}/mcp\` followed by \`codex mcp login opengame\`.
-For Claude Code, run \`claude mcp add --transport http opengame ${origin}/mcp\`, then open \`/mcp\` to authenticate.
+For Codex, run \`codex mcp add opendesign --url ${origin}/mcp\` followed by \`codex mcp login opendesign\`.
+For Claude Code, run \`claude mcp add --transport http opendesign ${origin}/mcp\`, then open \`/mcp\` to authenticate.
 
-Call openmotion_media_use with action=models to verify access. For a requested image, video or audio asset, call openmotion_assets_use with action=generate. ${externalMediaTools[1].description}
+Project tools (\`opendesign_project_read\`, \`opendesign_project_write\`, \`opendesign_file_read\`, \`opendesign_file_write\`, \`opendesign_present\`) support both \`studio="design"\` (Design Studio HTML/CSS/JS/deck/poster/document projects) and \`studio="game"\` (Game Studio playable HTML5 games). Pass a stable \`requestId\` on creates/writes and \`expectedVersionId\` on file writes for optimistic concurrency.
+
+Media tools: call \`openmotion_media_use\` with \`action=models\` to discover image, video, and audio models. Call \`openmotion_assets_use\` with \`action=generate\` and a stable \`requestId\`, poll \`action=status\` with the returned \`jobId\`, and use \`action=read\` with \`assetId\` and \`versionId\` to download saved assets using the same bearer token. ${externalMediaTools[1].description}
 `;
   }
   const guidePath = path.join(options.runtimeRoot, 'docs/cloud-install.md');

@@ -788,7 +788,7 @@ describe('SupportingAssetsSection component', () => {
       expect(readyVisual.getAttribute('data-loading-scheme')).toBeNull();
       expect(readyVisual.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
       expect(readyVisual.querySelector('.om-sa-spin')).toBeNull();
-      expect(readyVisual.querySelector('[data-remix-icon="checkbox-circle-line"]')).toBeTruthy();
+      expect(readyVisual.querySelector('[data-odui-icon="checkbox-circle-line"]')).toBeTruthy();
       expect(readyVisual.textContent).toContain('已生成，等待写入工程…');
       expect(readyVisual.querySelector('.om-sa-live-media-timer')?.textContent).toBe('3s');
 
@@ -806,7 +806,7 @@ describe('SupportingAssetsSection component', () => {
       expect(readyAudioWithTs.getAttribute('data-loading-scheme')).toBeNull();
       expect(readyAudioWithTs.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
       expect(readyAudioWithTs.querySelector('.om-sa-spin')).toBeNull();
-      expect(readyAudioWithTs.querySelector('[data-remix-icon="checkbox-circle-line"]')).toBeTruthy();
+      expect(readyAudioWithTs.querySelector('[data-odui-icon="checkbox-circle-line"]')).toBeTruthy();
       expect(readyAudioWithTs.textContent).toContain('已生成，等待写入工程…');
       expect(readyAudioWithTs.querySelector('.om-sa-live-media-timer')?.textContent).toBe('4s');
 
@@ -826,5 +826,222 @@ describe('SupportingAssetsSection component', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps uncommitted mid-turn pilot-asset images in a quiet remote_ready state instead of a broken image fallback while still rendering committed library images (OPEND-8621)', async () => {
+    const midTurnUrl = '/cloud-api/super-agent/file-content?chatId=chat-8621&rootKey=workspace%3Achat-8621&path=assets%2Fwitch_sparks.png&raw=1&v=mjob_witch';
+    const libraryUrl = assetMediaUrl('lib-img-1', 'v1');
+    const jobs: SuperAgentLiveMediaJob[] = [
+      {
+        id: 'mjob_witch',
+        modality: 'image',
+        capabilityId: 'text-to-image',
+        title: 'witch_sparks',
+        state: 'completed',
+        stage: 'completed',
+        artifactId: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+        previewUrl: midTurnUrl,
+        startedAt: 1000,
+        updatedAt: 5000,
+        finishedAt: 5000,
+      },
+      {
+        id: 'mjob_lib',
+        modality: 'image',
+        capabilityId: 'text-to-image',
+        title: 'Ready Sprite',
+        state: 'completed',
+        stage: 'completed',
+        artifactId: 'asset:lib-img-1:v1',
+        assetId: 'lib-img-1',
+        versionId: 'v1',
+        previewUrl: libraryUrl,
+        startedAt: 1000,
+        updatedAt: 4000,
+        finishedAt: 4000,
+      },
+    ];
+    const artifacts: SuperAgentArtifact[] = [
+      {
+        id: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+        kind: 'asset-image',
+        title: 'witch_sparks',
+        filePath: 'assets/witch_sparks.png',
+        url: midTurnUrl,
+        previewUrl: midTurnUrl,
+        createdAt: 5000,
+        updatedAt: 5000,
+      },
+      {
+        id: 'asset:lib-img-1:v1',
+        kind: 'asset-image',
+        title: 'Ready Sprite',
+        assetId: 'lib-img-1',
+        versionId: 'v1',
+        url: libraryUrl,
+        previewUrl: libraryUrl,
+        createdAt: 4000,
+        updatedAt: 4000,
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <LiveMediaShelf
+            jobs={jobs}
+            artifacts={artifacts}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    // Uncommitted pilot-asset stays in quiet remote_ready state (no broken <img> or fallback icon).
+    const remoteReadyCard = container.querySelector('.om-sa-visual-card--live[data-live-stage="remote_ready"]');
+    expect(remoteReadyCard).not.toBeNull();
+    expect(remoteReadyCard?.textContent).toContain('witch_sparks');
+    expect(remoteReadyCard?.querySelector('img')).toBeNull();
+    expect(container.querySelector('.om-sa-visual-fallback')).toBeNull();
+
+    // Committed library asset renders its thumbnail immediately.
+    const completedImgs = Array.from(container.querySelectorAll<HTMLImageElement>('.om-sa-visual-card-img'));
+    expect(completedImgs).toHaveLength(1);
+    expect(completedImgs[0]?.getAttribute('src')).toBe(libraryUrl);
+  });
+
+  it('keeps a reused pilot-asset card with stale assetId/versionId and a mid-turn URL in remote_ready instead of rendering stale bytes (OPEND-8621)', async () => {
+    const midTurnUrl = '/cloud-api/super-agent/file-content?chatId=chat-8621&rootKey=workspace%3Achat-8621&path=assets%2Fwitch_sparks.png&raw=1&v=mjob_new';
+    const job: SuperAgentLiveMediaJob = {
+      id: 'mjob_new',
+      modality: 'image',
+      capabilityId: 'text-to-image',
+      title: 'witch_sparks',
+      state: 'completed',
+      stage: 'completed',
+      artifactId: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+      previewUrl: midTurnUrl,
+      startedAt: 1000,
+      updatedAt: 5000,
+      finishedAt: 5000,
+    };
+    const reusedArtifact: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+      kind: 'asset-image',
+      title: 'witch_sparks',
+      filePath: 'assets/witch_sparks.png',
+      assetId: 'stale-asset',
+      versionId: 'stale-version',
+      url: midTurnUrl,
+      previewUrl: midTurnUrl,
+      createdAt: 5000,
+      updatedAt: 5000,
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <LiveMediaShelf
+            jobs={[job]}
+            artifacts={[reusedArtifact]}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    expect(container.querySelector('[data-live-stage="remote_ready"]')).not.toBeNull();
+    expect(container.querySelector('.om-sa-visual-card-img')).toBeNull();
+  });
+
+  it('surfaces errorSummary and fallback reason on failed live audio and visual cards without cluttering superseded attempts', async () => {
+    const now = Date.now();
+    const jobs: SuperAgentLiveMediaJob[] = [
+      {
+        id: 'job-aud-err',
+        capabilityId: 'music',
+        modality: 'audio',
+        title: 'NOVA ONE trailer score 15s',
+        state: 'failed',
+        stage: 'failed',
+        errorSummary: 'Music model timed out after 90s while rendering 15s soundtrack',
+        startedAt: now - 10_000,
+        updatedAt: now - 1_000,
+      },
+      {
+        id: 'job-aud-generic',
+        capabilityId: 'music',
+        modality: 'audio',
+        title: 'Backup Score',
+        state: 'failed',
+        stage: 'failed',
+        errorSummary: 'Generation failed',
+        startedAt: now - 9_000,
+        updatedAt: now - 1_000,
+      },
+      {
+        id: 'job-aud-superseded',
+        capabilityId: 'music',
+        modality: 'audio',
+        title: 'Old Attempt',
+        state: 'failed',
+        stage: 'failed',
+        superseded: true,
+        errorSummary: 'Should stay hidden',
+        startedAt: now - 12_000,
+        updatedAt: now - 5_000,
+      },
+      {
+        id: 'job-vis-err',
+        capabilityId: 'text-to-image',
+        modality: 'image',
+        title: 'Hero Poster',
+        state: 'failed',
+        stage: 'failed',
+        errorSummary: 'Prompt rejected by safety filter',
+        startedAt: now - 8_000,
+        updatedAt: now - 1_000,
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <LiveMediaShelf
+            jobs={jobs}
+            completedArtifacts={[]}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    const audioErrors = [...container.querySelectorAll('.om-sa-live-audio-error')];
+    expect(audioErrors).toHaveLength(2);
+    expect(audioErrors[0]?.textContent).toBe('Music model timed out after 90s while rendering 15s soundtrack');
+    expect(audioErrors[0]?.getAttribute('title')).toBe('Music model timed out after 90s while rendering 15s soundtrack');
+    expect(audioErrors[1]?.textContent).toBe('未返回具体原因，请重试或切换模型');
+
+    const supersededRow = container.querySelector('.om-sa-audio-row--live[data-superseded="true"]');
+    expect(supersededRow?.querySelector('.om-sa-live-audio-error')).toBeNull();
+
+    const visualError = container.querySelector('.om-sa-live-visual-error');
+    expect(visualError?.textContent).toBe('Prompt rejected by safety filter');
+    expect(visualError?.getAttribute('title')).toBe('Prompt rejected by safety filter');
   });
 });

@@ -556,6 +556,8 @@ it('round-trips ?mode=design and ?scene=<module> on /agent, preserves legacy mod
     designScene: 'prototype',
     superAgent: false,
   });
+  expect(workspacePageHref('http://localhost/explore', { designScene: 'prototype' })).toBe('/design');
+  expect(workspacePageHref('http://localhost/explore', { designScene: 'deck' })).toBe('/design/deck');
 });
 
 it.each(['/studios/game', '/agent?mode=game'])('round-trips News with overlays and clears the view when leaving %s', base => {
@@ -646,6 +648,16 @@ it.each(['/cinema/text-to-video', '/create/text-to-video'])('opens Seedance 2.6 
   });
 });
 
+it.each([
+  ['/design/slides', 'deck'],
+  ['/design/ppt', 'deck'],
+  ['/design/doc', 'document'],
+])('normalizes Design Studio scenario alias %s to %s without falling back to text-to-image (OPEND-8287)', (pathname, expectedScene) => {
+  const parsed = readWorkspacePage('', '', pathname);
+  expect(parsed.designScene).toBe(expectedScene);
+  expect(parsed.studio).toBeNull();
+});
+
 it('opens the short drama preview from Create and clears it on studio navigation', () => {
   const source = 'http://localhost/agent?mode=motion';
   const preview = new URL(workspacePageHref(source, { shortDrama: true, templates: false }), source);
@@ -667,3 +679,55 @@ it('redirects legacy cloud model links to English for an unsupported browser loc
     setCachedCloudDisklessMode(null);
   }
 });
+
+it('round-trips saved TV adaptations without carrying the session into a new destination', () => {
+  const old = 'http://localhost/studios/tv/remake?session=source-123&run=run-1';
+  expect(readWorkspacePage('?session=source-123&run=run-1', '', '/studios/tv/remake').tvPath)
+    .toBe('/remake?session=source-123&run=run-1');
+  const next = new URL(workspacePageHref(old, { tvPath: '/remake?adapt=adapt-abcd' }), old);
+  expect(next.pathname + next.search).toBe('/studios/tv/remake?adapt=adapt-abcd');
+  expect(workspacePageHref(old, { tvPath: null })).toBe('/studios/tv');
+  expect(workspacePageHref(old, { superAgent: true })).not.toMatch(/source-123|run-1/);
+});
+
+it('round-trips TV history entries and drops the previous workspace route on reset', () => {
+  const source = 'https://example.test/studios/tv';
+  const paths = ['/featured?template=%E4%B8%AD%26%2B%3F', '/remake?session=a%2Fb&run=1%2B2', '/projects/p/canvas/c'];
+  let href = source;
+  for (const tvPath of [...paths, ...paths.slice().reverse(), ...paths]) {
+    const next = new URL(workspacePageHref(href, { tvPath }), source);
+    expect(next.pathname + next.search).toBe('/studios/tv' + tvPath);
+    const restored = readWorkspacePage(next.search, '', next.pathname);
+    expect(restored.tvPath).toBe(tvPath);
+    expect(restored.template).toBeNull();
+    expect(workspacePageHref(next.href, { tvPath: null })).toBe('/studios/tv');
+    href = next.href;
+  }
+});
+
+it('ignores host controls reported by TV and refuses paths outside its mount', () => {
+  const source = 'https://example.test/studios/tv';
+  expect(workspacePageHref(source, { tvPath: '/featured?template=t&workspaceId=w&effectiveWriteAccess=writable&embed=1&returnTo=evil' }))
+    .toBe('/studios/tv/featured?template=t');
+  for (const tvPath of ['//evil.test', '/%2e%2e/admin', '/\\evil.test', 'https://evil.test']) {
+    expect(workspacePageHref(source, { tvPath })).toBe('/studios/tv');
+  }
+});
+
+it.each([
+  '/projects/p%2Fq/canvas/c%3Fx',
+  '/projects/p/interactive/c?story=story_01&mode=play',
+  '/projects/p/storyboard/c?from=remake&session=s&run=r',
+  '/remake?adapt=legacy',
+])('keeps TV deep link %s scoped to its destination', tvPath => {
+  const source = new URL('https://example.test/studios/tv' + tvPath);
+  expect(readWorkspacePage(source.search, '', source.pathname).tvPath).toBe(tvPath);
+  expect(workspacePageHref(source.href, { tvPath: null })).toBe('/studios/tv');
+});
+
+it.each(['/featured?template=t', '/remake?session=s&run=r', '/projects/p/storyboard/c?from=remake&session=s&run=r'])(
+  'retains allowlisted parameters in legacy tvPath %s', path => {
+    const search = new URLSearchParams({ tvPath: path + '&workspaceId=forged', template: 'outer' });
+    expect(readWorkspacePage('?' + search, '', '/studios/tv').tvPath).toBe(path);
+  },
+);

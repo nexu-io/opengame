@@ -25,6 +25,10 @@ export interface PlaybackReadinessSlice {
   editorInputLocked: boolean;
   /** True while the user explicitly triggered an in-place retry of failed preview assets. */
   assetReadinessRetrying: boolean;
+  /** True while asset-failure UI is suppressed (e.g. during an active Super Agent update or its post-run silent retry). */
+  assetFailureSuppressed: boolean;
+  /** True while the floating asset-failure toast is visible, preventing a duplicate PlayerControls retry pill. */
+  assetFailureToastVisible: boolean;
   /** True when the live preview reported a fatal boot/load error and shows its own retry UI. */
   previewLoadError: boolean;
   /** True when an active video/audio element at the current playhead is buffering media data. */
@@ -36,6 +40,8 @@ export interface PlaybackReadinessSlice {
   skipAssetReadiness: () => void;
   setEditorInputLocked: (locked: boolean) => void;
   setAssetReadinessRetrying: (retrying: boolean) => void;
+  setAssetFailureSuppressed: (suppressed: boolean) => void;
+  setAssetFailureToastVisible: (visible: boolean) => void;
   setPreviewLoadError: (hasError: boolean) => void;
   setMediaBuffering: (buffering: boolean) => void;
   playLocked: boolean;
@@ -96,6 +102,8 @@ export function resetPlaybackReadinessState(): Pick<
   | "assetReadinessSkipped"
   | "editorInputLocked"
   | "assetReadinessRetrying"
+  | "assetFailureSuppressed"
+  | "assetFailureToastVisible"
   | "previewLoadError"
   | "mediaBuffering"
 > {
@@ -114,6 +122,8 @@ export function resetPlaybackReadinessState(): Pick<
     assetReadinessSkipped: false,
     editorInputLocked: false,
     assetReadinessRetrying: false,
+    assetFailureSuppressed: false,
+    assetFailureToastVisible: false,
     previewLoadError: false,
     mediaBuffering: false,
   };
@@ -137,6 +147,8 @@ export function createPlaybackReadinessSlice(
     assetReadinessSkipped: false,
     editorInputLocked: false,
     assetReadinessRetrying: false,
+    assetFailureSuppressed: false,
+    assetFailureToastVisible: false,
     previewLoadError: false,
     mediaBuffering: false,
     markPreviewBooted: () => set({ previewBooted: true }),
@@ -178,6 +190,10 @@ export function createPlaybackReadinessSlice(
     setEditorInputLocked: (locked) =>
       set((state) => (state.editorInputLocked === locked ? state : { editorInputLocked: locked })),
     setAssetReadinessRetrying: (retrying) => set({ assetReadinessRetrying: retrying }),
+    setAssetFailureSuppressed: (suppressed) =>
+      set((state) => (state.assetFailureSuppressed === suppressed ? state : { assetFailureSuppressed: suppressed })),
+    setAssetFailureToastVisible: (visible) =>
+      set((state) => (state.assetFailureToastVisible === visible ? state : { assetFailureToastVisible: visible })),
     setPreviewLoadError: (hasError) => set({ previewLoadError: hasError }),
     setMediaBuffering: (buffering) =>
       set((state) => (state.mediaBuffering === buffering ? state : { mediaBuffering: buffering })),

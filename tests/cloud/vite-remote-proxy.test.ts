@@ -4,12 +4,17 @@ import test from 'node:test';
 import { beginDevLogin, DEV_CALLBACK_PATH, finishDevLogin, supportsDevLogin } from '../../studio/devStudioLogin.ts';
 import {
   applyRemoteAuthState,
+  devProxyCookies,
+  devProxyAuthHeaders,
+  devProxyOriginHeaders,
+  buildOpenDesignApiProxyEntries,
   extractCloudShellTags,
   expiredDevSessionCookies,
   isLocalStudioRequest,
   hasCloudSessionCookie,
   mergeCookieHeader,
   normalizeExtraCookie,
+  OPENDESIGN_API_PROXY_PATTERNS,
   parseEnvFile,
   parseRemoteOrigin,
   rewriteSetCookieForLocalhost,
@@ -197,4 +202,69 @@ test('Studio proxy checks request provenance against the actual loopback listene
   assert.equal(isLocalStudioRequest({ host, origin, 'sec-fetch-site': 'cross-site' }, 5173), false);
   assert.equal(isLocalStudioRequest({ host, origin: 'null' }, 5173), false);
   assert.equal(isLocalStudioRequest({ host, origin, referer: 'http://example.invalid/' }, 5173), false);
+});
+
+test('OPEND-7958 OpenDesign API proxy entries route both /api/design/* and workspace archive endpoints to opendesign-api', () => {
+  const proxyTarget = { target: 'http://127.0.0.1:4174', changeOrigin: false };
+  assert.deepEqual(buildOpenDesignApiProxyEntries(undefined), {});
+
+  const entries = buildOpenDesignApiProxyEntries(proxyTarget);
+  const regexes = Object.keys(entries).map(pattern => new RegExp(pattern));
+  assert.equal(Object.keys(entries).length, OPENDESIGN_API_PROXY_PATTERNS.length);
+  for (const key of Object.keys(entries)) {
+    assert.equal(entries[key], proxyTarget);
+  }
+
+  const shouldForward = [
+    '/api/design/session',
+    '/api/design/workspaces/ws_1/projects',
+    '/api/design/workspaces/ws_1/archives/negotiate',
+    '/api/workspaces/ws_1/archives/negotiate',
+    '/api/workspaces/ws_1/archives/blobs/' + 'a'.repeat(64),
+    '/api/workspaces/ws_1/archives/finalize',
+    '/api/workspaces/ws_1/archives/tokens',
+    '/api/workspaces/ws_1/archives/projects/proj_1',
+  ];
+  for (const path of shouldForward) {
+    assert.equal(regexes.some(re => re.test(path)), true, `expected proxy match for ${path}`);
+  }
+
+  const shouldNotHijack = [
+    '/api/health/ready',
+    '/api/workspaces/ws_1/members',
+    '/motion-api/games',
+  ];
+  for (const path of shouldNotHijack) {
+    assert.equal(regexes.some(re => re.test(path)), false, `unexpected proxy match for ${path}`);
+  }
+});
+
+test('manual proxy auth is browser-scoped and never forwards the local handle', () => {
+  const header = 'theme=dark; om_dev_proxy=local-id; om_session=old';
+  assert.deepEqual(devProxyCookies(header, 'local-id'), { matches: true, upstream: 'theme=dark; om_session=old' });
+  assert.equal(devProxyCookies(header, 'other').matches, false);
+  assert.equal(devProxyCookies(header, undefined).matches, false);
+  assert.deepEqual(devProxyCookies('om_dev_proxy=expired', 'new'), { matches: false, upstream: undefined });
+  assert.equal(devProxyCookies(undefined, 'local-id').matches, false);
+});
+
+test('Studio and OpenTV only inject manual credentials for the owning local browser', () => {
+  const browser = { cookie: 'theme=dark; om_dev_proxy=owner' };
+  const clean = { cookie: 'theme=dark' };
+  assert.deepEqual(devProxyAuthHeaders(browser, true, 'other', 'token', 'session'), clean);
+  assert.deepEqual(devProxyAuthHeaders(browser, false, 'owner', 'token', 'session'), clean);
+  assert.deepEqual(devProxyAuthHeaders({}, true, 'owner', '', 'session'), { cookie: undefined });
+  assert.deepEqual(devProxyAuthHeaders(browser, true, 'owner', 'token', ''), { ...clean, authorization: 'Bearer token' });
+  assert.deepEqual(devProxyAuthHeaders(browser, true, 'owner', '', 'session'), { cookie: 'theme=dark; om_session=session' });
+  assert.deepEqual(devProxyAuthHeaders({ ...browser, authorization: 'Bearer existing' }, true, 'owner', 'token', ''), clean);
+  assert.deepEqual(devProxyAuthHeaders({}, true, undefined, 'Bearer env', ''), { cookie: undefined, authorization: 'Bearer env' });
+});
+
+test('local OpenTV writes retain Studio loopback provenance while remote Studio writes use its origin', () => {
+  const headers = { origin: 'http://127.0.0.1:5173', referer: 'http://127.0.0.1:5173/studios/tv?view=edit' };
+  assert.deepEqual(devProxyOriginHeaders(headers), headers);
+  assert.deepEqual(devProxyOriginHeaders(headers, 'https://studio.example.com'), {
+    origin: 'https://studio.example.com',
+    referer: 'https://studio.example.com/studios/tv?view=edit',
+  });
 });

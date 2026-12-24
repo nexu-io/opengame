@@ -36,7 +36,15 @@ export const openDesignModels: readonly { modelId: string; label: string; modali
   { modelId: NB3_LITE_MODEL, label: 'Nano Banana 3 Lite', modality: 'image', mode: 'text-to-image', placeholder: false, nativeOptions: nb3LitePreview },
 ];
 
-export const openDesignModelLabel = (modelId: string) => openDesignModels.find(model => model.modelId === modelId)?.label;
+const KNOWN_OPENDESIGN_MODEL_LABELS: Record<string, string> = {
+  'nano-banana-3': 'Nano Banana 3',
+  'nano-banana-3-pro': 'Nano Banana 3 Pro',
+  'nano-banana-3-lite': 'Nano Banana 3 Lite',
+};
+
+export const openDesignModelLabel = (modelId: string) =>
+  openDesignModels.find(model => model.modelId === modelId)?.label
+  ?? KNOWN_OPENDESIGN_MODEL_LABELS[modelId.trim().toLowerCase()];
 
 /**
  * Compact top-tier fallback ranking (Plan A: speed + production stability + cost) used ONLY when

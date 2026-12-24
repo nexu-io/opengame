@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { buildBrowserObservabilityConfig, type BrowserObservabilityInput } from '../../packages/observability/config.ts';
+import {
+  DEFAULT_PROD_ERROR_SAMPLE_RATE,
+  buildBrowserObservabilityConfig,
+  type BrowserObservabilityInput,
+} from '../../packages/observability/config.ts';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { VERSION } from '../../shared/version.ts';
 import type { AppConfig } from './config.ts';
@@ -13,14 +17,22 @@ interface StudioOrigins {
 
 export function studioWebObservability(config: AppConfig, root: string, { isGame, origin, previewOrigin }: StudioOrigins) {
   const product = config.APP_PRODUCT;
+  const buildCommit = readBuildCommit(root);
+  const defaultRelease = buildCommit ? `${product}@${buildCommit}` : `${product}@${VERSION}`;
   const runtime = {
     dsn: config.SENTRY_WEB_DSN,
     environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
-    release: config.SENTRY_RELEASE ?? `${product}@${VERSION}`,
+    release: config.SENTRY_RELEASE ?? defaultRelease,
   };
+  const selected = isGame ? gameWebSentry(config, root, origin, runtime) : runtime;
+  const resolvedEnvironment = selected.environment?.trim() || 'production';
+  // Production defaults to low error sampling to protect Team-plan quota; test/lane/dev keep 1.0 for smoke & sourcemap checks.
+  const errorSampleRate =
+    config.SENTRY_ERROR_SAMPLE_RATE ?? (resolvedEnvironment === 'production' ? DEFAULT_PROD_ERROR_SAMPLE_RATE : 1);
   return buildBrowserObservabilityConfig({
-    ...(isGame ? gameWebSentry(config, root, origin, runtime) : runtime),
+    ...selected,
     tracesSampleRate: config.SENTRY_TRACES_SAMPLE_RATE,
+    errorSampleRate,
     previewOrigin,
     appVersion: VERSION,
     deploymentMode: 'cloud-container',
@@ -83,4 +95,24 @@ function readWebSentryBuild(root: string): WebSentryBuild {
     }
     return {};
   }
+}
+
+function readBuildCommit(root: string): string | undefined {
+  const sentryCommit = readWebSentryBuild(root).commit?.trim().toLowerCase();
+  if (sentryCommit && /^[a-f0-9]{7,40}$/.test(sentryCommit)) {
+    return sentryCommit.slice(0, 12);
+  }
+  try {
+    const info = JSON.parse(readFileSync(path.join(root, 'shared/build-info.json'), 'utf8')) as {
+      fullCommit?: unknown;
+      commit?: unknown;
+    };
+    const fullCommit = typeof info?.fullCommit === 'string' ? info.fullCommit.trim().toLowerCase() : '';
+    if (/^[a-f0-9]{12,40}$/.test(fullCommit)) return fullCommit.slice(0, 12);
+    const commit = typeof info?.commit === 'string' ? info.commit.trim().toLowerCase() : '';
+    if (/^[a-f0-9]{7,40}$/.test(commit)) return commit.slice(0, 12);
+  } catch {
+    // Local and source installs without build-info.json fall back to package VERSION.
+  }
+  return undefined;
 }

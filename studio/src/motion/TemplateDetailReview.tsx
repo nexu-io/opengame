@@ -3,13 +3,13 @@ import { useEffect, useState } from 'react';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
 import { Tooltip } from '../components/ui/Tooltip';
-import { MotionIcon } from './icons';
 import { TemplateMotionGuide } from './TemplateMotionGuide';
 import { facetValues, templateRatio, type Facet } from './templateDiscovery';
 import { templateGuideFacts, type TemplateGuideFacts } from './templateGuideFacts';
 import { trackV2ElementClicked } from './trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import styles from './TemplateLibraryDialog.module.css';
+import { RiArrowLeftLine, RiArrowRightLine, RiArrowRightUpLine, RiCodeSSlashLine } from 'open-design-ui/icons';
 
 export function TemplateReviewSpecs({ template }: { template: GalleryTemplate }) {
   const { t } = useI18n();
@@ -102,7 +102,7 @@ function TemplateGuideLaunch({ onGuide }: { onGuide: () => void }) {
   const { t } = useI18n();
   return <div className={styles.reviewGuideEntry} aria-label={t('Production references')}>
     <Button variant="plain" className={`om-button ${styles.guideEntry}`} data-quiet aria-label={t('View motion.md guide')} onClick={onGuide}>
-      <MotionIcon name="code" size={16} /><span><strong>{t('View motion.md guide')}</strong><small>{t('Shots, motion and examples')}</small></span><MotionIcon name="arrow-right" size={16} />
+      <RiCodeSSlashLine size={16} className="motion-icon" /><span><strong>{t('View motion.md guide')}</strong><small>{t('Shots, motion and examples')}</small></span><RiArrowRightLine size={16} className="motion-icon" />
     </Button>
   </div>;
 }
@@ -112,8 +112,8 @@ export function TemplateGuideReview({ template, open, onClose, onFullPage }: { t
   if (!open) return null;
   return <section className={styles.guideDialog} aria-label={t('Interactive walkthrough')}
     onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
-    <header><Button variant="ghost" className="om-button h-auto" data-quiet onClick={onClose}><MotionIcon name="arrow-left" size={16} />{t('Back to template')}</Button><div><strong>{t('Motion.md guide')}</strong><span>{template.title}</span></div>
-      <a className="om-button" href={template.motionGuideUrl} target="_blank" rel="noreferrer" onClick={onFullPage}>{t('View full page')}<MotionIcon name="arrow-up-right" size={14} /></a>
+    <header><Button size="sm" variant="ghost" className="om-button h-auto" data-quiet onClick={onClose}><RiArrowLeftLine size={16} className="motion-icon" />{t('Back to template')}</Button><div><strong>{t('Motion.md guide')}</strong><span>{template.title}</span></div>
+      <a className="om-button" href={template.motionGuideUrl} target="_blank" rel="noreferrer" onClick={onFullPage}>{t('View full page')}<RiArrowRightUpLine size={14} className="motion-icon" /></a>
     </header>
     <p>{t('Try the controls in the walkthrough. Changes affect this demo only, not the reference video or your project.')}
       <small>{t('Walkthrough content keeps its original language.')}</small></p>

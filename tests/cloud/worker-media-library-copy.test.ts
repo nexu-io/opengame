@@ -114,7 +114,7 @@ describe('worker-media: project uploads join the workspace library (OPEND-6773)'
       assert.deepEqual(library.trace, [], 'the upload never waits on Shelf');
       assert.deepEqual(
         queued.find((job) => job.name === 'library_copy')?.payload,
-        { workspaceId: WID_A, sha256: clipSha, sourceId: UID_A, name: 'Clip' },
+        { workspaceId: WID_A, ownerUserId: UID_A, sha256: clipSha, sourceId: UID_A, name: 'Clip' },
       );
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });

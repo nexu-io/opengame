@@ -6,7 +6,6 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n/I18n';
 import { readBuildWait, useBuildWait } from './buildWaitStore';
 import { gamePortalRoot, gameStageAnchor, notifyGameBuild } from '../gameHostBoundary/chrome';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { campaignPricingHref, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -16,6 +15,7 @@ import { interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYear
 import { isDesktopApp } from '../utils/platformHost';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import './gameBuildWait.css';
+import { RiCheckLine, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiGamepadLine } from 'open-design-ui/icons';
 
 /** After this long the build is described as slower than usual instead of showing an estimate. */
 export const BUILD_TAKING_LONG_MS = 10 * 60 * 1000;
@@ -191,7 +191,7 @@ export function GameBuildWaitStage({
           onClick={openYearEnd}
           onAuxClick={event => { if (event.button === 1) openYearEnd(event); }}
         >
-          <RemixIcon name="flashlight-fill" size={13} className="om-sa-build-wait-yearend-icon" />
+          <RiFlashlightFill size={13} className="om-sa-build-wait-yearend-icon" />
           <span className="om-sa-build-wait-yearend-copy">
             {t('Upgrade to speed up builds')}
           </span>
@@ -203,7 +203,7 @@ export function GameBuildWaitStage({
       {onPlayWhileWaiting && (
         <div className="om-sa-game-draft-actions om-sa-build-wait-actions" data-secondary-row={showYearEndStrip ? 'true' : undefined}>
           <div className="om-sa-build-wait-play-wrap">
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto om-sa-build-wait-play"
               data-primary={!showYearEndStrip || undefined}
@@ -211,7 +211,7 @@ export function GameBuildWaitStage({
               data-hinted={showTapHint || undefined}
               onClick={onPlayWhileWaiting}
             >
-              <RemixIcon name="gamepad-line" size={14} />
+              <RiGamepadLine size={14} />
               <span>{t('Play games while you wait')}</span>
             </Button>
             {showTapHint && <TapHint />}
@@ -272,7 +272,7 @@ export function GameBuildWaitBanner({
       <span className="om-sa-build-wait-banner-icon" aria-hidden>
         {phase === 'building'
           ? <span className="om-sa-build-wait-banner-spinner" />
-          : <RemixIcon name={phase === 'ready' ? 'check-line' : 'error-warning-line'} size={14} />}
+          : (phase === 'ready' ? <RiCheckLine size={14} /> : <RiErrorWarningLine size={14} />)}
       </span>
       <span className="om-sa-build-wait-banner-label" aria-hidden="true">{label}</span>
       <Button variant="plain" type="button" className="om-sa-build-wait-banner-action" onClick={onBack}>
@@ -280,7 +280,7 @@ export function GameBuildWaitBanner({
       </Button>
       {phase !== 'building' && (
         <Button variant="plain" type="button" className="om-sa-build-wait-banner-close" aria-label={t('Dismiss notice')} onClick={onDismiss}>
-          <RemixIcon name="close-line" size={14} />
+          <RiCloseLine size={14} />
         </Button>
       )}
     </div>

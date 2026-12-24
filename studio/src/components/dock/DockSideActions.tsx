@@ -2,13 +2,13 @@ import { warmStudioPanel } from "../studioPanelImports";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { IDockviewHeaderActionsProps } from "dockview-react";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { IconButton, Tooltip } from "../ui";
 import { TAB_CLICKS, TAB_ICONS } from "./DockTab";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
 import { useDockLayoutStore } from "./dockLayoutStore";
 import { isPanelId, PANEL_DEFINITIONS } from "./panelRegistry";
+import { RiArrowRightSLine } from "open-design-ui/icons";
 
 /** A collapsed side keeps its Dockview group, tabs and preview sibling intact. */
 export function DockSideActions({ group, panels }: Pick<IDockviewHeaderActionsProps, "group" | "panels" | "activePanel">) {
@@ -35,8 +35,8 @@ export function DockSideActions({ group, panels }: Pick<IDockviewHeaderActionsPr
   const expandHint = t("Screen too small to expand this panel");
   const toggle = (
     <Tooltip label={unavailable ? expandHint : t(collapsed ? "Expand" : "Collapse")} side={collapsed ? zone === "left" ? "right" : "left" : "bottom"}>
-      <IconButton ref={buttonRef} size={collapsed ? "lg" : "sm"} aria-label={label} disabled={unavailable}
-        aria-expanded={!collapsed} icon={<RemixIcon name="arrow-right-s-line" size={16} mirrored={zone === "left" ? !collapsed : collapsed} />}
+      <IconButton ref={buttonRef} size={collapsed ? "sm" : "xs"} className={collapsed ? undefined : "size-ctl-sm"} aria-label={label} disabled={unavailable}
+        aria-expanded={!collapsed} icon={<RiArrowRightSLine size={16} style={(zone === "left" ? !collapsed : collapsed) ? { transform: 'scaleX(-1)' } : undefined} />}
         onClick={event => { restoreFocus.current = true; controller?.setGroupCollapsed?.(first, !collapsed, event.detail > 0); controller?.rememberWorkspace?.(); }} />
     </Tooltip>
   );
@@ -51,7 +51,7 @@ export function DockSideActions({ group, panels }: Pick<IDockviewHeaderActionsPr
           const Icon = TAB_ICONS[id];
           const title = panel.title || t(PANEL_DEFINITIONS[id].title);
           return <Tooltip key={id} label={unavailable ? expandHint : title} side={zone === "left" ? "right" : "left"}>
-            <IconButton size="lg" aria-label={title} aria-expanded={false} disabled={unavailable}
+            <IconButton size="sm" aria-label={title} aria-expanded={false} disabled={unavailable}
               onPointerEnter={() => void warmStudioPanel(id)} onFocus={() => void warmStudioPanel(id)}
               icon={<Icon size={16} />} onClick={event => {
                 // The rail opens a panel without going through its tab, so it reports the same tab click.

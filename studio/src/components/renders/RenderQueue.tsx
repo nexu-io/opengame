@@ -1,7 +1,15 @@
 import { ErrorNotice } from "../ui/ErrorNotice";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n, type Translate } from "../../i18n/I18n";
+import { useAccountSummary } from "../../motion/AccountSettings";
+import { useCloudDisklessMode } from "../../utils/cloudRuntime";
+import {
+  TEAM_INVITE_COOLDOWN_KEYS,
+  dismissInvitePrompt,
+  isInvitePromptDismissed,
+  openTeamInvitePage,
+  shouldShowSoloTeamInvitePrompt,
+} from "../../motion/teamInvite";
 import { memo, useState, useRef, useEffect } from "react";
 import { CANVAS_DIMENSIONS } from "@hyperframes/parsers";
 import { RenderDurationNote } from "./RenderDurationNote";
@@ -43,6 +51,7 @@ import { trackV2ElementClicked } from "../../motion/trackingV2";
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
 import { useMotionBridgeGenerating } from "../../motion/superAgentMotionBridge";
+import { RiArrowDownSLine, RiCloseLine, RiFileVideoLine, RiFilmLine, RiQuestionLine, RiUserAddLine } from "open-design-ui/icons";
 
 export interface CompositionDimensions {
   width: number;
@@ -185,7 +194,7 @@ function FormatInfoTooltip() {
     aria-label={t("About video formats")}
     className="studio-tooltip rounded-md px-3 py-2 shadow-menu max-w-[min(300px,calc(100vw-16px))] whitespace-normal break-words"
     trigger={<IconButton variant="plain" type="button" aria-label={t("About video formats")}
-      className="flex items-center justify-center p-0.5 -m-0.5 rounded-sm text-text-5 hover:text-text-3 transition-colors cursor-help outline-hidden focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-accent" icon={<RemixIcon name="question-line" size={14} />} />}>
+      className="flex items-center justify-center p-0.5 -m-0.5 rounded-sm text-text-5 hover:text-text-3 transition-colors cursor-help outline-hidden focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-accent" icon={<RiQuestionLine size={14} />} />}>
     <span className="block font-semibold">{t("About video formats")}</span>
     <span className="mt-1 block whitespace-pre-line font-normal leading-normal">{description}</span>
   </Popover>;
@@ -286,8 +295,8 @@ function FormatExportButton({
           onRecheck={onRecheckFfmpeg}
         />
       )}
-      <div className="om-handoff-summary"><RemixIcon name="file-video-line" size={20} /><div className="min-w-0"><span className="text-step-12 font-medium">{format.toUpperCase()}</span><p className="text-step-11 text-text-3">{scaleOptionLabel(effectiveResolution, compositionDimensions, t, mvp)} · {fps} fps</p></div></div>
-      <details open={!mvp || undefined}><summary className="om-disclosure-summary">{t("Export settings")}<RemixIcon name="arrow-down-s-line" size={14} /></summary>
+      <div className="om-handoff-summary"><RiFileVideoLine size={20} /><div className="min-w-0"><span className="text-step-12 font-medium">{format.toUpperCase()}</span><p className="text-step-11 text-text-3">{scaleOptionLabel(effectiveResolution, compositionDimensions, t, mvp)} · {fps} fps</p></div></div>
+      <details open={!mvp || undefined}><summary className="om-disclosure-summary">{t("Export settings")}<RiArrowDownSLine size={14} /></summary>
       <div className="grid grid-cols-2 gap-2 py-2">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-1">
@@ -383,7 +392,7 @@ function FormatExportButton({
       </details>
       <Button
         variant="primary"
-        size="md"
+        size="sm"
         data-testid="renders-export"
         loading={isRendering}
         disabled={exportBlocked}
@@ -458,6 +467,11 @@ export const RenderQueue = memo(function RenderQueue({
   onClose,
 }: RenderQueueProps) {
   const { t } = useI18n();
+  const cloudMode = useCloudDisklessMode();
+  const { account } = useAccountSummary({ eager: false, enabled: false });
+  const [inviteDismissed, setInviteDismissed] = useState(() =>
+    isInvitePromptDismissed(TEAM_INVITE_COOLDOWN_KEYS.exportBanner),
+  );
   const listRef = useRef<HTMLDivElement>(null);
 
   const mvp = useMvpEditor();
@@ -473,6 +487,7 @@ export const RenderQueue = memo(function RenderQueue({
   }, [newestJobId]);
 
   const completedCount = jobs.filter((j) => !isPendingRender(j)).length;
+  const showExportInvite = cloudMode && completedCount > 0 && !inviteDismissed && shouldShowSoloTeamInvitePrompt(account);
   const lastRenderDurationMs = sortedJobs
     .find((j) => j.status === "complete" && j.durationMs !== undefined)?.durationMs;
 
@@ -505,7 +520,7 @@ export const RenderQueue = memo(function RenderQueue({
             action={onRetryLoad ? { label: 'Retry', run: onRetryLoad } : undefined} />
         ) : jobs.length === 0 ? (
           <div className={`flex flex-col items-center justify-center px-4 gap-2 ${mvp ? "py-6" : "h-full"}`}>
-            <RemixIcon name="film-line" size={24} className="text-text-5" />
+            <RiFilmLine size={24} className="text-text-5" />
             <p className="text-step-10 text-text-5 text-center">{t("No renders yet")}</p>
           </div>
         ) : (
@@ -518,9 +533,45 @@ export const RenderQueue = memo(function RenderQueue({
                 {/* "Hide", not "Clear": files stay on disk (delete is per-row
                     and confirmed); hidden rows don't resurrect on reload. */}
                 {!mvp && <Tooltip label={t("Hide finished renders from this list (files stay on disk)")}>
-                  <Button size="sm" variant="ghost" onClick={onClearCompleted}>
+                  <Button size="xs" variant="ghost" onClick={onClearCompleted}>
                     {t("Hide finished")}</Button>
                 </Tooltip>}
+              </div>
+            )}
+            {showExportInvite && (
+              <div
+                data-testid="export-invite-teammates-banner"
+                className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-border bg-bg-2 px-2.5 py-2 text-step-11 text-text-2"
+              >
+                <RiUserAddLine size={14} className="shrink-0 text-text-3" />
+                <span className="min-w-0 flex-1 truncate">
+                  {t('Sharing with teammates? Invite them to collaborate')}
+                </span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    openTeamInvitePage(account, {
+                      page: 'studio',
+                      area: 'modal',
+                      optionValue: 'invite_teammates_export',
+                      workId: projectId,
+                      ctx: { studio: 'motion' },
+                    });
+                  }}
+                >
+                  {t('Invite')}
+                </Button>
+                <IconButton
+                  size="xs" className="size-ctl-sm"
+                  variant="ghost"
+                  aria-label={t('Close')}
+                  icon={<RiCloseLine size={13} />}
+                  onClick={() => {
+                    dismissInvitePrompt(TEAM_INVITE_COOLDOWN_KEYS.exportBanner, 14);
+                    setInviteDismissed(true);
+                  }}
+                />
               </div>
             )}
             {sortedJobs.map((job) => (

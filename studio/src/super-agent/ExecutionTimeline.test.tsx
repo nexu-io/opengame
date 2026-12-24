@@ -1210,7 +1210,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(milestones[1].textContent).toContain('Checked media generation job');
 
     const viewBtn = milestones[1].querySelector<HTMLButtonElement>('.om-sa-tool-view-btn')!;
-    expect(viewBtn).toBeTruthy();
+    expect(viewBtn.textContent).toContain('Open editor');
     await act(async () => viewBtn.click());
     expect(onOpenArtifactId).toHaveBeenCalledWith('asset:bgm-1');
   });
@@ -1668,6 +1668,61 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(onPreviewAttachment).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'img-ref-1', title: 'reference-board.png' }),
     );
+  });
+
+  it('uses Studio tooltips for response actions and updates the label after a rating', async () => {
+    const onCopyText = vi.fn();
+    const chat = chatWithCards([]);
+    container = document.body.appendChild(document.createElement('div'));
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false}
+          onCopyText={onCopyText} onRateTurn={vi.fn(async () => {})} />
+      </I18nProvider>,
+    ));
+
+    const actions = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-turn-actions button')];
+    expect(actions.map(button => button.getAttribute('aria-label'))).toEqual(['复制回复', '有帮助', '有待改进']);
+    const checkTip = async (button: HTMLButtonElement, label: string, via: 'hover' | 'focus' = 'focus') => {
+      expect(button.closest('[title]')).toBeNull();
+      if (via === 'hover') {
+        const trigger = button.parentElement!;
+        vi.useFakeTimers();
+        try {
+          await act(async () => {
+            trigger.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+            trigger.dispatchEvent(new MouseEvent('mouseenter'));
+            button.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(250);
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+      } else {
+        await act(async () => {
+          button.blur();
+          button.focus();
+        });
+      }
+      const tip = document.querySelector('[role="tooltip"]');
+      expect(tip?.textContent).toBe(label);
+      expect(button.getAttribute('aria-describedby')).toBe(tip?.id);
+      await act(async () => {
+        button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    };
+    const [copy, like, dislike] = actions;
+    await checkTip(copy!, '复制回复', 'hover');
+    await act(async () => copy!.click());
+    expect(onCopyText).toHaveBeenCalledWith(chat.messages.at(-1)!.text);
+    await checkTip(like!, '有帮助');
+    await act(async () => like!.click());
+    await checkTip(like!, '取消点赞');
+    await checkTip(dislike!, '有待改进');
+    await act(async () => dislike!.click());
+    await checkTip(dislike!, '取消点踩');
   });
 
   it('renders user send timestamp and handles full thumbs-up / thumbs-down feedback transitions with game quick tags', async () => {
@@ -3490,4 +3545,85 @@ describe('failed turn recovery cards', () => {
     buttons[0]!.click();
     expect(onRecoverTurn).toHaveBeenCalledWith('retry');
   });
+});
+
+it('renders TV adaptation results in chat and defers to a native choice card when present', async () => {
+  const chat = chatWithCards([]);
+  chat.messages[1] = { ...chat.messages[1], text: 'Choose a direction for the sisters.' };
+  chat.messages.splice(1, 0, {
+    role: 'tool', text: 'Analysis', id: 'adapt', createdAt: Date.now(),
+    toolEvent: {
+      tool: 'opendesign_studio_action', label: 'Analyze', callId: 'adapt', status: 'completed', startedAt: Date.now(),
+      outputPreview: JSON.stringify({
+        studio: 'tv', action: 'adapt_drama', subAction: 'get', phase: 'analysis', status: 'succeeded',
+        analysisId: 'a123', runId: 'r123',
+        analysis: { id: 'a123', logline: 'One letter changes everything.', suggestions: [{ id: 's1', title: 'Mystery' }] },
+      }),
+    },
+  });
+  const onContinueTvWorkflow = vi.fn();
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  async function render() {
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ExecutionTimeline {...timelineCallbacks} chat={{ ...chat, messages: [...chat.messages] }}
+          busy={false} sending={false} onContinueTvWorkflow={onContinueTvWorkflow} />
+      </I18nProvider>,
+    ));
+  }
+  await render();
+  expect(container.querySelector('.om-sa-tv-adaptation')?.textContent).toContain('One letter changes everything.');
+  const assistantReply = container.querySelector('.om-sa-assistant-content')!;
+  const adaptationCard = container.querySelector('.om-sa-tv-adaptation')!;
+  expect(assistantReply.textContent).toContain('Choose a direction for the sisters.');
+  expect(assistantReply.compareDocumentPosition(adaptationCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  container.querySelector<HTMLButtonElement>('.om-sa-tv-adaptation button')!.click();
+  expect(onContinueTvWorkflow).toHaveBeenCalledWith('Draft a script using direction 1.', expect.stringContaining('"suggestionId":"s1"'));
+  chat.messages[2] = {
+    ...chat.messages[2],
+    choiceCard: {
+      id: 'c1', title: 'Which genre?', defaultActionLabel: 'Continue',
+      groups: [{ id: 'genre', label: 'Genre', selectionMode: 'single', defaultOptionIds: ['s1'],
+        options: [{ id: 's1', label: 'Mystery' }, { id: 's2', label: 'Comedy' }] }],
+    },
+  };
+  await render();
+  expect(container.textContent).toContain('Which genre?');
+  expect(container.querySelector('.om-sa-tv-adaptation')?.textContent).toContain('One letter changes everything.');
+  expect(container.querySelector('.om-sa-tv-adaptation button')).toBeNull();
+});
+
+it('keeps TV quotes in their original turns even when the next stage reuses the batch ID', async () => {
+  const chat = chatWithCards([]);
+  const onContinue = vi.fn();
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+  chat.messages = [];
+  for (const [i, name] of ['Character', 'Storyboard', 'Video'].entries()) {
+    const createdAt = chat.createdAt + i * 10;
+    const quote = {
+      quoteId: String(i + 1).repeat(128), canvasId: 'canvas', batchId: 'stage-default', expectedRevision: String(i + 1),
+      baselineCost: String(200 + i), retakeCap: '40', confirmed: i === 0,
+      nodeId: name, pricedNodeIds: [name], pricedNodeLabels: { [name]: name }, totalCanvasNodeCount: 3,
+    };
+    chat.messages.push(
+      { id: 'u' + i, role: 'user', text: 'Request ' + name, createdAt },
+      { id: 't' + i, role: 'tool', text: 'Quote', createdAt: createdAt + 1, toolEvent: {
+        tool: 'opendesign_studio_action', label: 'Quote', callId: 'q' + i, status: 'completed', startedAt: createdAt,
+        outputPreview: JSON.stringify({ studio: 'tv', action: 'stage_produce', projectId: 'proj', dryRun: true, confirmationRequired: true, quote }),
+      } },
+      { id: 'a' + i, role: 'assistant', text: 'Review ' + name, createdAt: createdAt + 2 },
+    );
+  }
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  await act(async () => root!.render(<I18nProvider initialLocale="en">
+    <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinueTvWorkflow={onContinue} />
+  </I18nProvider>));
+  const cards = [...container.querySelectorAll('.om-sa-tv-quote')];
+  expect(cards.map(c => c.getAttribute('data-tv-quote-state'))).toEqual(['confirmed', 'history', 'ready']);
+  expect(cards.slice(0, 2).every(c => !c.querySelector('[data-primary]'))).toBe(true);
+  expect(cards[2].textContent).toContain('202 credits');
+  expect(onContinue).not.toHaveBeenCalled();
+  expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([]);
 });

@@ -59,6 +59,7 @@ import { pagedCommunity } from './gameCommunitySource';
 import { useCommunityText } from './gameCommunityText';
 import './gameCommunityFeed.css';
 import { ChipRail } from './ChipRail';
+import { RiArrowLeftLine, RiChat1Line, RiCloseLine, RiExternalLinkLine, RiEyeLine, RiFireLine, RiGamepadLine, RiImageLine, RiSparklingLine, RiThumbUpFill, RiThumbUpLine } from 'open-design-ui/icons';
 
 const typeCopy: Record<CommunityFeedType, { label: string; icon: string }> = {
   earnings: { label: 'Who earned what', icon: 'money-cny-circle-line' },
@@ -350,7 +351,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
         <div className="om-game-community-empty" data-community-missing={openId} role="status">
           <p>{t(pages?.pending || server.status === 'loading' ? 'Loading…' : 'This post is no longer in the feed.')}</p>
           <Button ref={missingBackRef} variant="plain" type="button" className="om-game-community-action" onClick={returnToFeed}>
-            <RemixIcon name="arrow-left-line" size={14} />
+            <RiArrowLeftLine size={14} />
             <span>{t('Back to the feed')}</span>
           </Button>
         </div>
@@ -384,13 +385,13 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
               {topicId !== 'all' && communityTopics[topicId] && (
                 <Button variant="plain" type="button" className="om-game-community-topic-chip" onClick={() => { clearCommunityEntryTarget(); setTopicId('all'); resetPage(); reportCommunityFilter('topic', 'all', trackingRouteContext); }}>
                   <span># {text.topic(topicId)}</span>
-                  <RemixIcon name="close-line" size={12} />
+                  <RiCloseLine size={12} />
                 </Button>
               )}
               {community !== 'all' && (
                 <Button variant="plain" type="button" className="om-game-community-topic-chip" data-community-chip onClick={() => pickCommunity('all')}>
                   <span>{platformName(community as CommunityFeedGamePlatform, t)}</span>
-                  <RemixIcon name="close-line" size={12} />
+                  <RiCloseLine size={12} />
                 </Button>
               )}
               <Button variant="plain" type="button" className="om-game-community-action" aria-pressed={follows.has(followId)}
@@ -469,13 +470,13 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                     <span className="om-game-community-counts" title={item.engagement ? t('Read on the original on {date}', { date: item.engagement.readAt }) : undefined}>
                       {item.engagement && (item.engagement.views || item.engagement.comments || item.engagement.likes) ? <span>{t('On the original')}</span> : null}
                       {typeof item.engagement?.views === 'number' && item.engagement.views > 0 && (
-                        <span><RemixIcon name="eye-line" size={13} />{formatCommunityCount(item.engagement.views, locale)}</span>
+                        <span><RiEyeLine size={13} />{formatCommunityCount(item.engagement.views, locale)}</span>
                       )}
                       {typeof item.engagement?.comments === 'number' && item.engagement.comments > 0 && (
-                        <span><RemixIcon name="chat-1-line" size={13} />{formatCommunityCount(item.engagement.comments, locale)}</span>
+                        <span><RiChat1Line size={13} />{formatCommunityCount(item.engagement.comments, locale)}</span>
                       )}
                       {typeof item.engagement?.likes === 'number' && item.engagement.likes > 0 && (
-                        <span><RemixIcon name="thumb-up-line" size={13} />{formatCommunityCount(item.engagement.likes, locale)}</span>
+                        <span><RiThumbUpLine size={13} />{formatCommunityCount(item.engagement.likes, locale)}</span>
                       )}
                     </span>
                   </div>
@@ -487,7 +488,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                       rel="noopener noreferrer"
                       onClick={() => reportCommunitySourceClick(item, index + 1, trackingRouteContext)}
                     >
-                      <RemixIcon name="external-link-line" size={12} />
+                      <RiExternalLinkLine size={12} />
                       <span>{t('{kind} · {name}', { kind: t(sourceTypeLabels[item.sourceType]), name: text.sourceName(item) })}</span>
                     </a>
                     <span className="om-game-community-card-reacts">
@@ -496,7 +497,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                     </span>
                     {onCreate && (
                       <Button variant="plain" type="button" className="om-game-community-action" data-tone="accent" onClick={() => create(item, index + 1)}>
-                        <RemixIcon name="sparkling-line" size={13} />
+                        <RiSparklingLine size={13} />
                         <span>{t('Make one like this')}</span>
                       </Button>
                     )}
@@ -564,7 +565,7 @@ export function GameCommunityFeed({ onCreate, items: itemsProp, games, getGameTi
                             {text.sourceName(item)} · {formatCommunityDate(item.publishedAt, locale)}
                           </span>
                         </span>
-                        <span className="om-game-community-topic-heat"><RemixIcon name="fire-line" size={12} />{formatCommunityCount(communityHeat(item), locale)}</span>
+                        <span className="om-game-community-topic-heat"><RiFireLine size={12} />{formatCommunityCount(communityHeat(item), locale)}</span>
                       </a>
                     </li>
                   ))}
@@ -661,7 +662,7 @@ function TopicThumbnail({ image }: { image: string | null }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   return (
     <span className="om-game-community-topic-thumb" aria-hidden="true">
-      {state !== 'ready' && <RemixIcon name="image-line" size={18} />}
+      {state !== 'ready' && <RiImageLine size={18} />}
       {image && state !== 'failed' && (
         <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
           onLoad={() => setState('ready')}
@@ -679,7 +680,7 @@ function SourceAvatar({ item, sourceName }: { item: CommunityFeedItem; sourceNam
     <span className="om-game-community-avatar" data-shape="round" aria-hidden="true">
       {icon && icon !== failedIcon ? (
         <img src={icon} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedIcon(icon)} />
-      ) : initial || <RemixIcon name="gamepad-line" size={14} />}
+      ) : initial || <RiGamepadLine size={14} />}
     </span>
   );
 }
@@ -714,7 +715,7 @@ export function CommunityLikeButton({ item, liked, locale, t, onToggle }: {
       onClick={() => { clickedRef.current = true; onToggle(); }}
     >
       <span key={burst} className={burst > 0 ? 'om-game-community-pop' : undefined} aria-hidden="true">
-        <RemixIcon name="thumb-up-line" weight={liked ? 'fill' : undefined} size={14} />
+        {liked ? <RiThumbUpFill size={14} /> : <RiThumbUpLine size={14} />}
       </span>
       <LikeCount item={item} liked={liked} locale={locale} t={t} />
       {burst > 0 && <span key={`plus-${burst}`} className="om-game-community-plus" aria-hidden="true">+1</span>}

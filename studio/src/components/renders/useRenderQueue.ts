@@ -732,7 +732,14 @@ export function useRenderQueue(
     setActionError(null);
     setJobs(previous => previous.map(candidate => candidate.id === jobId ? { ...candidate, status: "cancelling" } : candidate));
     try {
-      const res = await studioApiFetch(studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/cancel`, projectId), { method: "POST" });
+      const res = await studioApiFetch(
+        studioProjectUrl(`/api/render/${encodeURIComponent(job.nativeJobId)}/cancel`, projectId),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cancel_reason: "user_cancelled" }),
+        },
+      );
       if (currentProject.current !== projectId) return;
       if (res.status === 404) {
         closeActiveEventSource(jobId);

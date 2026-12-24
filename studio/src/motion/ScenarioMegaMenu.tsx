@@ -9,6 +9,7 @@ import { scenarioClient } from '../scenario/scenarioClient';
 import { scenarioStudio, studioDeliverables, studioScenes, studiosForScene, type StudioSceneId } from '../scenario/scenarioStudios';
 import { ExploreCoverImage } from './ExploreCoverImage';
 import './scenarioNavigation.css';
+import { RiArrowRightLine, RiSparklingFill } from 'open-design-ui/icons';
 
 const MAX_MEGA_RECENT = 3;
 const MEGA_RECENT_FETCH_LIMIT = 15;
@@ -73,7 +74,7 @@ export function ScenarioMegaMenu({
   return (
     <div className="om-scenario-mega" data-studio-scene={scene}>
       <div className="om-studio-mega-head">
-        <RemixIcon name="sparkling-fill" size={16} aria-hidden="true" />
+        <RiSparklingFill size={16} aria-hidden="true" />
         <h2>{t('Workflows')}</h2>
         <span>{t('One brief in, a full kit out')}</span>
       </div>
@@ -159,7 +160,7 @@ export function ScenarioMegaMenu({
           onClick={onOpenHub}
         >
           <span>{t('All workflows')}</span>
-          <RemixIcon name="arrow-right-line" size={15} aria-hidden="true" />
+          <RiArrowRightLine size={15} aria-hidden="true" />
         </Button>
       </div>
     </div>

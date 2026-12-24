@@ -21,6 +21,7 @@ import {
   OIDC_TX_COOKIE_NAME,
   OidcService,
   SESSION_COOKIE_NAME,
+  amrPilotSessionCacheKey,
   assertSafeReturnTo,
   createAuthRoutes,
   createBrowserSession,
@@ -30,6 +31,8 @@ import {
   revokeBrowserSession,
   type AuthEnv,
 } from '../../src/auth/index.ts';
+import { amrPilotSession } from '../../src/auth/cloud-pilot-session.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 import { sha256Hex } from '../../src/auth/store.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 
@@ -1342,6 +1345,176 @@ describe('Desktop System-Browser Session Handoff API', () => {
       assert.deepEqual(statuses, [200, 401], 'Exactly one replica may exchange a desktop handoff code');
       assert.equal(store.sessions.size - initialSessions, 1, 'Exactly one desktop session may be created');
       assert.equal(ticketMintCalls, 1, 'Exactly one AMR Pricing handoff ticket may be minted');
+    });
+
+    it('resolves and caches the AMR Pilot identity on exchanged sessions, aligning with active workspace externalWorkspaceId', async () => {
+      const config = makeConfig({
+        OPENDESIGN_API_URL: 'https://amr-api.example.test',
+        OPENGAME_INTERNAL_API_TOKEN: 'ephemeral-pilot-service-token-012345',
+      });
+      const store = new InMemoryAuthStore();
+      const cache = new InMemoryAuthCache();
+      const projected = await store.projectAmrUserAndWorkspace({
+        oidcSub: 'auth_pilot_handoff_1',
+        appUserId: 'usr_pilot_handoff_1',
+        email: 'pilot-handoff@example.test',
+        displayName: 'Pilot Handoff User',
+        externalWorkspaceId: 'amr_team_ws_42',
+        workspaceName: 'Team Workspace',
+        workspaceType: 'team',
+        role: 'editor',
+      });
+      const browserSession = await createBrowserSession(store, {
+        userId: projected.user.id,
+        workspaceId: projected.workspace.id,
+      });
+
+      const resolvedSubjects: string[] = [];
+      const app = new Hono<AuthEnv>();
+      app.route('/', createAuthRoutes({
+        config,
+        store,
+        cache,
+        amrPilotAuth: {
+          resolveIdentity: async (authUserId: string) => {
+            resolvedSubjects.push(authUserId);
+            return { actor: 'amr_actor_777', workspace: 'amr_default_ws_1' };
+          },
+        } as never,
+      }));
+
+      const { codeVerifier, codeChallenge } = generatePkcePair();
+      const redirectUri = 'http://127.0.0.1:5173/__dev-auth/callback';
+      const startRes = await app.request(
+        buildStartUrl({
+          code_challenge: codeChallenge,
+          code_challenge_method: 'S256',
+          redirect_uri: redirectUri,
+          state: 'st_pilot_cache',
+        }),
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${browserSession.token}` } },
+      );
+      assert.equal(startRes.status, 302);
+      const code = new URL(startRes.headers.get('location')!).searchParams.get('code')!;
+
+      const exchangeRes = await app.request(DESKTOP_HANDOFF_EXCHANGE_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, codeVerifier, redirectUri }),
+      });
+      assert.equal(exchangeRes.status, 200);
+      assert.deepEqual(resolvedSubjects, ['auth_pilot_handoff_1']);
+
+      const exchangedToken = extractCookieValue(exchangeRes.headers.getSetCookie(), SESSION_COOKIE_NAME);
+      assert.ok(exchangedToken, 'exchanged session cookie must be issued');
+      const exchangedHash = sha256Hex(exchangedToken);
+      assert.deepEqual(
+        JSON.parse((await cache.get(amrPilotSessionCacheKey(exchangedHash))) ?? 'null'),
+        { actor: 'amr_actor_777', workspace: 'amr_team_ws_42' },
+      );
+
+      const pilotIdentity = await amrPilotSession(exchangedHash, cache, store, {
+        workspaceId: projected.workspace.id,
+        externalWorkspaceId: projected.workspace.externalWorkspaceId,
+      }).readIdentity();
+      assert.deepEqual(pilotIdentity, { actor: 'amr_actor_777', workspace: 'amr_team_ws_42' });
+    });
+
+    it('fails closed and revokes exchanged sessions when AMR Pilot identity resolution or cache write fails', async () => {
+      const config = makeConfig({
+        OPENDESIGN_API_URL: 'https://amr-api.example.test',
+        OPENGAME_INTERNAL_API_TOKEN: 'ephemeral-pilot-service-token-012345',
+      });
+      const store = new InMemoryAuthStore();
+      const cache = new InMemoryAuthCache();
+      const projected = await store.projectAmrUserAndWorkspace({
+        oidcSub: 'auth_pilot_fail_1',
+        appUserId: 'usr_pilot_fail_1',
+        email: 'pilot-fail@example.test',
+        displayName: 'Pilot Fail User',
+        externalWorkspaceId: 'amr_ws_fail_1',
+        workspaceName: 'Personal',
+        workspaceType: 'personal',
+        role: 'owner',
+      });
+      const browserSession = await createBrowserSession(store, {
+        userId: projected.user.id,
+        workspaceId: projected.workspace.id,
+      });
+
+      const forbiddenApp = new Hono<AuthEnv>();
+      forbiddenApp.route('/', createAuthRoutes({
+        config,
+        store,
+        cache,
+        amrPilotAuth: {
+          resolveIdentity: async () => {
+            throw new CloudError('FORBIDDEN', 'Your AMR account is inactive.', { status: 403 });
+          },
+        } as never,
+      }));
+
+      const pair1 = generatePkcePair();
+      const redirectUri = 'http://127.0.0.1:5173/__dev-auth/callback';
+      const start1 = await forbiddenApp.request(
+        buildStartUrl({
+          code_challenge: pair1.codeChallenge,
+          code_challenge_method: 'S256',
+          redirect_uri: redirectUri,
+          state: 'st_pilot_403',
+        }),
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${browserSession.token}` } },
+      );
+      const code1 = new URL(start1.headers.get('location')!).searchParams.get('code')!;
+      const sessionsBeforeForbidden = store.sessions.size;
+      const res403 = await forbiddenApp.request(DESKTOP_HANDOFF_EXCHANGE_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code1, codeVerifier: pair1.codeVerifier, redirectUri }),
+      });
+      assert.equal(res403.status, 403);
+      assert.equal(extractCookieValue(res403.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+      assert.equal(store.sessions.size, sessionsBeforeForbidden);
+
+      const flakyCache: typeof cache = Object.assign(Object.create(Object.getPrototypeOf(cache)), cache, {
+        set: async (key: string, value: string, ttlSec: number) => {
+          if (key.startsWith(amrPilotSessionCacheKey(''))) {
+            throw new Error('redis write failed');
+          }
+          return cache.set(key, value, ttlSec);
+        },
+      });
+      const cacheFailApp = new Hono<AuthEnv>();
+      cacheFailApp.route('/', createAuthRoutes({
+        config,
+        store,
+        cache: flakyCache,
+        amrPilotAuth: {
+          resolveIdentity: async () => ({ actor: 'amr_actor_999', workspace: 'amr_ws_fail_1' }),
+        } as never,
+      }));
+
+      const pair2 = generatePkcePair();
+      const start2 = await cacheFailApp.request(
+        buildStartUrl({
+          code_challenge: pair2.codeChallenge,
+          code_challenge_method: 'S256',
+          redirect_uri: redirectUri,
+          state: 'st_pilot_503',
+        }),
+        { headers: { Cookie: `${SESSION_COOKIE_NAME}=${browserSession.token}` } },
+      );
+      const code2 = new URL(start2.headers.get('location')!).searchParams.get('code')!;
+      const activeBeforeCacheFail = [...store.sessions.values()].filter((s) => !s.revokedAt).length;
+      const res503 = await cacheFailApp.request(DESKTOP_HANDOFF_EXCHANGE_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code2, codeVerifier: pair2.codeVerifier, redirectUri }),
+      });
+      assert.equal(res503.status, 503);
+      assert.equal(extractCookieValue(res503.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+      const activeAfterCacheFail = [...store.sessions.values()].filter((s) => !s.revokedAt).length;
+      assert.equal(activeAfterCacheFail, activeBeforeCacheFail, 'exchanged session must be revoked if AMR cache write fails');
     });
   });
 

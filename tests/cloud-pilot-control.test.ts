@@ -3,8 +3,14 @@
 // continued from the recorded input and event cursor, and an input the conversation no longer follows is
 // cancelled before the next one is sent.
 import test from 'node:test';
+import { tvAdaptationHandoff, tvAdaptationSelection } from '../shared/tv-adaptation-handoff.ts';
 import assert from 'node:assert/strict';
-import { APPROVAL_CONNECTION_MESSAGE, MockPilotApprovalSdk, PilotApprovalLoop } from '../gateway/cloud/pilot/approvals.ts';
+import { extractActionCardFromTool, type SuperAgentConversations } from '../gateway/super-agent.ts';
+import {
+  APPROVAL_CONNECTION_MESSAGE,
+  MockPilotApprovalSdk,
+  PilotApprovalLoop,
+} from '../gateway/cloud/pilot/approvals.ts';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -697,6 +703,30 @@ test('settling a recorded input: cancel first when stop was requested, then repo
   assert.deepEqual(await settlePilotInput(pilot as any, record, { signal }), { kind: 'unreachable' });
 });
 
+test('pilot turn: blocked links settle recorded inputs before showing upload guidance without a new send', async () => {
+  const blocked = { ...input, mode: 'tv' as const, text: '帮我改编短剧 https://v.douyin.com/abc123/' };
+  for (const requestId of [earlierRecord().requestId, sendId]) {
+    const record = { ...earlierRecord(), requestId };
+    const { chat, pilot, shown, deps } = turnSetup(chatRecord({ remote: { activeInput: record } }));
+    pilot.inputs.set(requestId, { state: 'processing', reason: null, finalCursor: null });
+    const settled: string[] = [];
+    deps.onEarlierInputSettled = outcome => settled.push(outcome.state);
+    assert.deepEqual(await runPilotTurn({ chat }, blocked, deps), { state: 'idle' });
+    assert.equal(pilot.inputs.get(requestId)?.state, 'cancelled');
+    assert.equal(chat.remote?.activeInput, undefined);
+    assert.deepEqual(settled, requestId === sendId ? [] : ['cancelled']);
+    assert.deepEqual(pilot.sent, []);
+    assert.ok(shown.some(event => event.type === 'message.complete' && /mp4/i.test(event.text)));
+  }
+
+  const { chat, pilot, shown, deps } = turnSetup(chatRecord({ remote: { activeInput: earlierRecord() } }));
+  pilot.reachable = false;
+  assert.deepEqual(await runPilotTurn({ chat }, blocked, deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(chat.remote?.activeInput?.stopRequested, true);
+  assert.deepEqual(pilot.sent, []);
+  assert.deepEqual(shown, []);
+});
+
 test('pilot turn: an earlier input still recorded is cancelled before the next one is sent', async () => {
   const { chat, pilot, deps } = turnSetup(chatRecord({ remote: { activeInput: earlierRecord() } }));
   pilot.inputs.set('og-turn:chat-1:req-1', { state: 'processing', reason: null, finalCursor: null });
@@ -1187,8 +1217,8 @@ test('cloud media approvals: a known decision conflict reconciles other pending 
     const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
     const requestId = pilotInputRequestId(chat.id, 'req-1');
     const scope = { sessionId: 's-1', requestId };
-    const item = { approvalId: 'image-1', revision: 1, status: 'pending' as const, model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000 };
-    const second = { ...item, approvalId: 'image-2' };
+    const item = { approvalId: 'image-1', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'test-model', quote: { credits: 91 }, expiresAt: Date.now() + 60_000 };
+    const second = { ...item, approvalId: 'video-1', mediaKind: 'video' };
     sdk.seed(scope, { approvalsRevision: 1, approvals: [item, second] });
     const decide = sdk.decideApproval.bind(sdk);
     sdk.decideApproval = (...args) => {
@@ -1333,6 +1363,154 @@ test('cloud media approvals: answering an approval still reconciles a concurrent
     controller.abort();
     await loop.close();
   }
+});
+
+test('OPEND-8434: same-turn same-modality approvals merge into one quote-bound batch card and approve in one click', () => fixture(async store => {
+  const pilot = new FakePilot();
+  const sdk = new MockPilotApprovalSdk();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    await service().updatePreferences({ paidGenerationPolicy: 'ask' });
+    const chat = await service().create({ engine: 'codex', permissionMode: 'on-request' });
+    const requestId = pilotInputRequestId(chat.id, 'req-batch');
+    const scope = { sessionId: 's-1', requestId };
+    const exp = Date.now() + 180_000;
+    const sixImages = Array.from({ length: 6 }, (_, i) => ({
+      approvalId: `img-${i + 1}`,
+      revision: 1,
+      status: 'pending' as const,
+      mediaKind: 'image',
+      model: 'seedream-5.0',
+      summary: { title: `Character turnaround #${i + 1}` },
+      quote: { credits: 91 },
+      expiresAt: exp + i * 1_000,
+    }));
+    const oneVideo = {
+      approvalId: 'vid-1',
+      revision: 1,
+      status: 'pending' as const,
+      mediaKind: 'video',
+      model: 'seedance-2.0',
+      summary: { prompt: 'Opening pan shot' },
+      quote: { credits: 200 },
+      expiresAt: exp,
+    };
+    sdk.seed(scope, { approvalsRevision: 1, approvals: [...sixImages, oneVideo] });
+
+    await service().start(chat.id, { requestId: 'req-batch', text: 'Generate 6 character images and 1 video' }, runtime);
+    await until(async () => (await service().get(chat.id)).approvals.length === 2, 'merged image batch + video card');
+
+    const waiting = await service().get(chat.id);
+    const batchCard = waiting.approvals.find(a => a.batchCount === 6);
+    const videoCard = waiting.approvals.find(a => !a.batchCount);
+    assert.ok(batchCard, 'expected 6 image approvals merged into 1 batch card');
+    assert.ok(videoCard, 'expected distinct modality video card kept separate');
+    assert.equal(batchCard.estimatedCredits, 6 * 91);
+    assert.equal(batchCard.target, '6 × seedream-5.0');
+    assert.equal(batchCard.singleUse, true);
+    assert.equal(batchCard.batchItems?.length, 6);
+    assert.ok(batchCard.expiresAt);
+    assert.match(batchCard.detail, /Batch approval \(6 image requests · Total: 546 credits\)/);
+    assert.match(batchCard.detail, /Character turnaround #1/);
+
+    // Re-quoting one item invalidates the stale batch card hash (409) and refreshes the live batch card.
+    const requoted = sixImages.map((item, i) => (i === 0 ? { ...item, revision: 2, quote: { credits: 100 } } : item));
+    sdk.seed(scope, { approvalsRevision: 2, approvals: [...requoted, oneVideo] });
+    await assert.rejects(service().answer(chat.id, batchCard.id, true), (err: unknown) =>
+      err instanceof CloudTurnError && err.status === 409);
+    assert.equal(sdk.decisions.length, 0);
+
+    const refreshed = (await service().get(chat.id)).approvals.find(a => a.batchCount === 6);
+    assert.ok(refreshed);
+    assert.notEqual(refreshed.id, batchCard.id);
+    assert.equal(refreshed.estimatedCredits, 100 + 5 * 91);
+
+    // One single Approve click approves all 6 items, publishes one batch receipt, and leaves only the video card.
+    const afterBatch = await service().answer(chat.id, refreshed.id, true);
+    assert.equal(sdk.decisions.length, 6);
+    assert.equal(afterBatch.approvals.length, 1);
+    assert.equal(afterBatch.approvals[0].id, videoCard.id);
+    assert.equal(
+      afterBatch.messages.filter(m => m.id === refreshed.id && m.toolEvent?.tool === 'paid_media_approval').length,
+      1,
+    );
+
+    // Idempotent replay of the already-approved batch card succeeds with zero extra SDK calls.
+    await service().answer(chat.id, refreshed.id, true);
+    assert.equal(sdk.decisions.length, 6);
+
+    // Decline the remaining video card cleanly and finish turn.
+    await service().answer(chat.id, videoCard.id, false);
+    assert.equal(sdk.decisions.length, 7);
+    pilot.emit(reply('1', 'All done.'));
+    pilot.finish(requestId, 'completed');
+    assert.equal((await service().waitForChat(chat.id)).state, 'idle');
+  }, { pilotApprovals: () => sdk, pilotApprovalPollMs: 10 });
+}));
+
+test('OPEND-8434: batch approval skips redundant RPCs when Pilot returns batchApprovedIds and never emits upgrade cards on approval expiry', async () => {
+  const sdk = new MockPilotApprovalSdk();
+  const scope = { sessionId: 's-1', requestId: 'req-server-batch' };
+  const controller = new AbortController();
+  const exp = Date.now() + 60_000;
+  const items = [
+    { approvalId: 'a-1', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'm1', quote: { credits: 50 }, expiresAt: exp },
+    { approvalId: 'a-2', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'm1', quote: { credits: 50 }, expiresAt: exp },
+    { approvalId: 'a-3', revision: 1, status: 'pending' as const, mediaKind: 'image', model: 'm1', quote: { credits: 50 }, expiresAt: exp },
+  ];
+  sdk.seed(scope, { approvalsRevision: 1, approvals: items });
+  const baseDecide = sdk.decideApproval.bind(sdk);
+  sdk.decideApproval = async (sc, aid, body, signal) => {
+    const receipt = await baseDecide(sc, aid, body, signal);
+    if (aid === 'a-1' && body.decision === 'approve') {
+      const snap = sdk.inputs.get(JSON.stringify([sc.sessionId, sc.requestId]))!;
+      sdk.inputs.set(JSON.stringify([sc.sessionId, sc.requestId]), {
+        ...snap,
+        approvalsRevision: snap.approvalsRevision + 1,
+        approvals: snap.approvals.map(r => (r.approvalId === 'a-2' ? { ...r, status: 'approved', revision: r.revision + 1 } : r)),
+      });
+      return { ...receipt, batchApprovedIds: ['a-2'] };
+    }
+    return receipt;
+  };
+  let latestPending: Array<{ id: string; batchCount?: number }> = [];
+  const loop = new PilotApprovalLoop({
+    sdk, scope, parent: controller.signal, intervalMs: 10,
+    mayDecide: async () => true,
+    publish: async view => {
+      latestPending = view.pending.map(p => ({ id: p.id, batchCount: p.batchCount }));
+    },
+  });
+  try {
+    await until(() => latestPending.length === 1 && latestPending[0].batchCount === 3, '3-item batch');
+    await loop.answer(latestPending[0].id, true);
+    assert.deepEqual(sdk.decisions.map(d => d.approvalId), ['a-1', 'a-3']);
+    assert.equal(latestPending.length, 0);
+  } finally {
+    controller.abort();
+    await loop.close();
+  }
+
+  // Action card hard-isolation: expired/declined approval must NEVER produce upgrade/sign-in cards.
+  assert.equal(
+    extractActionCardFromTool(
+      'opendesign_capability_run',
+      { capabilityId: 'text-to-image' },
+      '[media_error:permission_denied] paid_media_approval_expired: The approval expired (requires OpenDesign Plus?)',
+      false,
+      { isCloudPilot: true, accountPlan: 'free', accountMediaEntitlement: 'not-included' },
+    ),
+    undefined,
+  );
+  assert.equal(
+    extractActionCardFromTool(
+      'opendesign_capability_run',
+      { capabilityId: 'text-to-image' },
+      { ok: false, code: 'paid_media_approval_declined', error: 'User declined approval' },
+      false,
+      { isCloudPilot: true, accountPlan: 'go', accountMediaEntitlement: 'not-included' },
+    ),
+    undefined,
+  );
 });
 
 test('cloud media approvals: tightening auto -> ask during send retry preserves approvalUiEnabled and uses sendControlledInput', () => fixture(async store => {
@@ -3638,6 +3816,43 @@ test('picking a turn up: the configured limit counts from the turn\'s original s
   }
 }));
 
+test('TV adaptation carries only the selected source, direction and revision into genuine Pilot input', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: '改编短剧' });
+    const ids = { analysisId: 'adapt-1', runId: 'run-1' };
+    const digest = 'f'.repeat(64);
+    const turns = [
+      ['帮我改编这个短剧', tvAdaptationHandoff({ blobSha256: digest }), digest],
+      ['帮我按 16:9 横屏改编这个故事', tvAdaptationHandoff(undefined, '16:9'), '"aspectRatio":"16:9"'],
+      ['从女主的视角写', tvAdaptationSelection({ subAction: 'draft_script', ...ids, suggestionId: 'dir-2' }), '"suggestionId":"dir-2"'],
+      ['建画布看看报价', tvAdaptationSelection({ subAction: 'build_workflow', ...ids, expectedDraftRevision: 3 }), '"expectedDraftRevision":3'],
+      ['继续上次的改编', tvAdaptationHandoff(ids), '"subAction":"get"'],
+      ['查看历史', tvAdaptationHandoff({ list: true }), '"subAction":"list"'],
+      ['此处不应透传', 'tv:adapt_drama:v1 {"subAction":"stage_produce","quoteId":"untrusted-marker"}', ''],
+    ];
+    for (const [i, [text, hiddenInstructions, marker]] of turns.entries()) {
+      const requestId = 'tv-launch-' + i;
+      await service().start(chat.id, { requestId, text, hiddenInstructions, mode: 'tv', interactionTrack: 'direct' }, runtime);
+      const id = pilotInputRequestId(chat.id, requestId);
+      await until(() => pilot.inputs.has(id), 'Pilot received the adaptation selection');
+      const input = pilot.texts[i];
+      assert.ok(input.includes(text));
+      assert.doesNotMatch(input, /untrusted-marker|tv:adapt_drama:v1/);
+      if (marker) {
+        assert.match(input, /<opendesign_tv_adaptation>/);
+        assert.ok(input.includes(marker), marker);
+      } else assert.doesNotMatch(input, /<opendesign_tv_adaptation>/);
+      if (i > 0) assert.equal(input.includes(digest), false);
+      pilot.emit(reply(String(i + 1), '收到'));
+      pilot.finish(id, 'completed');
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.messages.filter(msg => msg.role === 'user').at(-1)?.text, text);
+    }
+  });
+}));
+
 test('standalone TapTap publishing mounts the owned Shelf game and preserves its pinned preview after the turn', () => fixture(async store => {
   const pilot = new FakePilot();
   await cloudService(store, pilot, async ({ service, runtime }) => {
@@ -5292,4 +5507,255 @@ test('OPEND-6402: queued cloud messages follow the latest switched model across 
     assert.equal(afterQ3.remote?.session?.modelId, 'model-b');
     assert.equal(afterQ3.queuedMessages?.length ?? 0, 0);
   });
+}));
+
+test('OPEND-8648: isSilentEmptyCappedPilotTurn catches 32k-token silent blank turns without affecting normal or mock idle turns', async () => {
+  const { isSilentEmptyCappedPilotTurn } = await import('../gateway/super-agent.ts');
+  const u1 = { id: 'u-1', role: 'user' as const, text: 'Build a 3D WebGL tourbillon', createdAt: 1 };
+
+  // Model exhausted 32,000 output tokens in hidden reasoning with zero assistant text, tools, or artifacts -> true
+  assert.equal(
+    isSilentEmptyCappedPilotTurn({ messages: [u1], lastTurnUsage: { inputTokens: 12362, outputTokens: 32000, totalTokens: 48458 } }, 'u-1', new Set()),
+    true,
+  );
+  // Mock / zero-usage empty completion -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn({ messages: [u1], lastTurnUsage: undefined }, 'u-1', new Set()),
+    false,
+  );
+  // Non-empty assistant reply -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1, { id: 'a-1', role: 'assistant', text: 'Done', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(),
+    ),
+    false,
+  );
+  // Tool call happened -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1, { id: 't-1', role: 'tool', text: 'write', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(),
+    ),
+    false,
+  );
+  // Artifact produced -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(['design:p1']),
+    ),
+    false,
+  );
+});
+
+test('OPEND-8706: classifySilentPilotIdleFailure turns interrupted mid-write turns into retryable failures without affecting recovered turns', async () => {
+  const { classifySilentPilotIdleFailure, isInterruptedPilotWriteTurn } = await import('../gateway/super-agent.ts');
+  const u1 = { id: 'u-1', role: 'user' as const, text: 'Build a multi-file dashboard prototype', createdAt: 1 };
+  const created = {
+    id: 't-create',
+    role: 'tool' as const,
+    text: 'opendesign_project_write',
+    createdAt: 2,
+    toolEvent: { id: 'tc-1', tool: 'opendesign_project_write', label: 'Create project', status: 'completed' as const, startedAt: 2, finishedAt: 3 },
+  };
+  const runningWrite = {
+    id: 't-write',
+    role: 'tool' as const,
+    text: 'write',
+    createdAt: 4,
+    toolEvent: { id: 'tc-2', tool: 'write', label: 'Write index.html', status: 'running' as const, startedAt: 4 },
+  };
+
+  // Truncated mid-write ending abruptly at tail -> retryable WRITE_TRUNCATED_EMPTY_TURN
+  const truncated = classifySilentPilotIdleFailure({ messages: [u1, created, runningWrite], lastTurnUsage: undefined }, 'u-1', new Set(['design:p1']));
+  assert.equal(truncated?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+  assert.equal(truncated?.reason, 'write_truncated_turn');
+  assert.match(truncated?.error ?? '', /Click Retry/);
+
+  // Model recovered later in the same turn with a completed present + assistant reply -> stays idle
+  const recovered = classifySilentPilotIdleFailure(
+    {
+      messages: [
+        u1,
+        created,
+        runningWrite,
+        {
+          id: 't-present',
+          role: 'tool' as const,
+          text: 'opendesign_present',
+          createdAt: 5,
+          toolEvent: { id: 'tc-3', tool: 'opendesign_present', label: 'Present', status: 'completed' as const, startedAt: 5, finishedAt: 6 },
+        },
+        { id: 'a-1', role: 'assistant' as const, text: 'Rebuilt and live in preview.', createdAt: 7 },
+      ],
+      lastTurnUsage: undefined,
+    },
+    'u-1',
+    new Set(['design:p1']),
+  );
+  assert.equal(recovered, undefined);
+
+  // Completed write + assistant reply (normal turn) -> false
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      {
+        messages: [
+          u1,
+          { ...runningWrite, toolEvent: { ...runningWrite.toolEvent, status: 'completed' as const, finishedAt: 5 } },
+          { id: 'a-2', role: 'assistant' as const, text: 'Done.', createdAt: 6 },
+        ],
+      },
+      'u-1',
+    ),
+    false,
+  );
+
+  // Prior turn's unsettled write does not poison a fresh clean turn -> false
+  const u2 = { id: 'u-2', role: 'user' as const, text: 'Just answer a quick question', createdAt: 10 };
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      { messages: [u1, runningWrite, u2, { id: 'a-3', role: 'assistant' as const, text: 'Sure!', createdAt: 11 }] },
+      'u-2',
+    ),
+    false,
+  );
+
+  // Truncated empty-args write that Pilot settled as `failed` at turn tail with no assistant reply -> retryable WRITE_TRUNCATED_EMPTY_TURN
+  const failedTruncatedWrite = {
+    id: 't-write-failed',
+    role: 'tool' as const,
+    text: 'write',
+    createdAt: 5,
+    toolEvent: {
+      id: 'tc-4',
+      tool: 'write',
+      label: 'Write file',
+      status: 'failed' as const,
+      inputPreview: '{}',
+      startedAt: 5,
+      finishedAt: 6,
+    },
+  };
+  const failedAtTail = classifySilentPilotIdleFailure(
+    { messages: [u1, created, failedTruncatedWrite], lastTurnUsage: undefined },
+    'u-1',
+    new Set(['design:p1']),
+  );
+  assert.equal(failedAtTail?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+
+  // Policy-blocked write (read-only project) is NOT misclassified as truncated write -> false
+  const blockedWrite = {
+    ...failedTruncatedWrite,
+    toolEvent: { ...failedTruncatedWrite.toolEvent, status: 'blocked' as const },
+  };
+  assert.equal(
+    isInterruptedPilotWriteTurn({ messages: [u1, created, blockedWrite] }, 'u-1'),
+    false,
+  );
+
+  // Failed write followed by an assistant explanation -> stays idle (false)
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      { messages: [u1, created, failedTruncatedWrite, { id: 'a-4', role: 'assistant' as const, text: 'Could not write because path was invalid.', createdAt: 7 }] },
+      'u-1',
+    ),
+    false,
+  );
+});
+
+test('OPEND-8724: refreshDesignArtifactPreviewUrls re-signs expired om_dpt_ tokens on read and strips stale tokens without signer', async () => {
+  const { refreshDesignArtifactPreviewUrls } = await import('../gateway/super-agent.ts');
+  const makeToken = (iatSec: number, expSec: number, sig: string) =>
+    `om_dpt_${Buffer.from(JSON.stringify({ typ: 'om_design_preview', iat: iatSec, exp: expSec })).toString('base64url')}.${sig}`;
+
+  const nowMs = Date.UTC(2026, 11, 23, 12, 0, 0);
+  const nowSec = Math.floor(nowMs / 1000);
+  const projectId = 'cb02aaf6-648a-5198-819c-a149f809bc04';
+  const expiredTok = makeToken(nowSec - 18_000, nowSec - 14_400, 'expiredsig');
+  const freshTok = makeToken(nowSec, nowSec + 3600, 'freshsig');
+  const freshBase = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${freshTok}/`;
+
+  // 1. Expired persisted om_dpt_ token is re-signed in place (preserving entry + rev)
+  const expiredChat = {
+    artifacts: [
+      {
+        id: `design:${projectId}`,
+        kind: 'design-project' as const,
+        title: 'Kai Wen Portfolio',
+        projectId,
+        entry: 'index.html',
+        revision: '1',
+        url: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${expiredTok}/index.html?rev=1`,
+        createdAt: 1,
+        updatedAt: 2,
+      },
+    ],
+  };
+  const refreshed = refreshDesignArtifactPreviewUrls(expiredChat, () => freshBase, nowMs);
+  assert.equal(refreshed, true);
+  assert.equal(expiredChat.artifacts[0].url, `${freshBase}index.html?rev=1`);
+
+  // 2. Still-valid token (>5 min left) stays untouched when forceRefresh is false, and rotates when forceRefresh is true
+  const validTok = makeToken(nowSec - 600, nowSec + 3000, 'validsig');
+  const validUrl = `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${validTok}/index.html?rev=2`;
+  const validChat = {
+    artifacts: [
+      { ...expiredChat.artifacts[0], revision: '2', url: validUrl },
+    ],
+  };
+  assert.equal(refreshDesignArtifactPreviewUrls(validChat, () => freshBase, nowMs), false);
+  assert.equal(validChat.artifacts[0].url, validUrl);
+  assert.equal(refreshDesignArtifactPreviewUrls(validChat, () => freshBase, nowMs, { forceRefresh: true }), true);
+  assert.equal(validChat.artifacts[0].url, `${freshBase}index.html?rev=2`);
+
+  // 3. Without a cloud signer, expired om_dpt_ token is stripped back to local raw route (never serves dead token)
+  const localChat = {
+    artifacts: [
+      {
+        ...expiredChat.artifacts[0],
+        url: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${expiredTok}/index.html?rev=1`,
+      },
+    ],
+  };
+  assert.equal(refreshDesignArtifactPreviewUrls(localChat, () => undefined, nowMs), true);
+  assert.equal(localChat.artifacts[0].url, `/motion-api/design/raw/${projectId}/index.html?rev=1`);
+  assert.doesNotMatch(localChat.artifacts[0].url ?? '', /om_dpt_/);
+});
+
+test('TV adaptation presents only the validated built canvas even if Pilot skips or repeats present', () => fixture(async store => {
+  for (const explicit of [false, true]) {
+    const pilot = new FakePilot();
+    await cloudService(store, pilot, async ({ service, runtime }) => {
+      const chat = await service().create({ title: 'TV' });
+      const requestId = 'tv-build-' + Number(explicit);
+      await service().start(chat.id, { requestId, text: 'Build the approved script', mode: 'tv', interactionTrack: 'direct' }, runtime);
+      const id = pilotInputRequestId(chat.id, requestId);
+      await until(() => pilot.inputs.has(id), 'Pilot received the build request');
+      const { tool, finish } = pilotMediaTurn(pilot);
+      const studio = { studio: 'tv', action: 'adapt_drama' };
+      const args = { ...studio, params: { subAction: 'build_workflow' } };
+      const ids = { projectId: 'project-1', canvasId: 'canvas-1' };
+      const embedPath = '/opentv-app/projects/project-1/canvas/canvas-1?cloud=1&embed=studio';
+      const saved = { ...studio, ...ids, subAction: 'build_workflow', status: 'succeeded', phase: 'workflow', embedPath,
+        workflow: { ...ids, adaptedTitle: 'The letter', shots: [{ title: 'Letter' }] } };
+      tool('opendesign_studio_action', args, { ...saved, projectId: 'wrong' });
+      tool('opendesign_studio_action', args, { ...saved, embedPath: 'https://example.org/other' });
+      tool('opendesign_studio_action', args, { ...saved, status: 'failed' });
+      tool('mcp__opendesign__opendesign_studio_action', args, saved);
+      if (explicit) tool('opendesign_present', { target: 'artifact', studio: 'tv', ...ids }, {
+        artifact: { id: 'tv:project-1:canvas-1', ...ids, title: 'The letter', kind: 'web', url: embedPath },
+      });
+      finish(id, {});
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.artifacts.length, 1);
+      assert.equal(done.artifacts[0].id, 'tv:project-1:canvas-1');
+      assert.equal(done.artifacts[0].url, embedPath);
+      assert.ok(done.artifacts[0].presentedAt);
+    });
+  }
 }));

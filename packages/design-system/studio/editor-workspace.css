@@ -108,7 +108,7 @@
 .motion-timeline-caption-actions::before { inset-inline-start: -1px; }
 .motion-timeline-zoom::before { left: -7px; }
 .motion-timeline-zoom::after { right: -7px; }
-:root[data-motion-ui] .motion-timeline-zoom input[type="range"] { width: var(--motion-space-48); }
+:root[data-motion-ui] .motion-timeline-zoom [data-studio-control="timeline-zoom"] { width: var(--motion-space-48); }
 .motion-timeline-composition-nav { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; justify-content: center; }
 .motion-timeline-composition-back { display: inline-flex; align-items: center; gap: var(--motion-space-4); height: var(--motion-space-28); padding: 0 var(--motion-space-8); border: 0; border-radius: var(--motion-radius-md); background: transparent; color: var(--motion-strong); font-size: var(--motion-text-xs); white-space: nowrap; cursor: pointer; }
 .motion-timeline-composition-back:hover:enabled { background: var(--motion-hover); }

@@ -45,7 +45,7 @@ function PreviewMedia({ template }: { template: GalleryTemplate }) {
     {template.previewUrl && !reducedMotion && !failed && <video ref={video} muted playsInline loop preload="none" aria-hidden="true"
       style={{ opacity: playing ? 1 : 0 }} onPlaying={() => setPlaying(true)} onError={() => { setFailed(true); setPlaying(false); }} />}
     {template.previewUrl && !reducedMotion && !playing && !failed && <div className={styles.relatedPreviewStatus} role="status"><Skeleton className={styles.mediaProgress} /><span>{t('Loading preview…')}</span></div>}
-    {failed && <div className={styles.relatedPreviewStatus} role="status"><span>{t('Preview unavailable. Try again.')}</span><Button variant="ghost" className="om-button h-auto" onClick={() => { setFailed(false); retry(value => value + 1); }}>{t('Retry')}</Button></div>}
+    {failed && <div className={styles.relatedPreviewStatus} role="status"><span>{t('Preview unavailable. Try again.')}</span><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { setFailed(false); retry(value => value + 1); }}>{t('Retry')}</Button></div>}
     <span className={styles.relatedPreviewCaption}>{template.title}</span>
   </>;
 }

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AmrEmbeddedAuthClient, createEmbeddedAuthRoutes, embeddedAuthConfigured } from '../../src/auth/embedded-auth.ts';
 import { InMemoryAuthCache, InMemoryAuthStore, sha256Hex } from '../../src/auth/store.ts';
-import { parseConfig } from '../../src/infra/config.ts';
+import { isProductionCloudConfig, parseConfig } from '../../src/infra/config.ts';
+import { metricsRegistry, resetMetricsForTests } from '../../src/observability/metrics.ts';
 import { amrPilotSessionCacheKey, oneTapSessionProofCacheKey, resolveBrowserSession } from '../../src/auth/session.ts';
 import { createAuthRoutes } from '../../src/auth/routes.ts';
 import type { AmrIdentityClient } from '../../src/auth/amr-identity.ts';
@@ -12,6 +13,10 @@ const origin = 'https://app.example.test';
 const email = 'fixture@example.test';
 const identity = { authUserId: 'auth-fixture', appUserId: 'app-fixture', email, name: 'Fixture', image: null, isNewUser: false };
 const result = { ok: true, ...identity };
+
+const loginAttempt = async (labels: Record<string, string>) => (await metricsRegistry.getMetricsAsJSON())
+  .find(entry => entry.name === 'opengame_auth_login_attempts_total')?.values
+  .find(entry => Object.entries(labels).every(([key, value]) => entry.labels[key] === value))?.value;
 
 function config(overrides: Record<string, string | undefined> = {}) {
   return parseConfig({
@@ -28,10 +33,11 @@ function config(overrides: Record<string, string | undefined> = {}) {
 
 function fixture(handler: (action: string, body: Record<string, unknown>) => Response | Promise<Response>,
   turnstile: { enabled: boolean; siteKey?: string } = { enabled: false },
-  saveSessionProof?: (tokenHash: string, proof: string, expiresAt: string | undefined) => Promise<void>) {
+  saveSessionProof?: (tokenHash: string, proof: string, expiresAt: string | undefined) => Promise<void>,
+  overrides: Record<string, string | undefined> = {}) {
   const store = new InMemoryAuthStore();
   const cache = new InMemoryAuthCache();
-  const settings = config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test/cloud/?unused=value#section' });
+  const settings = config({ OPENDESIGN_CONSOLE_URL: 'https://accounts.example.test/cloud/?unused=value#section', ...overrides });
   const requests: Record<string, unknown>[] = [];
   const client = new AmrEmbeddedAuthClient(settings, async (input, init) => {
     assert.equal(new URL(String(input)).origin, 'https://idp.example.test');
@@ -101,7 +107,7 @@ function fixture(handler: (action: string, body: Record<string, unknown>) => Res
     assert.deepEqual(JSON.parse((await cache.get(amrPilotSessionCacheKey(sha256Hex(token))))!), { actor: 'actor-fixture', workspace: 'workspace-fixture' });
     return token;
   };
-  return { begin, post, requests, store, cache, assertSession };
+  return { begin, post, requests, store, cache, assertSession, app, settings };
 }
 
 describe('First-party embedded authentication BFF', () => {
@@ -406,4 +412,40 @@ describe('First-party embedded authentication BFF', () => {
     assert.equal(await resolveBrowserSession(f.store, token, { authMode: 'oidc', cache: f.cache }), null);
   });
 
+  it('records every embedded login attempt exactly once, including early rejections and thrown errors', async () => {
+    resetMetricsForTests();
+    const f = fixture((action, body) => {
+      if (action === 'start' && body.email === 'fail@example.test') throw new Error('upstream offline');
+      return Response.json(action === 'start' ? { kind: 'password' } : result);
+    });
+    assert.equal((await f.post('begin', {}, { origin: 'https://evil.example.test' })).status, 403);
+    assert.equal((await f.post('unknown-action')).status, 400);
+    await f.begin();
+    assert.equal((await f.post('start', { email: 'fail@example.test' })).status, 503);
+    await f.begin();
+    await f.post('start', { email });
+    assert.equal((await f.post('password', { password: 'fixture-password' })).status, 200);
+    assert.deepEqual(await Promise.all([
+      loginAttempt({ flow: 'embedded', outcome: 'error', failure_code: 'origin_not_allowed' }),
+      loginAttempt({ flow: 'embedded', outcome: 'error', failure_code: 'invalid_request' }),
+      loginAttempt({ flow: 'embedded', outcome: 'error', failure_code: 'auth_unavailable' }),
+      loginAttempt({ flow: 'embedded', outcome: 'ok' }),
+    ]), [1, 1, 1, 1]);
+  });
+
+  it('rejects untrusted synthetic markers and trusts direct loopback probes in production cloud', async () => {
+    resetMetricsForTests();
+    const f = fixture(() => { throw new Error('unexpected provider call'); }, { enabled: false }, undefined, {
+      APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'production', NODE_ENV: 'development',
+      MODEL_GATEWAY_MODE: 'opendesign', APP_PRODUCT: 'opengame',
+    });
+    assert.equal(f.settings.isProductionCloud, true);
+    assert.equal(isProductionCloudConfig(f.settings), true);
+    const request = (headers: Record<string, string>, remoteAddress: string) => f.app.request(`${origin}/begin?is_synthetic=1`,
+      { method: 'POST', body: '{}', headers: { 'content-type': 'application/json', ...headers } }, { incoming: { socket: { remoteAddress } } });
+    for (const [headers, remoteAddress] of [[{ 'x-forwarded-for': '203.0.113.9' }, '127.0.0.1'], [{ 'x-forwarded-for': '203.0.113.9' }, '10.0.0.5'], [{}, '127.0.0.1']] as const)
+      assert.equal((await request(headers, remoteAddress)).status, 403);
+    // Untrusted external markers are still counted; the direct loopback probe without proxy headers is suppressed.
+    assert.equal(await loginAttempt({ flow: 'embedded', outcome: 'error', failure_code: 'origin_not_allowed' }), 2);
+  });
 });

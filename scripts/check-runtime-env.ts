@@ -19,6 +19,10 @@ const EXEMPT_PREFIXES: Record<string, string> = {
   'skills/': 'Skill scripts are distributed to Agent hosts and run outside the application.',
   'desktop/scripts/': 'Desktop build and release scripts are configured by CI, not at run time.',
   '.github/': 'CI workflows and their scripts configure the processes they start.',
+  'services/opendesign-api/': 'Independent opendesign-api sub-service runs in its own container and cannot import opengame shared/runtime-env.ts.',
+  'services/opentv-api/': 'Independent OpenTV backend service with its own runtime environment contract.',
+  'packages/opentv-studio/': 'Independent OpenTV frontend package with its own Vite environment contract.',
+  'packages/opentv-shared/': 'Pure shared OpenTV domain package with its own environment definitions.',
 };
 
 /** Files that still access a registered variable directly, with the reason. Only shrink this list. */

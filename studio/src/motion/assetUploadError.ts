@@ -27,10 +27,14 @@ export function uploadResponseError(status: number, data?: { error?: unknown; ap
   const message = typeof data?.error === 'string' ? data.error : '';
   const reason = status === 400 ? mediaTicketFailures.get(message) : undefined;
   if (reason) return new AssetUploadError('rejected', reason);
-  if (status === 413 || message === 'Asset exceeds 500 MB') return new AssetUploadError('rejected', 'size');
+  if (status === 413 || message === 'Asset exceeds 500 MB' || message.startsWith('Asset must be a file of at most ')) return new AssetUploadError('rejected', 'size');
   if (message.startsWith('This file is not readable')
-    || message === 'The media file could not be decoded') return new AssetUploadError('rejected', 'unreadable');
+    || message.startsWith('File is not readable')
+    || message === 'The media file could not be decoded'
+    || message === 'Media file failed decode validation') return new AssetUploadError('rejected', 'unreadable');
   if (message === 'Unsupported media type'
+    || message.startsWith('Unsupported media type (')
+    || message === 'Unsupported media format or dimensions'
     || message === 'Generated media type does not match the request') return new AssetUploadError('rejected', 'unsupported');
   // These are validation failures before the library commits a version. Other
   // server errors can occur after writing, including response/cleanup failures.

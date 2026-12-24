@@ -40,6 +40,7 @@ import {
   type McpSessionState,
 } from './server.ts';
 import type { ExternalGameProjectTool } from '../services/external-game-projects.ts';
+import type { Logger } from '../infra/logger.ts';
 import type { McpToolDispatcher } from './tool-dispatcher.ts';
 
 export const DEFAULT_MCP_SESSION_TTL_SEC = 86_400; // 24 hours
@@ -270,6 +271,7 @@ export interface McpHttpTransportDeps {
   sessionStore: McpSessionStore;
   eventBus?: McpEventBusPort;
   rateLimiter?: Pick<RateLimiter, 'consume'>;
+  logger?: Logger;
   extraAllowedHosts?: readonly string[];
   sseKeepAliveMs?: number;
 }
@@ -299,6 +301,32 @@ export function isAllowedMcpOrigin(
     return parsed.hostname.length > 0 || (parsed.pathname.length > 0 && parsed.pathname !== '/');
   }
   return false;
+}
+
+const PILOT_MCP_HANDSHAKE_METHODS = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list',
+  'resources/list',
+  'prompts/list',
+]);
+const EXTERNAL_MCP_RATE_LIMIT_PER_MIN = 120;
+const PILOT_MCP_RATE_LIMIT_PER_MIN = 600;
+const PILOT_MCP_HANDSHAKE_LIMIT_PER_MIN = 600;
+
+function isPilotLifecycleEnvelope(parsedBody: unknown): boolean {
+  const messages = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+  return (
+    messages.length > 0
+    && messages.every(
+      (msg) =>
+        Boolean(msg)
+        && typeof msg === 'object'
+        && typeof (msg as { method?: unknown }).method === 'string'
+        && PILOT_MCP_HANDSHAKE_METHODS.has((msg as { method: string }).method),
+    )
+  );
 }
 
 export class McpStreamableHttpHandler {
@@ -355,7 +383,7 @@ export class McpStreamableHttpHandler {
     return state;
   }
 
-  async handle(request: Request, auth: AuthContext): Promise<Response> {
+  async handle(request: Request, auth: AuthContext, options?: { synthetic?: boolean }): Promise<Response> {
     const headerRejection = this.validateHeaders(request);
     if (headerRejection) return headerRejection;
 
@@ -364,7 +392,19 @@ export class McpStreamableHttpHandler {
     if (this.deps.rateLimiter) {
       // A JSON-RPC envelope can carry multiple messages. A single tool call may itself edit several files.
       const cost = Array.isArray(parsedBody) ? Math.max(1, parsedBody.length) : 1;
-      const rl = await this.deps.rateLimiter.consume(`mcp:${auth.workspaceId}`, 120, 60_000, cost);
+      const isPilotTurn = auth.authMethod === 'pilot_turn';
+      const isPilotHandshake = isPilotTurn && !(parsedBody instanceof Response) && isPilotLifecycleEnvelope(parsedBody);
+      const bucketKey = isPilotHandshake
+        ? `mcp:pilot-handshake:${auth.workspaceId}`
+        : isPilotTurn
+          ? `mcp:pilot:${auth.workspaceId}`
+          : `mcp:${auth.workspaceId}`;
+      const limit = isPilotHandshake
+        ? PILOT_MCP_HANDSHAKE_LIMIT_PER_MIN
+        : isPilotTurn
+          ? PILOT_MCP_RATE_LIMIT_PER_MIN
+          : EXTERNAL_MCP_RATE_LIMIT_PER_MIN;
+      const rl = await this.deps.rateLimiter.consume(bucketKey, limit, 60_000, cost);
       if (!rl.allowed) {
         const res = jsonRpcErrorResponse(429, -32000, 'MCP rate limit exceeded');
         res.headers.set('Retry-After', String(rl.retryAfterSec));
@@ -373,7 +413,7 @@ export class McpStreamableHttpHandler {
     }
 
     if (parsedBody instanceof Response) return parsedBody;
-    if (method === 'POST') return this.handlePost(request, auth, parsedBody);
+    if (method === 'POST') return this.handlePost(request, auth, parsedBody, options?.synthetic === true);
     if (method === 'GET') return this.handleGet(request, auth);
     if (method === 'DELETE') return this.handleDelete(request, auth);
 
@@ -408,7 +448,12 @@ export class McpStreamableHttpHandler {
     }
   }
 
-  private async handlePost(request: Request, auth: AuthContext, parsedBody: unknown): Promise<Response> {
+  private async handlePost(
+    request: Request,
+    auth: AuthContext,
+    parsedBody: unknown,
+    synthetic = false,
+  ): Promise<Response> {
     const shelfRevisions = readShelfRevisions(request, auth);
     if (shelfRevisions === null) {
       return jsonRpcErrorResponse(400, -32602, 'Invalid X-Shelf-Revision or X-Shelf-Revisions header');
@@ -474,8 +519,11 @@ export class McpStreamableHttpHandler {
       sessionState,
       dispatcher: this.deps.dispatcher,
       publicOrigin: this.deps.config.APP_PUBLIC_ORIGIN,
+      product: this.deps.config.APP_PRODUCT,
+      logger: this.deps.logger,
       templatePresentation,
       onBindSelection,
+      ...(synthetic ? { synthetic: true } : {}),
       ...(shelfRevisions ? { shelfRevisions } : {}),
     });
 
@@ -645,6 +693,7 @@ export class McpStreamableHttpHandler {
 
 export interface McpRoutesDeps extends McpHttpTransportDeps {
   auth: AuthMiddlewareDeps;
+  isSynthetic?: (c: import('hono').Context<AuthEnv>) => boolean;
 }
 
 /**
@@ -658,7 +707,7 @@ export function createMcpHttpRoutes(deps: McpRoutesDeps): Hono<AuthEnv> {
 
   app.all('/mcp', bearerOnly, async (c) => {
     const auth = getAuthContext(c);
-    return handler.handle(c.req.raw, auth);
+    return handler.handle(c.req.raw, auth, { synthetic: deps.isSynthetic?.(c) === true || Boolean(c.get('isSynthetic')) });
   });
 
   return app;

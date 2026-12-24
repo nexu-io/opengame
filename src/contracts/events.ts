@@ -90,6 +90,7 @@ export interface JobCancelEvent {
   jobId: string;
   workspaceId: string;
   requestedAt: number;
+  cancelReason?: 'user_cancelled' | 'system_timeout' | 'page_unload' | 'system_cancelled';
 }
 
 export interface SelectionEvent {

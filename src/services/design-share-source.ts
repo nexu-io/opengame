@@ -20,6 +20,7 @@ import { CloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
 import { designProjects } from '../db/schema/design-projects.ts';
 import type { AssetLibraryService } from './asset-library-service.ts';
+import type { OpenDesignHttpClient } from './opendesign-http-client.ts';
 import { resolveSafeDiskFile } from './game-play-service.ts';
 
 export { isDesignPublishFilePath as isDesignShareFilePath };
@@ -130,10 +131,19 @@ export function createDesignSourceLoader(deps: {
   assets: AssetLibraryService;
   dataDir?: string;
   appOrigin: string;
+  remoteDesignClient?: OpenDesignHttpClient;
 }) {
   return async (auth: AuthContext, id: string): Promise<DesignShareSource> => {
     if (!isUuid(id)) throw missing();
     const projectId = id.toLowerCase();
+
+    if (deps.remoteDesignClient) {
+      return deps.remoteDesignClient.loadShareSource(auth, projectId, {
+        assets: deps.assets,
+        appOrigin: deps.appOrigin,
+        maxBytes: MAX_PUBLISH_BYTES,
+      });
+    }
 
     const rows = await deps.db
       .select({

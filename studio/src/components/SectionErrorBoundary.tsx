@@ -43,7 +43,7 @@ function SectionError({ retry }: { retry: () => void }) {
   return (
     <div role="alert" className="flex min-w-0 flex-wrap items-center justify-center gap-2 p-3">
       <span className="om-muted">{t('Something went wrong')}</span>
-      <Button type="button" size="sm" variant="ghost" onClick={retry}>{t('Retry')}</Button>
+      <Button type="button" size="xs" variant="ghost" onClick={retry}>{t('Retry')}</Button>
     </div>
   );
 }

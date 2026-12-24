@@ -144,7 +144,7 @@ export const MotionBlurPanel = memo(function MotionBlurPanel({
             key={level}
             role="radio"
             aria-checked={current === level}
-            size="sm"
+            size="xs"
             variant={current === level ? "secondary" : "ghost"}
             className="flex-1"
             disabled={locked}

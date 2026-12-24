@@ -10,7 +10,13 @@ import { getCachedCloudDisklessMode, isEmbeddedAuthEnabled } from '../utils/clou
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { buildCloudSubscriptionUrl } from './accountOffer';
-import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import {
+  clearAuthPendingDraft,
+  clearAuthReturnExpectation,
+  recordAuthReturnExpectation,
+  saveAuthPendingDraft,
+  type AuthPendingDraft,
+} from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
@@ -83,6 +89,7 @@ function EntitlementMarketingModal({
   useEffect(() => {
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        clearAuthReturnExpectation();
         setRedirecting(false);
         setBusy(false);
       }
@@ -94,9 +101,11 @@ function EntitlementMarketingModal({
     // Commit the existing shared loading surface before starting a document
     // navigation, including when the browser blocks an attempted popup.
     flushSync(() => setRedirecting(true));
+    recordAuthReturnExpectation({ returnTo, hookId, action: pendingRedirectDraft?.action });
     try {
       window.location.assign(publicUrl(url));
     } catch {
+      clearAuthReturnExpectation();
       setRedirecting(false);
       setBusy(false);
       toast.showToast(t('Sign-in failed. Please try again or choose another sign-in method.'), 'error');
@@ -214,6 +223,7 @@ function EntitlementMarketingModal({
         const announceSession = () => {
           if (sessionAnnounced) return;
           sessionAnnounced = true;
+          clearAuthReturnExpectation();
           clearAuthPendingDraft();
           // The lane callback already published the cross-tab result, including same-account retries.
           dispatchPrivateAccountChanged(false, motionLaneEnabled());

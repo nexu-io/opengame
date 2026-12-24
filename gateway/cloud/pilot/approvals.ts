@@ -17,6 +17,7 @@ import type {
 import {
   APPROVAL_CONNECTION_MESSAGE,
   type SuperAgentApproval,
+  type SuperAgentApprovalBatchItem,
   type SuperAgentMessage,
   type SuperAgentPilotInput,
 } from '../../../shared/super-agent.ts';
@@ -84,7 +85,11 @@ const noLongerPending = () => new CloudTurnError(409, 'APPROVAL_NOT_PENDING', 'A
 const forbidden = () => new CloudTurnError(403, 'APPROVAL_FORBIDDEN', 'Only the turn owner can decide this approval');
 
 const CARD_PREFIX = 'pilot-approval:';
+const BATCH_CARD_PREFIX = 'pilot-approval:batch:';
+const BATCH_DECISION_CONCURRENCY = 4;
+const MAX_KNOWN_BATCHES = 100;
 export const isPilotApprovalCardId = (id: unknown): id is string => typeof id === 'string' && id.startsWith(CARD_PREFIX);
+export const isPilotBatchApprovalCardId = (id: unknown): id is string => typeof id === 'string' && id.startsWith(BATCH_CARD_PREFIX);
 const decisionSummary = (accepted: boolean) => (accepted ? 'Paid media approved.' : 'Paid media declined.');
 
 export const hasPilotApprovalReceipt = (messages: SuperAgentMessage[], id: string, accepted: boolean): boolean =>
@@ -116,13 +121,34 @@ function isApprovalConflictError(error: unknown): boolean {
   return code !== undefined && CONFLICT_CODES.has(code);
 }
 
-function approvalTitle(mediaKind: unknown): string {
-  if (typeof mediaKind !== 'string') return 'Generate media';
+type NormalizedMediaKind = 'image' | 'video' | 'audio' | 'media';
+
+function normalizeMediaKind(mediaKind: unknown): NormalizedMediaKind {
+  if (typeof mediaKind !== 'string') return 'media';
   const normalized = mediaKind.trim().toLowerCase();
+  if (normalized === 'image' || normalized === 'video' || normalized === 'audio') return normalized;
+  return 'media';
+}
+
+function approvalTitle(mediaKind: unknown): string {
+  const normalized = normalizeMediaKind(mediaKind);
   if (normalized === 'image') return 'Generate image';
   if (normalized === 'video') return 'Generate video';
   if (normalized === 'audio') return 'Generate audio';
   return 'Generate media';
+}
+
+function extractRecordLabel(item: MediaApprovalRecord): string | undefined {
+  const summary = item.summary;
+  if (!summary || typeof summary !== 'object') return undefined;
+  for (const key of ['title', 'label', 'name', 'targetFilename', 'filename', 'prompt'] as const) {
+    const val = summary[key];
+    if (typeof val === 'string' && val.trim()) {
+      const compact = val.replace(/\s+/g, ' ').trim();
+      return compact.length > 80 ? `${compact.slice(0, 79)}…` : compact;
+    }
+  }
+  return undefined;
 }
 
 function cardId(scope: Scope, item: MediaApprovalRecord): string {
@@ -131,16 +157,131 @@ function cardId(scope: Scope, item: MediaApprovalRecord): string {
   return CARD_PREFIX + createHash('sha256').update(JSON.stringify(binding)).digest('hex');
 }
 
+function sortedByApprovalId(items: readonly MediaApprovalRecord[]): MediaApprovalRecord[] {
+  return [...items].sort((a, b) => a.approvalId.localeCompare(b.approvalId));
+}
+
+function batchCardId(scope: Scope, items: readonly MediaApprovalRecord[]): string {
+  // Cryptographically bind the batch decision to the exact set of operations, models, quotes, and expirations shown.
+  const sorted = sortedByApprovalId(items);
+  const binding = [
+    scope.sessionId,
+    scope.requestId,
+    ...sorted.map(item => [item.approvalId, item.model, item.quote.credits, item.expiresAt]),
+  ];
+  return BATCH_CARD_PREFIX + createHash('sha256').update(JSON.stringify(binding)).digest('hex');
+}
+
+function earliestExpiresAt(items: readonly MediaApprovalRecord[]): string {
+  let best = items[0].expiresAt;
+  let bestMs = parseExpiresAtMs(best);
+  for (let i = 1; i < items.length; i++) {
+    const ms = parseExpiresAtMs(items[i].expiresAt);
+    if (ms < bestMs) {
+      bestMs = ms;
+      best = items[i].expiresAt;
+    }
+  }
+  return best;
+}
+
+function formatBatchTarget(items: readonly MediaApprovalRecord[]): string {
+  const models: string[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (!seen.has(item.model)) {
+      seen.add(item.model);
+      models.push(item.model);
+    }
+  }
+  const head = models[0] ?? 'media';
+  return models.length > 1
+    ? `${items.length} × ${head} (+${models.length - 1})`
+    : `${items.length} × ${head}`;
+}
+
+function formatBatchDetail(
+  mediaKind: NormalizedMediaKind,
+  items: readonly MediaApprovalRecord[],
+  totalCredits: number,
+  expiresAt: string,
+): string {
+  const lines = [
+    `Batch approval (${items.length} ${mediaKind} requests · Total: ${totalCredits} credits)`,
+    `Expires at: ${expiresAt}`,
+    ...items.map((item, idx) => {
+      const label = extractRecordLabel(item);
+      return `${idx + 1}. ${item.model} — ${item.quote.credits} credits${label ? ` — ${label}` : ''}`;
+    }),
+  ];
+  return lines.join('\n');
+}
+
 function toCard(scope: Scope, item: MediaApprovalRecord): SuperAgentApproval {
+  const label = extractRecordLabel(item);
   return {
     id: cardId(scope, item),
     kind: 'generation',
     title: approvalTitle(item.mediaKind),
-    detail: '',
+    detail: label ? `${label}\nExpires at: ${item.expiresAt}` : '',
     estimatedCredits: item.quote.credits,
     target: item.model,
     singleUse: true,
+    expiresAt: item.expiresAt,
   };
+}
+
+function toBatchCard(
+  scope: Scope,
+  mediaKind: NormalizedMediaKind,
+  items: readonly MediaApprovalRecord[],
+): { card: SuperAgentApproval; sorted: MediaApprovalRecord[] } {
+  const sorted = sortedByApprovalId(items);
+  const totalCredits = sorted.reduce((sum, item) => sum + item.quote.credits, 0);
+  const expiresAt = earliestExpiresAt(sorted);
+  const batchItems: SuperAgentApprovalBatchItem[] = sorted.map(item => {
+    const label = extractRecordLabel(item);
+    return {
+      id: item.approvalId,
+      model: item.model,
+      credits: item.quote.credits,
+      ...(label ? { label } : {}),
+      expiresAt: item.expiresAt,
+    };
+  });
+  return {
+    sorted,
+    card: {
+      id: batchCardId(scope, sorted),
+      kind: 'generation',
+      title: approvalTitle(mediaKind),
+      detail: formatBatchDetail(mediaKind, sorted, totalCredits, expiresAt),
+      estimatedCredits: totalCredits,
+      target: formatBatchTarget(sorted),
+      singleUse: true,
+      expiresAt,
+      batchCount: sorted.length,
+      batchItems,
+    },
+  };
+}
+
+/**
+ * Group same-turn concurrent pending approvals by normalized modality (`image`, `video`, `audio`, `media`).
+ * A modality with 1 pending item emits a standard single card; >= 2 pending items merge into one
+ * quote-bound batch card so the user confirms all listed requests in a single click (OPEND-8434).
+ */
+function groupPendingByModality(
+  items: readonly MediaApprovalRecord[],
+): Array<{ mediaKind: NormalizedMediaKind; items: MediaApprovalRecord[] }> {
+  const groups = new Map<NormalizedMediaKind, MediaApprovalRecord[]>();
+  for (const item of items) {
+    const key = normalizeMediaKind(item.mediaKind);
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+  }
+  return Array.from(groups.entries(), ([mediaKind, group]) => ({ mediaKind, items: group }));
 }
 
 function validateRecord(item: MediaApprovalRecord): MediaApprovalRecord {
@@ -211,6 +352,8 @@ export class PilotApprovalLoop {
   private closed = false;
   private tail: Promise<unknown> = Promise.resolve();
   private current?: NormalizedSnapshot;
+  private readonly knownBatches = new Map<string, ReadonlyArray<{ approvalId: string; itemCardId: string }>>();
+  private readonly decidedBatchReceipts = new Map<string, { approvalIds: readonly string[]; accepted: boolean }>();
   private readonly polling: Promise<void>;
 
   private readonly options: {
@@ -261,35 +404,87 @@ export class PilotApprovalLoop {
     };
   }
 
+  private rememberBatch(id: string, sorted: readonly MediaApprovalRecord[]) {
+    if (this.knownBatches.has(id)) return;
+    if (this.knownBatches.size >= MAX_KNOWN_BATCHES) {
+      const oldest = this.knownBatches.keys().next().value;
+      if (oldest !== undefined) this.knownBatches.delete(oldest);
+    }
+    this.knownBatches.set(
+      id,
+      sorted.map(item => ({ approvalId: item.approvalId, itemCardId: cardId(this.options.scope, item) })),
+    );
+  }
+
   private async apply(snapshot: NormalizedSnapshot) {
     this.current = snapshot;
     const now = Date.now();
-    await this.options.publish({
-      pending: snapshot.approvals
-        .filter(item => item.status === 'pending' && parseExpiresAtMs(item.expiresAt) > now)
-        .map(item => toCard(this.options.scope, item)),
-      receipts: snapshot.approvals.flatMap(item => {
-        const approved = isApprovedStatus(item.status);
-        const declined = item.status === 'declined';
-        if (!approved && !declined) return [];
-        const id = cardId(this.options.scope, item);
-        const summary = decisionSummary(approved);
-        return [{
-          id,
-          role: 'tool' as const,
+    const activePending = snapshot.approvals.filter(
+      item => item.status === 'pending' && parseExpiresAtMs(item.expiresAt) > now,
+    );
+    const pending: SuperAgentApproval[] = [];
+    for (const { mediaKind, items } of groupPendingByModality(activePending)) {
+      if (items.length === 1) {
+        pending.push(toCard(this.options.scope, items[0]));
+      } else {
+        const { card, sorted } = toBatchCard(this.options.scope, mediaKind, items);
+        this.rememberBatch(card.id, sorted);
+        pending.push(card);
+      }
+    }
+
+    const byApprovalId = new Map(snapshot.approvals.map(item => [item.approvalId, item]));
+    const coveredByBatchReceipt = new Set<string>();
+    const receipts: SuperAgentMessage[] = [];
+    for (const [batchId, entry] of this.decidedBatchReceipts.entries()) {
+      const records = entry.approvalIds.map(aid => byApprovalId.get(aid));
+      if (records.every((record): record is MediaApprovalRecord => Boolean(record && matchesDecision(record.status, entry.accepted)))) {
+        for (const aid of entry.approvalIds) coveredByBatchReceipt.add(aid);
+        const summary = decisionSummary(entry.accepted);
+        receipts.push({
+          id: batchId,
+          role: 'tool',
           text: summary,
           createdAt: now,
           toolEvent: {
-            callId: id,
+            callId: batchId,
             tool: 'paid_media_approval',
             label: 'Paid media approval',
-            status: 'completed' as const,
+            status: 'completed',
             summary,
             startedAt: now,
             finishedAt: now,
           },
-        }];
-      }),
+        });
+      }
+    }
+    for (const item of snapshot.approvals) {
+      if (coveredByBatchReceipt.has(item.approvalId)) continue;
+      const approved = isApprovedStatus(item.status);
+      const declined = item.status === 'declined';
+      if (!approved && !declined) continue;
+      const id = cardId(this.options.scope, item);
+      const summary = decisionSummary(approved);
+      receipts.push({
+        id,
+        role: 'tool',
+        text: summary,
+        createdAt: now,
+        toolEvent: {
+          callId: id,
+          tool: 'paid_media_approval',
+          label: 'Paid media approval',
+          status: 'completed',
+          summary,
+          startedAt: now,
+          finishedAt: now,
+        },
+      });
+    }
+
+    await this.options.publish({
+      pending,
+      receipts,
       unavailable: false,
     });
   }
@@ -320,6 +515,166 @@ export class PilotApprovalLoop {
     }
   }
 
+  private resolveBatchRecords(snapshot: NormalizedSnapshot, batchId: string): MediaApprovalRecord[] | undefined {
+    const now = Date.now();
+    const activePending = snapshot.approvals.filter(
+      item => item.status === 'pending' && parseExpiresAtMs(item.expiresAt) > now,
+    );
+    for (const { items } of groupPendingByModality(activePending)) {
+      if (items.length < 2) continue;
+      const sorted = sortedByApprovalId(items);
+      if (batchCardId(this.options.scope, sorted) === batchId) {
+        this.rememberBatch(batchId, sorted);
+        return sorted;
+      }
+    }
+    const remembered = this.knownBatches.get(batchId);
+    if (!remembered) return undefined;
+    const byId = new Map(snapshot.approvals.map(item => [item.approvalId, item]));
+    const resolved: MediaApprovalRecord[] = [];
+    for (const member of remembered) {
+      const record = byId.get(member.approvalId);
+      // Enforce strict quote & expiry hash binding for every member of the batch.
+      if (!record || cardId(this.options.scope, record) !== member.itemCardId) return undefined;
+      resolved.push(record);
+    }
+    return resolved;
+  }
+
+  private async decideSingleRecord(item: MediaApprovalRecord, accepted: boolean): Promise<ApprovalDecisionReceipt> {
+    const expectedCardId = cardId(this.options.scope, item);
+    const receipt = validateReceipt(await bounded(
+      AbortSignal.any([this.decisionSignal, AbortSignal.timeout(this.options.timeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)]),
+      signal => this.options.sdk.decideApproval(
+        this.options.scope,
+        item.approvalId,
+        { decision: accepted ? 'approve' : 'decline', expectedRevision: item.revision },
+        signal,
+      ),
+    ));
+    if (
+      receipt.approval.approvalId !== item.approvalId
+      || cardId(this.options.scope, receipt.approval) !== expectedCardId
+      || !matchesDecision(receipt.approval.status, accepted)
+    ) {
+      throw unavailable();
+    }
+    return receipt;
+  }
+
+  private async answerBatch(batchId: string, snapshot: NormalizedSnapshot, accepted: boolean): Promise<void> {
+    const members = this.resolveBatchRecords(snapshot, batchId);
+    if (!members || members.length < 2) throw noLongerPending();
+    if (members.every(record => matchesDecision(record.status, accepted))) {
+      this.decidedBatchReceipts.set(batchId, {
+        approvalIds: members.map(item => item.approvalId),
+        accepted,
+      });
+      await this.apply(snapshot);
+      return;
+    }
+    const now = Date.now();
+    if (members.some(record => record.status !== 'pending' || parseExpiresAtMs(record.expiresAt) <= now)) {
+      throw noLongerPending();
+    }
+    if (!await this.canDecide(accepted)) throw noLongerPending();
+
+    const updatedById = new Map<string, MediaApprovalRecord>();
+    const serverBatchCoveredIds = new Set<string>();
+    let maxConsentRevision = snapshot.consentRevision;
+
+    const recordReceipt = (receipt: ApprovalDecisionReceipt) => {
+      updatedById.set(receipt.approval.approvalId, receipt.approval);
+      if (typeof receipt.consentRevision === 'number') {
+        maxConsentRevision = Math.max(maxConsentRevision, receipt.consentRevision);
+      }
+      if (accepted && Array.isArray(receipt.batchApprovedIds)) {
+        for (const coveredId of receipt.batchApprovedIds) {
+          if (typeof coveredId === 'string' && coveredId) serverBatchCoveredIds.add(coveredId);
+        }
+      }
+    };
+
+    try {
+      // Decide the first member first so any Pilot-native `batchApprovedIds` skip redundant RPCs.
+      recordReceipt(await this.decideSingleRecord(members[0], accepted));
+      const remaining = members.slice(1).filter(item => !serverBatchCoveredIds.has(item.approvalId));
+      for (let i = 0; i < remaining.length; i += BATCH_DECISION_CONCURRENCY) {
+        const wave = remaining.slice(i, i + BATCH_DECISION_CONCURRENCY);
+        const settled = await Promise.allSettled(wave.map(item => this.decideSingleRecord(item, accepted)));
+        let firstError: unknown;
+        for (const outcome of settled) {
+          if (outcome.status === 'fulfilled') recordReceipt(outcome.value);
+          else firstError ??= outcome.reason;
+        }
+        if (firstError !== undefined) throw firstError;
+      }
+
+      if (serverBatchCoveredIds.size > 0) {
+        // Refresh canonical statuses for server-side batchApprovedIds when available.
+        try {
+          const refreshed = await this.read(this.decisionSignal, true);
+          this.decidedBatchReceipts.set(batchId, {
+            approvalIds: members.map(item => item.approvalId),
+            accepted,
+          });
+          await this.apply(refreshed);
+          return;
+        } catch {
+          // Fall through to local merge using the verified receipts if post-read momentarily blips.
+        }
+      }
+
+      const merged: NormalizedSnapshot = {
+        approvalsRevision: snapshot.approvalsRevision,
+        consentRevision: maxConsentRevision,
+        approvals: snapshot.approvals.map(record => {
+          const direct = updatedById.get(record.approvalId);
+          if (direct) return direct;
+          if (accepted && serverBatchCoveredIds.has(record.approvalId)) {
+            return { ...record, status: 'approved' as const };
+          }
+          return record;
+        }),
+      };
+      this.decidedBatchReceipts.set(batchId, {
+        approvalIds: members.map(item => item.approvalId),
+        accepted,
+      });
+      await this.apply(merged);
+    } catch (error) {
+      if (!this.decisionSignal.aborted && errorCode(error) === 'approval_actor_forbidden') {
+        throw forbidden();
+      }
+      if (!this.decisionSignal.aborted && isApprovalConflictError(error)) {
+        try {
+          await this.apply(await this.read(this.decisionSignal, true));
+        } catch {
+          if (!this.decisionSignal.aborted) await this.degraded();
+          throw unavailable();
+        }
+        const reconciled = this.current;
+        if (reconciled) {
+          const byId = new Map(reconciled.approvals.map(item => [item.approvalId, item]));
+          if (members.every(m => {
+            const currentRec = byId.get(m.approvalId);
+            return Boolean(currentRec && matchesDecision(currentRec.status, accepted));
+          })) {
+            this.decidedBatchReceipts.set(batchId, {
+              approvalIds: members.map(item => item.approvalId),
+              accepted,
+            });
+            await this.apply(reconciled);
+            return;
+          }
+        }
+        throw noLongerPending();
+      }
+      if (!this.decisionSignal.aborted) await this.degraded();
+      throw unavailable();
+    }
+  }
+
   async answer(id: string, accepted: boolean) {
     if (this.closed) throw noLongerPending();
     return this.serial(async () => {
@@ -331,27 +686,15 @@ export class PilotApprovalLoop {
         throw unavailable();
       }
       const snapshot = this.current!;
+      if (isPilotBatchApprovalCardId(id)) {
+        return this.answerBatch(id, snapshot, accepted);
+      }
       const item = snapshot.approvals.find(record => cardId(this.options.scope, record) === id);
       if (item && matchesDecision(item.status, accepted)) return; // Canonical receipt, including retry after lost response.
       if (!item || item.status !== 'pending' || parseExpiresAtMs(item.expiresAt) <= Date.now()) throw noLongerPending();
       if (!await this.canDecide(accepted)) throw noLongerPending();
       try {
-        const receipt = validateReceipt(await bounded(
-          AbortSignal.any([this.decisionSignal, AbortSignal.timeout(this.options.timeoutMs ?? PILOT_APPROVAL_REQUEST_TIMEOUT_MS)]),
-          signal => this.options.sdk.decideApproval(
-            this.options.scope,
-            item.approvalId,
-            { decision: accepted ? 'approve' : 'decline', expectedRevision: item.revision },
-            signal,
-          ),
-        ));
-        if (
-          receipt.approval.approvalId !== item.approvalId
-          || cardId(this.options.scope, receipt.approval) !== id
-          || !matchesDecision(receipt.approval.status, accepted)
-        ) {
-          throw unavailable();
-        }
+        const receipt = await this.decideSingleRecord(item, accepted);
         // Keep the pre-decision approvalsRevision on the locally merged view because the
         // receipt only carries the decided record; concurrent approvals created, expired,
         // or removed between the full read and the decision would otherwise fall behind

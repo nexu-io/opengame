@@ -4,7 +4,7 @@ import {
   type DesktopHandoffPlanTier,
 } from '../../shared/desktop-auth-handoff.ts';
 import {
-  normalizeEffectiveWriteAccess,
+  resolveEffectiveWriteAccess,
   type AmrWorkspaceRole,
   type AuthContext,
   type EffectiveWriteAccess,
@@ -20,6 +20,7 @@ import {
   type AuthKeyValueCache,
   type AuthStore,
   type MembershipResolution,
+  type UserWorkspaceSummary,
 } from './store.ts';
 
 export const MAX_AMR_IDENTITY_CACHE_TTL_SEC = 60;
@@ -188,6 +189,8 @@ export interface AmrIdentityClientOptions {
   cache?: AuthKeyValueCache;
   cacheTtlSec?: number;
   timeoutMs?: number;
+  /** Optional short backoff (ms) before one bounded retry on transient handoff-ticket 503/network errors. */
+  transientRetryDelayMs?: number;
   fetcher?: typeof fetch;
   logger?: Pick<Logger, 'warn'>;
 }
@@ -236,6 +239,7 @@ export class AmrIdentityClient {
   private readonly cache?: AuthKeyValueCache;
   private readonly cacheTtlSec: number;
   private readonly timeoutMs: number;
+  private readonly transientRetryDelayMs: number;
   private readonly fetcher: typeof fetch;
   private readonly logger: Pick<Logger, 'warn'>;
 
@@ -252,6 +256,7 @@ export class AmrIdentityClient {
       Math.max(1, Math.floor(options.cacheTtlSec ?? MAX_AMR_IDENTITY_CACHE_TTL_SEC)),
     );
     this.timeoutMs = options.timeoutMs ?? 5_000;
+    this.transientRetryDelayMs = options.transientRetryDelayMs ?? 150;
     this.fetcher = options.fetcher ?? fetch;
     this.logger = options.logger ?? createLogger();
   }
@@ -446,9 +451,13 @@ export class AmrIdentityClient {
       role: mappedRole,
     });
 
-    // Also project any additional AMR workspaces returned in the directory so UI switchers have local IDs.
-    if (lookup.data.workspaces) {
+    // Also project any additional AMR workspaces returned in the directory so UI switchers have local IDs,
+    // and prune local memberships for AMR workspaces the user no longer belongs to (OPEND-7962).
+    if (Array.isArray(lookup.data.workspaces)) {
+      const liveExternalIds = new Set<string>([ws.workspaceId]);
       for (const entry of lookup.data.workspaces) {
+        if (entry.lifecycleState === 'deleted') continue;
+        if (entry.workspaceId?.trim()) liveExternalIds.add(entry.workspaceId.trim());
         if (entry.workspaceId === ws.workspaceId) continue;
         await store
           .projectAmrUserAndWorkspace({
@@ -464,9 +473,118 @@ export class AmrIdentityClient {
           })
           .catch(() => {});
       }
+      await store.pruneStaleAmrMemberships?.(membership.user.id, [...liveExternalIds]).catch(() => {});
     }
 
     return { membership, identity: lookup.data };
+  }
+
+  /**
+   * Synchronizes local workspace projections against the live AMR directory and returns only
+   * currently active workspaces, pruning revoked team memberships so removed teams never
+   * reappear in account dropdowns or OAuth consent screens (OPEND-7962).
+   */
+  async syncAndListLiveWorkspaces(
+    store: AuthStore,
+    input: {
+      userId: string;
+      authUserId?: string | null;
+      appUserId?: string | null;
+      externalWorkspaceId?: string | null;
+      email?: string | null;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+    },
+    options: { bypassCache?: boolean } = {},
+  ): Promise<UserWorkspaceSummary[]> {
+    const user = await store.findUserById(input.userId);
+    const authUserId = input.authUserId?.trim() || user?.oidcSub?.trim();
+    if (!authUserId) {
+      return store.listUserWorkspaces(input.userId);
+    }
+
+    let lookup = await this.lookupIdentity(authUserId, {
+      externalWorkspaceId: input.externalWorkspaceId,
+      bypassCache: options.bypassCache,
+    });
+    if (lookup.kind === 'workspace_not_found' && input.externalWorkspaceId) {
+      lookup = await this.lookupIdentity(authUserId, { bypassCache: true });
+    }
+    if (lookup.kind === 'inactive' || lookup.kind === 'user_not_found') {
+      throw new CloudError('UNAUTHORIZED', 'Account is suspended, deleted, or revoked.', {
+        status: 401,
+      });
+    }
+    if (lookup.kind !== 'ok') {
+      return [];
+    }
+
+    const data = lookup.data;
+    const hasDirectory = Array.isArray(data.workspaces);
+    const liveByExternalId = new Map<
+      string,
+      { workspaceName: string; workspaceType: 'personal' | 'team'; role: WorkspaceRole }
+    >();
+    if (data.workspace && data.workspace.lifecycleState !== 'deleted') {
+      liveByExternalId.set(data.workspace.workspaceId, {
+        workspaceName: data.workspace.workspaceName,
+        workspaceType: data.workspace.workspaceType === 'team' ? 'team' : 'personal',
+        role: mapAmrRoleToMotionRole(data.workspace.role),
+      });
+    }
+    if (hasDirectory) {
+      for (const entry of data.workspaces!) {
+        if (entry.lifecycleState === 'deleted' || !entry.workspaceId?.trim()) continue;
+        liveByExternalId.set(entry.workspaceId, {
+          workspaceName: entry.workspaceName,
+          workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
+          role: mapAmrRoleToMotionRole(entry.role),
+        });
+      }
+    }
+
+    const displayName = data.name || input.displayName || user?.displayName || 'User';
+    const email = data.email ?? input.email ?? user?.email ?? null;
+    const avatarUrl = data.image ?? input.avatarUrl ?? user?.avatarUrl ?? null;
+
+    for (const [externalWorkspaceId, meta] of liveByExternalId) {
+      await store
+        .projectAmrUserAndWorkspace({
+          oidcSub: data.authUserId,
+          appUserId: data.appUserId,
+          email,
+          displayName,
+          avatarUrl,
+          externalWorkspaceId,
+          workspaceName: meta.workspaceName,
+          workspaceType: meta.workspaceType,
+          role: meta.role,
+        })
+        .catch(() => {});
+    }
+
+    if (hasDirectory && liveByExternalId.size > 0) {
+      await store.pruneStaleAmrMemberships?.(input.userId, [...liveByExternalId.keys()]).catch(() => {});
+    }
+
+    const localWorkspaces = await store.listUserWorkspaces(input.userId);
+    if (!hasDirectory) {
+      return localWorkspaces;
+    }
+
+    return localWorkspaces
+      .filter((ws) => Boolean(ws.externalWorkspaceId && liveByExternalId.has(ws.externalWorkspaceId)))
+      .map((ws) => {
+        const live = liveByExternalId.get(ws.externalWorkspaceId!);
+        return live
+          ? {
+              ...ws,
+              name: live.workspaceName || ws.name,
+              workspaceType: live.workspaceType,
+              role: live.role,
+            }
+          : ws;
+      });
   }
 
   /**
@@ -476,7 +594,11 @@ export class AmrIdentityClient {
   async verifyAndEnrichAuthContext(
     store: AuthStore,
     localAuth: AuthContext,
-    options: { requestedExternalWorkspaceId?: string | null; bypassCache?: boolean } = {},
+    options: {
+      requestedExternalWorkspaceId?: string | null;
+      bypassCache?: boolean;
+      validateIdentity?: (identity: AmrIdentityLookupResponse) => void;
+    } = {},
   ): Promise<AuthContext> {
     const user = await store.findUserById(localAuth.userId);
     const authUserId = localAuth.authUserId ?? user?.oidcSub;
@@ -510,6 +632,8 @@ export class AmrIdentityClient {
     const ws = lookup.data.workspace!;
     const mappedRole = mapAmrRoleToMotionRole(ws.role);
 
+    options.validateIdentity?.(lookup.data);
+
     // Ensure local workspace projection exists and matches the AMR workspace.
     let workspaceId = localAuth.workspaceId;
     if (localAuth.externalWorkspaceId !== ws.workspaceId) {
@@ -529,9 +653,13 @@ export class AmrIdentityClient {
 
     // Recompute scopes on EVERY request (even on cache hit!):
     // browser sessions get full role scopes; tokens strictly intersect with live AMR role ceiling.
-    // Fail-closed: when AMR reports the workspace is not writable (read_only / unknown),
-    // cap effective scopes to viewer so all write/billing/export/admin scopes are stripped.
-    const effectiveWriteAccess = normalizeEffectiveWriteAccess(ws.effectiveWriteAccess);
+    // Fail-closed: when AMR reports a non-writable lifecycle (`locked`, `frozen`, etc.) or
+    // non-writable effectiveWriteAccess (`read_only` / `unknown`), cap effective scopes to
+    // viewer so all write/billing/export/admin scopes are stripped.
+    const effectiveWriteAccess = resolveEffectiveWriteAccess(
+      ws.effectiveWriteAccess,
+      ws.lifecycleState,
+    );
     const isWritable = effectiveWriteAccess === 'writable';
     const scopeRoleCeiling: WorkspaceRole = isWritable ? mappedRole : 'viewer';
     const writeAccessBlockedReason = isWritable
@@ -569,6 +697,7 @@ export class AmrIdentityClient {
     payload: unknown,
     actionLabel: string,
     extraHeaders?: Record<string, string>,
+    options?: { retryTransient?: boolean },
   ): Promise<Record<string, unknown>> {
     if (!this.oneTapApiUrl || !this.oneTapInternalToken) {
       throw new AmrOneTapError(
@@ -577,78 +706,97 @@ export class AmrIdentityClient {
         'Dedicated internal One Tap service URL and token are required.',
       );
     }
+    const maxAttempts = options?.retryTransient ? 2 : 1;
     const url = `${this.oneTapApiUrl}${path}`;
-    const signal = AbortSignal.timeout(this.timeoutMs);
-    let response: Response;
-    try {
-      response = await this.fetcher(url, {
-        method: 'POST',
-        headers: {
-          'x-internal-token': this.oneTapInternalToken,
-          'content-type': 'application/json',
-          Accept: 'application/json',
-          ...(extraHeaders ?? {}),
-        },
-        body: JSON.stringify(payload),
-        signal,
-      });
-    } catch (cause) {
-      const diagnosticId = randomUUID();
-      this.logger.warn(`AMR ${actionLabel} unavailable`, {
-        diagnosticId,
-        reason: signal.aborted ? 'timeout' : 'transport',
-      });
-      throw new AmrOneTapError(
-        503,
-        'AUTH_UNAVAILABLE',
-        'Temporarily unable to reach OpenDesign authentication service.',
-        cause,
-      );
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (attempt > 0 && this.transientRetryDelayMs > 0) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, this.transientRetryDelayMs);
+          timer.unref?.();
+        });
+      }
+      const signal = AbortSignal.timeout(this.timeoutMs);
+      let response: Response;
+      try {
+        response = await this.fetcher(url, {
+          method: 'POST',
+          headers: {
+            'x-internal-token': this.oneTapInternalToken,
+            'content-type': 'application/json',
+            Accept: 'application/json',
+            ...(extraHeaders ?? {}),
+          },
+          body: JSON.stringify(payload),
+          signal,
+        });
+      } catch (cause) {
+        if (attempt + 1 < maxAttempts) continue;
+        const diagnosticId = randomUUID();
+        this.logger.warn(`AMR ${actionLabel} unavailable`, {
+          diagnosticId,
+          reason: signal.aborted ? 'timeout' : 'transport',
+        });
+        throw new AmrOneTapError(
+          503,
+          'AUTH_UNAVAILABLE',
+          'Temporarily unable to reach OpenDesign authentication service.',
+          cause,
+        );
+      }
+
+      const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      const rawCode = typeof rawBody?.code === 'string' && rawBody.code.trim() ? rawBody.code.trim() : null;
+      const rawMessage =
+        (typeof rawBody?.message === 'string' && rawBody.message.trim()
+          ? rawBody.message.trim()
+          : typeof rawBody?.error === 'string' && rawBody.error.trim()
+            ? rawBody.error.trim()
+            : null) ?? `OpenDesign authentication service failed with HTTP ${response.status}.`;
+
+      if (response.status === 400 || response.status === 403 || response.status === 409) {
+        const fallbackCode =
+          response.status === 400
+            ? 'INVALID_ID_TOKEN'
+            : response.status === 403
+              ? 'FORBIDDEN'
+              : 'LINK_CONFIRM_REQUIRED';
+        throw new AmrOneTapError(response.status, rawCode ?? fallbackCode, rawMessage);
+      }
+
+      // Terminal handoff-ticket rejections keep their status and code so callers can ask for a fresh
+      // sign-in. A bare 401 (internal token rejected) or 404 stays a transient service failure below.
+      if (
+        (response.status === 401 && rawCode === 'SESSION_PROOF_INVALID') ||
+        (response.status === 404 && rawCode === 'USER_NOT_FOUND')
+      ) {
+        throw new AmrOneTapError(response.status, rawCode, rawMessage);
+      }
+
+      if (response.status === 503) {
+        const code = rawCode === 'ONE_TAP_UNAVAILABLE' ? 'ONE_TAP_UNAVAILABLE' : 'AUTH_UNAVAILABLE';
+        // Retry transient upstream 503 once when retryTransient is enabled; fail fast when One Tap is disabled.
+        if (code !== 'ONE_TAP_UNAVAILABLE' && attempt + 1 < maxAttempts) continue;
+        throw new AmrOneTapError(503, code, rawMessage);
+      }
+
+      if (!response.ok || !rawBody) {
+        if ((response.status === 502 || response.status === 504) && attempt + 1 < maxAttempts) continue;
+        const diagnosticId = randomUUID();
+        this.logger.warn(`AMR ${actionLabel} failed`, {
+          diagnosticId,
+          upstreamStatus: response.status,
+        });
+        throw new AmrOneTapError(503, 'AUTH_UNAVAILABLE', rawMessage);
+      }
+
+      return rawBody;
     }
 
-    const rawBody = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    const rawCode = typeof rawBody?.code === 'string' && rawBody.code.trim() ? rawBody.code.trim() : null;
-    const rawMessage =
-      (typeof rawBody?.message === 'string' && rawBody.message.trim()
-        ? rawBody.message.trim()
-        : typeof rawBody?.error === 'string' && rawBody.error.trim()
-          ? rawBody.error.trim()
-          : null) ?? `OpenDesign authentication service failed with HTTP ${response.status}.`;
-
-    if (response.status === 400 || response.status === 403 || response.status === 409) {
-      const fallbackCode =
-        response.status === 400
-          ? 'INVALID_ID_TOKEN'
-          : response.status === 403
-            ? 'FORBIDDEN'
-            : 'LINK_CONFIRM_REQUIRED';
-      throw new AmrOneTapError(response.status, rawCode ?? fallbackCode, rawMessage);
-    }
-
-    // Terminal handoff-ticket rejections keep their status and code so callers can ask for a fresh
-    // sign-in. A bare 401 (internal token rejected) or 404 stays a transient service failure below.
-    if (
-      (response.status === 401 && rawCode === 'SESSION_PROOF_INVALID') ||
-      (response.status === 404 && rawCode === 'USER_NOT_FOUND')
-    ) {
-      throw new AmrOneTapError(response.status, rawCode, rawMessage);
-    }
-
-    if (response.status === 503) {
-      const code = rawCode === 'ONE_TAP_UNAVAILABLE' ? 'ONE_TAP_UNAVAILABLE' : 'AUTH_UNAVAILABLE';
-      throw new AmrOneTapError(503, code, rawMessage);
-    }
-
-    if (!response.ok || !rawBody) {
-      const diagnosticId = randomUUID();
-      this.logger.warn(`AMR ${actionLabel} failed`, {
-        diagnosticId,
-        upstreamStatus: response.status,
-      });
-      throw new AmrOneTapError(503, 'AUTH_UNAVAILABLE', rawMessage);
-    }
-
-    return rawBody;
+    throw new AmrOneTapError(
+      503,
+      'AUTH_UNAVAILABLE',
+      'Temporarily unable to reach OpenDesign authentication service.',
+    );
   }
 
   async requestOneTapChallenge(input: AmrOneTapChallengeRequest): Promise<AmrOneTapChallengeResponse> {
@@ -736,6 +884,8 @@ export class AmrIdentityClient {
         ...(input.billingReturnTo ? { billingReturnTo: input.billingReturnTo } : {}),
       },
       'one-tap handoff ticket',
+      undefined,
+      { retryTransient: true },
     );
 
     const ticket = typeof raw.ticket === 'string' ? raw.ticket.trim() : '';

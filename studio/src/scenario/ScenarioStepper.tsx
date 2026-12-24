@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { HorizontalRail } from '../motion/HorizontalRail';
 import { countStepPendingJobs } from './useScenarioRun';
+import { RiArrowRightSLine, RiCheckLine, RiLoader4Line } from 'open-design-ui/icons';
 
 export type ScenarioStepperProps = {
   scenario: ScenarioDefinition;
@@ -87,7 +88,7 @@ export function ScenarioStepper({
                     data-step-status={status}
                   >
                     <span className="om-scenario-step-index" aria-hidden="true">
-                      {status === 'done' ? <RemixIcon name="check-line" size={11} /> : index + 1}
+                      {status === 'done' ? <RiCheckLine size={11} /> : index + 1}
                     </span>
                     <span className="om-scenario-step-tab-icon" aria-hidden="true">
                       <RemixIcon name={step.icon} size={14} />
@@ -108,14 +109,14 @@ export function ScenarioStepper({
                         className="om-scenario-step-pending-badge"
                         aria-label={t('{count} jobs running', { count: pending })}
                       >
-                        <RemixIcon name="loader-4-line" size={12} className="om-scenario-spin" />
+                        <RiLoader4Line size={12} className="om-scenario-spin" />
                         <span>{pending}</span>
                       </span>
                     )}
                   </Tab>
                   {index < scenario.steps.length - 1 && (
                     <span className="om-scenario-step-connector" aria-hidden="true">
-                      <RemixIcon name="arrow-right-s-line" size={14} />
+                      <RiArrowRightSLine size={14} />
                     </span>
                   )}
                 </Fragment>

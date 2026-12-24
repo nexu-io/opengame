@@ -16,6 +16,7 @@ import { WorkspaceChromeContext } from '../motion/WorkspaceChromeContext';
 import { SUPER_AGENT_API, summarizeSuperAgentChat } from '../../../shared/super-agent';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
+import { writeStorage } from '../gameHostBoundary/storage';
 import { clampSuperAgentViewerWidth, stackedArtifactViewerHeight, SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { ExecutionTimeline, formatElapsedDuration, SuperAgentLiveProgressDock } from './ExecutionTimeline';
 import { SimpleMarkdown } from './SimpleMarkdown';
@@ -26,6 +27,7 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
+import { getDesignScenarioInspirations } from './studioPromptStarters';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
@@ -1094,7 +1096,7 @@ it('renders Super Agent empty home with the Design Studio attachment menu and ad
   expect(examples.nextElementSibling?.classList.contains('om-sa-starter-grid')).toBe(true);
   expect(container.querySelector('.om-sa-home')?.textContent).not.toContain('Explore more');
   expect(container.querySelector('.om-sa-stream > .om-sa-stream-head')).toBeTruthy();
-  expect(container.querySelector('.om-sa-stream-head [aria-label="Artifact Viewer"]')).toBeNull();
+  expect(container.querySelector('.om-sa-center-slot [aria-label="Artifact Viewer"]')).toBeNull();
   expect(container.querySelector('.om-sa-stream > .om-sa-composer-placement')).toBeNull();
   expect(container.querySelector('.om-sa-home canvas')).toBeNull();
   expect(container.querySelector('.om-sa-home')?.textContent).not.toContain('My creations');
@@ -1247,7 +1249,7 @@ it('keeps background task status in one slot and shows a dot only for an unread 
     const row = pinnedRow();
     const status = row.lastElementChild!;
     expect(status.matches('.om-sa-chat-status[data-state="running"]')).toBe(true);
-    expect(status.querySelector('[data-remix-icon="loader-4-line"]')).toBeTruthy();
+    expect(status.querySelector('[data-odui-icon="loader-4-line"]')).toBeTruthy();
     expect(row.querySelector('.om-sa-chat-dot')).toBeNull();
     expect(row.querySelector('.om-sa-chat-count')).toBeNull();
 
@@ -1352,7 +1354,7 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const example = container.querySelector<HTMLButtonElement>('.om-sa-showcase-card')!;
   expect(example.textContent).toContain('GPT Image 2.6 · 图片');
   const composer = getComposerEditor(container);
-  expect(composer.getAttribute('data-placeholder')).toBe('描述你想生成的海报、插画、产品视觉图或参考修图需求…');
+  expect(composer.getAttribute('data-placeholder')).toBe('极简包豪斯几何品牌主视觉海报，红黄蓝撞色块、粗黑无衬线大字与细腻纸张纹理。');
   await act(async () => example.click());
   expect(composer.textContent).toMatch(/[\u3400-\u9fff]/u);
   // Generic image/design template cards trigger the light sweep only, not the game Remix border glow.
@@ -1362,8 +1364,9 @@ it('shows Chinese image controls and keeps the design draft while docking the co
   const group = container.querySelector('.om-sa-mode-composer-group')!;
   const slot = group.querySelector<HTMLElement>('.om-sa-dock-slot')!;
   expect(slot.contains(composer)).toBe(true);
-  const exampleRow = slot.nextElementSibling!;
+  const exampleRow = group.querySelector('.om-sa-prompt-starters')!;
   expect(exampleRow.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(3);
+  expect(slot.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
   expect(exampleRow.lastElementChild?.textContent).toBe('随机灵感');
   expect(group.nextElementSibling?.querySelector('h3')?.textContent).toBe('探索模板');
   const scroll = container.querySelector<HTMLElement>('.om-sa-messages')!;
@@ -1669,7 +1672,15 @@ it.each(['motion', 'media'] as const)('shows the correct %s controls and support
   expect(parameters()).toBe(requestedMode === 'motion' ? 'Parameter settings' : '16:9 · 15s · 30fps');
 });
 
+function mockWorkspaceWidth(width: () => number) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('om-super-agent') ? width() : 0;
+  });
+  onTestFinished(() => writeStorage('local', 'motion.super-agent.viewer-ratio.v1', null));
+}
+
 it('displays active conversation, tool steps, approvals, and multi-tab Artifact Viewer with Preview/Code switching', async () => {
+  mockWorkspaceWidth(() => 1681);
   await act(async () => {
     root.render(
       <I18nProvider initialLocale="en">
@@ -1696,7 +1707,8 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   const viewerToggle = [...document.querySelectorAll('button')].find(
     b => b.getAttribute('aria-label') === 'Artifact Viewer',
   ) as HTMLButtonElement;
-  expect(viewerToggle).toBeTruthy();
+  expect(viewerToggle.closest('.om-sa-stream')).toBeNull();
+  expect(viewerToggle.getAttribute('aria-pressed')).toBe('false');
   await act(async () => viewerToggle.click());
   await vi.waitFor(async () => {
     await flush();
@@ -1705,6 +1717,8 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
 
   const viewer = document.querySelector('.om-sa-viewer')!;
   const workspace = container.querySelector('.om-super-agent')!;
+  expect(workspace.querySelector('.om-sa-viewer-toggle')).toBe(viewerToggle);
+  expect(viewerToggle.getAttribute('aria-pressed')).toBe('true');
   expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
   const iframe = viewer.querySelector('iframe');
   expect(iframe?.getAttribute('src')).toContain('/motion-api/design/raw/dproj-1/index.html');
@@ -1727,7 +1741,7 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   expect(viewer.querySelector('.om-sa-image-checkerboard img')?.getAttribute('src')).toContain('/motion-api/assets/asset-img-1');
   expect(workspace.getAttribute('data-stage-viewer')).toBe('true');
 
-  // Reopening on the image starts a balanced split, even with a design tab available.
+  // The opening tab controls the sidebar breakpoint, but both layouts use the same split.
   await act(async () => viewerToggle.click());
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
   await act(async () => viewerToggle.click());
@@ -1745,7 +1759,7 @@ it('displays active conversation, tool steps, approvals, and multi-tab Artifact 
   });
   const pane = container.querySelector<HTMLElement>('.om-sa-viewer-slot')!;
   const resizedWidth = pane.style.width;
-  expect(resizedWidth).toMatch(/px$/);
+  expect(resizedWidth).toBe('960px');
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-new-tab-btn')!.click());
   expect(workspace.hasAttribute('data-stage-viewer')).toBe(false);
   expect(pane.style.width).toBe(resizedWidth);
@@ -1993,19 +2007,43 @@ it('suspends active viewer iframes when inactive, uses throttled thumb previews 
   }
 });
 
-it('clamps Artifact Viewer width against docked sidebar and center stream across viewport widths', () => {
-  // 1280px screen with 240px docked sidebar + 1px resizer leaves 1039px; min center 300px caps viewer at 739px
-  expect(clampSuperAgentViewerWidth(950, 1280, 240)).toBe(739);
+it('restores a user-adjusted split after reopening and remounting at a new width', async () => {
+  let width = 1441;
+  mockWorkspaceWidth(() => width);
+  writeStorage('local', 'motion.super-agent.viewer-ratio.v1', 'invalid');
+  const toggle = () => container.querySelector<HTMLButtonElement>('.om-sa-viewer-toggle')!;
+  const viewer = () => container.querySelector<HTMLElement>('.om-sa-viewer-slot')!;
+  const open = async () => {
+    await renderNewConversation(CHAT_ID, vi.fn());
+    if (!viewer()) await act(async () => toggle().click());
+    await vi.waitFor(() => expect(viewer()).toBeTruthy());
+  };
+
+  await open();
+  // The docked sidebar and divider leave 1200px for the two panes.
+  expect(viewer().style.width).toBe('780px');
+  const divider = container.querySelector<HTMLElement>('.om-sa-resizer')!;
+  await act(async () => {
+    divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(viewer().style.width).toBe('756px');
+  await act(async () => toggle().click());
+  await act(async () => toggle().click());
+  expect(viewer().style.width).toBe('756px');
+
+  await act(async () => root.render(null));
+  width = 1681;
+  await open();
+  expect(viewer().style.width).toBe('907px');
+});
+
+it('reserves 400px for chat and 320px for the viewer when both fit', () => {
+  expect(clampSuperAgentViewerWidth(950, 1280, 240)).toBe(639);
   expect(clampSuperAgentViewerWidth(560, 1280, 240)).toBe(560);
   expect(clampSuperAgentViewerWidth(200, 1280, 240)).toBe(320);
-
-  // 1000px mid-width screen with drawer sidebar (0 docked width): 72% cap = min(719, 699) = 699
-  expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(699);
-
-  // Tight split (< 620 available) falls back to 55% proportional split without overflowing
-  expect(clampSuperAgentViewerWidth(600, 600, 0)).toBe(329);
-  expect(clampSuperAgentViewerWidth(100, 600, 0)).toBe(329);
-  expect(clampSuperAgentViewerWidth(400, 420, 0)).toBe(240);
+  expect(clampSuperAgentViewerWidth(Infinity, 1600, 0)).toBe(1199);
+  expect(clampSuperAgentViewerWidth(900, 1000, 0)).toBe(599);
+  expect(clampSuperAgentViewerWidth(500, 721, 0)).toBe(320);
 });
 
 it('sizes the stacked Artifact Viewer within the available height', () => {
@@ -2164,10 +2202,13 @@ it('renders ExecutionTimeline live status, grouped Work Log with diffs/commands,
   const deliverableBtn = document.querySelector<HTMLButtonElement>('.om-sa-deliverable-main')!;
   await act(async () => deliverableBtn.click());
   expect(onOpenArtifactId).toHaveBeenCalledWith('design:d-99');
+  const deliverableCard = document.querySelector('.om-sa-deliverable-card');
+  expect(deliverableCard?.querySelector('.om-sa-deliverable-stage-wrap')).toBeTruthy();
   const deliverableActions = document.querySelector('.om-sa-deliverable-actions');
   expect(deliverableActions?.textContent).toContain('Open editor');
-  expect(deliverableActions?.textContent).toContain('Share');
-  expect(deliverableActions?.textContent).toContain('Export');
+  const stageQuickActions = document.querySelector('.om-sa-deliverable-stage-quick-actions');
+  expect(stageQuickActions?.textContent).toContain('Share');
+  expect(stageQuickActions?.textContent).toContain('Export');
 
   const webLink = document.querySelector<HTMLAnchorElement>('a[href="https://example.com/docs"]')!;
   await act(async () => webLink.click());
@@ -2214,7 +2255,8 @@ it('renders ExecutionTimeline live status, grouped Work Log with diffs/commands,
   await flush();
   expect(document.querySelector('[role="status"]')?.textContent).toContain('Running node -v');
   expect(document.querySelector('.om-sa-plan-card')?.textContent).toContain('Check Node version');
-  expect(document.querySelector('.om-sa-deliverables')).toBeNull();
+  // Live design-project artifact renders its live thumbnail preview card with Generating… indicator (OPEND-8507).
+  expect(document.querySelector('.om-sa-deliverables .om-sa-deliverable-stage-live-badge')?.textContent).toContain('Generating');
 
   // Long user prompts stay collapsed until expanded.
   const longPromptChat: SuperAgentChat = {
@@ -2661,7 +2703,7 @@ it('enters the requested Coding mode and renders sidebar/header intent icons', a
 
   const iconForTask = (title: string) => [...container.querySelectorAll('.om-sa-chat-row-btn')]
     .find(row => row.querySelector('.om-sa-chat-title')?.textContent === title)
-    ?.querySelector('.om-sa-chat-icon svg')?.getAttribute('data-remix-icon');
+    ?.querySelector('.om-sa-chat-icon svg')?.getAttribute('data-odui-icon');
   expect(iconForTask('Landing Prototype')).toBe('layout-line');
   expect(iconForTask('Mobile prototype')).toBe('smartphone-line');
   expect(iconForTask('Editable document')).toBe('file-text-line');
@@ -3506,7 +3548,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
 
   // The sidebar identifies game conversations; the header title is an icon-free rename button.
   const sidebarIconSvg = document.querySelector('.om-sa-chat-icon[data-intent="game"] svg');
-  expect(sidebarIconSvg?.getAttribute('data-remix-icon')).toBe('gamepad-line');
+  expect(sidebarIconSvg?.getAttribute('data-odui-icon')).toBe('gamepad-line');
   const headerTitle = container.querySelector<HTMLButtonElement>('.om-sa-stream-title')!;
   expect(headerTitle.querySelector('svg')).toBeNull();
   expect(headerTitle.title).toBe('Rename conversation');
@@ -3519,7 +3561,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(container.querySelector('.om-sa-stream-head .om-sa-model-trigger')).toBeNull();
   expect(container.querySelector('.om-sa-stream-head .om-app-agent-header-sep')).toBeNull();
   expect(container.querySelector('.om-sa-composer .om-sa-model-trigger')).toBeTruthy();
-  expect(container.querySelector('.om-sa-stream-head button[aria-label="Artifact Viewer"]')).toBeTruthy();
+  expect(container.querySelector('.om-sa-center-slot button[aria-label="Artifact Viewer"]')).toBeTruthy();
 
   // Viewer opens game iframe in portrait viewport & supports Code inspection + Open in Game Studio
   const viewer = document.querySelector('.om-sa-viewer')!;
@@ -3546,7 +3588,7 @@ it('auto-sends queued game handoffs from Game Studio, renders gamepad-line icon,
   expect(menuBtn).toBeTruthy();
   const annotateButton = viewer.querySelector('.om-sa-viewer-toolbar button[aria-label="Annotate"]');
   expect(annotateButton?.textContent).toBe('');
-  expect(annotateButton?.querySelector('svg')?.getAttribute('data-remix-icon')).toBe('pen-nib-line');
+  expect(annotateButton?.querySelector('svg')?.getAttribute('data-odui-icon')).toBe('pen-nib-line');
   expect(viewer.querySelector('.om-sa-viewer-toolbar button[aria-label="Capture screenshot to chat"]')).toBeNull();
   await act(async () => menuBtn.click());
   await flush();
@@ -4409,7 +4451,7 @@ it('keeps multiplayer games playable in the standalone catalog and sends the gam
     expect(genrePicker.querySelector('img')?.getAttribute('src')).toBe(shooterFigure);
     expect(composerSlot.dataset.position).toBe('inline');
     expect(composer.textContent).toBe('A wave shooter where you defend a space station');
-    expect(composer.getAttribute('data-placeholder')).toBe('Describe the game you want to make');
+    expect(composer.getAttribute('data-placeholder')).toBe('Build a snappy top-down dungeon roguelike with 3-choice skill cards after every wave and punchy 2-minute runs.');
 
     const adTab = [...filters.querySelectorAll<HTMLButtonElement>('button')]
       .find(tab => tab.textContent?.startsWith('Playable ad'))!;
@@ -4839,7 +4881,7 @@ it.each([
 ])('opens an Agent catalog named $title, fills the draft and returns from the acquired $filePath', async ({ title, catalogDimension, suffix, filePath, locale }) => {
   await ensureLocaleLoaded(locale);
   const zh = locale === 'zh-CN';
-  const expandViewer = zh ? '最大化查看器' : 'Expand viewer';
+  const expandViewer = zh ? '全屏' : 'Expand viewer';
   const chatId = 'efefefef-aaaa-bbbb-cccc-222222222222';
   const catalog: SuperAgentArtifact = { id: 'model-catalog', kind: 'model-catalog', title, catalogDimension, catalogQuery: 'fern', presentedAt: 4000, createdAt: 4000, updatedAt: 4000 };
   const sourceItem = { id: 'kenney:nature-kit', title: 'Nature Kit', provider: 'kenney', sourceUrl: 'https://kenney.nl/assets/nature-kit', license: 'CC0', downloadable: Boolean(catalogDimension) };
@@ -4878,6 +4920,9 @@ it.each([
   }
   await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${expandViewer}"]`)!.click());
   expect(container.querySelector('[data-viewer-expanded]')).toBeTruthy();
+  const exitLabel = zh ? '退出全屏' : 'Exit fullscreen';
+  expect(container.querySelector(`button[aria-label="${exitLabel}"]`)).toBeTruthy();
+  expect(container.querySelector('.om-sa-close-viewer')).toBeNull();
   const ask = [...item.querySelectorAll('button')].find(button => button.textContent === (zh ? '带入对话使用' : 'Use in chat'))!;
   actionPosts.length = 0;
   await act(async () => ask.click());
@@ -5012,6 +5057,83 @@ it('opens only explicit media presentations in a mixed project for the selected 
   await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace {...props} /></I18nProvider>));
   await flush();
   expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(image.url);
+});
+
+it('keeps an open TV canvas tab in the foreground when a standalone media presentation arrives (OPEND-8433)', async () => {
+  const chatId = 'eeeeeeee-1111-4222-8333-444444444444';
+  const tvArtifact: SuperAgentArtifact = {
+    id: 'tv-canvas-1',
+    kind: 'web',
+    title: 'Short Drama Canvas',
+    url: '/opentv-app/projects/proj-tv-1/canvas/canvas-tv-1?cloud=1&embed=studio',
+    createdAt: 1000,
+    updatedAt: 1000,
+    presentedAt: 1000,
+  };
+  const portraitImage: SuperAgentArtifact = {
+    ...sampleChat.artifacts[1],
+    id: 'img-portrait-1',
+    title: 'Lu Li Portrait',
+    presentedAt: 4000,
+    assetPresentationAt: 4000,
+  };
+  let current: SuperAgentChat = {
+    ...sampleChat,
+    id: chatId,
+    approvals: [],
+    state: 'running',
+    messages: [sampleChat.messages[0]],
+    artifacts: [tvArtifact],
+    activeArtifactId: tvArtifact.id,
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => (
+    String(input) === `${SUPER_AGENT_API}/chats/${chatId}`
+      ? Response.json({ conversation: current })
+      : original(input, init)
+  ));
+  const props = {
+    active: true,
+    chatId,
+    onChatIdChange: vi.fn(),
+    onOpenDesignProject: vi.fn(),
+    onOpenMotionProject: vi.fn(),
+    onOpenAsset: vi.fn(),
+    onOpenBrandKit: vi.fn(),
+    onOpenAgentSettings: vi.fn(),
+    onOpenMcp: vi.fn(),
+  };
+  await act(async () => root.render(<I18nProvider initialLocale="en"><SuperAgentWorkspace {...props} /></I18nProvider>));
+  await flush();
+
+  // TV canvas auto-opens in the right viewer.
+  expect(container.querySelector('.om-sa-iframe-stage iframe')?.getAttribute('src')).toContain('/opentv-app/projects/proj-tv-1/canvas/canvas-tv-1');
+
+  // Incoming presented image joins open tabs without hijacking active focus away from the TV canvas.
+  current = {
+    ...current,
+    artifacts: [tvArtifact, portraitImage],
+    activeArtifactId: portraitImage.id,
+    messages: [
+      ...current.messages,
+      { id: `presentation:${portraitImage.id}`, role: 'assistant', text: '', createdAt: 4000, artifactIds: [portraitImage.id] },
+    ],
+  };
+  await act(async () => {
+    for (const fn of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      fn({ data: JSON.stringify(current) } as MessageEvent);
+    }
+  });
+  await flush();
+
+  // TV canvas remains active in the foreground.
+  expect(container.querySelector('.om-sa-iframe-stage iframe')?.getAttribute('src')).toContain('/opentv-app/projects/proj-tv-1/canvas/canvas-tv-1');
+  expect(container.querySelector('.om-sa-media-stage img')).toBeNull();
+
+  // Explicit user click on the chat presentation link still switches to the image preview.
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-presented-assets .om-sa-link')!.click());
+  await flush();
+  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(portraitImage.url);
 });
 
 it.each(['create response', 'live update'] as const)('waits for a playable cloud game when the draft arrives in the %s', async arrival => {
@@ -5219,7 +5341,7 @@ it.each([false, true])('preserves the game viewer flow when play while waiting i
   expect(iframe?.getAttribute('src')).toContain(`/motion-api/games/${GAME_ID}/play/index.html`);
   expect(iframe?.getAttribute('src')).toContain('rev=rev-1');
 
-  // The conversation header toggles the viewer in the split layout.
+  // The workspace toggle stays available in the split layout.
   const closeBtn = container.querySelector<HTMLButtonElement>('.om-sa-viewer-toggle')!;
   expect(closeBtn).toBeTruthy();
   await act(async () => closeBtn.click());
@@ -5612,7 +5734,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   await flush();
   const remixChip = container.querySelector('.om-sa-composer-chips .om-sa-game-remix-chip');
   expect(remixChip?.textContent).toContain('The Little Prince: Star Journey');
-  expect(remixChip?.querySelector('.om-sa-chip-main [data-remix-icon="gamepad-line"]')).toBeTruthy();
+  expect(remixChip?.querySelector('.om-sa-chip-main [data-odui-icon="gamepad-line"]')).toBeTruthy();
   expect(remixChip?.querySelector('img')).toBeNull();
   // Single chip relies on its own × remove button without a redundant Clear button
   expect(container.querySelector('.om-sa-composer-chips .om-sa-chip-clear')).toBeNull();
@@ -7927,16 +8049,16 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
   }
 });
 
-function expectDesignLandingModule(label: string) {
+function expectDesignLandingModule(label: string | null) {
   const selected = container.querySelectorAll('.om-sa-design-deck-card[aria-pressed="true"]');
-  expect(selected).toHaveLength(1);
-  expect(selected[0].textContent?.trim()).toBe(label);
+  expect(selected).toHaveLength(label ? 1 : 0);
+  if (label) expect(selected[0].textContent?.trim()).toBe(label);
   expect(container.querySelector('.om-sa-composer .om-sa-design-inner-head')).toBeNull();
   expect(container.querySelector('.om-sa-showcase-bar input[aria-label="Filter templates…"]')).toBeTruthy();
   expect(container.querySelector('.om-sa-showcase-bar .om-sa-showcase-more')).toBeNull();
 }
 
-it('enters Design Studio from starter card with all 8 modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
+it('enters Design Studio from starter card with all modules, floating option pills, synchronized showcase tabs, and search filtering', async () => {
   setupDesignStudioMocks({ assetLoadFailures: 1 });
   const flushMore = async () => {
     await flush();
@@ -7994,8 +8116,9 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
       'WebGL',
     ]);
 
-    // Default active module is Image design with integrated in-composer controls
-    expectDesignLandingModule('Image design');
+    // Bare Design Studio entry starts neutral (no deck card highlighted) with integrated image controls
+    expectDesignLandingModule(null);
+    expect(getDesignScenarioInspirations('general', 'en')).toContain(getComposerEditor(container).getAttribute('data-placeholder'));
     const agentPicker = container.querySelector<HTMLButtonElement>('.om-sa-composer-send .om-sa-model-trigger')!;
     expect(agentPicker.title).toBe('Codex · GPT-5');
     expect(agentPicker.hasAttribute('data-compact')).toBe(true);
@@ -8011,7 +8134,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
     const examples = container.querySelector('.om-sa-prompt-starters')!;
     expect(examples.querySelectorAll('.om-sa-prompt-starter-thumb')).toHaveLength(3);
     expect(examples.lastElementChild?.textContent).toBe('Random inspiration');
-    expect(container.querySelector('.om-sa-composer .om-sa-inspire-btn')).toBeNull();
+    expect(container.querySelector('.om-sa-composer-tools .om-sa-inspire-btn')).toBeNull();
     expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 
     const draft = getComposerEditor();
@@ -8089,7 +8212,7 @@ it('enters Design Studio from starter card with all 8 modules, floating option p
 
     expectDesignLandingModule('WebGL');
     expect(container.querySelector('.om-sa-composer .om-sa-design-footer-controls')?.textContent).toContain('Particle field · Pointer');
-    expect(getComposerEditor(container).getAttribute('data-placeholder')).toContain('WebGL');
+    expect(getComposerEditor(container).getAttribute('data-placeholder')).toBe('Build an interactive 3D particle nebula canvas that responds to cursor movement with click ripples and palette toggles.');
     expect(container.textContent).toContain('Reactive particle hero');
     expect(container.textContent).toContain('3D Shader Stage');
     expect(container.textContent).not.toContain('Fintech Interactive Landing');
@@ -8168,12 +8291,12 @@ it('switches Design modules from the deck and updates the footer without a dupli
   expectDesignLandingModule('Prototype');
 
   const footerLabels = () => [...footerControls().querySelectorAll('button')].map(button => button.textContent);
-  expect(footerLabels()).toEqual(['Style & Theme']);
+  expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
   const attach = container.querySelector<HTMLButtonElement>('[data-mention-trigger="plus"]')!;
   await act(async () => attach.click());
   await flushMore();
   const actions = () => [...document.querySelectorAll<HTMLButtonElement>('[data-source="design-attachments"] [role="option"]')];
-  expect(actions().slice(0, 3).map(el => el.textContent)).toEqual(['Local upload', 'From asset library', 'Brand Kit']);
+  expect(actions().map(el => el.textContent)).toEqual(['Local upload', 'From asset library', 'Reference other projects', 'Skills & Workflows', 'Templates']);
   await act(async () => actions()[1].click());
   await flushMore();
   const asset = document.querySelector<HTMLButtonElement>('[data-composer-submenu][data-source="asset"] [role="option"]')!;
@@ -8182,18 +8305,8 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await flushMore();
   expect(container.querySelector('.om-sa-inline-mention[data-kind="asset"]')?.textContent).toContain('Product Hero Poster');
 
-  await act(async () => attach.click());
-  await flushMore();
-  await act(async () => actions()[2].click());
-  await flushMore();
-  const kit = document.querySelector<HTMLButtonElement>('[data-composer-submenu][data-source="brand-kit"] [role="option"]')!;
-  expect(kit.textContent).toContain('Vercel');
-  await act(async () => kit.click());
-  await flushMore();
-  expect(container.querySelector('.om-sa-inline-mention[data-kind="brand-kit"]')?.textContent).toBe('Vercel');
-
   await pickModule('Mobile App');
-  expect(footerLabels()).toEqual(['Style & Theme']);
+  expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
 
   // Slide deck has its own slide count and density controls.
   await pickModule('Slide deck');
@@ -8239,7 +8352,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => documentButton.click());
 
   await pickModule('Website clone');
-  expect(footerLabels()).toEqual(['Clone settings', 'Style & Theme']);
+  expect(footerLabels()).toEqual(['Clone settings', 'Style & Theme', 'Design system']);
 
   // Live artifact -> shows KPI Dashboard pill
   await pickModule('Live artifact');
@@ -8279,7 +8392,7 @@ it('switches Design modules from the deck and updates the footer without a dupli
   await act(async () => webglButton.click());
   expect(webglButton.hasAttribute('data-active')).toBe(true);
   await pickModule('Prototype');
-  expect(footerLabels()).toEqual(['Style & Theme']);
+  expect(footerLabels()).toEqual(['Style & Theme', 'Design system']);
 });
 
 it.each([
@@ -8375,9 +8488,9 @@ it('configures rich Image design scene/style/lighting/background options and sen
   });
   await flushMore();
 
-  // Default Design Studio entry opens on Image design with integrated composer controls
+  // Default Design Studio entry opens neutral (no card pre-highlighted) with integrated image controls
   const footerControls = container.querySelector('.om-sa-composer .om-sa-design-footer-controls')!;
-  expectDesignLandingModule('Image design');
+  expectDesignLandingModule(null);
   expect(footerControls.textContent).toContain('Text to image');
   expect(footerControls.textContent).toContain('GPT Image 1.5');
   expect(footerControls.textContent).toContain('Standard · x1');
@@ -8421,7 +8534,7 @@ it('configures rich Image design scene/style/lighting/background options and sen
   await act(async () => attach.click());
   await flush();
   const actions = document.querySelectorAll('.om-sa-mention-menu[data-source="design-attachments"] [role="option"] strong');
-  expect([...actions].map(el => el.textContent).slice(0, 3)).toEqual(['Local upload', 'From asset library', 'Brand Kit']);
+  expect([...actions].map(el => el.textContent)).toEqual(['Local upload', 'From asset library', 'Reference other projects', 'Skills & Workflows', 'Templates']);
   await act(async () => attach.click());
   await flush();
 
@@ -8738,7 +8851,7 @@ it('opens Image design from the Design Studio shortcut', async () => {
   await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-home [data-starter="design"]')!.click());
   await flushMore();
 
-  expectDesignLandingModule('Image design');
+  expectDesignLandingModule(null);
   expect(container.querySelector('.om-sa-showcase-tabs')?.textContent).toContain('All image scenes');
 });
 
@@ -13243,7 +13356,7 @@ it('resets to neutral Super Agent mode instead of forcing game mode on in-page n
   await flush();
   expect(onChatIdChange).toHaveBeenCalledWith(null, false, null);
 
-  // Deleting the active conversation from the sidebar also falls back to neutral mode (`null`).
+  // Deleting the active conversation from the sidebar requires confirmation and then falls back to neutral mode (`null`) (OPEND-8510).
   const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!;
   expect(moreBtn).toBeTruthy();
   onChatIdChange.mockClear();
@@ -13254,6 +13367,14 @@ it('resets to neutral Super Agent mode instead of forcing game mode on in-page n
   )!;
   expect(deleteMenuItem).toBeTruthy();
   await act(async () => deleteMenuItem.click());
+  await flush();
+  // Confirmation dialog must be shown before deleting.
+  expect(onChatIdChange).not.toHaveBeenCalled();
+  const confirmDeleteBtn = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+    btn => btn.textContent?.trim() === 'Delete',
+  )!;
+  expect(confirmDeleteBtn).toBeTruthy();
+  await act(async () => confirmDeleteBtn.click());
   await flush();
   expect(onChatIdChange).toHaveBeenCalledWith(null, true, null);
 });
@@ -13427,4 +13548,205 @@ it('resolves a followed building placeholder through the collapse map when retur
   expect(container.querySelector('iframe[title="Trailing Other Game"]')).toBeNull();
   expect(document.querySelector('.om-sa-build-wait-banner')).toBeNull();
   expect(readBuildWait()).toBeNull();
+});
+
+it('auto-opens the right preview viewer when a standalone image finishes generating and respects explicit close (OPEND-8538)', async () => {
+  const imageChatId = '85380000-0000-4000-8000-000000000001';
+  const runningChat: SuperAgentChat = {
+    ...sampleChat,
+    id: imageChatId,
+    intent: 'poster',
+    projectKind: 'workspace',
+    state: 'running',
+    approvals: [],
+    messages: [{ id: 'u-1', role: 'user', text: 'Generate a purple kitten image', createdAt: 1000 }],
+    artifacts: [],
+    activeArtifactId: undefined,
+  };
+  const fallback = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${imageChatId}`) return Response.json({ conversation: runningChat });
+    if (String(input) === '/cloud-api/super-agent/chats/85380000/files?path=assets/purple-kitten.png') return new Response(null, { status: 200, headers: { 'Content-Type': 'image/png', 'Content-Length': '1024' } });
+    return fallback(input, init);
+  });
+
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active
+        chatId={imageChatId}
+        onChatIdChange={vi.fn()}
+        onOpenDesignProject={vi.fn()}
+        onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()}
+        onOpenAgentSettings={vi.fn()}
+        onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+
+  // Standalone generated image arrives via live SSE (pilot-asset card without explicit presentation message).
+  const generatedImage: SuperAgentArtifact = {
+    id: `pilot-asset:${imageChatId}:assets/purple-kitten.png`,
+    kind: 'asset-image',
+    title: 'Purple Kitten',
+    filePath: 'assets/purple-kitten.png',
+    url: '/cloud-api/super-agent/chats/85380000/files?path=assets/purple-kitten.png',
+    previewUrl: '/cloud-api/super-agent/chats/85380000/files?path=assets/purple-kitten.png',
+    createdAt: 2000,
+    updatedAt: 2000,
+    presentedAt: 2000,
+  };
+  const completedChat: SuperAgentChat = {
+    ...runningChat,
+    state: 'idle',
+    updatedAt: 2000,
+    artifacts: [generatedImage],
+    activeArtifactId: generatedImage.id,
+    messages: [
+      ...runningChat.messages,
+      { id: 'a-1', role: 'assistant', text: 'Purple kitten is ready in the preview panel on the right.', createdAt: 2001, artifactIds: [generatedImage.id] },
+    ],
+  };
+  await act(async () => {
+    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      listener({ data: JSON.stringify(completedChat) } as MessageEvent);
+    }
+  });
+  await flush();
+
+  // Right preview viewer auto-opens displaying the generated image.
+  expect(container.querySelector('.om-sa-viewer')).not.toBeNull();
+  expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(generatedImage.url);
+
+  // Closing the viewer explicitly prevents subsequent metadata echoes from reopening it.
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close viewer"]')!.click());
+  await flush();
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+
+  await act(async () => {
+    for (const listener of MockEventSource.instances.at(-1)!.listeners.get('chat') ?? []) {
+      listener({
+        data: JSON.stringify({
+          ...completedChat,
+          updatedAt: 3000,
+          artifacts: [{ ...generatedImage, presentedAt: 3000, updatedAt: 3000 }],
+        }),
+      } as MessageEvent);
+    }
+  });
+  await flush();
+  expect(container.querySelector('.om-sa-viewer')).toBeNull();
+});
+
+it('shows an unavailable-workspace hint and Back to home recovery button on 404/403 chat load failures without visibility 404 loops (OPEND-8539)', async () => {
+  const missingChatId = '85390000-0000-4000-8000-000000000001';
+  const fallback = globalThis.fetch;
+  let chatGets = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${missingChatId}`) {
+      chatGets += 1;
+      return new Response(JSON.stringify({ error: 'Conversation not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return fallback(input, init);
+  });
+
+  const onChatIdChange = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active
+        chatId={missingChatId}
+        onChatIdChange={onChatIdChange}
+        onOpenDesignProject={vi.fn()}
+        onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()}
+        onOpenAgentSettings={vi.fn()}
+        onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+
+  expect(chatGets).toBe(1);
+  expect(container.textContent).toContain('Could not load conversation');
+  expect(container.textContent).toContain('This conversation is unavailable or belongs to another workspace.');
+
+  // Visibility resync must not spam extra 404 GETs once a terminal 404/403 is observed.
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await flush();
+  expect(chatGets).toBe(1);
+
+  // Clicking Back to home clears the stale route cleanly.
+  const backHomeBtn = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-empty-state button')]
+    .find(btn => btn.textContent?.includes('Back to home'));
+  expect(backHomeBtn).toBeTruthy();
+  await act(async () => backHomeBtn!.click());
+  await flush();
+  expect(onChatIdChange).toHaveBeenCalledWith(null, true);
+});
+
+it('exits a stale cloud conversation without issuing 404 GETs when the workspace identity switches (OPEND-8451)', async () => {
+  clearSuperAgentCache();
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  setPrivateSwrIdentity({ userId: 'u-8451', workspaceId: 'ws-a' });
+  onTestFinished(() => {
+    setCachedCloudDisklessMode(null);
+    setPrivateSwrIdentity(null);
+    clearSuperAgentCache();
+  });
+
+  const oldChatId = '84510000-0000-4000-8000-000000000001';
+  const fallback = globalThis.fetch;
+  const chatGetWorkspaces: string[] = [];
+  let activeWorkspace = 'ws-a';
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === `${SUPER_AGENT_API}/chats/${oldChatId}`) {
+      chatGetWorkspaces.push(activeWorkspace);
+      return activeWorkspace === 'ws-a'
+        ? Response.json({ conversation: { ...sampleChat, id: oldChatId } })
+        : new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
+    }
+    return fallback(input, init);
+  });
+
+  const onChatIdChange = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider initialLocale="en">
+      <SuperAgentWorkspace
+        active
+        chatId={oldChatId}
+        onChatIdChange={onChatIdChange}
+        onOpenDesignProject={vi.fn()}
+        onOpenMotionProject={vi.fn()}
+        onOpenAsset={vi.fn()}
+        onOpenBrandKit={vi.fn()}
+        onOpenAgentSettings={vi.fn()}
+        onOpenMcp={vi.fn()}
+      />
+    </I18nProvider>,
+  ));
+  await flush();
+  expect(chatGetWorkspaces).toEqual(['ws-a']);
+
+  // Switching to ws-b while oldChatId is still mounted exits to /agent without refetching oldChatId under ws-b.
+  activeWorkspace = 'ws-b';
+  await act(async () => {
+    setPrivateSwrIdentity({ userId: 'u-8451', workspaceId: 'ws-b' });
+  });
+  await flush();
+
+  expect(onChatIdChange).toHaveBeenCalledWith(null, true);
+  expect(chatGetWorkspaces).toEqual(['ws-a']);
+  expect(container.textContent).not.toContain('Could not load conversation');
 });

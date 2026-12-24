@@ -27,6 +27,7 @@ import {
   isScenarioConflictError,
   poolKindIcon,
 } from './stepUtils';
+import { RiArrowLeftSLine, RiArrowRightSLine, RiChat1Line, RiCloseLine, RiDownload2Line, RiFileCopyLine, RiLink, RiPlugLine, RiRefreshLine, RiSaveLine, RiSparklingLine } from 'open-design-ui/icons';
 
 const TONE_OPTIONS = [
   { value: 'bold', label: 'Bold & direct' },
@@ -89,7 +90,7 @@ function SocialImagePreview({ src, label }: { src: string; label: string }) {
     return (
       <div className="om-step-inline-error" role="status">
         <span>{t('Preview unavailable')}</span>
-        <Button variant="ghost" size="sm" onClick={() => setFailed(false)}>{t('Retry')}</Button>
+        <Button variant="ghost" size="xs" onClick={() => setFailed(false)}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -322,13 +323,13 @@ export function SocialPackStep({
 
   const exportMenuExtras = (
     <>
-      <MenuItem icon={<RemixIcon name="file-copy-line" size={14} />} onClick={() => void handleCopyAllMarkdown()}>
+      <MenuItem icon={<RiFileCopyLine size={14} />} onClick={() => void handleCopyAllMarkdown()}>
         {t('Copy all posts (Markdown)')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={handleDownloadJson}>
+      <MenuItem icon={<RiDownload2Line size={14} />} onClick={handleDownloadJson}>
         {t('Download JSON')}
       </MenuItem>
-      <MenuItem icon={<RemixIcon name="download-2-line" size={14} />} onClick={handleDownloadMarkdown}>
+      <MenuItem icon={<RiDownload2Line size={14} />} onClick={handleDownloadMarkdown}>
         {t('Download Markdown')}
       </MenuItem>
     </>
@@ -343,7 +344,7 @@ export function SocialPackStep({
         <div className="om-brief-composer-head">
           <div className="om-brief-composer-lead">
             <span className="om-brief-composer-icon" data-tone="social-pack" aria-hidden="true">
-              <RemixIcon name="chat-1-line" size={16} />
+              <RiChat1Line size={16} />
             </span>
             <div>
               <h3 className="om-step-section-title">{scenario.id === 'black-friday' ? t('Local template copy (no AI)') : t('Compose social posts')}</h3>
@@ -414,8 +415,8 @@ export function SocialPackStep({
         <div className="om-brief-composer-bar">
           <Button
             variant="secondary"
-            size="sm"
-            icon={<RemixIcon name="plug-line" size={14} />}
+            size="xs"
+            icon={<RiPlugLine size={14} />}
             onClick={() => void handleCopyAgentPrompt()}
           >
             {t('Write via MCP')}
@@ -424,8 +425,8 @@ export function SocialPackStep({
             {posts.length > 0 && (
               <Button
                 variant="secondary"
-                size="sm"
-                icon={<RemixIcon name="save-line" size={14} />}
+                size="xs"
+                icon={<RiSaveLine size={14} />}
                 loading={saving}
                 disabled={!dirty}
                 onClick={() => void handleSaveEdits()}
@@ -435,8 +436,8 @@ export function SocialPackStep({
             )}
             <Button
               variant="primary"
-              size="sm"
-              icon={<RemixIcon name={posts.length ? 'refresh-line' : 'sparkling-line'} size={14} />}
+              size="xs"
+              icon={(posts.length ? <RiRefreshLine size={14} /> : <RiSparklingLine size={14} />)}
               loading={drafting}
               onClick={() => void handleDraftPosts(posts.length ? lastVariant + 1 : 0)}
             >
@@ -496,8 +497,8 @@ export function SocialPackStep({
                     </div>
                     <Button
                       variant="secondary"
-                      size="sm"
-                      icon={<RemixIcon name="file-copy-line" size={14} />}
+                      size="xs"
+                      icon={<RiFileCopyLine size={14} />}
                       onClick={() => void handleCopyPost(post)}
                     >
                       {t('Copy post')}
@@ -560,10 +561,10 @@ export function SocialPackStep({
                         <span key={`${tag}-${idx}`} className="om-step-hashtag-chip">
                           <span>#{tag}</span>
                           <IconButton
-                            size="sm"
+                            size="xs" className="size-ctl-sm"
                             variant="ghost"
                             aria-label={t('Remove #{tag}', { tag })}
-                            icon={<RemixIcon name="close-line" size={12} />}
+                            icon={<RiCloseLine size={12} />}
                             onClick={() => updatePost(post.id, cur => ({
                               ...cur,
                               hashtags: cur.hashtags.filter((_, i) => i !== idx),
@@ -586,7 +587,7 @@ export function SocialPackStep({
                           }
                         }}
                       />
-                      <Button variant="ghost" size="sm" onClick={() => handleAddHashtag(post.id)}>
+                      <Button variant="ghost" size="xs" onClick={() => handleAddHashtag(post.id)}>
                         {t('Add')}
                       </Button>
                     </div>
@@ -601,26 +602,26 @@ export function SocialPackStep({
                             <MediaMiniThumb item={item} />
                             <div className="om-step-social-media-controls">
                               <IconButton
-                                size="sm"
+                                size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 disabled={idx === 0}
                                 aria-label={t('Move left')}
-                                icon={<RemixIcon name="arrow-left-s-line" size={12} />}
+                                icon={<RiArrowLeftSLine size={12} />}
                                 onClick={() => handleMoveMedia(post.id, idx, -1)}
                               />
                               <IconButton
-                                size="sm"
+                                size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 disabled={idx === mediaItems.length - 1}
                                 aria-label={t('Move right')}
-                                icon={<RemixIcon name="arrow-right-s-line" size={12} />}
+                                icon={<RiArrowRightSLine size={12} />}
                                 onClick={() => handleMoveMedia(post.id, idx, 1)}
                               />
                               <IconButton
-                                size="sm"
+                                size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 aria-label={t('Remove {label}', { label: item.label })}
-                                icon={<RemixIcon name="close-line" size={12} />}
+                                icon={<RiCloseLine size={12} />}
                                 onClick={() => updatePost(post.id, cur => ({
                                   ...cur,
                                   mediaPoolItemIds: cur.mediaPoolItemIds.filter((_, i) => i !== idx),
@@ -635,7 +636,7 @@ export function SocialPackStep({
 
                   {post.link && (
                     <div className="om-step-social-link-row">
-                      <RemixIcon name="link" size={13} />
+                      <RiLink size={13} />
                       <span>{post.link}</span>
                     </div>
                   )}

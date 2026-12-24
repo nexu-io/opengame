@@ -38,8 +38,8 @@ export function ManualTextPanel({ kind = 'text', allowSubtitleImport = false }: 
       <p className="text-step-11 leading-relaxed text-text-3">{t('Added at the playhead. Select the clip to edit its text, font and position.')}</p>
     </div>
     <div className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
-      <Button variant="primary" className="w-full" disabled={disabled || !Number.isFinite(duration) || duration < 0.1 || duration > 3600 || (kind === 'caption' && !text.trim())} onClick={() => void add()}>{t(kind === 'text' ? 'Add text' : 'Add captions')}</Button>
-      {allowSubtitleImport && kind === 'caption' && <Button size="sm" variant="ghost" disabled={disabled || Boolean(shell.writeBlockedReason)} onClick={() => subtitleInput.current?.click()}>{t('Import SRT / VTT')}</Button>}
+      <Button size="sm" variant="primary" className="w-full" disabled={disabled || !Number.isFinite(duration) || duration < 0.1 || duration > 3600 || (kind === 'caption' && !text.trim())} onClick={() => void add()}>{t(kind === 'text' ? 'Add text' : 'Add captions')}</Button>
+      {allowSubtitleImport && kind === 'caption' && <Button size="xs" variant="ghost" disabled={disabled || Boolean(shell.writeBlockedReason)} onClick={() => subtitleInput.current?.click()}>{t('Import SRT / VTT')}</Button>}
     </div>
   </section>;
 }

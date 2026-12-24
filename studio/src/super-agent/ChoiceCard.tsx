@@ -16,8 +16,8 @@ import {
   type SuperAgentChoiceCardSubmission,
 } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
-import { Check, CheckCircleIcon, Sparkle } from '../icons/RemixIcons';
 import './choiceCard.css';
+import { RiCheckLine, RiCheckboxCircleLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export type SuperAgentChoiceCardSubmit = {
   text: string;
@@ -114,7 +114,7 @@ export function ChoiceCard({
         role="status"
       >
         <span className="om-sa-choice-resolved-icon" aria-hidden="true">
-          <CheckCircleIcon size={15} />
+          <RiCheckboxCircleLine size={15} />
         </span>
         <div className="om-sa-choice-resolved-body">
           <span className="om-sa-choice-resolved-status">
@@ -137,7 +137,7 @@ export function ChoiceCard({
         data-choice-card-id={card.id}
       >
         <span className="om-sa-choice-resolved-icon" aria-hidden="true">
-          <Sparkle size={14} />
+          <RiSparklingLine size={14} />
         </span>
         <div className="om-sa-choice-resolved-body">
           <span className="om-sa-choice-resolved-status">{card.title}</span>
@@ -227,7 +227,7 @@ export function ChoiceCard({
     >
       <div className="om-sa-choice-head">
         <div className="om-sa-choice-title">
-          <Sparkle size={14} className="om-sa-choice-title-icon" aria-hidden="true" />
+          <RiSparklingLine size={14} className="om-sa-choice-title-icon" aria-hidden="true" />
           <span>{card.title}</span>
         </div>
         {card.subtitle && <p className="om-sa-choice-subtitle">{card.subtitle}</p>}
@@ -274,7 +274,7 @@ export function ChoiceCard({
                           data-mode={group.selectionMode}
                           aria-hidden="true"
                         >
-                          {isSelected ? <Check size={10} /> : null}
+                          {isSelected ? <RiCheckLine size={10} /> : null}
                         </span>
                       </span>
                       {option.description && (

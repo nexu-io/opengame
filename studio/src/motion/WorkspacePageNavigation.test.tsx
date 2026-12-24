@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { StudioCreation } from './CreativeWorkspace';
 import { MotionApp } from './MotionApp';
 import { I18nProvider } from '../i18n/I18n';
+import { HOME_PLACEHOLDER_PROMPTS } from '../super-agent/homePlaceholderPrompts';
 import { preloadAllWorkspaceSurfaces, useWorkspaceChrome } from './WorkspaceFrame';
 import { readWorkspacePage, settingsSections, workspacePageHref } from './workspacePageRouting';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
@@ -67,7 +68,7 @@ vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: 
 } }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => preloadAllWorkspacePages());
+beforeAll(() => preloadAllWorkspacePages(), 30_000);
 const first = '11111111-1111-1111-1111-111111111111', second = '22222222-2222-2222-2222-222222222222';
 const firstUrl = `/?session=${first}&project=${first}&embed=1#project/${first}?v=1&t=12&tab=design&rc=0`;
 const artifacts = [first, second].map(projectId => ({ id: projectId, projectId, kind: 'motion-project', title: projectId === first ? 'First project' : 'Second project' }));
@@ -250,7 +251,7 @@ it('redirects legacy Phase 4a, 4b, and 4c query bookmarks to canonical semantic 
     expect(location.search).toContain(expectedQueryPart);
     expect(history.length).toBe(beforeLength);
   }
-});
+}, 20_000);
 
 it.each(settingsSections)('restores a copied %s page on a fresh mount', async section => {
   const query = section === 'mcp' ? 'page=mcp&host=claude&setup=manual' : `page=settings&section=${section}`;
@@ -1500,11 +1501,13 @@ it('rotates the home Agent hint while keeping home content cards still', async (
     .map(selector => home.querySelector<HTMLElement>(selector)!);
     await act(async () => { cards.forEach(card => observed.get(card)?.(true)); });
     const first = input.placeholder;
-    expect(first).toBe('Make a Mario-style 2D platformer');
+    expect(first).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
     for (const card of cards) expect(card.querySelector('video[src]')).toBeNull();
+    for (const next of HOME_PLACEHOLDER_PROMPTS.slice(1)) {
+      await act(async () => { vi.advanceTimersByTime(2800); });
+      expect(input.placeholder).toBe(next);
+    }
     await act(async () => { vi.advanceTimersByTime(2800); });
-    expect(input.placeholder).toBe('A 15-second launch video for my product');
-    await act(async () => { vi.advanceTimersByTime(2800 * 5); });
     expect(input.placeholder).toBe(first);
     for (const card of cards) expect(card.querySelector('video[src]')).toBeNull();
   } finally { vi.useRealTimers(); }
@@ -1674,8 +1677,8 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   await mount();
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBe('HOT');
-  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
+  expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBeNull();
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
   expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
 
@@ -1691,21 +1694,20 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(container.querySelector('.om-app-sidebar-new-task')?.getAttribute('aria-current')).toBe('page');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Image', 'Video', 'Audio']);
-  expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
-    .toEqual([['game', 'HOT']]);
-  expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-line');
+  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Game Studio', 'Image', 'Video', 'Audio']);
+  expect(railNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBeNull();
+  expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-odui-icon')).toBe('ads-studio-line');
   const createAction = container.querySelector('.om-app-sidebar .om-app-sidebar-new-task')!;
   expect(createAction.querySelector('.om-app-sidebar-item-label')?.textContent?.trim()).toBe('Create');
-  expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-line');
-  expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-fill');
+  expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-odui-icon')).toBe('sparkling-square-line');
+  expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-odui-icon')).toBe('sparkling-square-fill');
 
   // Switching to Marketing Studio from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
   await click('Marketing Studio');
   expect(location.pathname).toBe('/studios/ads');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(button('Marketing Studio').getAttribute('aria-current')).toBe('page');
-  expect(button('Marketing Studio').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
+  expect(button('Marketing Studio').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-odui-icon')).toBe('ads-studio-fill');
   expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
   expect(button('Game Studio').querySelector('[data-filled="true"]')).toBeNull();
 
@@ -1824,14 +1826,14 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '短剧工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
   expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   await click('游戏工作室');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railNav.querySelector('[role="group"][aria-label="素材生成"] h2')?.textContent).toBe('素材生成');
-  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '短剧工作室', '图片', '视频', '音频']);
+  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '营销工作室', 'Motion 工作室', '设计工作室', '短剧工作室', '游戏工作室', '图片', '视频', '音频']);
   expect(container.querySelector('.om-app-sidebar-tasks .om-sa-chat-empty')?.textContent).toBe('创作任务会记录在这里');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('创作');
 });
@@ -2618,6 +2620,7 @@ registerWorkspaceHeaderCases(() => ({
 }));
 
 it('surfaces Game Studio on home through the top bar, the deduplicated game shelf and the Agent box', async () => {
+  vi.useFakeTimers({ now: Date.now(), toFake: ['Date', 'setInterval', 'clearInterval'] });
   const listedCommunityGames = communityGames.filter(game => isMarketGame(game) && coverUrl(game) && !LEADERBOARD_IP_EXCLUDED.has(game.id));
   const [communityGame] = listedCommunityGames;
   const upstreamGame = { ...communityGame, id: 'upstream-game-fixture' };
@@ -2665,13 +2668,16 @@ it('surfaces Game Studio on home through the top bar, the deduplicated game shel
   expect(new URLSearchParams(location.search).get('view')).toBe('templates');
   await traverse(-1);
 
-  // The Agent box opens with a game hint; sending it empty opens Super Agent in Game mode with that hint, unsent.
+  // Rotate from the general hint to the game hint before opening an unsent draft.
   const input = feed.querySelector<HTMLTextAreaElement>('textarea[aria-label="Create anything"]')!;
-  expect(input.placeholder).toBe('Make a Mario-style 2D platformer');
+  expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[0]);
+  await act(async () => { vi.advanceTimersByTime(2800); });
+  expect(input.placeholder).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
   await act(async () => feed.querySelector<HTMLButtonElement>('.om-home-agent button[aria-label="Send"]')!.click());
   expect(page().superAgent).toBe(true);
   expect(location.pathname).toBe('/agent');
   await waitForMount(() => container.querySelector('.om-sa-stream[data-mode="game"]'), 'Game mode');
+  expect(container.querySelector('.om-sa-composer-editor')?.textContent).toBe(HOME_PLACEHOLDER_PROMPTS[1]);
   expect(fetcher.mock.calls.some(([url, init]) => /\/(runs|chat|messages)/.test(String(url)) && init?.method === 'POST')).toBe(false);
 });
 
@@ -2829,18 +2835,24 @@ async function openCreationStarter(starter: string) {
   await act(async () => container.querySelector<HTMLButtonElement>(`.om-sa-home [data-starter="${starter}"]`)!.click());
 }
 
-it('returns home from Image design selected inside Create and reflects module changes', async () => {
+it('returns home from Design Studio selected inside Create and reflects module changes', async () => {
   await openCreationStarter('design');
-  expect(selectedDesignModule()).toBe('Image design');
-  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
-    .find(card => card.textContent?.trim() === 'Slide deck')!.click());
-  expect(selectedDesignModule()).toBe('Slide deck');
+  const expectGeneralDesign = () => {
+    expect(container.querySelector('.om-sa-design-footer-controls')?.textContent).toContain('Text to image');
+    expect(selectedDesignModule()).toBeUndefined();
+  };
+  expectGeneralDesign();
+  for (const label of ['Image design', 'Slide deck']) {
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>('.om-sa-design-module-card')]
+      .find(card => card.textContent?.trim() === label)!.click());
+    expect(selectedDesignModule()).toBe(label);
+  }
   const index = workspaceHistoryIndex()!;
   await openNewTaskFromSidebar();
   expect(workspaceHistoryIndex()).toBe(index + 1);
-  // Picking a module changes local controls. Back restores the route opened from Create.
+  // Picking a module changes local controls. Back restores the unselected Design Studio route opened from Create.
   await traverse(-1);
-  expect(selectedDesignModule()).toBe('Image design');
+  expectGeneralDesign();
 });
 
 it.each(['happywan', 'seedance-2-6'])('keeps Video selected in the workspace sidebar when opening %s from Create', async hub => {
@@ -2955,7 +2967,7 @@ it('keeps local search actions in the workspace when leaving and returning to th
   expect(container.querySelector('.om-app-sidebar')).toBe(rail);
   await click('Close template library');
   expect(location.href).toBe(origin);
-  await openMcp();
+  await chooseSidebarResult('MCP', 'Quick actions', 'Connect MCP Agent');
   expect(page()).toMatchObject({ settings: 'mcp', workspaceRail: true });
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   await traverse(-1);

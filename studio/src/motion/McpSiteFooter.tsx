@@ -1,7 +1,7 @@
 import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { GITHUB_REPOSITORY } from './githubRepository';
+import { RiArrowRightLine, RiArrowRightUpLine } from 'open-design-ui/icons';
 
 export function McpSiteFooter({
   community,
@@ -35,11 +35,11 @@ export function McpSiteFooter({
           <div className="om-mcp-footer-meta-links">
             <a href={community.href} target="_blank" rel="noopener noreferrer" onClick={onCommunityClick}>
               {community.label}
-              <RemixIcon name="arrow-right-up-line" size={14} />
+              <RiArrowRightUpLine size={14} />
             </a>
             <a href={GITHUB_REPOSITORY} target="_blank" rel="noreferrer" onClick={() => onDocClick('repository')}>
               GitHub
-              <RemixIcon name="arrow-right-up-line" size={14} />
+              <RiArrowRightUpLine size={14} />
             </a>
           </div>
         </div>
@@ -81,7 +81,7 @@ export function McpSiteFooter({
           <div className="om-mcp-site-footer-skills">
             <a className="om-mcp-site-footer-skills-head" href={`${GITHUB_REPOSITORY}/blob/main/docs/skills.md`} target="_blank" rel="noreferrer" onClick={() => onDocClick('skills')}>
               <span>Skills</span>
-              <RemixIcon name="arrow-right-line" size={14} />
+              <RiArrowRightLine size={14} />
             </a>
             <div className="om-mcp-site-footer-skills-row">
               <Button variant="plain" onClick={() => onOpenSkill('openmotion-talking-head-recreation')}>{t('Talking-head & editing')}</Button>

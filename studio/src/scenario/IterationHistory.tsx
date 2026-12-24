@@ -5,10 +5,10 @@ import type { ScenarioStepState, StepIteration } from '../../../shared/scenario-
 import { FieldInput } from '../components/ui/FormField';
 import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { BriefVersionComparison } from './BriefVersionComparison';
 import { briefSnapshot } from './briefVersion';
+import { RiArrowDownSLine, RiArrowRightSLine, RiErrorWarningLine, RiHistoryLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
 
 export type IterationHistoryProps = {
   step: ScenarioStepDefinition;
@@ -116,7 +116,7 @@ export function IterationHistory({
       <header className="om-scenario-history-header" ref={historyHeaderRef} tabIndex={-1}>
         {embedded ? (
           <div className="om-scenario-history-heading">
-            <RemixIcon name="history-line" size={14} />
+            <RiHistoryLine size={14} />
             <span className="om-scenario-history-title">{t('Version history')}</span>
             <span className="om-badge">{ordered.length}</span>
           </div>
@@ -128,8 +128,8 @@ export function IterationHistory({
             aria-expanded={expanded}
             onClick={() => setManualExpanded(!expanded)}
           >
-            <RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
-            <RemixIcon name="history-line" size={14} />
+            {expanded ? <RiArrowDownSLine size={15} /> : <RiArrowRightSLine size={15} />}
+            <RiHistoryLine size={14} />
             <span className="om-scenario-history-title">{t('Version history')}</span>
             <span className="om-badge">{ordered.length}</span>
           </Button>
@@ -141,7 +141,7 @@ export function IterationHistory({
                 ? t('Select one more version to compare')
                 : t('Comparing 2 versions')}
             </span>
-            <Button variant="ghost" size="sm" type="button" onClick={() => setCompareIds([])}>
+            <Button variant="ghost" size="xs" type="button" onClick={() => setCompareIds([])}>
               {t('Clear compare')}
             </Button>
           </div>
@@ -163,7 +163,7 @@ export function IterationHistory({
                 right: (briefDiff ? newer : compareIterations[1]).number,
               })}
             </strong>
-            <Button variant="ghost" size="sm" type="button" onClick={() => setCompareIds([])}>
+            <Button variant="ghost" size="xs" type="button" onClick={() => setCompareIds([])}>
               {t('Close compare')}
             </Button>
           </div>
@@ -188,7 +188,7 @@ export function IterationHistory({
                       {!isActive && (!iteration.job || iteration.job.state === 'completed') && (
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           onClick={() => void onPromote(iteration.id)}
                         >
@@ -271,7 +271,7 @@ export function IterationHistory({
                     <Skeleton className="om-scenario-iter-skeleton" />
                     <div className="om-scenario-iter-job-row">
                       <span className="om-scenario-iter-job-status">
-                        <RemixIcon name="loader-4-line" size={14} className="om-scenario-spin" />
+                        <RiLoader4Line size={14} className="om-scenario-spin" />
                         <span>
                           {job.state === 'cancelling'
                             ? t('Cancelling…')
@@ -286,7 +286,7 @@ export function IterationHistory({
                       </span>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="xs"
                         type="button"
                         disabled={isBusy || job.state === 'cancelling'}
                         onClick={() => void onCancel(iteration.id)}
@@ -297,7 +297,7 @@ export function IterationHistory({
                   </div>
                 ) : isFailed ? (
                   <div className="om-scenario-iter-error" role="alert">
-                    <RemixIcon name="error-warning-line" size={16} />
+                    <RiErrorWarningLine size={16} />
                     <p>{t('Generation failed')}</p>
                     {job.error && (
                       <details>
@@ -307,9 +307,9 @@ export function IterationHistory({
                     )}
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       type="button"
-                      icon={<RemixIcon name="refresh-line" size={14} />}
+                      icon={<RiRefreshLine size={14} />}
                       onClick={() => void onRetry(iteration)}
                     >
                       {t('Retry')}
@@ -320,9 +320,9 @@ export function IterationHistory({
                     <span className="om-muted">{t('Generation cancelled')}</span>
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       type="button"
-                      icon={<RemixIcon name="refresh-line" size={14} />}
+                      icon={<RiRefreshLine size={14} />}
                       onClick={() => void onRetry(iteration)}
                     >
                       {t('Run again')}
@@ -354,7 +354,7 @@ export function IterationHistory({
                     <div className="om-scenario-iter-note-actions">
                       <Button
                         variant="primary"
-                        size="sm"
+                        size="xs"
                         type="button"
                         onClick={() => void commitNote(iteration.id)}
                       >
@@ -362,7 +362,7 @@ export function IterationHistory({
                       </Button>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="xs"
                         type="button"
                         onClick={() => setEditingNoteId(null)}
                       >
@@ -379,7 +379,7 @@ export function IterationHistory({
                 {canPromote && (
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     disabled={isBusy}
                     onClick={() => void onPromote(iteration.id)}
@@ -390,7 +390,7 @@ export function IterationHistory({
                 {ordered.length >= 2 && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     type="button"
                     aria-pressed={isComparing}
                     onClick={() => toggleCompare(iteration.id)}
@@ -401,7 +401,7 @@ export function IterationHistory({
                 {hasSettings && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     type="button"
                     onClick={() => void onUseSettings(iteration)}
                   >
@@ -410,7 +410,7 @@ export function IterationHistory({
                 )}
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   type="button"
                   onClick={() => startEditNote(iteration)}
                 >

@@ -7,7 +7,7 @@ import { ToolInputError } from '../../shared/tool-input-error.ts';
 type Args = Record<string, unknown>;
 
 const MOTION_STUDIO_ACTION_HOIST_KEYS: Readonly<Record<string, readonly string[]>> = {
-  export: ['subAction', 'workId', 'expectedRevision', 'versionId', 'jobId', 'compositionPath', 'audio', 'review'],
+  export: ['subAction', 'workId', 'expectedRevision', 'expectedVersionId', 'versionId', 'jobId', 'compositionPath', 'audio', 'review'],
   canvas: ['expectedRevision', 'expectedVersionId', 'compositionPath', 'ratio', 'fit', 'summary'],
   work_round: ['subAction', 'mode', 'generation', 'sessionId', 'workId', 'embedded', 'presentation', 'expectedRevision', 'expectedVersionId', 'review', 'display'],
 };
@@ -137,15 +137,29 @@ export function normalizeMotionKernelArgs(name: string, rawArgs: unknown): unkno
 export function normalizePilotAssetReadArgs(rawArgs: Args): Args {
   const out: Args = { ...rawArgs };
   const rawParams = isPlainRecord(out.params) ? out.params : undefined;
-  if (out.projectId !== undefined || rawParams?.projectId !== undefined) {
+  const isTvStudioQuery = out.studio === 'tv' || rawParams?.studio === 'tv';
+  if (!isTvStudioQuery && (out.projectId !== undefined || rawParams?.projectId !== undefined)) {
     throw new ToolInputError(
-      'opendesign_asset_read searches workspace-level assets and does not filter by projectId; omit projectId and filter with source ("upload" | "generated" | "game" | "render") or query.',
+      'opendesign_asset_read searches workspace-level assets and does not filter by projectId; omit projectId and filter with source ("upload" | "generated" | "game" | "render") or query. To inspect generated TV canvas outputs for a project, pass studio="tv" with projectId (or use opendesign_project_read(studio="tv", action="outputs", projectId=...)).',
       'projectId',
       'invalid_combination',
     );
   }
   if (typeof out.studio === 'string' && VALID_ASSET_STUDIOS.has(out.studio)) {
     delete out.studio;
+  }
+  if (isTvStudioQuery) {
+    delete out.projectId;
+    if (rawParams) {
+      const copy = { ...rawParams };
+      delete copy.projectId;
+      delete copy.canvasId;
+      delete copy.nodeId;
+      delete copy.nodeIds;
+      delete copy.studio;
+      if (Object.keys(copy).length === 0) delete out.params;
+      else out.params = copy;
+    }
   }
   extractParamsToTopLevel(out, ASSET_READ_PARAM_KEYS, { dropEmptyParams: true });
   if ((out.action === 'get' || out.action === 'read') && out.assetId === undefined && typeof out.id === 'string' && out.id.trim()) {

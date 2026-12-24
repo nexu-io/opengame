@@ -8,9 +8,9 @@ import type { HistoryListItem } from '@hyperframes/studio-server/history';
 import { useStudioShellContext } from '../contexts/StudioContext';
 import { studioWriteHeaders } from '../utils/studioFileVersion';
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
-import { MotionIcon } from './icons';
 import { useMotionHistoryOperation } from './MotionHistoryState';
 import { subscribeProjectActivity } from './workspaceRefresh';
+import { RiSaveLine } from "open-design-ui/icons";
 
 type PanelEntry = Pick<HistoryListItem, 'id' | 'label' | 'who' | 'pinned' | 'undone' | 'restoredTo'> & {
   endedAt: number | string;
@@ -31,6 +31,14 @@ export async function historyRequest<T>(projectId: string, action = '', body?: o
   return data as T;
 }
 
+type PeekResponse = {
+  point: string;
+  versionId: string;
+  revision: string;
+  files: Record<string, string>;
+  file?: { path: string; content: string; version: string; sha256: string; blobId: string } | null;
+};
+
 const reloadProject = () => window.location.reload();
 
 /** Reads and restores Studio's own history; no parallel snapshot store or undo stack. */
@@ -41,7 +49,8 @@ export function MotionHistoryPanel(props: HistoryPanelProps) {
 }
 
 function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allowPinning = true }: HistoryPanelProps) {
-  const { t, formatDate } = useI18n();
+  const { t, locale, formatDate } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const { projectId, waitForPendingDomEditSaves, writeBlockedReason, renderQueue, showToast } = useStudioShellContext();
   const historyOperation = useMotionHistoryOperation();
   const cloud = useCloudDisklessMode();
@@ -53,6 +62,9 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [peekData, setPeekData] = useState<{ entryId: string; label: string; revision: string; filePaths: string[]; activeFile?: { path: string; content: string } | null } | null>(null);
+  const [peekLoading, setPeekLoading] = useState(false);
+  const [peekError, setPeekError] = useState('');
   const running = useRef(false);
   const activeRead = useRef<AbortController | null>(null);
   const mounted = useRef(false);
@@ -161,6 +173,33 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
     if (mounted.current) onRestored();
   }, 'restore');
 
+  const peek = async (entry: PanelEntry, filePath?: string) => {
+    setPeekLoading(true);
+    setPeekError('');
+    try {
+      const qs = filePath ? `?path=${encodeURIComponent(filePath)}` : '';
+      const result = await historyRequest<PeekResponse>(
+        projectId,
+        `/peek/${encodeURIComponent(entry.id)}${qs}`,
+      );
+      if (!mounted.current) return;
+      const filePaths = Object.keys(result.files ?? {});
+      setPeekData({
+        entryId: entry.id,
+        label: entry.restoredTo ? t('Restored a previous version') : historyEntryLabel(entry.label, t),
+        revision: result.revision || result.versionId || entry.id,
+        filePaths,
+        activeFile: result.file ? { path: result.file.path, content: result.file.content } : null,
+      });
+    } catch (cause) {
+      if (mounted.current) {
+        setPeekError(cause instanceof Error ? cause.message : (isZh ? '读取历史快照失败' : 'Could not preview snapshot'));
+      }
+    } finally {
+      if (mounted.current) setPeekLoading(false);
+    }
+  };
+
   const shown = [...entries].reverse().filter(entry => !allowPinning || !onlyPinned || entry.pinned);
   const selected = shown.find(entry => entry.id === selectedId) ?? shown[0];
   const disabled = busy || historyOperation.busy || Boolean(writeBlockedReason) || renderQueue.isRendering;
@@ -168,7 +207,7 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
     {(!compact || allowPinning) && <div className={`motion-history-toolbar${compact ? ' motion-history-toolbar-compact' : ''}`}>
       {!compact && <div><strong>{t("Version history")}</strong><span>{t("Changes are recorded automatically. Pin important versions to keep them.")}</span></div>}
       {allowPinning && <Button variant="plain" type="button" className="motion-button" disabled={disabled || loading} onClick={() => { trackStudioClick('version_history', 'keep_current', projectId); void keepCurrent(); }}>
-        <MotionIcon name="save" size={14} />{t("Keep current version")}</Button>}
+        <RiSaveLine size={14} className="motion-icon" />{t("Keep current version")}</Button>}
     </div>}
     {allowPinning && <div className="motion-history-filters" aria-label={t("Filter versions")}>
       <Button variant="plain" type="button" aria-pressed={!onlyPinned} onClick={() => { if (onlyPinned) trackStudioClick('version_history', 'history_filter', projectId, undefined, 'all'); setOnlyPinned(false); }}>{t("All changes")}{" "}<span>{entries.length}</span></Button>
@@ -198,10 +237,75 @@ function ProjectHistoryPanel({ onRestored = reloadProject, compact = false, allo
       <ul>{selected.files.map(file => <li key={file.path}><Tooltip label={file.path} wrap><code>{file.path}</code></Tooltip>
         <span>{file.status === 'added' || file.before === null ? t('Created') : file.status === 'deleted' || file.after === null ? t("Deleted") : t("Modified")}</span></li>)}</ul></>}
       <div className="motion-history-detail-actions">
+        <Button
+          variant="plain"
+          type="button"
+          className="motion-button"
+          disabled={peekLoading}
+          onClick={() => {
+            if (peekData?.entryId === selected.id) {
+              setPeekData(null);
+              setPeekError('');
+            } else {
+              void peek(selected);
+            }
+          }}
+        >
+          {peekData?.entryId === selected.id
+            ? (isZh ? '关闭预览' : 'Close preview')
+            : (isZh ? '仅预览' : 'Preview')}
+        </Button>
         {allowPinning && <Button variant="plain" type="button" className="motion-button" disabled={disabled} onClick={() => { trackStudioClick('version_history', 'pin_version', projectId, undefined, selected.pinned ? 'off' : 'on'); void pin(selected); }}>{selected.pinned ? t("Unpin version") : t("Keep this version")}</Button>}
         <Button variant="plain" type="button" className="motion-button motion-button-primary" disabled={disabled || (currentSeq == null ? selected.id === entries.at(-1)?.id : selected.seq === currentSeq)}
           onClick={() => { trackStudioClick('version_history', 'restore_version', projectId); void restore(selected); }}>{t("Restore this version")}</Button>
       </div>
+      {peekError && (
+        <div className="motion-history-message motion-error" role="alert">
+          {peekError}
+        </div>
+      )}
+      {peekData && peekData.entryId === selected.id && (
+        <div className="motion-history-peek" role="region" aria-label={isZh ? '历史快照只读预览' : 'Read-only snapshot preview'}>
+          <div className="motion-history-peek-banner">
+            <span>{isZh ? '仅预览，不影响当前版本' : 'Preview only — does not affect current version'}</span>
+            <Button
+              variant="plain"
+              type="button"
+              className="motion-button motion-button-quiet"
+              onClick={() => { setPeekData(null); setPeekError(''); }}
+            >
+              {isZh ? '关闭预览' : 'Close preview'}
+            </Button>
+          </div>
+          <div className="motion-history-peek-meta">
+            <strong>{peekData.label}</strong>
+            <span>{isZh ? `共 ${peekData.filePaths.length} 个文件` : `${peekData.filePaths.length} files`}</span>
+          </div>
+          {peekData.filePaths.length > 0 && (
+            <ul className="motion-history-peek-files">
+              {peekData.filePaths.slice(0, 12).map(path => (
+                <li key={path}>
+                  <Button
+                    variant="plain"
+                    type="button"
+                    className="motion-button motion-button-quiet"
+                    aria-pressed={peekData.activeFile?.path === path}
+                    disabled={peekLoading}
+                    onClick={() => void peek(selected, path)}
+                  >
+                    <code>{path}</code>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {peekData.activeFile && (
+            <pre className="motion-history-peek-code">
+              <code>{peekData.activeFile.content.slice(0, 2000)}{peekData.activeFile.content.length > 2000 ? '\n…' : ''}</code>
+            </pre>
+          )}
+        </div>
+      )}
       {!compact && <p>{t("Restoring creates a new entry and keeps your current changes in history.")}</p>}
     </div>}
   </section>;

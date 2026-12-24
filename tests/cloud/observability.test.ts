@@ -7,6 +7,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { parseTraceparent } from '@powerformer/lens/node';
 import {
+  DEFAULT_MAX_ERRORS_PER_SESSION,
   initBrowserObservability,
   resetBrowserObservabilityForTests,
   type SentryBrowserSdkLike,
@@ -43,7 +44,11 @@ import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
-import { createCloudNodeLens, lensLogContextProvider } from '../../src/infra/node-lens.ts';
+import {
+  createCloudNodeLens,
+  lensLogContextProvider,
+  promoteSentryDisabledTraceparent,
+} from '../../src/infra/node-lens.ts';
 import { attachTraceCarrier, extractTraceCarrier, validateMediaGeneratePayload } from '../../src/infra/queues.ts';
 import {
   gameServiceFetch,
@@ -294,6 +299,59 @@ describe('@openmotion/observability sanitization & noise filtering', () => {
       ),
       false,
     );
+
+    // Keep first-party Studio fetch/storage failures, ErrorBoundary crashes, and wrapped exception chains.
+    const studioFrame = { abs_path: 'https://motion.example.com/editor-assets/index-abc.js' };
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch', stacktrace: { frames: [studioFrame] } }] },
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: { values: [{ type: 'QuotaExceededError', value: 'Quota exceeded', stacktrace: { frames: [studioFrame] } }] },
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: {
+          values: [
+            { type: 'TypeError', value: 'Failed to fetch' },
+            { type: 'Error', value: 'Studio boot failed', stacktrace: { frames: [studioFrame] } },
+          ],
+        },
+      }),
+      false,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        tags: { error_boundary: 'StudioErrorBoundary' },
+        exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] },
+      }),
+      false,
+    );
+    // Drop stackless browser noise and explicit offline fetch rejections.
+    assert.equal(shouldDropBrowserEvent({ message: 'Script error.' }), true);
+    assert.equal(
+      shouldDropBrowserEvent({ exception: { values: [{ type: 'TypeError', value: 'Failed to fetch' }] } }),
+      true,
+    );
+    assert.equal(
+      shouldDropBrowserEvent({
+        exception: {
+          values: [
+            {
+              type: 'TypeError',
+              value: 'The Internet connection appears to be offline.',
+              stacktrace: { frames: [studioFrame] },
+            },
+          ],
+        },
+      }),
+      true,
+    );
   });
 });
 
@@ -373,10 +431,20 @@ describe('@openmotion/observability Vite sourcemap & zero-dependency Debug ID pl
 });
 
 describe('Cloud infra config & API runtime injection + production sourcemap guard', () => {
-  it('validates SENTRY_WEB_* env vars in parseConfig', () => {
-    const defaultCfg = parseConfig(baseDevEnv());
+  it('validates SENTRY_WEB_* env vars in parseConfig and syncs deploy defaults', async () => {
+    const defaultCfg = parseConfig(baseDevEnv({ SENTRY_TRACES_SAMPLE_RATE: '', SENTRY_ERROR_SAMPLE_RATE: '' }));
     assert.equal(defaultCfg.SENTRY_WEB_DSN, undefined);
-    assert.equal(defaultCfg.SENTRY_TRACES_SAMPLE_RATE, 0.1);
+    assert.equal(defaultCfg.SENTRY_TRACES_SAMPLE_RATE, 0);
+    assert.equal(defaultCfg.SENTRY_ERROR_SAMPLE_RATE, undefined);
+
+    const configMapText = await readFile(path.resolve('deploy/k8s/configmap.yaml'), 'utf8');
+    const apiDeployText = await readFile(path.resolve('deploy/k8s/api-deployment.yaml'), 'utf8');
+    const composeText = await readFile(path.resolve('deploy/docker-compose.services.yml'), 'utf8');
+    assert.match(configMapText, /SENTRY_TRACES_SAMPLE_RATE:\s*"0"/);
+    assert.match(configMapText, /SENTRY_ERROR_SAMPLE_RATE:\s*""/);
+    assert.match(apiDeployText, /name:\s*SENTRY_ERROR_SAMPLE_RATE/);
+    assert.match(composeText, /SENTRY_TRACES_SAMPLE_RATE:\s*\$\{SENTRY_TRACES_SAMPLE_RATE:-0\}/);
+    assert.match(composeText, /SENTRY_ERROR_SAMPLE_RATE:\s*\$\{SENTRY_ERROR_SAMPLE_RATE:-\}/);
 
     const configured = parseConfig(
       baseDevEnv({
@@ -384,12 +452,14 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
         SENTRY_ENVIRONMENT: 'staging',
         SENTRY_RELEASE: 'openmotion@2.0.0',
         SENTRY_TRACES_SAMPLE_RATE: '0.25',
+        SENTRY_ERROR_SAMPLE_RATE: '0.5',
       }),
     );
     assert.equal(configured.SENTRY_WEB_DSN, TEST_DSN);
     assert.equal(configured.SENTRY_ENVIRONMENT, 'staging');
     assert.equal(configured.SENTRY_RELEASE, 'openmotion@2.0.0');
     assert.equal(configured.SENTRY_TRACES_SAMPLE_RATE, 0.25);
+    assert.equal(configured.SENTRY_ERROR_SAMPLE_RATE, 0.5);
 
     assert.throws(
       () => parseConfig(baseDevEnv({ SENTRY_WEB_DSN: 'https://example.com/not-a-dsn' })),
@@ -397,6 +467,10 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     );
     assert.throws(
       () => parseConfig(baseDevEnv({ SENTRY_TRACES_SAMPLE_RATE: '1.5' })),
+      /INVALID_CONFIG/,
+    );
+    assert.throws(
+      () => parseConfig(baseDevEnv({ SENTRY_ERROR_SAMPLE_RATE: '1.5' })),
       /INVALID_CONFIG/,
     );
   });
@@ -471,12 +545,28 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
       assert.ok(html.includes(TEST_DSN));
       assert.ok(html.includes('"release":"opengame@aabbcc112233"'));
       assert.ok(html.includes('"environment":"' + expected + '"'));
+      assert.ok(html.includes(`"errorSampleRate":${expected === 'production' ? 0.1 : 1}`));
+      assert.ok(html.includes('"tracesSampleRate":0'));
       assert.ok(!html.includes('"dist":'));
     }
     build(TEST_DSN, '123456789abc', 'lane');
     const overridden = await render(undefined, 'opengame-topic.' + testDomain);
     assert.ok(overridden.includes('"environment":"lane"'));
     assert.ok(overridden.includes('"release":"opengame@123456789abc"'));
+
+    // Non-managed cloud domains with explicit runtime SENTRY_WEB_DSN (e.g. open-design-all-in-one)
+    // still derive the commit SHA release from shared/web-sentry.json instead of falling back to 0.0.1.
+    const allInOneApi = createStubApiDeps(root, {
+      APP_PRODUCT: 'opengame',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      APP_PUBLIC_ORIGIN: 'https://open-design-all-in-one.open-design.' + testDomain,
+      SENTRY_WEB_DSN: LOOPBACK_DSN,
+      SENTRY_ENVIRONMENT: 'test',
+    });
+    const allInOneHtml = await (await allInOneApi.app.request('/')).text();
+    assert.ok(allInOneHtml.includes(LOOPBACK_DSN));
+    assert.ok(allInOneHtml.includes('"release":"opengame@123456789abc"'));
+    assert.ok(allInOneHtml.includes('"errorSampleRate":1'));
   });
 
   it('pins the unified open-design-web managed Sentry DSN in deploy/Dockerfile.services (OPEND-8348)', async () => {
@@ -945,7 +1035,7 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     assert.equal(errorServerSpan.events?.some((e) => e.name === 'exception'), true);
   });
 
-  it('reproduces all OpenGame Sentry redaction, preview-drop, and 50-error session cap rules via pinned @powerformer/lens sentryPlugin', async (t) => {
+  it('reproduces all OpenGame Sentry redaction, preview-drop, and tightened 15-error session cap rules via pinned @powerformer/lens sentryPlugin', async (t) => {
     resetBrowserObservabilityForTests();
     t.after(() => resetBrowserObservabilityForTests());
 
@@ -1035,9 +1125,15 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
       }),
       null,
     );
+    assert.equal(
+      beforeSendTransaction({
+        request: { url: 'https://preview.games.test/index.html' },
+      }),
+      null,
+    );
 
-    // 4. Enforces 50-error per-session cap (1 error already accepted above -> 49 more accepted, 51st dropped)
-    for (let i = 0; i < 49; i++) {
+    // 4. Enforces tightened 15-error per-session cap (1 error already accepted above -> 14 more accepted, 16th dropped)
+    for (let i = 0; i < DEFAULT_MAX_ERRORS_PER_SESSION - 1; i++) {
       assert.notEqual(beforeSend({ message: `err-${i}` }), null, `expected error ${i + 2} to be allowed`);
     }
     assert.equal(beforeSend({ message: 'err-overflow' }), null);
@@ -1209,5 +1305,118 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     // Second failure within the 60s window is suppressed (rate-limited)
     assert.equal(warnings.length, 1);
     assert.equal(warnings[0]?.msg, 'OTLP trace export failed');
+  });
+
+  it('promotes browser -00 traceparent when Sentry performance is disabled (NO_SPAN & IN_SPAN) while respecting S2S -00 and exporting OTLP spans', async (t) => {
+    const tid = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const sid = '1111111111111111';
+    const tpUnsampled = `00-${tid}-${sid}-00`;
+
+    // 1. Browser NO_SPAN deferred sentry-trace (same traceId + spanId, no -0/-1 flag) -> promoted to -01
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-${sid}`, undefined, 1),
+      `00-${tid}-${sid}-01`,
+    );
+    // 1b. Intermediate service keeping browser traceId + deferred sentry-trace with its own spanId -> stays unsampled
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-2222222222222222`, undefined, 1),
+      undefined,
+    );
+    assert.equal(
+      promoteSentryDisabledTraceparent(
+        tpUnsampled,
+        `${tid}-2222222222222222-0`,
+        'sentry-environment=production,sentry-sampled=false,sentry-sample_rate=0',
+        1,
+      ),
+      undefined,
+    );
+    // 2. Browser IN_SPAN with tracesSampleRate=0 (`-0` + baggage `sentry-sample_rate=0`) -> promoted to -01
+    assert.equal(
+      promoteSentryDisabledTraceparent(
+        tpUnsampled,
+        `${tid}-${sid}-0`,
+        `sentry-environment=production,sentry-sampled=false,sentry-sample_rate=0`,
+        1,
+      ),
+      `00-${tid}-${sid}-01`,
+    );
+    // 3. Fractional backend OTLP sampleRate respected deterministically
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-${sid}`, undefined, 0.1, () => 0.05),
+      `00-${tid}-${sid}-01`,
+    );
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-${sid}`, undefined, 0.1, () => 0.5),
+      undefined,
+    );
+    // 4. Deliberate S2S -00 (no sentry-trace) and non-zero browser sample_rate=0.1 stay unsampled
+    assert.equal(promoteSentryDisabledTraceparent(tpUnsampled, undefined, undefined, 1), undefined);
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${tid}-${sid}-0`, 'sentry-sample_rate=0.1', 1),
+      undefined,
+    );
+    // 5. Mismatched traceId in sentry-trace is ignored
+    assert.equal(
+      promoteSentryDisabledTraceparent(tpUnsampled, `${'b'.repeat(32)}-${sid}`, undefined, 1),
+      undefined,
+    );
+
+    // End-to-end Hono middleware exports backend Tempo OTLP span with exact browser traceId
+    const exportedSpans: Array<{ traceId: string; parentSpanId?: string; name: string }> = [];
+    const lens = createCloudNodeLens({
+      role: 'api',
+      config: parseConfig(
+        baseDevEnv({
+          APP_PRODUCT: 'opengame',
+          OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'http://127.0.0.1:4318/v1/traces',
+          OTEL_TRACES_SAMPLE_RATE: '1',
+        }),
+      ),
+      version: VERSION,
+      otlpOverrides: {
+        flushIntervalMs: 0,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body ?? '{}')) as {
+            resourceSpans?: Array<{ scopeSpans?: Array<{ spans?: Array<{ traceId: string; parentSpanId?: string; name: string }> }> }>;
+          };
+          for (const rs of body.resourceSpans ?? []) {
+            for (const ss of rs.scopeSpans ?? []) {
+              exportedSpans.push(...(ss.spans ?? []));
+            }
+          }
+          return new Response('{}', { status: 200 });
+        },
+      },
+    });
+    t.after(() => lens.shutdown(1000));
+
+    const { Hono } = await import('hono');
+    const app = new Hono();
+    app.use('*', lens.honoMiddleware());
+    app.get('/api/ping', (c) => c.json({ ok: true }));
+
+    // Browser Sentry tracesSampleRate=0 request -> exported to OTLP with original browser traceId
+    const resBrowser = await app.request('/api/ping', {
+      headers: {
+        traceparent: tpUnsampled,
+        'sentry-trace': `${tid}-${sid}-0`,
+        baggage: 'sentry-environment=production,sentry-sample_rate=0',
+      },
+    });
+    assert.equal(resBrowser.status, 200);
+    assert.match(resBrowser.headers.get('traceparent') ?? '', new RegExp(`^00-${tid}-[0-9a-f]{16}-01$`));
+
+    // S2S unsampled request (no sentry-trace) -> stays -00 and is NOT exported
+    const s2sTid = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    const resS2s = await app.request('/api/ping', {
+      headers: { traceparent: `00-${s2sTid}-${sid}-00` },
+    });
+    assert.equal(resS2s.status, 200);
+    assert.match(resS2s.headers.get('traceparent') ?? '', new RegExp(`^00-${s2sTid}-[0-9a-f]{16}-00$`));
+
+    await lens.flush({ timeoutMs: 2000 });
+    assert.equal(exportedSpans.filter((s) => s.traceId === tid).length, 1);
+    assert.equal(exportedSpans.filter((s) => s.traceId === s2sTid).length, 0);
   });
 });

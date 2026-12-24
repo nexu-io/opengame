@@ -263,3 +263,28 @@
   background: color-mix(in srgb, var(--motion-warning) 18%, transparent);
   color: var(--motion-warning);
 }
+
+.workspaceMenuRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-6);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workspaceMenuName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspaceMenuMeta {
+  flex-shrink: 0;
+  font-size: var(--od-text-xs);
+  color: var(--motion-muted);
+  background: color-mix(in srgb, var(--motion-text) 8%, transparent);
+  border-radius: var(--od-radius-sm);
+  padding: var(--od-space-2) var(--od-space-4);
+  line-height: 1.35;
+  white-space: nowrap;
+}

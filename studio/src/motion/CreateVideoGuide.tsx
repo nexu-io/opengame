@@ -1,12 +1,12 @@
 import { Button } from 'open-design-ui/button';
 import { useId, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { Clock, RemixIcon } from '../icons/RemixIcons';
 import { GuideVideo } from './GuideVideo';
 import references from './scene-art/create-video-references.webp';
 import poster from './scene-art/create-video-poster.webp';
 import clip from './scene-art/video-vfx-bullet.mp4?url';
 import styles from './CreateVideoGuide.module.css';
+import { RiArrowRightLine, RiTimeLine } from 'open-design-ui/icons';
 
 function GuideStep({ number, title, description, children }: {
   number: string; title: string; description: string; children: ReactNode;
@@ -47,7 +47,7 @@ export function CreateVideoGuide({ active, onPrompt }: {
         <div className={styles.demo}>
           <p className={styles.prompt}>{parts.map(part => mentions[part] ? <strong key={part}>{mentions[part]}</strong> : part)}</p>
           <div className={styles.settings}>
-            <span><Clock /><b>5s</b></span>
+            <span><RiTimeLine /><b>5s</b></span>
             <span><i aria-hidden="true" /><b>16:9</b></span>
             <span className={styles.resolution}><i aria-hidden="true">HD</i><b>1080p</b>
               <svg className={styles.cursor} viewBox="0 0 26 30" aria-hidden="true" focusable="false">
@@ -62,7 +62,7 @@ export function CreateVideoGuide({ active, onPrompt }: {
       </GuideStep>
     </ol>
     <Button variant="plain" className={styles.remix} onClick={() => onPrompt(prompt)}>
-      {t('Recreate this shot')}<RemixIcon name="arrow-right-line" />
+      {t('Recreate this shot')}<RiArrowRightLine />
     </Button>
   </section>;
 }

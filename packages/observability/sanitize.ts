@@ -46,7 +46,13 @@ const SENSITIVE_HEADER_KEYS = new Set([
 const SENSITIVE_OBJECT_KEY_PATTERN =
   /(?:token|secret|password|passwd|authorization|cookie|api.?key|private.?key|signature|credential)/i;
 
-const EXTENSION_URL_PATTERN = /\b(?:chrome|moz|safari|safari-web)-extension:\/\//i;
+const EXTENSION_URL_PATTERN = /\b(?:(?:chrome|moz|safari|safari-web|edge)-extension|webkit-masked-url):\/\//i;
+const EXPLICIT_OFFLINE_FETCH_PATTERN =
+  /^(?:TypeError:\s*)?The Internet connection appears to be offline\.?$/i;
+const TRANSIENT_FETCH_ERROR_PATTERN =
+  /^(?:TypeError:\s*)?(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|The Internet connection appears to be offline\.?|cancelled)$/i;
+const BENIGN_NOT_ALLOWED_PATTERN =
+  /play\(\) failed|user didn't interact|not allowed by the user agent|Write permission denied|clipboard/i;
 const STACK_FRAME_PATTERN = /:\d+:\d+\)?\s*$/;
 const PREVIEW_ROUTE_PATTERN = /\/api\/projects\/[^/]+\/preview(?:\/|$|\?)/i;
 
@@ -296,12 +302,24 @@ export function shouldDropBrowserEvent(
           : '';
   const originalStack = original instanceof Error ? original.stack : undefined;
 
-  const firstEx = event.exception?.values?.[0];
-  const eventName = firstEx?.type ?? originalName;
-  const combinedMessage = [event.message, firstEx?.value, originalMessage].filter(Boolean).join(' ');
+  const exceptionValues = event.exception?.values ?? [];
+  // Sentry stores wrapped exception chains oldest-cause-first and outermost exception last.
+  const primaryEx = exceptionValues.at(-1);
+  const isWrappedChain = exceptionValues.length > 1;
+  const isErrorBoundary = Boolean(
+    event.tags && typeof event.tags.error_boundary === 'string' && event.tags.error_boundary.trim(),
+  );
+  const eventName = primaryEx?.type ?? originalName;
+  const primaryText = (primaryEx?.value || event.message || originalMessage || '').trim();
+  const combinedMessage = [event.message, primaryEx?.value, originalMessage].filter(Boolean).join(' ');
 
   if (/ResizeObserver loop/i.test(combinedMessage)) return true;
-  if (eventName === 'AbortError') return true;
+  if (!isWrappedChain && eventName === 'AbortError') return true;
+  if (event.tags?.error_source === 'http_client') {
+    const rawStatus = event.tags.http_status ?? event.extra?.status;
+    const status = typeof rawStatus === 'number' ? rawStatus : Number(rawStatus);
+    if (Number.isInteger(status) && (status < 500 || status === 501)) return true;
+  }
   if (isNoisyCompositionAssetError(combinedMessage, eventName)) return true;
   if (isExtensionOnlyStackText(originalStack)) return true;
 
@@ -321,6 +339,31 @@ export function shouldDropBrowserEvent(
       isPreviewSource(event.request?.url, options.previewOrigin))
   ) {
     return true;
+  }
+
+  // Keep React ErrorBoundary crashes, wrapped exception chains, and first-party Studio stacks.
+  if (!isErrorBoundary && !isWrappedChain) {
+    const hasOriginalAppStack =
+      typeof originalStack === 'string' &&
+      originalStack
+        .split('\n')
+        .some((line) => STACK_FRAME_PATTERN.test(line) && !EXTENSION_URL_PATTERN.test(line));
+    const hasAppFrames =
+      frameUrls.some((url) => !EXTENSION_URL_PATTERN.test(url) && !isPreviewSource(url, options.previewOrigin)) ||
+      hasOriginalAppStack;
+    const isNavigatorOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (!hasAppFrames && /^Script error\.?$/i.test(primaryText)) return true;
+    if (!hasAppFrames && /^Non-Error (?:promise rejection|exception) captured/i.test(primaryText)) return true;
+    if (eventName === 'QuotaExceededError' && !hasAppFrames) return true;
+    if (eventName === 'NotAllowedError' && BENIGN_NOT_ALLOWED_PATTERN.test(combinedMessage)) return true;
+    if (
+      (!eventName || eventName === 'TypeError') &&
+      TRANSIENT_FETCH_ERROR_PATTERN.test(primaryText) &&
+      (isNavigatorOffline || EXPLICIT_OFFLINE_FETCH_PATTERN.test(primaryText) || !hasAppFrames)
+    ) {
+      return true;
+    }
   }
 
   return false;

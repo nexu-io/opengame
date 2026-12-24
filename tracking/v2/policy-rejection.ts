@@ -71,7 +71,7 @@ const POLICY_CODE_IN_TEXT_RE =
 const EXPLICIT_POLICY_REJECTION_TEXT_RE =
   /\b(?:(?:rejected|blocked|flagged|disallowed)\s+(?:as\s+a\s+result\s+of|by)\s+(?:(?:our|the)\s+)?(?:(?:content|usage|platform\s+security)\s+)?(?:safety(?:\s+(?:policy|system|filter))?|content\s+policy|moderation(?:\s+(?:policy|system))?)|content\s+policy\s+(?:rejected|blocked)|violat(?:es|ed|ing)\s+(?:(?:our|the)\s+)?(?:content|usage|safety|platform\s+security)\s+polic(?:y|ies)|violat(?:es|ed|ing)\s+policy)\b/i;
 
-function isExcludedPolicyText(text: string): boolean {
+export function isExcludedPolicyText(text: string): boolean {
   return SAFETY_OUTAGE_TEXT_RE.test(text) || VALIDATION_OR_CONFIG_TEXT_RE.test(text);
 }
 

@@ -26,6 +26,7 @@ import {
   poolKindIcon,
   poolKindLabel,
 } from './stepUtils';
+import { RiArrowDownSLine, RiArrowRightSLine, RiClapperboardLine, RiExternalLinkLine, RiFlashlightLine, RiLink, RiMovieLine, RiPlugLine } from 'open-design-ui/icons';
 
 function PoolAssetThumb({ item }: { item: PoolItem }) {
   if (item.ref.type === 'asset' && item.kind === 'image') {
@@ -243,7 +244,7 @@ export function MotionPanel({
           <div className="om-step-section-head">
             <div className="om-step-linked-motion-info">
               <span className="om-brief-composer-icon" data-tone="video" aria-hidden="true">
-                <RemixIcon name="movie-line" size={16} />
+                <RiMovieLine size={16} />
               </span>
               <div>
                 <h3 className="om-step-section-title">{linkedProjectLabel}</h3>
@@ -253,8 +254,8 @@ export function MotionPanel({
             <div className="om-step-toolbar-group">
               <Button
                 variant="primary"
-                size="sm"
-                icon={<RemixIcon name="movie-line" size={14} />}
+                size="xs"
+                icon={<RiMovieLine size={14} />}
                 loading={openingProject}
                 onClick={() => void handleOpenMotionEditor(linkedMotionProjectId)}
               >
@@ -262,8 +263,8 @@ export function MotionPanel({
               </Button>
               <Button
                 variant="secondary"
-                size="sm"
-                icon={<RemixIcon name="plug-line" size={14} />}
+                size="xs"
+                icon={<RiPlugLine size={14} />}
                 title={t('Copy MCP prompt')}
                 onClick={() => void handleCopyMotionHandoff()}
               >
@@ -279,7 +280,7 @@ export function MotionPanel({
           <div className="om-step-section-head">
             <div className="om-brief-composer-lead">
               <span className="om-brief-composer-icon" data-tone="video" aria-hidden="true">
-                <RemixIcon name="movie-line" size={16} />
+                <RiMovieLine size={16} />
               </span>
               <div>
                 <h3 className="om-step-section-title">{t('Start from a Motion template')}</h3>
@@ -288,8 +289,8 @@ export function MotionPanel({
             </div>
             <Button
               variant="ghost"
-              size="sm"
-              icon={<RemixIcon name="external-link-line" size={14} />}
+              size="xs"
+              icon={<RiExternalLinkLine size={14} />}
               onClick={e => nav.openTemplateLibrary(e.currentTarget)}
             >
               {t('Browse template library')}
@@ -298,7 +299,7 @@ export function MotionPanel({
           {motionTemplates.error ? (
             <div className="om-step-inline-error">
               <span>{t('Could not load Motion templates.')}</span>
-              <Button variant="ghost" size="sm" onClick={motionTemplates.retry}>{t('Retry')}</Button>
+              <Button variant="ghost" size="xs" onClick={motionTemplates.retry}>{t('Retry')}</Button>
             </div>
           ) : motionTemplates.loading && shelfItems.length === 0 ? (
             <div className="om-step-template-grid">
@@ -334,7 +335,7 @@ export function MotionPanel({
                   <Button
                     key={skill.id}
                     variant={selectedSkillId === skill.id ? 'secondary' : 'ghost'}
-                    size="sm"
+                    size="xs"
                     aria-pressed={selectedSkillId === skill.id}
                     onClick={() => setSelectedSkillId(prev => (prev === skill.id ? null : skill.id))}
                   >
@@ -352,7 +353,7 @@ export function MotionPanel({
           <div className="om-step-section-head">
             <div className="om-brief-composer-lead">
               <span className="om-brief-composer-icon" data-tone="audio" aria-hidden="true">
-                <RemixIcon name="flashlight-line" size={16} />
+                <RiFlashlightLine size={16} />
               </span>
               <div>
                 <h3 className="om-step-section-title">{t('Sale promo Skills and stage references')}</h3>
@@ -361,8 +362,8 @@ export function MotionPanel({
             </div>
             <Button
               variant="secondary"
-              size="sm"
-              icon={<RemixIcon name="external-link-line" size={14} />}
+              size="xs"
+              icon={<RiExternalLinkLine size={14} />}
               onClick={e => nav.openTemplateLibrary(e.currentTarget)}
             >
               {t('Browse template library')}
@@ -392,7 +393,7 @@ export function MotionPanel({
                 <Button
                   key={skill.id}
                   variant={selectedSkillId === skill.id ? 'secondary' : 'ghost'}
-                  size="sm"
+                  size="xs"
                   aria-pressed={selectedSkillId === skill.id}
                   onClick={() => setSelectedSkillId(prev => (prev === skill.id ? null : skill.id))}
                 >
@@ -406,10 +407,10 @@ export function MotionPanel({
             <div className="om-step-disclosure">
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 className="om-step-disclosure-trigger"
                 aria-expanded={stagesExpanded}
-                icon={<RemixIcon name={stagesExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
+                icon={(stagesExpanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />)}
                 onClick={() => setStagesExpanded(prev => !prev)}
               >
                 <span>{t('Stage reference templates')}</span>
@@ -452,7 +453,7 @@ export function MotionPanel({
         <div className="om-step-section-head">
           <div className="om-brief-composer-lead">
             <span className="om-brief-composer-icon" data-tone="video" aria-hidden="true">
-              <RemixIcon name="clapperboard-line" size={16} />
+              <RiClapperboardLine size={16} />
             </span>
             <div>
               <h3 className="om-step-section-title">{t('Create Motion project')}</h3>
@@ -464,7 +465,7 @@ export function MotionPanel({
             </div>
           </div>
           {selectedTemplate && (
-            <Button variant="ghost" size="sm" onClick={() => setSelectedTemplate(null)}>
+            <Button variant="ghost" size="xs" onClick={() => setSelectedTemplate(null)}>
               {t('Clear selection')}
             </Button>
           )}
@@ -525,9 +526,9 @@ export function MotionPanel({
         </div>
 
         <div className="om-step-actions-end">
-          <Button
+          <Button size="sm"
             variant="primary"
-            icon={<RemixIcon name="movie-line" size={14} />}
+            icon={<RiMovieLine size={14} />}
             loading={creating}
             onClick={() => void handleCreateMotion()}
           >
@@ -540,10 +541,10 @@ export function MotionPanel({
         <section className="om-step-disclosure" aria-label={t('Link another project')}>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             className="om-step-disclosure-trigger"
             aria-expanded={linkExpanded}
-            icon={<RemixIcon name={linkExpanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />}
+            icon={(linkExpanded ? <RiArrowDownSLine size={14} /> : <RiArrowRightSLine size={14} />)}
             onClick={() => setLinkExpanded(prev => !prev)}
           >
             <span>
@@ -555,7 +556,7 @@ export function MotionPanel({
               <div className="om-step-section-head">
                 <div className="om-brief-composer-lead">
                   <span className="om-brief-composer-icon" data-tone="video" aria-hidden="true">
-                    <RemixIcon name="link" size={16} />
+                    <RiLink size={16} />
                   </span>
                   <div>
                     <h3 className="om-step-section-title">{t('Link another project')}</h3>
@@ -572,7 +573,7 @@ export function MotionPanel({
                 />
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   loading={linking}
                   disabled={!linkProjectId}
                   onClick={() => void handleLinkMotion()}

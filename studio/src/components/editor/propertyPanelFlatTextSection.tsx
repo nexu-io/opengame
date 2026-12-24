@@ -28,6 +28,7 @@ import {
   TextAreaField,
   WEIGHT_LABELS,
 } from "./propertyPanelSections";
+import { RiArrowDownSLine } from "open-design-ui/icons";
 
 /* ------------------------------------------------------------------ */
 /*  Flat text section (design_handoff_studio_inspector, #10a)          */
@@ -145,7 +146,7 @@ function FlatTextFieldEditor({
               ),
             )}
           </NativeSelect>
-          <RemixIcon name="arrow-down-s-line" size={14} className="shrink-0 text-panel-text-5" />
+          <RiArrowDownSLine size={14} className="shrink-0 text-panel-text-5" />
         </label>
       </div>
       <FlatRow

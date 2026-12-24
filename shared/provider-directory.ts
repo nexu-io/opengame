@@ -63,7 +63,7 @@ export type AccountAttempt = {
 };
 export type AccountSummary = {
   state: 'signed-out' | 'authorizing' | 'signed-in' | 'reauth-required' | 'unavailable';
-  user?: { name?: string; email?: string }; authorizationUrl?: string; userCode?: string;
+  user?: { name?: string; email?: string; avatarUrl?: string | null }; authorizationUrl?: string; userCode?: string;
   /** Correlates a continued sign-in with its original entry while authorization is pending. */
   signInEntryId?: string;
   /** While authorizing: whether the connector opened the activation page in the default browser, once it has tried. */

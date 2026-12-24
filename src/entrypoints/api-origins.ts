@@ -26,9 +26,24 @@ export function isolatedPreviewOrigin(config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN
 }
 
 /**
- * Whether the cloud serves Design Studio (OPEND-6489): it needs Shelf for the files, PostgreSQL for the records and
- * the isolated preview origin for the pages, which run the projects' own scripts. Without any of them it stays off.
+ * Whether `opengame-api` is configured to delegate Design Studio to the independent `opendesign-api` service
+ * via Contract 2 (`OPENDESIGN_INTERNAL_BASE_URL` + `OPENDESIGN_SUPERAGENT_SERVICE_TOKEN`).
  */
-export function cloudDesignStudioEnabled(config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN'>, hasDb: boolean): boolean {
+export function externalOpenDesignConfigured(
+  config: Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_BASE_URL' | 'OPENDESIGN_SUPERAGENT_SERVICE_TOKEN'>>,
+): boolean {
+  return Boolean(config.OPENDESIGN_INTERNAL_BASE_URL && config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN);
+}
+
+/**
+ * Whether the cloud serves Design Studio (OPEND-6489): either via the independent `opendesign-api` service
+ * (Contract 2), or via legacy in-repo Shelf + PostgreSQL + isolated preview origin.
+ */
+export function cloudDesignStudioEnabled(
+  config: Pick<AppConfig, 'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN'> &
+    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_BASE_URL' | 'OPENDESIGN_SUPERAGENT_SERVICE_TOKEN'>>,
+  hasDb: boolean,
+): boolean {
+  if (externalOpenDesignConfigured(config)) return true;
   return hasDb && Boolean(gameShelf()) && Boolean(isolatedPreviewOrigin(config));
 }

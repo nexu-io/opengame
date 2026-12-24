@@ -368,13 +368,13 @@ describe.each(['en', 'zh-CN'] as const)('cloud setup links in %s', locale => {
   });
 });
 
-describe('hosted OpenGame MCP onboarding', () => {
+describe('hosted OpenDesign MCP onboarding', () => {
   const origin = 'https://game.example.test';
   const examples = [
-    ['Build and preview a game', 'Make a game where I catch falling stars. Save it and open its private preview in Game Studio. If you can’t open my browser, give me a clickable Studio link.'],
-    ['Share a saved game', 'Publish the saved game version I selected and give me a public link anyone can play without signing in.'],
-    ['Find image models', 'List the image models available in my workspace.'],
-    ['Create a game cover', 'Generate a cover image for a cozy farming game and save it to my workspace Assets.'],
+    ['Build and preview a design', 'Create a clean product launch landing page in Design Studio. Save it and open its private preview. If you can’t open my browser, give me a clickable Studio link.'],
+    ['Build and preview a playable game', 'Make a game where I catch falling stars. Save it and open its private preview in Game Studio. If you can’t open my browser, give me a clickable Studio link.'],
+    ['Share a saved project', 'Publish the saved design or game version I selected and give me a public link anyone can view without signing in.'],
+    ['Generate visual assets', 'List available image models, then generate a clean editorial hero visual and save it to my workspace Assets.'],
   ] as const;
 
   beforeEach(() => {
@@ -414,21 +414,23 @@ describe('hosted OpenGame MCP onboarding', () => {
     }
   });
 
-  it('guides the selected Agent through game and media creation, play link access, and conflict recovery', async () => {
+  it('guides the selected Agent through design, game, and media creation, share access, and conflict recovery', async () => {
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     await mount('en', 'project');
+    expect(document.querySelector('#mcp-title')?.textContent).toContain('OpenDesign');
+    expect(document.querySelector('#mcp-title')?.textContent).not.toContain('OpenGame');
     expect(document.body.textContent).toContain('Connect your Agent');
     expect(document.body.textContent).toContain('Start creating in Codex');
     const faq = [...document.querySelectorAll('h2, h3, [role="heading"]')]
       .find(title => /frequently asked questions|\bFAQ\b/i.test(title.textContent ?? ''))?.closest('section, [role="region"]');
     expect(faq?.textContent).toContain('What if my Agent cannot connect?');
     expect(faq?.textContent).toContain('projects:read and projects:write');
-    expect(faq?.textContent).toContain('open your project in Game Studio and play the current save on the right');
+    expect(faq?.textContent).toContain('open your project in OpenDesign Studio and review the current save on the right');
     expect(faq?.textContent).toContain('If your Agent cannot open a browser, it gives you a clickable Studio link');
     expect(faq?.textContent).toContain('Saving and previewing are private');
     expect(faq?.textContent).toContain('check or retrieve saved results in Assets');
     expect(faq?.textContent).not.toContain('pause the batch');
-    expect(faq?.textContent).toContain('anyone with the link can play without signing in');
+    expect(faq?.textContent).toContain('anyone with the link can open it without signing in');
     expect(faq?.textContent).toContain('stop sharing to disable the link');
     expect(faq?.textContent).toContain('Resuming restores the same link and version');
     expect(faq?.textContent).toContain('Your private Studio preview stays available');
@@ -445,7 +447,7 @@ describe('hosted OpenGame MCP onboarding', () => {
     expect(document.body.textContent).not.toContain('Start creating in Codex');
     await act(async () => button('Manual setup').click());
     await act(async () => button('Copy configuration').click());
-    expect(copy).toHaveBeenLastCalledWith(expect.stringContaining('claude mcp add'));
+    expect(copy).toHaveBeenLastCalledWith(expect.stringContaining('claude mcp add --transport http --scope user opendesign'));
     expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(`${origin}/mcp`));
   });
 

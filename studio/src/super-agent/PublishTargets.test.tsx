@@ -70,7 +70,7 @@ it('features five global destinations and hides China-only platforms for global 
   }
 });
 
-it('still resolves global destinations when an unsupported browser language falls back to zh-CN with a non-CN IP', async () => {
+it('still resolves global destinations when an unsupported browser language falls back to en with a non-CN IP', async () => {
   (globalThis as { __OM_IP_COUNTRY__?: unknown }).__OM_IP_COUNTRY__ = 'NL';
   Object.defineProperty(navigator, 'languages', { value: ['nl-NL', 'nl'], configurable: true });
   Object.defineProperty(navigator, 'language', { value: 'nl-NL', configurable: true });
@@ -79,7 +79,7 @@ it('still resolves global destinations when an unsupported browser language fall
   try {
     await act(async () => root.render(<I18nProvider><PublishTargets /></I18nProvider>));
     const names = [...host.querySelectorAll('[role="img"]')].map(mark => mark.getAttribute('aria-label'));
-    expect(names).toEqual(['itch.io', 'Telegram 小程序', 'Google Ads', 'Meta', 'TikTok / Pangle']);
+    expect(names).toEqual(['itch.io', 'Telegram Mini App', 'Google Ads', 'Meta', 'TikTok / Pangle']);
   } finally {
     await act(async () => root.unmount());
     host.remove();

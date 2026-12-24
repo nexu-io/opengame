@@ -3,7 +3,7 @@ import type { FfmpegStatus } from './renders/useFfmpegStatus';
 import { useI18n } from '../i18n/I18n';
 import { Button } from 'open-design-ui/button';
 import { Popover } from './ui';
-import { RemixIcon } from '../icons/RemixIcons';
+import { RiLoader4Line } from 'open-design-ui/icons';
 
 const names = { browser: 'Rendering component', media: 'Media components', ffmpeg: 'Media processing', ffprobe: 'Media inspection' };
 const stages = { idle: 'Waiting to prepare', waiting: 'Waiting for shared download', downloading: 'Downloading', verifying: 'Verifying download', extracting: 'Extracting', checking: 'Checking component', ready: 'Ready', failed: 'Preparation failed' };
@@ -29,14 +29,14 @@ export function NativeRuntimeNotice({ status, onRetry, pendingImport }: { pendin
   return (
     <div data-testid="native-runtime-notice" className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-strong bg-surface px-3 py-1 text-step-11 text-text-2">
       <div className="flex min-w-0 items-center gap-2" role="status" aria-live="polite">
-        {failed || status.runtimeUnavailable ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning-ink" /> : status.ok ? null : <RemixIcon name="loader-4-line" size={12} className="shrink-0 animate-spin motion-reduce:animate-none" />}
+        {failed || status.runtimeUnavailable ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning-ink" /> : status.ok ? null : <RiLoader4Line size={12} className="shrink-0 animate-spin motion-reduce:animate-none" />}
         <span className="truncate">{t(headline)}</span>
         {!status.ok && <span className="hidden shrink-0 text-text-4 sm:inline">{t('You can keep editing')}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {pendingImport && runtime.capabilities.media && !status.runtimeUnavailable && <Button size="sm" variant="secondary" onClick={pendingImport.retry}>{t('Continue import')}</Button>}
-        {!status.ok && <Button size="sm" variant="ghost" onClick={onRetry}>{t('Retry')}</Button>}
-        <Popover align="end" aria-label={t('Video preparation')} className="w-72 max-w-[calc(100vw-16px)]" trigger={<Button size="sm" variant="ghost">{t('View progress')}</Button>}>
+        {pendingImport && runtime.capabilities.media && !status.runtimeUnavailable && <Button size="xs" variant="secondary" onClick={pendingImport.retry}>{t('Continue import')}</Button>}
+        {!status.ok && <Button size="xs" variant="ghost" onClick={onRetry}>{t('Retry')}</Button>}
+        <Popover align="end" aria-label={t('Video preparation')} className="w-72 max-w-[calc(100vw-16px)]" trigger={<Button size="xs" variant="ghost">{t('View progress')}</Button>}>
           <div className="mb-2 flex items-center justify-between gap-3 font-medium">
             <span>{t('Video preparation')}</span>
             <span className="text-text-4">{runtime.components.filter(component => component.stage === 'ready').length}/{runtime.components.length}</span>

@@ -10,6 +10,7 @@ import { validProperties } from '../../../tracking/core.ts';
 import { BLACK_FRIDAY_ENDS_AT } from './campaignAttribution';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { V2RouteContext } from '../router/V2RouteContext';
+import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { trackMotion } from './tracking';
 
@@ -21,6 +22,7 @@ let container: HTMLDivElement;
 
 beforeEach(async () => {
   safeLocalStorage()!.clear();
+  resetAccountSummaryCacheForTest();
   await preloadAllLocales();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
@@ -32,6 +34,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(false);
   window.history.replaceState(null, '', '/');
   safeSessionStorage()!.clear();
@@ -240,4 +243,21 @@ it('suppresses ghost exposure on redirecting routes while V2RouteContext is supp
   );
 
   expect(vi.mocked(trackMotion).mock.calls.filter(([name]) => name === 'surface_view')).toHaveLength(1);
+});
+
+it('suppresses the free-tier upgrade card on Cloud Web while account summary fetch is pending (OPEND-8532)', async () => {
+  setCachedCloudDisklessMode(true);
+  let resolveFetch!: (res: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { resolveFetch = resolve; })));
+
+  await render(<SidebarUpgradeCard trackingPage="explore" />);
+  // Must stay hidden during cold hydration so paid users never see a Go $7/mo flash.
+  expect(container.querySelector('section[data-campaign="year-end"]')).toBeNull();
+
+  await act(async () => {
+    resolveFetch(Response.json({ state: 'signed-in', plan: 'ultra_400', billingInterval: 'year', user: { email: 'ultra@example.test' } }));
+    await Promise.resolve();
+  });
+  // Ultra annual stays hidden with zero flash.
+  expect(container.querySelector('section[data-campaign="year-end"]')).toBeNull();
 });

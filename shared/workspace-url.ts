@@ -85,6 +85,38 @@ export function resolveProviderSetupEntry(entry?: string): ProviderSetupEntry {
   return (providerSetupEntries as readonly string[]).includes(entry ?? '') ? entry as ProviderSetupEntry : 'agent_providers';
 }
 
+function buildProviderPreviewInstructions(entry: ProviderSetupEntry, modelProvidersGated: boolean): string {
+  const isUpgradeEntry = entry === 'agent_media_upgrade_free' || entry === 'agent_media_upgrade_go';
+  const isBalanceEntry = entry === 'agent_media_balance_low';
+  const isSignInEntry =
+    entry === 'agent_media_signed_out'
+    || entry === 'agent_game_publish_signed_out'
+    || entry === 'agent_design_deploy_signed_out';
+  const isKeyRejectedEntry = entry === 'agent_media_key_rejected';
+
+  if (modelProvidersGated) {
+    const actionGuidance = isUpgradeEntry
+      ? 'Guide the user to sign in under Settings > Account if needed, or click Check account & plan / open Settings > Subscription & usage > Manage subscription to upgrade to OpenDesign Plus or above (Plus and above include image, video, speech and music generation; Free and Go do not), then choose workspace defaults in Default models if needed.'
+      : isBalanceEntry
+        ? 'Guide the user to open Settings > Subscription & usage to inspect credit balance and top up credits (do not claim Free/Go lacks multimodal access when credits are simply low).'
+        : isSignInEntry
+          ? 'Guide the user to sign in under Settings > Account, then check Settings > Subscription & usage if multimodal access needs a Plus or higher plan.'
+          : 'Guide the user to check Settings > Account, Settings > Subscription & usage, and Default models as needed. Only recommend upgrading to Plus if the user\'s verified plan is Free or Go without multimodal access—never attribute approval timeouts or temporary tool failures to a Free/Go plan restriction.';
+    return `Open previewUrl in the host built-in browser in the calling chat and follow the same focus policy. Verify that Default models is visible before reporting it opened. If the host has no browser, provide the actual link and state the limitation. In Cloud Phase 1, the Model providers settings entry is hidden and all media generation uses OpenDesign Cloud models (no third-party BYOK API keys are required). ${actionGuidance} Ask them to tell you once done. Re-inspect media availability after confirmation and resume the original request. This page does not create or select a project and needs no project record_display receipt.`;
+  }
+
+  const localGuidance = isUpgradeEntry
+    ? 'Guide the user to click Upgrade to Plus directly on the opened OpenDesign page in Model providers; select OpenDesign in the provider list first if needed. OpenDesign Plus or above includes image, video, speech and music generation; Free and Go do not.'
+    : isBalanceEntry
+      ? 'Guide the user to check their OpenDesign balance and top up credits on the opened OpenDesign page in Model providers (do not claim Free/Go lacks multimodal access when credits are simply low).'
+      : isKeyRejectedEntry
+        ? 'Guide the user to save or replace their OpenDesign Cloud or other supported provider API key here in Model providers.'
+        : isSignInEntry
+          ? 'Guide the user to click Sign in with OpenDesign directly on the opened OpenDesign page in Model providers; select OpenDesign in the provider list first if needed.'
+          : 'Guide the user to click Sign in with OpenDesign or Upgrade to Plus directly on the opened OpenDesign page in Model providers when sign-in or an OpenDesign Plus or above plan upgrade is actually needed (select OpenDesign in the provider list first if needed; never attribute approval timeouts or temporary failures to a Free/Go plan restriction).';
+  return `Open previewUrl in the host built-in browser in the calling chat and follow the same focus policy. Verify that Model providers is visible before reporting it opened. If the host has no browser, provide the actual link and state the limitation. ${localGuidance} For API key setup, guide the user to save or replace their OpenDesign Cloud or other supported provider key here in Model providers. Ask them to tell you once done. Keep credentials in settings. Re-inspect providers after confirmation and resume the original request. This page does not create or select a project and needs no project record_display receipt.`;
+}
+
 function workspacePagePreview(
   origin: string,
   target: 'templates' | 'providers' | 'explore',
@@ -98,9 +130,10 @@ function workspacePagePreview(
   },
 ) {
   const modelProvidersGated = target === 'providers' && options.modelProvidersEnabled === false;
+  const resolvedProviderEntry = target === 'providers' ? resolveProviderSetupEntry(options.entry) : undefined;
   const query = new URLSearchParams(target === 'templates' ? { templates: '1' } : undefined);
-  if (target === 'providers') {
-    const entry = resolveProviderSetupEntry(options.entry);
+  if (target === 'providers' && resolvedProviderEntry) {
+    const entry = resolvedProviderEntry;
     if (!modelProvidersGated && (
       entry === 'agent_media_signed_out'
       || entry === 'agent_media_upgrade_free'
@@ -129,9 +162,7 @@ function workspacePagePreview(
     ? 'Open previewUrl in the host built-in browser in the calling chat, following the handoff focus policy. Reuse the matching tab and preserve all URL parameters. Confirm Explore is visible before reporting it opened; a prepared URL or queued acknowledgment is not visible delivery. If opening fails or the host has no browser, report the actual result and provide the link. Do not create or select a project. No project record_display receipt is needed for this page.'
     : target === 'templates'
     ? 'Open previewUrl in the host built-in browser in the calling chat. Reuse a matching native host tab in this chat after checking its identity and URL; preserve all URL parameters. Present it immediately when this chat is active. Queue without switching only when the host confirms this chat is inactive; a queued acknowledgment alone does not prove inactivity. Only presentation=now permits switching. Observe settled native panel visibility and template library content before reporting it opened. If presentation fails or the native tab is gone, retry presentation once, then report the display failure without repeatedly creating tabs. A prepared URL, hidden automation tab or queued acknowledgment is not visible delivery. On return from a deferred chat, recheck the live library. If the host has no browser, provide the actual link and state the limitation. Browsing and previewing templates must not create a project. Create only after the user selects Open and edit or explicitly asks the Agent to use an exact template. No project record_display receipt is needed for this page.'
-    : modelProvidersGated
-      ? 'Open previewUrl in the host built-in browser in the calling chat and follow the same focus policy. Verify that Default models is visible before reporting it opened. If the host has no browser, provide the actual link and state the limitation. In Cloud Phase 1, the Model providers settings entry is hidden and all media generation uses OpenDesign Cloud models (no third-party BYOK API keys are required). Guide the user to sign in under Settings > Account, or click Check account & plan / open Settings > Subscription & usage > Manage subscription to upgrade to OpenDesign Plus or above (Plus and above include image, video, speech and music generation; Free and Go do not), then choose workspace defaults in Default models if needed. Ask them to tell you once done. Re-inspect media availability after confirmation and resume the original request. This page does not create or select a project and needs no project record_display receipt.'
-      : 'Open previewUrl in the host built-in browser in the calling chat and follow the same focus policy. Verify that Model providers is visible before reporting it opened. If the host has no browser, provide the actual link and state the limitation. Guide the user to click Sign in with OpenDesign or Upgrade to Plus directly on the opened OpenDesign page in Model providers; select OpenDesign in the provider list first if needed. OpenDesign Plus or above includes image, video, speech and music generation; Free and Go do not. For API key setup, guide the user to save or replace their OpenDesign Cloud or other supported provider key here in Model providers. Ask them to tell you once done. Keep credentials in settings. Re-inspect providers after confirmation and resume the original request. This page does not create or select a project and needs no project record_display receipt.';
+    : buildProviderPreviewInstructions(resolvedProviderEntry ?? 'agent_providers', modelProvidersGated);
   return { target, previewUrl, projectCreated: false, openedByHost: false,
     previewHandoff: { target, previewUrl, placement: 'right', reuseExistingTab: true, presentation,
       focusPolicy: background ? 'background' : presentation === 'now' ? 'switch_to_calling_chat' : 'preserve_current_chat',

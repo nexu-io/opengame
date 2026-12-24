@@ -1,8 +1,8 @@
 import { IconButton } from "open-design-ui/icon-button";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
 import { memo } from "react";
 import { KeyframeDiamond, type DiamondState } from "./KeyframeDiamond";
+import { RiArrowLeftSLine, RiArrowRightSLine } from "open-design-ui/icons";
 
 interface KeyframeNavigationProps {
   property: string;
@@ -144,7 +144,7 @@ export const KeyframeNavigation = memo(function KeyframeNavigation({
         title={t("Previous keyframe")}
         aria-label={t("Previous {property} keyframe", { property: property })}
         className="relative flex h-5 w-3 items-center justify-center disabled:cursor-default before:absolute before:-inset-1.5 before:content-['']"
-        icon={<RemixIcon name="arrow-left-s-line" size={10} className={prevKf ? "text-text-2" : "text-text-off"} />}
+        icon={<RiArrowLeftSLine size={10} className={prevKf ? "text-text-2" : "text-text-off"} />}
       />
       <KeyframeDiamond
         state={diamondState}
@@ -165,7 +165,7 @@ export const KeyframeNavigation = memo(function KeyframeNavigation({
         title={t("Next keyframe")}
         aria-label={t("Next {property} keyframe", { property: property })}
         className="relative flex h-5 w-3 items-center justify-center disabled:cursor-default before:absolute before:-inset-1.5 before:content-['']"
-        icon={<RemixIcon name="arrow-right-s-line" size={10} className={nextKf ? "text-text-2" : "text-text-off"} />}
+        icon={<RiArrowRightSLine size={10} className={nextKf ? "text-text-2" : "text-text-off"} />}
       />
     </div>
   );

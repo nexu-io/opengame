@@ -27,6 +27,7 @@ import {
   poolKindIcon,
   selectScenarioModels,
 } from './stepUtils';
+import { RiCloseLine, RiImageLine, RiLoader4Line, RiMovieLine, RiMusic2Line, RiPlugLine, RiRefreshLine, RiRobotLine, RiSparklingLine } from 'open-design-ui/icons';
 
 export function StepMediaOutputs({
   iteration,
@@ -312,7 +313,7 @@ export function StepCapabilityBar({
       <div className="om-step-assist-row">
         <div className="om-step-assist-lead">
           <span className="om-brief-composer-icon" data-tone={step.type} aria-hidden="true">
-            <RemixIcon name={allowQuickMedia ? 'sparkling-line' : 'robot-line'} size={15} />
+            {allowQuickMedia ? <RiSparklingLine size={15} /> : <RiRobotLine size={15} />}
           </span>
           <div>
             <h3 className="om-step-section-title">
@@ -328,7 +329,7 @@ export function StepCapabilityBar({
           </div>
           {pendingJobs > 0 && (
             <span className="om-step-badge om-step-badge--accent">
-              <RemixIcon name="loader-4-line" size={12} className="om-scenario-spin" />
+              <RiLoader4Line size={12} className="om-scenario-spin" />
               <span>{t('{count} generating', { count: pendingJobs })}</span>
             </span>
           )}
@@ -338,10 +339,10 @@ export function StepCapabilityBar({
           {allowQuickMedia && (
             <Button
               variant={quickOpen ? 'secondary' : 'ghost'}
-              size="sm"
+              size="xs"
               type="button"
               aria-expanded={quickOpen}
-              icon={<RemixIcon name="sparkling-line" size={14} />}
+              icon={<RiSparklingLine size={14} />}
               onClick={handleToggleQuick}
             >
               {t('Generate media')}
@@ -349,30 +350,30 @@ export function StepCapabilityBar({
           )}
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             type="button"
             loading={copyingMcp}
-            icon={<RemixIcon name="robot-line" size={14} />}
+            icon={<RiRobotLine size={14} />}
             onClick={() => void handleCopyMcp()}
           >
             {t('Copy MCP prompt')}
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             type="button"
-            icon={<RemixIcon name="plug-line" size={14} />}
+            icon={<RiPlugLine size={14} />}
             onClick={() => nav.openMcp()}
           >
             {t('MCP guide')}
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             type="button"
             loading={syncing}
             disabled={!run}
-            icon={<RemixIcon name="refresh-line" size={14} />}
+            icon={<RiRefreshLine size={14} />}
             onClick={() => void handleSync()}
           >
             {t('Sync')}
@@ -390,7 +391,7 @@ export function StepCapabilityBar({
               onClick={() => setModality('image')}
             >
               <span className="om-step-chip-icon" data-tone="image" aria-hidden="true">
-                <RemixIcon name="image-line" size={13} />
+                <RiImageLine size={13} />
               </span>
               <span>{t('Image')}</span>
             </FilterChip>
@@ -401,7 +402,7 @@ export function StepCapabilityBar({
               onClick={() => setModality('video')}
             >
               <span className="om-step-chip-icon" data-tone="video" aria-hidden="true">
-                <RemixIcon name="movie-line" size={13} />
+                <RiMovieLine size={13} />
               </span>
               <span>{t('Video')}</span>
             </FilterChip>
@@ -412,7 +413,7 @@ export function StepCapabilityBar({
               onClick={() => setModality('audio')}
             >
               <span className="om-step-chip-icon" data-tone="audio" aria-hidden="true">
-                <RemixIcon name="music-2-line" size={13} />
+                <RiMusic2Line size={13} />
               </span>
               <span>{t('Audio')}</span>
             </FilterChip>
@@ -454,25 +455,25 @@ export function StepCapabilityBar({
                     />
                   ) : (
                     <span className="om-step-slot-icon" data-pool-kind={item.kind} aria-hidden="true">
-                      <RemixIcon name="image-line" size={14} />
+                      <RiImageLine size={14} />
                     </span>
                   )}
                   <span className="om-step-bound-chip-label">{item.label}</span>
                   <IconButton
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     variant="ghost"
                     type="button"
                     aria-label={t('Remove {label}', { label: item.label })}
-                    icon={<RemixIcon name="close-line" size={12} />}
+                    icon={<RiCloseLine size={12} />}
                     onClick={() => setRefIds(prev => prev.filter(id => id !== item.id))}
                   />
                 </span>
               ))}
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
-                icon={<RemixIcon name="image-line" size={14} />}
+                icon={<RiImageLine size={14} />}
                 onClick={() => void handlePickReference()}
               >
                 {refItems.length > 0 ? t('Change reference image') : t('Attach reference image')}
@@ -483,7 +484,7 @@ export function StepCapabilityBar({
           {catalogFailed ? (
             <div className="om-step-inline-error">
               <span>{t('Could not load available models.')}</span>
-              <Button variant="ghost" size="sm" type="button" onClick={retryCatalog}>
+              <Button variant="ghost" size="xs" type="button" onClick={retryCatalog}>
                 {t('Retry')}
               </Button>
             </div>
@@ -493,7 +494,7 @@ export function StepCapabilityBar({
             <div className="om-step-provider-card" data-provider-setup="true" data-tone={modality}>
               <div className="om-step-provider-head">
                 <span className="om-brief-composer-icon" data-tone={modality} aria-hidden="true">
-                  <RemixIcon name="plug-line" size={16} />
+                  <RiPlugLine size={16} />
                 </span>
                 <div>
                   <strong>
@@ -511,18 +512,18 @@ export function StepCapabilityBar({
               <div className="om-step-provider-actions">
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="xs"
                   type="button"
-                  icon={<RemixIcon name="plug-line" size={14} />}
+                  icon={<RiPlugLine size={14} />}
                   onClick={() => nav.openProviders()}
                 >
                   {t('Set up a provider')}
                 </Button>
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
-                  icon={<RemixIcon name="robot-line" size={14} />}
+                  icon={<RiRobotLine size={14} />}
                   onClick={() => void handleCopyMcp()}
                 >
                   {t('Copy MCP prompt')}
@@ -548,18 +549,18 @@ export function StepCapabilityBar({
               </div>
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
-                icon={<RemixIcon name="plug-line" size={14} />}
+                icon={<RiPlugLine size={14} />}
                 onClick={() => nav.openProviders()}
               >
                 {t('Model providers')}
               </Button>
               <Button
                 variant="primary"
-                size="sm"
+                size="xs"
                 type="button"
-                icon={<RemixIcon name="sparkling-line" size={14} />}
+                icon={<RiSparklingLine size={14} />}
                 loading={generating}
                 disabled={!selectedModel || !quickPrompt.trim()}
                 onClick={() => void handleQuickGenerate()}

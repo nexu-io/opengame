@@ -3,7 +3,6 @@ import { Button } from "open-design-ui/button";
 import { PanelEmptyState } from "../ui/PanelEmptyState";
 import { useEmptyPreview } from "../nle/useEmptyPreview";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
-import { RemixIcon } from "../../icons/RemixIcons";
 import { STUDIO_FLAT_INSPECTOR_ENABLED } from "./manualEditingAvailability";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
@@ -11,6 +10,7 @@ import { Eye, Layers } from "../../icons/SystemIcons";
 import type { DomEditSelection } from "./domEditingTypes";
 import { canHideSelections } from "../../utils/timelineInspector";
 import { useTrackDesignInput } from "../../contexts/DesignPanelInputContext";
+import { RiCloseLine, RiCursorLine, RiSparklingLine } from "open-design-ui/icons";
 
 function FlatEmptyState() {
   const { t } = useI18n();
@@ -22,7 +22,7 @@ function FlatEmptyState() {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2.5 px-8 py-10 text-center">
       <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-panel-border-input bg-panel-input text-panel-text-3">
-        <RemixIcon name="cursor-line" size={20} />
+        <RiCursorLine size={20} />
       </span>
       <div className="text-[13px] font-semibold text-panel-text-0">{t("Nothing selected")}</div>
       <div className="max-w-[250px] text-[11px] leading-normal text-panel-text-3">
@@ -40,7 +40,7 @@ function FlatEmptyState() {
         </>}
         <span className="flex items-center justify-between rounded-lg border border-panel-border bg-panel-bg px-3 py-2">
           <span className="flex items-center gap-2 text-[11px] text-panel-text-2">
-            <RemixIcon name="sparkling-line" size={14} className="text-accent-ink" />
+            <RiSparklingLine size={14} className="text-accent-ink" />
             {t("Describe a change to the agent")}</span>
           <span className="rounded-sm border border-panel-border-input px-[5px] py-px font-mono text-[9px] text-panel-text-5">
             ⌘K
@@ -97,7 +97,7 @@ function FlatMultiSelectState({
           aria-label={t("Clear selection")}
           onClick={onClearSelection}
           className="flex h-[26px] w-[26px] shrink-0 items-center justify-center text-panel-text-3"
-          icon={<RemixIcon name="close-line" size={14} />}
+          icon={<RiCloseLine size={14} />}
         />
       </div>
       <div className="flex flex-col gap-1">

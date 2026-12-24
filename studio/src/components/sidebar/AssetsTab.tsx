@@ -4,7 +4,6 @@ import { AssetImportMenu } from '../../motion/AssetLibraryImport';
 import { useFileManagerContextOptional } from '../../contexts/FileManagerContext';
 import { ManualImportResults } from './ManualImportResults';
 import { filterPendingExternalImports, PendingExternalImports } from './PendingExternalImports';
-import { RemixIcon } from "../../icons/RemixIcons";
 import { clickOption, searchStarted, trackStudioClick } from "../../motion/editorTracking";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { useI18n } from "../../i18n/I18n";
@@ -33,6 +32,7 @@ import { useAssetUsageNavigation } from "./useAssetUsageNavigation";
 import { AssetCard, FontRow } from "./AssetCard";
 import { useProjectAssetManifest } from "../../hooks/useProjectAssetManifest";
 import type { FileTreeRefreshOptions } from '../../hooks/useFileTree';
+import { RiArrowDownSLine, RiArrowRightSLine, RiUpload2Line } from "open-design-ui/icons";
 
 interface AssetsTabProps {
   projectId: string;
@@ -125,7 +125,7 @@ function EmptyState({
   return (
     <div className="flex items-center justify-center h-full px-4">
       <div className="motion-panel-empty-content motion-assets-empty-drop">
-        <RemixIcon name="upload-2-line" size={18} className="text-text-off" />
+        <RiUpload2Line size={18} className="text-text-off" />
         <p className="text-[10px] text-neutral-600 text-center">{t("Drop media files here")}</p>
       </div>
     </div>
@@ -379,7 +379,7 @@ export const AssetsTab = memo(function AssetsTab({
                       return next;
                     })}
                   >
-                    <RemixIcon name={collapsedCategories.has(cat) ? "arrow-right-s-line" : "arrow-down-s-line"} size={14} />
+                    {collapsedCategories.has(cat) ? <RiArrowRightSLine size={14} /> : <RiArrowDownSLine size={14} />}
                     <span className="text-[12px] font-semibold text-panel-text-1">{t(CATEGORY_LABELS[cat])}</span>
                     <span className="text-[11px] text-panel-text-5">{categorized[cat].length}</span>
                   </Button>

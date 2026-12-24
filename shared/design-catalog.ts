@@ -491,11 +491,26 @@ function createCatalog(root: string) {
     },
 
     system(id: string): DesignSystemDetail | null {
-      if (!isDesignCatalogId(id)) return null;
-      const record = loadSystems().find(item => item.id === id);
-      const dir = record && inside(systemsDir, id);
+      if (typeof id !== 'string') return null;
+      const stripped = id.trim().replace(/^(?:catalog:|design-system:)/i, '').trim();
+      if (!stripped || stripped.includes('\0') || stripped.includes('/') || stripped.includes('\\') || stripped.includes('..')) {
+        return null;
+      }
+      const systems = loadSystems();
+      let record = isDesignCatalogId(stripped) ? systems.find(item => item.id === stripped) : undefined;
+      if (!record) {
+        const lower = stripped.toLowerCase();
+        const slugified = lower.replace(/[\s_]+/g, '-');
+        record = systems.find(item => item.id.toLowerCase() === lower || item.id.toLowerCase() === slugified);
+        if (!record) {
+          const titleMatches = systems.filter(item => item.title.trim().toLowerCase() === lower);
+          if (titleMatches.length === 1) record = titleMatches[0];
+        }
+      }
+      if (!record || !isDesignCatalogId(record.id)) return null;
+      const dir = inside(systemsDir, record.id);
       const designMd = dir ? readText(path.join(dir, 'DESIGN.md')) : null;
-      if (!record || !dir || designMd === null) return null;
+      if (!dir || designMd === null) return null;
       return { ...systemSummary(record), designMd, tokensCss: readText(path.join(dir, 'tokens.css')) };
     },
 

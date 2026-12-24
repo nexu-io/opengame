@@ -1794,7 +1794,7 @@ describe('Catalog Hono Routes (src/routes/catalog.ts)', () => {
     assert.equal(guideNotModified.status, 304);
     assert.equal(guideNotModified.headers.get('etag'), guideEtag);
     assert.equal(guideNotModified.headers.get('cache-control'), 'public, max-age=300, s-maxage=300');
-    assert.equal(guideNotModified.headers.get('vary'), 'Origin');
+    assert.equal(guideNotModified.headers.get('vary'), 'Origin, Accept-Language');
 
     const guideRedirect = await app.request('/api/template-source/motion-orbit-launch/preview.html?redirect=1');
     assert.equal(guideRedirect.status, 302);

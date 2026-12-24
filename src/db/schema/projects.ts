@@ -16,6 +16,7 @@ import {
 import { oauthClients, users, workspaces } from './auth.ts';
 
 export type ProjectType = 'natural_language' | 'template' | 'reference_video' | 'legacy';
+export type ResourceVisibility = 'private' | 'team';
 export type SessionMessageRole = 'user' | 'assistant';
 export type WorkRoundMode = 'create' | 'modify';
 export type WorkRoundState = 'authoring' | 'saved' | 'failed';
@@ -69,6 +70,8 @@ export const projects = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    ownerMemberId: varchar('owner_member_id', { length: 128 }),
+    visibility: varchar('visibility', { length: 16 }).$type<ResourceVisibility>().notNull().default('team'),
     sessionId: uuid('session_id')
       .notNull()
       .references(() => sessions.id, { onDelete: 'cascade' }),
@@ -109,6 +112,7 @@ export const projects = pgTable(
       sql`(${t.trashed} = false AND ${t.trashedAt} IS NULL) OR (${t.trashed} = true AND ${t.trashedAt} IS NOT NULL)`,
     ),
     check('chk_projects_history_seq', sql`${t.currentHistorySeq} >= 0`),
+    check('chk_projects_visibility', sql`${t.visibility} IN ('private', 'team')`),
   ],
 );
 

@@ -130,10 +130,50 @@ export function resetMediaBalanceCircuitForTests(): void {
   defaultRedisClient = null;
 }
 
-/** Returns true when a machine-readable error code represents an insufficient-balance / exhausted-credit failure. */
+/**
+ * Strict wallet-pool insufficient-balance classifier for MCP 402 recovery tracking.
+ * Excludes quota limits, past-due billing locks, signup-grant restrictions, and plan entitlements.
+ */
+export function isWalletInsufficientBalanceCode(code?: string | null): boolean {
+  const upper = (code ?? '').trim().toUpperCase();
+  if (!upper) return false;
+  if (
+    upper === 'QUOTA_EXCEEDED'
+    || upper === 'BILLING_PAST_DUE'
+    || upper.includes('QUOTA')
+    || upper.includes('PAST_DUE')
+    || upper.includes('SIGNUP_GRANT')
+    || upper.includes('ENTITLEMENT')
+    || upper.includes('PLAN_NOT_INCLUDED')
+    || upper.includes('TIER_MODEL_NOT_ENTITLED')
+    || upper.includes('TIER_REQUEST_KIND_NOT_ENTITLED')
+  ) {
+    return false;
+  }
+  return (
+    upper === 'INSUFFICIENT_BALANCE'
+    || upper === 'PAYMENT_REQUIRED'
+    || upper === 'INSUFFICIENT_FUNDS'
+    || upper === 'BALANCE_LOW'
+    || upper.includes('INSUFFICIENT_BALANCE')
+    || upper.includes('INSUFFICIENT_CREDIT')
+    || upper.includes('INSUFFICIENT_FUNDS')
+  );
+}
+
+/** Returns true when a machine-readable error code represents a wallet insufficient-balance failure (excluding signup grant or plan entitlements). */
 export function isInsufficientBalanceError(code?: string | null): boolean {
   const upper = (code ?? '').trim().toUpperCase();
   if (!upper) return false;
+  if (
+    upper.includes('SIGNUP_GRANT')
+    || upper.includes('ENTITLEMENT')
+    || upper.includes('PLAN_NOT_INCLUDED')
+    || upper.includes('TIER_MODEL_NOT_ENTITLED')
+    || upper.includes('TIER_REQUEST_KIND_NOT_ENTITLED')
+  ) {
+    return false;
+  }
   return (
     upper === 'INSUFFICIENT_BALANCE'
     || upper === 'QUOTA_EXCEEDED'
@@ -152,6 +192,7 @@ export function buildCloudBalanceLowGuidance(opts: {
   readonly entrySurface?: string;
   readonly host?: string;
   readonly entryId?: string;
+  readonly consoleUrl?: string;
 }): CloudBalanceLowGuidance {
   const entryId = opts.entryId ?? randomUUID();
   const channel = opts.entrySurface?.startsWith('mcp') ? 'mcp' : 'cloud_web';
@@ -163,6 +204,7 @@ export function buildCloudBalanceLowGuidance(opts: {
     touchpoint: 'agent_media_balance_low',
     studioId: opts.studioId ?? 'none',
     modality: opts.modality ?? 'all',
+    consoleUrl: opts.consoleUrl,
   });
   const instruction =
     `Insufficient balance to run media generation. Stop retrying immediately (do NOT resubmit automatically) and ask the user to top up at ${topupUrl} before trying again.`;

@@ -4,8 +4,8 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isSpaRoutePath } from '../../../shared/spa-routes';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { PreviewLink } from './PreviewLink';
+import { RiArrowDownSLine, RiCheckLine, RiCheckboxBlankLine, RiCheckboxCircleLine, RiFileCopyLine, RiFileTextLine, RiMarkdownLine } from 'open-design-ui/icons';
 
 type TableAlign = 'left' | 'center' | 'right';
 
@@ -314,15 +314,18 @@ function renderFileLink(
         }
       }}
     >
-      {label === undefined && <RemixIcon name={isMarkdown ? 'markdown-line' : 'file-text-line'} size={12} />}
+      {label === undefined && (isMarkdown ? <RiMarkdownLine size={12} /> : <RiFileTextLine size={12} />)}
       {displayLabel}
     </PreviewLink>
   );
 }
 
-function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
+const MAX_INLINE_NESTING_DEPTH = 4;
+
+function renderInline(text: string, opts: InlineRenderOptions, depth = 0): ReactNode[] {
+  if (depth >= MAX_INLINE_NESTING_DEPTH) return [text];
   const tokens: ReactNode[] = [];
-  const pattern = /(!\[[^\]]*\]\((?:<[^>\n]+>|[^\s)]+)\)|`[^`\n]+`|\[[^\]]+\]\((?:<[^>\n]+>|file:\/\/\/[^)\n]+|\/[^)\n]+|\.{1,2}\/[^)\n]+|[^)\s]+)\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>()]+|file:\/\/\/[^\s<>()]+|(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[A-Za-z0-9_@.-]+[\\/])*[A-Za-z0-9_@.-]+\.[a-z\d]+(?:#[A-Za-z0-9_./:-]+)?(?![A-Za-z0-9_/:?-]|\.[A-Za-z0-9_.-]))/gi;
+  const pattern = /(!\[[^\]]*\]\((?:<[^>\n]+>|[^\s)]+)\)|`[^`\n]+`|\[[^\]]+\]\((?:<[^>\n]+>|file:\/\/\/[^)\n]+|\/[^)\n]+|\.{1,2}\/[^)\n]+|[^)\s]+)\)|\*\*(?:[^*\n]|\*(?!\*))+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>()]+|file:\/\/\/[^\s<>()]+|(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[A-Za-z0-9_@.-]+[\\/])*[A-Za-z0-9_@.-]+\.[a-z\d]+(?:#[A-Za-z0-9_./:-]+)?(?![A-Za-z0-9_/:?-]|\.[A-Za-z0-9_.-]))/gi;
   let last = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -355,11 +358,11 @@ function renderInline(text: string, opts: InlineRenderOptions): ReactNode[] {
         tokens.push(<code key={key++} className="om-sa-inline-code">{inner}</code>);
       }
     } else if (full.startsWith('**')) {
-      tokens.push(<strong key={key++}>{full.slice(2, -2)}</strong>);
+      tokens.push(<strong key={key++}>{renderInline(full.slice(2, -2), opts, depth + 1)}</strong>);
     } else if (full.startsWith('~~')) {
-      tokens.push(<del key={key++} className="om-sa-md-del">{full.slice(2, -2)}</del>);
+      tokens.push(<del key={key++} className="om-sa-md-del">{renderInline(full.slice(2, -2), opts, depth + 1)}</del>);
     } else if (full.startsWith('*')) {
-      tokens.push(<em key={key++}>{full.slice(1, -1)}</em>);
+      tokens.push(<em key={key++}>{renderInline(full.slice(1, -1), opts, depth + 1)}</em>);
     } else if (full.startsWith('[')) {
       const labelEnd = full.indexOf('](');
       const label = full.slice(1, labelEnd);
@@ -519,7 +522,7 @@ function MarkdownCodeBlock({
               >
                 <span>{t('Collapse')}</span>
                 <span className="om-sa-code-card-chevron" data-open aria-hidden="true">
-                  <RemixIcon name="arrow-down-s-line" size={14} />
+                  <RiArrowDownSLine size={14} />
                 </span>
               </Button>
             )}
@@ -533,7 +536,7 @@ function MarkdownCodeBlock({
                 aria-label={copyLabel}
                 title={copyLabel}
                 onClick={handleCopy}
-                icon={<RemixIcon name={copied ? 'check-line' : 'file-copy-line'} size={14} />}
+                icon={(copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />)}
               />
             )}
           </div>
@@ -562,7 +565,7 @@ function MarkdownCodeBlock({
           <span className="om-sa-code-card-cta">
             <span>{t('Expand')}</span>
             <span className="om-sa-code-card-chevron" aria-hidden="true">
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </span>
           </span>
         </Button>
@@ -670,7 +673,7 @@ export function SimpleMarkdown({
                 <li key={i} className={item.checked !== undefined ? 'om-sa-md-task' : undefined}>
                   {item.checked !== undefined && (
                     <span className="om-sa-md-task-box" data-checked={item.checked || undefined} aria-hidden="true">
-                      <RemixIcon name={item.checked ? 'checkbox-circle-line' : 'checkbox-blank-line'} size={14} />
+                      {item.checked ? <RiCheckboxCircleLine size={14} /> : <RiCheckboxBlankLine size={14} />}
                     </span>
                   )}
                   <span>{renderInline(item.text, inlineOpts)}</span>

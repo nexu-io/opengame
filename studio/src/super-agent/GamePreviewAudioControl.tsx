@@ -37,7 +37,7 @@ export function GamePreviewAudioControl({ muted, volume, onToggleMute, onChangeV
       aria-label={t('Preview volume')}
       className="om-sa-game-audio-popover"
       trigger={
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button om-sa-game-audio-btn"
           data-muted={silent || undefined}
@@ -49,7 +49,7 @@ export function GamePreviewAudioControl({ muted, volume, onToggleMute, onChangeV
       }
     >
       <div className="om-sa-game-audio-controls">
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button om-sa-game-audio-inner-btn"
           data-muted={silent || undefined}

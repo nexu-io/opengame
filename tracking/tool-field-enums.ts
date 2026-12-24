@@ -349,6 +349,7 @@ export const invalidFields = [
   'skillId',
   // OpenDesign Kernel v2 input fields (kept in sync with shared/opendesign-kernel-tools.ts via unit test)
   'studio', 'kind', 'verifier', 'surface', 'kitId', 'catalogId', 'dimension', 'command', 'length',
+  'canvasId', 'storyId', 'nodeId', 'aspectRatio',
   'params', 'params.subAction', 'params.delayMs', 'params.waitForReadyMs', 'params.requireSelfTests', 'params.expectedRevision',
   'params.expectedVersionId', 'params.versionId', 'params.commentId', 'params.expectedCommentRevision',
   'params.text', 'params.status', 'params.anchor', 'params.format', 'params.outputPath', 'params.actions',

@@ -40,6 +40,50 @@ RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
   && npm run build:observability
 
 # -----------------------------------------------------------------------------
+# Stage 1b: opentv-studio-build — static /opentv-app/* SPA assets only
+# (physically isolated from services/opentv-api; backend runs as its own service)
+# -----------------------------------------------------------------------------
+FROM node:24-bookworm-slim AS opentv-studio-build
+WORKDIR /workspace
+COPY packages/opentv-contracts/package.json packages/opentv-contracts/
+COPY packages/opentv-shared/package.json packages/opentv-shared/
+COPY packages/opentv-studio/package.json packages/opentv-studio/package-lock.json packages/opentv-studio/
+WORKDIR /workspace/packages/opentv-studio
+RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false \
+    --mount=type=cache,target=/root/.npm \
+    OPENTV_SKIP_YTDLP_DOWNLOAD=1 \
+    sh -c 'if [ -n "${OPENGAME_NPM_REGISTRY:-}" ]; then \
+      env "npm_config_@powerformer-internal:registry=${OPENGAME_NPM_REGISTRY}" \
+        npm ci --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    else \
+      npm ci --omit-lockfile-registry-resolved --no-audit --no-fund; \
+    fi'
+WORKDIR /workspace
+COPY packages/observability packages/observability
+COPY packages/opentv-contracts packages/opentv-contracts
+COPY packages/opentv-shared packages/opentv-shared
+COPY tracking/package.json tracking/
+COPY tracking/v2/policy-rejection.ts tracking/v2/
+COPY shared/public-base.ts shared/public-base.ts
+COPY shared/tv-route.ts shared/tv-route.ts
+COPY packages/opentv-studio packages/opentv-studio
+WORKDIR /workspace/packages/opentv-studio
+ARG STUDIO_SOURCEMAP=false
+ARG SENTRY_DEBUG_IDS=
+RUN ln -s /workspace/packages/opentv-studio/node_modules /workspace/node_modules \
+  && STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
+     SENTRY_DEBUG_IDS="${SENTRY_DEBUG_IDS}" \
+     OPENTV_WEB_BASE=/opentv-app/ \
+     ./node_modules/.bin/vite build --config web/vite.config.ts \
+  && rm -rf /workspace/opentv-prod-dist /workspace/opentv-sourcemaps \
+  && cp -a web/dist /workspace/opentv-prod-dist \
+  && find /workspace/opentv-prod-dist -type f -name '*.map' -delete \
+  && mkdir -p /workspace/opentv-sourcemaps \
+  && if [ -d web/dist/assets ]; then \
+       find web/dist/assets -maxdepth 1 -type f \( -name '*.js' -o -name '*.js.map' \) -exec cp -p {} /workspace/opentv-sourcemaps/ \; ; \
+     fi
+
+# -----------------------------------------------------------------------------
 # Stage 2: fonts-catalog — deterministic font catalog baked identically into
 # BOTH `api` and `worker-render` so preview and export typography match 100%,
 # while keeping `api` strictly free of Chromium and FFmpeg binaries.
@@ -108,6 +152,8 @@ COPY packages/opengame-sdk/ ./packages/opengame-sdk/
 COPY packages/edit-core/ ./packages/edit-core/
 COPY packages/motion-package/ ./packages/motion-package/
 COPY packages/observability/ ./packages/observability/
+COPY packages/opendesign-contracts/ ./packages/opendesign-contracts/
+COPY packages/opentv-contracts/ ./packages/opentv-contracts/
 COPY templates/compositions/ ./templates/compositions/
 COPY templates/index.html ./templates/index.html
 COPY web/ ./web/
@@ -175,28 +221,42 @@ COPY --from=deps-build /app/web/inline-video.html ./web/inline-video.html
 COPY --from=deps-build /app/mcp-ui/template-recommendations/build ./mcp-ui/template-recommendations/build
 COPY --from=deps-build /app/tracking/dist ./tracking/dist
 COPY --from=deps-build /app/packages/observability/dist ./packages/observability/dist
+COPY --from=opentv-studio-build /workspace/opentv-prod-dist ./packages/opentv-studio/web/dist
 
 ARG APP_PRODUCT
 ARG APP_COMMIT=
+ARG GIT_SHA=
+ARG SOURCE_SHA=
+ARG ORBIT_SOURCE_SHA=
 ENV APP_PRODUCT=${APP_PRODUCT}
 # Bake build commit metadata into shared/build-info.json so K8s deployments with empty
-# APP_COMMIT ConfigMap entries still emit the real 7-char release commit in Tracking v2.
-RUN if [ -n "${APP_COMMIT}" ]; then \
-      node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "${APP_COMMIT}"; \
-    fi
+# APP_COMMIT ConfigMap entries still emit the real 7-char release commit in Tracking v2
+# and /api/health + /api/version. Falls back to the detached .git/HEAD kept by .dockerignore.
+RUN --mount=type=bind,target=/source \
+    SHA="${APP_COMMIT:-${GIT_SHA:-${SOURCE_SHA:-${ORBIT_SOURCE_SHA:-}}}}"; \
+    if [ -z "$SHA" ] && [ -f /source/.git/HEAD ]; then \
+      SHA="$(cat /source/.git/HEAD | tr -d '\r\n')"; \
+    fi; \
+    node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7), ...(c.length >= 12 ? { fullCommit: c.slice(0, 12) } : {}) }) + '\n');" "$SHA"
 
 # -----------------------------------------------------------------------------
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
 # -----------------------------------------------------------------------------
 FROM prod-base AS api
+# Re-declare commit build args so BuildKit exposes them in this stage for build-web-sentry.mjs.
+ARG APP_COMMIT=
+ARG GIT_SHA=
+ARG SOURCE_SHA=
+ARG ORBIT_SOURCE_SHA=
 # The managed public endpoint is restricted to first-party cloud origins.
 # Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
 ARG OPENGAME_SENTRY_DSN=managed
 ARG MANAGED_WEB_DSN=https://fbf1a6b5b39198cdf97edb229e50d43e@o4507205453414400.ingest.us.sentry.io/4512643265396736
 ARG OPENGAME_SENTRY_ENVIRONMENT=
 RUN --mount=type=bind,target=/source \
+    SHA="${APP_COMMIT:-${GIT_SHA:-${SOURCE_SHA:-${ORBIT_SOURCE_SHA:-}}}}"; \
     if [ "$APP_PRODUCT" = opengame ]; then \
-      node /source/deploy/build-web-sentry.mjs "$OPENGAME_SENTRY_DSN" "$OPENGAME_SENTRY_ENVIRONMENT" "$APP_COMMIT" "$MANAGED_WEB_DSN"; \
+      node /source/deploy/build-web-sentry.mjs "$OPENGAME_SENTRY_DSN" "$OPENGAME_SENTRY_ENVIRONMENT" "$SHA" "$MANAGED_WEB_DSN"; \
     fi
 COPY --chown=node:node template-library/ ./template-library/
 COPY --from=fonts-catalog --chown=node:node /app/fonts /app/fonts
@@ -305,9 +365,16 @@ ENTRYPOINT ["tini", "--"]
 CMD ["node", "--experimental-strip-types", "scripts/sync-catalog-cas.ts"]
 
 # -----------------------------------------------------------------------------
-# Target 5: studio-sourcemaps — scratch export stage for CI Sentry uploads.
-# Build alongside `api` with `--build-arg STUDIO_SOURCEMAP=hidden` and export via
-# `--target studio-sourcemaps --output type=local,dest=./dist/studio-sourcemaps`.
+# Target 5: studio-sourcemaps — scratch export stage for Studio-only Sentry uploads (legacy).
 # -----------------------------------------------------------------------------
 FROM scratch AS studio-sourcemaps
 COPY --from=deps-build /app/studio-sourcemaps/ /
+
+# -----------------------------------------------------------------------------
+# Target 6: web-sourcemaps — unified scratch export stage for BOTH Studio (`/editor-assets/`)
+# and OpenTV (`/opentv-app/assets/`) hidden sourcemaps + Debug ID bundles.
+# Upload with: `sentry-cli sourcemaps upload --url-prefix "~" ./dist/web-sourcemaps`.
+# -----------------------------------------------------------------------------
+FROM scratch AS web-sourcemaps
+COPY --from=deps-build /app/studio-sourcemaps/ /editor-assets/
+COPY --from=opentv-studio-build /workspace/opentv-sourcemaps/ /opentv-app/assets/
