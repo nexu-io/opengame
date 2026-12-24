@@ -27,6 +27,7 @@ export interface WorkflowActionContext {
   refreshRemoteCanvas: (projectId: string, canvasId: string, discard?: boolean) => void;
   hasUnsavedChanges: (key?: string) => boolean;
   flushBeforeMutation: (projectId: string, canvasId: string, saveCurrent?: boolean) => Promise<boolean>;
+  confirmCloudRun: (runId: string) => void;
   updateJob: (job: WorkflowJob, expired?: boolean) => void;
   mergeJobsSnapshot?: (projectId: string, jobs: WorkflowJob[]) => void;
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
@@ -163,6 +164,7 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
         quoteBatch: (projectId, batch, signal, approve) =>
           api.quoteBatch(projectId, batch, signal, approve),
         listJobs: (projectId) => api.listJobs(projectId),
+        confirmCloudRun: ctx.confirmCloudRun,
         updateJob: (job) => ctx.updateJob(job),
         replaceJobsSnapshot: ctx.mergeJobsSnapshot,
       },

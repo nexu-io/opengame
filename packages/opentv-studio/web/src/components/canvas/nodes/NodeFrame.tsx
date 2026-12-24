@@ -1,3 +1,4 @@
+import { cloudErrorCode, failureMessage, nodeActionCode, nodeKey } from '@/store/cloudFailures';
 import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
@@ -79,10 +80,24 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   children,
 }) => {
   const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
+  const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
+  const locale = useAppStore((s) => s.locale);
+  // The graph can lag a retry or arrive before the first job snapshot.
+  const cloud = isCloud();
+  const latest = outcome ?? safeData;
+  const failure = cloud && latest.status === 'error' ? latest : undefined;
+  const cloudError = failure && failureMessage(failure, locale);
   data = safeData;
+  if (failure) {
+    data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
+  } else if (cloud && (safeData.status === 'error' || safeData.errorCode || safeData.errorMessage)) {
+    const status = outcome?.status;
+    data = { ...safeData, errorCode: undefined, errorMessage: undefined,
+      status: safeData.status !== 'error' ? safeData.status
+        : status === 'running' || status === 'queued' || status === 'completed' ? status : 'idle' };
+  }
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
-  const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const activeCanvas = useAppStore((s) =>
     s.activeProjectId && s.activeCanvasId
@@ -224,13 +239,14 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const tierFailure = effectiveErrorCode === 'tier_limit_exceeded';
   const currentPlan = useAppStore(s => tierFailure && s.accountStatus?.signedIn ? planLabel(s) : undefined);
   const showTierUpgrade = currentPlan && !isPaidMultimodalPlan(currentPlan);
-  const errorMessage = tierFailure
+  const errorMessage = cloudError ?? (tierFailure
     ? membership[locale].tierFailure
     : nodeTaskState.failedJob
       ? nodeTaskState.errorMessage
-      : mediaLimitMessage(effectiveErrorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
+      : mediaLimitMessage(effectiveErrorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
   const rejectedInput = isError && !effectiveErrorCode && (nodeType === 'video' || nodeType === 'image') &&
-    !!errorMessage && isContentSafetyError(errorMessage);
+    (failure ? cloudErrorCode(failure) === 'input_policy_rejected'
+      : !!errorMessage && isContentSafetyError(errorMessage));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));
@@ -641,7 +657,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         const isOtherWorkspaceTierFailure =
           effectiveErrorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(effectiveErrorCode, isZh);
-        const displayError =
+        const displayError = cloudError ?? (
           effectiveErrorCode === 'auth_expired'
             ? errorSummary
             : isOtherWorkspaceTierFailure
@@ -652,7 +668,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                   formatUserError(errorMessage || errorSummary, locale, {
                     errorCode: effectiveErrorCode, batchWarning: !!batchWarning,
                     context: 'node',
-                  });
+                  }));
         return (
         <div
           role="alert"

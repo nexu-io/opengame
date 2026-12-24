@@ -65,6 +65,31 @@ export function filterVisibleCategories<T extends { id: string }>(
   );
 }
 
+/**
+ * Selects the authoritative template catalog for the Featured wall & search view (OPEND-8875):
+ * when Prism publishes cloud templates, keep Prism first while preserving deduped official
+ * built-in workflow templates so built-in story keywords (e.g. Neon Rain / Cyber Chang'an) remain
+ * searchable on `/featured` without appending legacy repository fallbacks.
+ */
+export function selectFeaturedCatalogTemplates<
+  T extends { id: string; source?: string; builtin?: boolean },
+>(
+  templates: readonly T[],
+): { mode: 'catalog'; items: T[] } | { mode: 'fallback'; repoExtra: T[] } {
+  const prism = templates.filter((tpl) => tpl.source === 'prism');
+  if (prism.length > 0) {
+    const seen = new Set(prism.map((tpl) => tpl.id));
+    const builtin = templates.filter(
+      (tpl) => (tpl.source === 'builtin' || tpl.builtin === true) && !seen.has(tpl.id),
+    );
+    return { mode: 'catalog', items: [...prism, ...builtin] };
+  }
+  return {
+    mode: 'fallback',
+    repoExtra: templates.filter((tpl) => tpl.source === 'repository'),
+  };
+}
+
 const STRAY_TEMPLATE_TEXT_CHARS_RE = /[\uFFFC\uFEFF\u200B\u200C\u2060\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]+/g;
 
 /**

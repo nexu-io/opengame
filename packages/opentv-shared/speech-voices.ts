@@ -195,3 +195,114 @@ export function castVoices(model: string, speakers: Speaker[]): Map<string, stri
   }
   return result;
 }
+
+/** Semantic voice aliases accepted in canvas nodes and reconciled dynamically against live AMR catalogs. */
+export const SEMANTIC_VOICE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
+  narrator_elder: ['elder', 'old', 'story', 'narrator', 'shushu', 'laoren', 'zh_male', 'male'],
+  male_deep: ['deep', 'low', 'villain', 'boss', 'bass', 'haishen', 'zh_male', 'male'],
+  male_warm: ['warm', 'calm', 'gentle', 'zh_male', 'male'],
+  female_young: ['girl', 'young', 'vv', 'zh_female', 'female'],
+  female_warm: ['warm', 'soft', 'gentle', 'zh_female', 'female'],
+  narrator_en: ['en_male', 'en_female', 'narrator', 'en', 'adam', 'josh', 'rachel'],
+  male_en: ['en_male', 'adam', 'josh', 'antoni', 'male'],
+  female_en: ['en_female', 'rachel', 'bella', 'elli', 'female'],
+};
+
+interface SpeechVoiceTraits {
+  language?: string;
+  gender?: 'female' | 'male';
+}
+
+function inferSpeechVoiceTraits(voiceId: string): SpeechVoiceTraits {
+  const trimmed = voiceId.trim();
+  if (!trimmed) return {};
+  const langMatch = /^(zh|en|ja|ko)[_-]/i.exec(trimmed);
+  const language = langMatch?.[1]?.toLowerCase();
+  const tokenGenderMatch = /(?:^|[_-])(female|male)(?:[_-]|$)/i.exec(trimmed);
+  if (tokenGenderMatch) {
+    return {
+      ...(language ? { language } : {}),
+      gender: tokenGenderMatch[1].toLowerCase() === 'female' ? 'female' : 'male',
+    };
+  }
+  const eleven = getElevenLabsPresetVoices().get(trimmed);
+  if (eleven) {
+    return {
+      ...(language ? { language } : {}),
+      ...(eleven[1] === 'f' ? { gender: 'female' } : eleven[1] === 'm' ? { gender: 'male' } : {}),
+    };
+  }
+  const preset = presets.find(p => p.value === trimmed || p.label.toLowerCase() === trimmed.toLowerCase());
+  if (preset) {
+    return {
+      ...(language ? { language } : {}),
+      gender: preset.gender,
+    };
+  }
+  return language ? { language } : {};
+}
+
+function voiceMatchesHint(voiceId: string, hint: string): boolean {
+  const lowerVoice = voiceId.toLowerCase();
+  const lowerHint = hint.toLowerCase();
+  if (lowerHint === 'male' || lowerHint === 'female') {
+    return inferSpeechVoiceTraits(voiceId).gender === lowerHint;
+  }
+  if (lowerHint === 'zh_male' || lowerHint === 'zh_female' || lowerHint === 'en_male' || lowerHint === 'en_female') {
+    const [lang, gender] = lowerHint.split('_');
+    const traits = inferSpeechVoiceTraits(voiceId);
+    return traits.language === lang && traits.gender === gender;
+  }
+  if (lowerHint === 'en' || lowerHint === 'zh') {
+    return inferSpeechVoiceTraits(voiceId).language === lowerHint;
+  }
+  const eleven = getElevenLabsPresetVoices().get(voiceId);
+  if (eleven && eleven[0].toLowerCase() === lowerHint) return true;
+  return lowerVoice.includes(lowerHint);
+}
+
+/**
+ * Reconciles a requested TTS voice ID against a live model's authorized voice catalog.
+ * Exact hits pass through unchanged; stale IDs, semantic aliases, and cross-provider presets
+ * are mapped to the closest live voice preserving language and gender traits.
+ */
+export function reconcileSpeechVoiceForCatalog(
+  requestedVoice: unknown,
+  catalogVoices: readonly string[],
+  defaultVoice?: string,
+): string | undefined {
+  if (!catalogVoices.length) return undefined;
+  const requested = typeof requestedVoice === 'string' ? requestedVoice.trim() : '';
+  if (requested && catalogVoices.includes(requested)) return requested;
+
+  if (requested) {
+    const semanticHints = SEMANTIC_VOICE_KEYWORDS[requested.toLowerCase()];
+    if (semanticHints) {
+      for (const hint of semanticHints) {
+        const matched = catalogVoices.find(voice => voiceMatchesHint(voice, hint));
+        if (matched) return matched;
+      }
+    }
+
+    const wanted = inferSpeechVoiceTraits(requested);
+    if (wanted.language && wanted.gender) {
+      const exactBoth = catalogVoices.find(voice => {
+        const traits = inferSpeechVoiceTraits(voice);
+        return traits.language === wanted.language && traits.gender === wanted.gender;
+      });
+      if (exactBoth) return exactBoth;
+    }
+    if (wanted.gender) {
+      const byGender = catalogVoices.find(voice => inferSpeechVoiceTraits(voice).gender === wanted.gender);
+      if (byGender) return byGender;
+    }
+    if (wanted.language) {
+      const byLang = catalogVoices.find(voice => inferSpeechVoiceTraits(voice).language === wanted.language);
+      if (byLang) return byLang;
+    }
+  }
+
+  const trimmedDefault = defaultVoice?.trim();
+  if (trimmedDefault && catalogVoices.includes(trimmedDefault)) return trimmedDefault;
+  return catalogVoices[0];
+}

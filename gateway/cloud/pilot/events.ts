@@ -27,6 +27,7 @@ import {
   isInsufficientBalanceToolFailure,
   isTvWriteToolCall,
   normalizePilotToolName,
+  tvDisplayOutput,
   SHELL_PROGRESS_TOOLS,
 } from './tv-policy.ts';
 
@@ -829,7 +830,8 @@ export function createPilotEventTranslator(
     lastMediaProgressSig.delete(event.callId);
     // Pilot's result text is the tool's full output; the conversation shows it as the card's Output and reads
     // it the same way as a local runtime's result.
-    const output = toolOutput(event.text);
+    const displayText = tvDisplayOutput(event.name, event.text, args?.studio === 'tv');
+    const output = toolOutput(displayText);
     const ok = event.outcome === 'ok';
     const blocked = mediaPolicyBlock(event, output);
     if (ok && event.name === 'opendesign_project_write' && args?.studio === 'game') {
@@ -863,7 +865,7 @@ export function createPilotEventTranslator(
       }
     }
     const hasStructuredOutput = output !== null && typeof output === 'object';
-    const plainSummary = !hasStructuredOutput && event.text.trim() ? clip(event.text) : undefined;
+    const plainSummary = !hasStructuredOutput && displayText.trim() ? clip(displayText) : undefined;
     await sink({
       type: 'tool.finished',
       callId: event.callId,

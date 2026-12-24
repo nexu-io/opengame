@@ -298,6 +298,7 @@ export async function writeNodeFailure(
   job: string,
   errorCode: string | null,
   errorMessage: string | null,
+  seq: string,
 ): Promise<{ projectId: string; canvasId: string } | undefined> {
   const { rows: [row] } = await cx.query<{ project_id: string; canvas_id: string; node_id: string }>(
     `SELECT r.project_id, r.canvas_id, j.node_id
@@ -322,8 +323,9 @@ export async function writeNodeFailure(
          'errorMessage', $6::text,
          'lastJobId', $7::text
        ))
-     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3`,
-    [ws, project, canvas, node, code, message, job],
+     FROM target t WHERE c.workspace_id=$1 AND c.project_id=$2 AND c.canvas_id=$3
+       AND $8::bigint >= COALESCE((t.data->>'activeOrderSeq')::bigint,0)`,
+    [ws, project, canvas, node, code, message, job, seq],
   );
   return updated.rowCount ? { projectId: project, canvasId: canvas } : undefined;
 }

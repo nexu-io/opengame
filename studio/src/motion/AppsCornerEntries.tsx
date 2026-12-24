@@ -6,23 +6,14 @@ import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { CommunityLink, useCommunityLink } from './CommunityLink';
-import { GitHubLink } from './GitHubLink';
+import { useCommunityLink } from './CommunityLink';
 import type { CreativePage } from './exploreTracking';
 import { FeedbackPopover } from './FeedbackPopover';
 import { PricingEntry } from './PricingEntry';
 import { trackV2ElementClicked } from './trackingV2';
 import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
-import { RiBookOpenLine, RiChat1Line, RiDownload2Line, RiExternalLinkLine, RiQuestionLine, RiBuildingLine } from 'open-design-ui/icons';
-
-function detectDesktopOs(): 'mac' | 'windows' | 'other' {
-  if (typeof navigator === 'undefined') return 'other';
-  const ua = `${navigator.userAgent} ${navigator.platform ?? ''}`.toLowerCase();
-  if (ua.includes('mac')) return 'mac';
-  if (ua.includes('win')) return 'windows';
-  return 'other';
-}
+import { RiBookOpenLine, RiChat1Line, RiExternalLinkLine, RiQuestionLine, RiBuildingLine } from 'open-design-ui/icons';
 
 export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage }) {
   const { locale, t } = useI18n();
@@ -72,56 +63,6 @@ export function StageTopRightBar({
       <PricingEntry trackingPage={trackingPage} layout="header" />
       {children}
     </div>
-  );
-}
-
-/** Bottom-left permanent sidebar utility button for downloading the Mac/Windows desktop app. */
-function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: CreativePage }) {
-  const { locale, t } = useI18n();
-  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
-  if (isDesktopApp()) return null;
-
-  const os = detectDesktopOs();
-  const label = os === 'mac'
-    ? t('Download for Mac')
-    : os === 'windows'
-      ? t('Download for Windows')
-      : t('Download Desktop');
-  const href = openDesignLocalizedUrl(locale, '/download/');
-
-  return (
-    <a
-      className={styles.sidebarDownloadLink}
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid="sidebar-download-desktop"
-      onClick={() => {
-        trackV2ElementClicked({
-          page: routeCtx.page,
-          ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-          area: 'sidebar',
-          element: 'nav_item',
-          nav_target: 'download_desktop',
-        });
-      }}
-    >
-      <RiDownload2Line size={16} aria-hidden="true" />
-      <span>{label}</span>
-    </a>
-  );
-}
-
-export function SidebarFooterLinks({ trackingPage, showHelp }: { trackingPage: CreativePage; showHelp: boolean }) {
-  return (
-    <>
-      {showHelp && <HelpMenu inDrawer />}
-      <SidebarDownloadDesktopLink trackingPage={trackingPage} />
-      <div className="om-app-sidebar-links">
-        <CommunityLink />
-        <GitHubLink />
-      </div>
-    </>
   );
 }
 

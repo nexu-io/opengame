@@ -113,7 +113,7 @@ import { matchLanguage, systemLocale, type LanguagePreference, type Locale } fro
 import { getTranslations } from '../i18n';
 import { getScriptToAnchorViolation } from '../components/canvas/canvasGuardrails';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
-import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
+import { buildSettingsPath, buildWorkspacePath, homeTabToPath, parseWorkspacePath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
 import { parseOpenTvHookId, parseTrackingUuid, type OpenTvHookId } from '@shared/tracking-config';
 import {
@@ -131,6 +131,9 @@ import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors, RunInputFocus } from './runPreflight';
+import type { CloudJob } from '../api/cloudJobs';
+import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
+import { cloudEn, cloudZh } from '../i18n/cloud';
 import { mergeJobSnapshot, mergeJobUpdate } from './taskQueueEngine';
 import type { WorkflowActionContext } from './workflowActions';
 
@@ -202,6 +205,7 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   message: string;
   billing?: LinkBilling;
+  canvasFailure?: { key: string; id: string }[];
 }
 
 function parseLinkBilling(raw: unknown): LinkBilling | undefined {
@@ -803,6 +807,7 @@ export interface AppState extends ConfirmationState {
   pendingAgentMention: MentionItem | null;
   filePreview: { projectId: string; path: string; line?: number } | null;
   jobs: WorkflowJob[];
+  cloudOutcomes: Map<string, CloudJob>;
   mcpConfig: McpConfigResponse | null;
   templates: WorkflowTemplate[];
   usageAnalytics: UsageAnalyticsSummary | null;
@@ -1122,6 +1127,7 @@ export interface AppState extends ConfirmationState {
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
   dismissToast: (id: string) => void;
   clearToasts: () => void;
+  syncToastRoute: (pathname: string) => void;
   markCheckoutOutbound: (plan?: typeof planCheckout) => void;
   clearSessionExpired: () => void;
   syncAccountOnReturn: (fromOtherTab?: boolean) => Promise<void>;
@@ -1683,14 +1689,64 @@ function createAppStore(
   }
 
   function mergeJobsSnapshot(projectId: string, incomingJobs: WorkflowJob[]) {
+    applyCloudJobs(incomingJobs);
     store.setState(state => ({
       jobs: mergeJobSnapshot(state.jobs, projectId, incomingJobs),
     }));
   }
 
+  // Closing a tab activates the next project before React Router commits its URL.
+  // Wait for both the active canvas and the mounted route before consuming a notice.
+  let toastRoute: ReturnType<typeof parseWorkspacePath> | undefined;
+  const receive = isCloud() && cloudFailures(cloudScope()!.id, signal, jobs => {
+    const state = store.getState();
+    if (state.route !== 'workspace' || state.viewMode !== 'canvas') return;
+    if (toastRoute !== undefined && (toastRoute?.viewMode !== 'canvas' ||
+        toastRoute.projectId !== state.activeProjectId ||
+        toastRoute.canvasId !== state.activeCanvasId)) return;
+    if (state.activeProjectId !== jobs[0].projectId || state.activeCanvasId !== jobs[0].canvasId) return;
+    const current = jobs.filter(job =>
+      state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
+    if (!current.length) return false;
+    const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
+    showToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error', undefined,
+      current.map(job => ({ key: nodeKey(job.projectId, job.canvasId, job.nodeId!), id: job.id })));
+    return true;
+  });
+
+  function applyCloudJobs(jobs: WorkflowJob[], live = false) {
+    if (!receive || signal.aborted) return;
+    const state = store.getState();
+    const outcomes = new Map(state.cloudOutcomes);
+    let changed = false;
+    for (const [key, job] of latestNodeJobs(jobs)) {
+      if (job.projectId !== state.activeProjectId) continue;
+      if (receive(outcomes.get(key), job, live)) {
+        outcomes.set(key, job);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    store.setState({ cloudOutcomes: outcomes });
+    // A batch notice remains relevant until every failed node has a newer job.
+    for (const toast of state.toasts) {
+      if (toast.canvasFailure?.every(({ key, id }) => outcomes.get(key)?.id !== id)) state.dismissToast(toast.id);
+    }
+  }
+
   observeJobs(updateJob);
 
   const toastTimers = new Map<string, number>();
+  function showToast(displayMessage: string, kind: ToastItem['kind'], billing?: LinkBilling, canvasFailure?: ToastItem['canvasFailure']) {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const previous = store.getState().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
+    if (previous) store.getState().dismissToast(previous.id);
+    store.setState((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing, canvasFailure }] }));
+    if (billing) return;
+    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
+    toastTimers.set(id, window.setTimeout(() => store.getState().dismissToast(id), duration));
+  }
+
   signal.addEventListener('abort', () => {
     accountLifetime.abort();
     setupLifetime.abort();
@@ -1797,6 +1853,7 @@ function createAppStore(
   pendingAgentMention: null,
   filePreview: null,
   jobs: [],
+  cloudOutcomes: new Map(),
   mcpConfig: null,
   templates: [],
   usageAnalytics: null,
@@ -2217,6 +2274,7 @@ function createAppStore(
       canRedo: nextKey ? (state.historyFuture[nextKey]?.length ?? 0) > 0 : false,
       viewMode: 'canvas',
     });
+    if (isCloud()) void get().refreshProjectJobs(nextActive);
     return { wasActive, nextProjectId: nextActive, nextCanvasId };
   },
 
@@ -5196,19 +5254,19 @@ function createAppStore(
     if (shouldFormat && displayMessage !== message) {
       console.warn('[OpenTV error]', message);
     }
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const previous = get().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
-    if (previous) get().dismissToast(previous.id);
-    set((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing }] }));
-    if (billing) return;
-    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
-    toastTimers.set(id, window.setTimeout(() => get().dismissToast(id), duration));
+    showToast(displayMessage, kind, billing);
   },
 
   dismissToast: (id) => {
     window.clearTimeout(toastTimers.get(id));
     toastTimers.delete(id);
     set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
+  },
+
+  syncToastRoute: pathname => {
+    toastRoute = parseWorkspacePath(pathname);
+    get().clearToasts();
+    if (receive) receive.revisit();
   },
 
   clearToasts: () => {
@@ -5296,6 +5354,7 @@ function createAppStore(
 
     if (event.type === 'job:progress' && event.payload?.job) {
       const job = event.payload.job as WorkflowJob;
+      applyCloudJobs([job], true);
       updateJob(job);
       if (job.status === 'completed' || job.status === 'error' || job.status === 'waiting') {
         if (!isCloud() && job.status === 'completed' && get().accountStatus?.signedIn) {
@@ -5464,6 +5523,11 @@ function createAppStore(
 }));
 
   store.subscribe((state, previous) => {
+    if (receive && (state.activeCanvasId !== previous.activeCanvasId || state.activeProjectId !== previous.activeProjectId ||
+        state.route !== previous.route || state.viewMode !== previous.viewMode)) {
+      for (const toast of state.toasts) if (toast.canvasFailure) state.dismissToast(toast.id);
+      receive.revisit();
+    }
     if (state.workflowErrors) {
       const { canvas } = state.workflowErrors;
       const key = canvasKey(canvas.projectId, canvas.id);
@@ -5527,6 +5591,7 @@ function createAppStore(
     hasUnsavedChanges,
     flushBeforeMutation,
     updateJob,
+    confirmCloudRun: runId => { if (receive) receive.confirmed(runId); },
     mergeJobsSnapshot,
     workspaceFailure,
   };

@@ -25,6 +25,7 @@ export interface Ticket {
 }
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
+  publishFailure?: (ticket: Ticket) => Promise<void>;
   recordFailure?: (key: string, code: string) => Promise<unknown>;
   media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & SourceInfo }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
@@ -52,12 +53,12 @@ export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: str
   return { ...job, workspaceId: ws, jobId, sessionHash: digest(cookie) };
 }
 
-export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string) {
+export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string, publish?: Services['publishFailure']) {
   const { workspaceId: ws, jobId, runId, analysisId } = ticket;
   const safeCode = adaptErrorCode(errorCode) ?? null;
   const diagnostic = safeCode && detail && ticket.kind === 'adapt_analyze'
     ? parseMediaFailure(safeCode + '|' + detail).detail : undefined;
-  await transaction(db, async tx => {
+  const committed = await transaction(db, async tx => {
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
       THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code),
       error_message=CASE WHEN status='cancelling' THEN NULL ELSE $4 END
@@ -67,7 +68,9 @@ export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detai
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
       AND status='queued'`, [ws, runId, analysisId, row.status]);
+    return row.status === 'failed';
   });
+  if (committed && publish) await tryHint(() => publish(ticket));
 }
 
 async function attachMedia(tx: PoolClient, ticket: Ticket, outputs: Record<string, Output>) {
@@ -234,7 +237,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     });
     const record = services.recordFailure;
     if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
-    await failed(db, ticket, code, downloadDetail);
+    await failed(db, ticket, code, downloadDetail, services.publishFailure);
     throw error;
   }
 }

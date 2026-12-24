@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { cloudScope, subscribeWorkspace, isCloud } from '../api/cloud';
 import { CloudGate } from './CloudGate';
 import { CloudStudio } from './CloudStudio';
@@ -110,7 +110,7 @@ function StudioLayout() {
   const setTheme = useAppStore((s) => s.setTheme);
   const handleAppEvent = useAppStore((s) => s.handleAppEvent);
   const dismissToast = useAppStore((s) => s.dismissToast);
-  const clearToasts = useAppStore((s) => s.clearToasts);
+  const syncToastRoute = useAppStore((s) => s.syncToastRoute);
   const openSettings = useAppStore((s) => s.openSettings);
   const closeSettings = useAppStore((s) => s.closeSettings);
   const closeModal = useAppStore((s) => s.closeModal);
@@ -129,9 +129,9 @@ function StudioLayout() {
   const hostChrome = !cloud && !hosted && isHostChromeMode();
 
   useEffect(() => abortJobRequests, []);
-  useEffect(() => {
-    clearToasts();
-  }, [location.pathname, clearToasts]);
+  useLayoutEffect(() => {
+    syncToastRoute(location.pathname);
+  }, [location.pathname, syncToastRoute]);
   const openOrCreateDefaultCanvas = useCallback(async (targetProjectId?: string, targetCanvasId?: string) => {
     if (targetProjectId) {
       const res = await openProject(targetProjectId).catch(() => null);

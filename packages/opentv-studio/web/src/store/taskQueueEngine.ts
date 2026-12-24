@@ -1,4 +1,4 @@
-import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
+import { cloudErrorCode } from './cloudFailures.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type {
   CanvasDocument,
@@ -398,25 +398,7 @@ export function computeSmoothProgress(input: {
 }
 
 export function normalizeCloudErrorCode(job: WorkflowJob): string | undefined {
-  const meta = getJobCloudMeta(job);
-  const raw = typeof meta.errorCode === 'string' ? meta.errorCode.trim().toLowerCase() : undefined;
-  if (!raw) return undefined;
-  if (raw === 'video_concurrency_limit_exceeded') return raw;
-  if (
-    /(?:^|_)(?:rate_limit(?:ed|_exceeded)?|too_many_requests|http_429|throttling|throttled|concurrency_limit_exceeded|quota_concurrency_limit)$/.test(
-      raw,
-    )
-  ) {
-    return 'rate_limited';
-  }
-  switch (raw) {
-    case 'session_expired':
-      return 'auth_expired';
-    case 'insufficient_credits':
-      return 'insufficient_balance';
-    default:
-      return contentPolicyCategory(raw) ?? raw;
-  }
+  return cloudErrorCode(getJobCloudMeta(job));
 }
 
 export function extractActionableErrorCode(job: WorkflowJob): UserErrorCode | undefined {
@@ -479,6 +461,7 @@ export function formatQueueJobError(job: WorkflowJob, locale: Locale): string {
   }
 
   const meta = getJobCloudMeta(job);
+  if (meta.cloudStatus === 'failed') return copy.errors.generationFailed;
   const raw = meta.errorMessage || job.error || job.message || '';
   if (!raw) return copy.errors.generationFailed;
   return formatUserError(raw, locale, {

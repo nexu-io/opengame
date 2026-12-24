@@ -1555,15 +1555,9 @@ export async function dispatchPilotTvTool(
           : undefined;
         const stitchOnly = params.stitchOnly === true;
         const isRetakeAction = subAction === 'retake' || stage === 'retake';
-        const effectiveStageForDryRun: TvInternalQuotePreviewRequest['stage'] | undefined =
-          stitchOnly && !isRetakeAction
-            ? 'stitch'
-            : stage
-              ? stage
-              : subAction === 'stitch'
-                ? 'stitch'
-                : undefined;
         const explicitStitchIntent = !isRetakeAction && (subAction === 'stitch' || stage === 'stitch' || stitchOnly);
+        const effectiveStageForDryRun: TvInternalQuotePreviewRequest['stage'] | undefined =
+          explicitStitchIntent ? 'stitch' : stage;
         const batchId =
           typeof rawBatchId === 'string' && rawBatchId.trim()
             ? rawBatchId.trim()

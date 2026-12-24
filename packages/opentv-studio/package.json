@@ -96,7 +96,7 @@
     "jsonc-parser": "^3.3.1",
     "jszip": "^3.10.2",
     "lexical": "^0.53.0",
-    "open-design-ui": "0.4.0",
+    "open-design-ui": "0.4.1",
     "openid-client": "^6.9.1",
     "pg": "^8.23.1",
     "prom-client": "^15.1.3",

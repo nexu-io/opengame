@@ -1361,3 +1361,38 @@ test('pilot progress: propagates concurrency_limit queue metadata, MCP guidance,
     await rm(tmpStoreDir, { recursive: true, force: true });
   }
 });
+
+test('TV output cards omit internal diagnostics on project, asset and one-hop reads', async () => {
+  const events: AgentRunEvent[] = [];
+  const translator = createPilotEventTranslator(event => { events.push(event); }, 'tv-read');
+  const failure = { status: 'error', errorMessage: 'private TV diagnostic', errorCode: 'RATE_LIMITED' };
+  for (const [index, name] of ['opendesign_project_read', 'opendesign_asset_read', 'mcp__od__opendesign_project_read'].entries()) {
+    const text = JSON.stringify(index === 2
+      ? { studio: 'tv', targetNode: { data: failure } }
+      : { studio: 'tv', outputs: [{ ...failure, assets: [] }] });
+    await translator.apply({ kind: 'settled', event: settled(String(index), {
+      type: 'tool', callId: String(index), name, outcome: 'ok', text,
+    }) });
+  }
+  const cards = events.filter(event => event.type === 'tool.finished');
+  assert.equal(cards.length, 3);
+  for (const card of cards) {
+    assert.match(JSON.stringify(card), /RATE_LIMITED/);
+    assert.doesNotMatch(JSON.stringify(card), /private TV diagnostic/);
+  }
+});
+
+test('replaying a clipped TV card never displays a partial diagnostic or changes unrelated cards', () => {
+  const preview = '{"studio":"tv","outputs":[{"errorMessage":"private TV diagnostic\n…';
+  const toolEvent = { tool: 'opendesign_project_read', outputPreview: preview };
+  const snapshot = { messages: [
+    { role: 'tool', toolEvent },
+    { role: 'tool', toolEvent: { tool: 'read_file', outputPreview: preview } },
+  ] };
+  const display = (SuperAgentConversations.prototype as unknown as {
+    prepareLiveDisplaySnapshot(chat: typeof snapshot, live: boolean): typeof snapshot;
+  }).prepareLiveDisplaySnapshot(snapshot, false);
+  assert.doesNotMatch(JSON.stringify(display.messages[0]), /private TV diagnostic/);
+  assert.equal(display.messages[1].toolEvent.outputPreview, preview);
+  assert.equal(toolEvent.outputPreview, preview);
+});

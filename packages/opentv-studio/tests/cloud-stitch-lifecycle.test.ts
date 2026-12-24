@@ -241,3 +241,17 @@ describe('OpenTV cloud stitch job lifecycle normalization', () => {
     assert.equal(externalReports.length, 0);
   });
 });
+
+it('cloud stitch errors use localized copy even when a legacy poll returns raw diagnostics', async () => {
+  const initial: WorkflowJob = {
+    id: 'j', projectId: 'p', canvasId: 'c', kind: 'stitch', startedAt: new Date().toISOString(),
+    status: 'queued', progress: 0,
+  };
+  let reported: WorkflowJob | undefined;
+  await assert.rejects(pollCloudStitch(async <T>() => ({
+    job: { ...initial, status: 'error', error: 'private diagnostic' },
+  }) as T, '/stitch/j', initial, {
+    intervalMs: 1, locale: 'zh-CN', reportJob: job => { reported = job; },
+  }), /视频合成失败/);
+  assert.equal(reported?.error, '视频合成失败，请稍后重试。');
+});

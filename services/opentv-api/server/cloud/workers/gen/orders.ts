@@ -744,9 +744,7 @@ async function finish(
         updatedCanvas = await writeTake(cx, ws, job, seq, blob, takeKind);
       }
     } else if (state === 'failed') {
-      // Always persist concrete errorCode/errorMessage onto the canvas node so failed/timed-out
-      // nodes never silently revert to blank idle state (OPEND-8748).
-      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg);
+      updatedCanvas = await writeNodeFailure(cx, ws, job, errCode, errMsg, seq);
     }
     return true;
   });

@@ -34,11 +34,7 @@ export function TemplateTopologyPreview({ template, zh }: { template: Interactiv
   const hasTopology = Boolean(template.topology?.nodes.length);
   const { nodes, edges } = hasTopology ? template.topology! : fork;
   const points = new Map(nodes.map(node => [node.id, { ...node, x: node.x * 2.8 }]));
-  const kind = template.hasRealVideo
-    ? copy.realVideo
-    : template.kind === 'skeleton'
-      ? copy.template
-      : copy.sample;
+  const kind = template.hasRealVideo ? copy.realVideo : copy.template;
   const backdrop = TEMPLATE_BACKDROPS[template.id];
   const fallbackCover = backdrop ? productMediaUrl(`/stills/ig-${backdrop.name}.webp`) : undefined;
   const primaryCover = template.coverUrl && failedSrc !== template.coverUrl ? template.coverUrl : undefined;

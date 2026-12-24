@@ -348,6 +348,7 @@
   --color-tag-3: var(--motion-tag-3);
   --color-tag-4: var(--motion-tag-4);
   --font-display: var(--motion-font-display);
+  --font-serif: var(--motion-font-serif);
   --shadow-dropdown: var(--motion-shadow-dropdown);
   --shadow-popover-v33: var(--motion-shadow-popover-v33);
 }

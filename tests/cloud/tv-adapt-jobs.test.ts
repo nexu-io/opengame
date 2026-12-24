@@ -118,7 +118,7 @@ it('does not lose the ticket on workspace abort or accept another run, and clear
   const resume = (snapshot: unknown) => draftTracker(async <T>() => snapshot as T,
     'workspace', 'source', 'run', signal, 0).resume()!;
   await assert.rejects(resume({ ...success, result: { draft: { ...draft, runId: 'other' } } }), /Mismatched draft/);
-  await assert.rejects(resume({ status: 'failed' }), /Job failed/);
+  await assert.rejects(resume({ status: 'failed' }), { body: { code: 'GENERATION_FAILED' } });
   assert.equal(store.size, 0);
 });
 
@@ -174,5 +174,21 @@ it('reads only the submitted shot proposal and discards either kind of result af
       change.abort();
       return {} as T;
     }, job, change.signal), { name: 'AbortError' });
+  }
+});
+
+it('never forwards raw provider diagnostics for any failed Adapt operation', async () => {
+  for (const kind of ['adapt_analyze', 'adapt_regenerate_suggestions', 'adapt_draft_script',
+    'adapt_replan', 'adapt_revise_shot', 'adapt_cast_generate']) {
+    for (const snapshot of [
+      { status: 'failed', errorMessage: null },
+      { job: { status: 'failed', errorCode: 'UNKNOWN_ID', errorMessage: '内部编号 incident-123' } },
+    ]) {
+      await assert.rejects(pollCloudResult(async <T>() => snapshot as T, { ...ticket, kind }, signal), error => {
+        assert.ok(error instanceof ApiError);
+        assert.doesNotMatch(error.message, /Job failed|incident|内部编号|UNKNOWN_ID/i);
+        return true;
+      });
+    }
   }
 });

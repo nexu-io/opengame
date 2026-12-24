@@ -457,13 +457,13 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
       kind: 'audio',
       providerId: 'opendesign-account',
       providerKind: 'opendesign-account',
-      voices: ['zh_female_xiaohe_uranus_bigtts', 'zh_male_taocheng_uranus_bigtts'],
+      voices: ['zh_female_xiaohe_uranus_bigtts', 'zh_male_m191_uranus_bigtts'],
       defaultVoice: 'zh_female_xiaohe_uranus_bigtts',
       capabilities: {},
     } as never;
     assert.deepEqual(getSpeechVoices(topLevelOnlyModel), [
       'zh_female_xiaohe_uranus_bigtts',
-      'zh_male_taocheng_uranus_bigtts',
+      'zh_male_m191_uranus_bigtts',
     ]);
     assert.equal(resolveSpeechVoice(topLevelOnlyModel), 'zh_female_xiaohe_uranus_bigtts');
     const st = speechVoiceState(topLevelOnlyModel, {});

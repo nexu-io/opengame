@@ -80,7 +80,8 @@ export const adaptErrorKey = (workspace: string, job: string) => 'tv:adapt:error
 export async function tryHint<T>(request: () => Promise<T>) {
   let timer: NodeJS.Timeout | undefined;
   try {
-    return await Promise.race([request(), new Promise<undefined>(resolve => {
+    const hint = request().catch(() => undefined);
+    return await Promise.race([hint, new Promise<undefined>(resolve => {
       timer = setTimeout(() => resolve(undefined), 250);
     })]);
   } catch { return undefined; }

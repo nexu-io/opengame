@@ -27,9 +27,6 @@ const messages = {
       templates: '互动模板',
       refreshTemplates: '刷新模板',
       downloadingTemplate: '正在载入模板素材…',
-      type: '类型',
-      samples: '成品样片',
-      skeletons: '结构模板',
       difficulty: '难度',
       allLevels: '全部难度',
       ratio: '画幅',
@@ -40,7 +37,6 @@ const messages = {
       templateStats: (template: InteractiveTemplateMeta) =>
         `${template.nodeCount} 个片段 · ${template.interactionCount ?? '—'} 次互动 · ${template.endingCount} 个结局`,
       useTemplate: '使用模板',
-      trySample: '体验样片',
       operationFailed: '操作失败，请重试',
       untitled: '未命名互动影游',
       filmStats: (item: Pick<InteractiveStorySummary, 'aspectRatio' | 'nodeCount' | 'endingCount'>) =>
@@ -218,7 +214,6 @@ const messages = {
     topology: {
       difficulty: { beginner: '入门', intermediate: '进阶', advanced: '高阶' },
       template: '模板',
-      sample: '样片',
       realVideo: 'AI 真片',
     },
     toolbar: {
@@ -368,9 +363,6 @@ const messages = {
       templates: 'Interactive Templates',
       refreshTemplates: 'Refresh',
       downloadingTemplate: 'Loading template media…',
-      type: 'Type',
-      samples: 'Samples',
-      skeletons: 'Templates',
       difficulty: 'Difficulty',
       allLevels: 'All levels',
       ratio: 'Aspect ratio',
@@ -381,7 +373,6 @@ const messages = {
       templateStats: (template: InteractiveTemplateMeta) =>
         `${template.nodeCount} scenes · ${template.interactionCount ?? '—'} interactions · ${template.endingCount} endings`,
       useTemplate: 'Use template',
-      trySample: 'Try sample',
       operationFailed: 'Operation failed. Try again.',
       untitled: 'Untitled interactive film',
       filmStats: (item: Pick<InteractiveStorySummary, 'aspectRatio' | 'nodeCount' | 'endingCount'>) =>
@@ -560,7 +551,6 @@ const messages = {
     topology: {
       difficulty: { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' },
       template: 'Template',
-      sample: 'Sample',
       realVideo: 'AI Video',
     },
     toolbar: {

@@ -69,7 +69,8 @@
     "storage:check": "node --experimental-strip-types scripts/check-repository-storage.ts",
     "templates:check": "node --experimental-strip-types scripts/template-publication.ts --check-index",
     "test": "node --experimental-strip-types --test tests/*.test.ts tests/agent-models/*.test.ts tests/agents/*.test.ts server/cloud/routes/internal.test.ts server/cloud/routes/internal-stitch.test.ts server/cloud/routes/cloud-routes.test.ts server/cloud/auth/identityResolver.test.ts server/cloud/routes/projects/templates.test.ts server/cloud/workers/gen/multimodal.test.ts server/workflows/director-refs.test.ts server/workflows/director-turnaround-wiring.test.ts",
-    "test:cloud": "node --experimental-strip-types --test server/cloud/runtime.test.ts server/cloud/shutdown.test.ts server/cloud/routes/merged-site.test.ts server/cloud/metrics.test.ts server/cloud/collab/presence.test.ts server/cloud/routes/health.test.ts server/cloud/routes/internal.test.ts server/cloud/routes/internal-stitch.test.ts server/cloud/routes/cloud-routes.test.ts server/cloud/auth/identityResolver.test.ts server/cloud/routes/projects/templates.test.ts server/cloud/routes/projects/visibility.test.ts server/cloud/routes/projects/run-review.test.ts server/cloud/routes/templates/templates.test.ts server/cloud/routes/assets/workspace-assets.test.ts server/cloud/routes/materials/materials.test.ts server/cloud/routes/adapt/failure.test.ts server/cloud/pilot/model-capabilities.test.ts server/cloud/pilot/quote-pricing.test.ts server/cloud/pilot/quote-batch-and-normalize.test.ts server/cloud/workers/gen/multimodal.test.ts server/cloud/workers/media/stitch-prep.test.ts server/workflows/director-refs.test.ts server/workflows/director-turnaround-wiring.test.ts server/cloud/routes/adapt/analysis-clock.test.ts server/cloud/routes/adapt/analysis-result.test.ts server/cloud/routes/adapt/platform-import.test.ts server/cloud/routes/adapt/production.test.ts server/cloud/routes/adapt/production-retake.test.ts server/cloud/routes/adapt/production-review.test.ts server/cloud/routes/adapt/shots.test.ts server/cloud/routes/adapt/worker.test.ts server/cloud/routes/adapt/workflow-continuity.test.ts server/cloud/routes/adapt/creative-results.test.ts server/cloud/routes/adapt/direction/index.test.ts server/cloud/routes/adapt/direction/script-review.test.ts server/remake/platform-import.test.ts",
+    "test:cloud": "node --experimental-strip-types --test server/cloud/runtime.test.ts server/cloud/shutdown.test.ts server/cloud/routes/merged-site.test.ts server/cloud/metrics.test.ts server/cloud/collab/presence.test.ts server/cloud/routes/health.test.ts server/cloud/routes/internal.test.ts server/cloud/routes/internal-stitch.test.ts server/cloud/routes/cloud-routes.test.ts server/cloud/auth/identityResolver.test.ts server/cloud/routes/projects/templates.test.ts server/cloud/routes/projects/visibility.test.ts server/cloud/routes/projects/run-review.test.ts server/cloud/routes/templates/templates.test.ts server/cloud/routes/assets/workspace-assets.test.ts server/cloud/routes/materials/materials.test.ts server/cloud/routes/adapt/failure.test.ts server/cloud/pilot/model-capabilities.test.ts server/cloud/pilot/quote-pricing.test.ts server/cloud/pilot/quote-batch-and-normalize.test.ts server/cloud/workers/gen/multimodal.test.ts server/cloud/workers/media/stitch-prep.test.ts server/workflows/director-refs.test.ts server/workflows/director-turnaround-wiring.test.ts server/cloud/routes/adapt/analysis-clock.test.ts server/cloud/routes/adapt/analysis-result.test.ts server/cloud/routes/adapt/platform-import.test.ts server/cloud/routes/adapt/production.test.ts server/cloud/routes/adapt/production-retake.test.ts server/cloud/routes/adapt/production-review.test.ts server/cloud/routes/adapt/shots.test.ts server/cloud/routes/adapt/worker.test.ts server/cloud/routes/adapt/workflow-continuity.test.ts server/cloud/routes/adapt/creative-results.test.ts server/cloud/routes/adapt/direction/index.test.ts server/cloud/routes/adapt/direction/script-review.test.ts server/remake/platform-import.test.ts ../../packages/opentv-studio/tests/canvas-cloud-ux.test.ts && npm run test:studio-hooks",
+    "test:studio-hooks": "vitest run --root ../.. --config packages/opentv-studio/vitest.config.ts --reporter=verbose",
     "test:offline": "node scripts/test-offline.mjs",
     "test:e2e": "node --experimental-strip-types scripts/browser-e2e.mjs",
     "test:scenarios": "node --experimental-strip-types --test tests/reference-scenarios.test.ts",
@@ -129,13 +130,15 @@
     "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^10.1.0",
+    "jsdom": "30.1.3",
     "open-design-ui-lint": "^2.0.0",
     "oxlint": "1.96.0",
     "postcss": "^8.5.35",
     "postcss-selector-parser": "^7.2.1",
     "puppeteer-core": "^26.1.0",
     "typescript": "^5.9.3",
-    "vite": "^6.4.5"
+    "vite": "^6.4.5",
+    "vitest": "4.1.12"
   },
   "overrides": {
     "undici": "8.14.1",

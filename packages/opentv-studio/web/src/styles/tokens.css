@@ -142,7 +142,7 @@
   --otv-pass-divider: color-mix(in srgb, var(--od-neutral-n0) 14%, var(--od-neutral-n11));
 
   /* Home Seedance 2.6 dynamic showcase banner (royal-cobalt optical prism stage) */
-  --otv-sd26-font-display: var(--od-font-display), 'Songti SC', 'Noto Serif CJK SC', serif;
+  --otv-sd26-font-display: var(--od-font-serif), 'Songti SC', 'Noto Serif CJK SC', serif;
   --otv-sd26-height: 164px;
   --otv-sd26-height-narrow: 148px;
   --otv-sd26-height-mobile: 144px;

@@ -85,11 +85,15 @@ function resolveVideoAssetDurationSec(ref: AssetRef, assets?: readonly AssetRef[
   return positiveFinite(matched?.durationSec);
 }
 
+export function draftImageCount(node: CanvasNode, canvas?: CanvasDocument): number {
+  return collectDirectImageCount(node, getOrderedIncomingEntries(canvas, node.id));
+}
+
 function collectDirectImageCount(node: CanvasNode, incoming: ReturnType<typeof getOrderedIncomingEntries>): number {
   const keys = new Set<string>();
   let planned = 0;
   for (const { edge, source } of incoming) {
-    const connected = connectedImageAssets(source, 'video', edge.targetHandle?.trim() || undefined);
+    const connected = connectedImageAssets(source, node.type, edge.targetHandle?.trim() || undefined);
     if (connected?.length) {
       for (const ref of connected) {
         if (ref.kind === 'image') keys.add(ref.relativePath?.trim() || ref.id);

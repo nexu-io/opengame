@@ -6,7 +6,7 @@ export type * from './mcpTypes';
 import type { StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
-import { normalizeCloudStitchJob, pollCloudStitch, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
+import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
 import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
@@ -231,6 +231,7 @@ export const api = {
     credentialsPath(project), { method: 'POST', body: JSON.stringify({ canWrite }) }),
   revokeCredential: (project: string, id: string) => request<void>(
     credentialsPath(project) + '/' + encodeURIComponent(id), { method: 'DELETE' }),
+  previewQuote: previewQuote.bind(null, request),
   quoteBatch: quoteBatch.bind(null, request),
   cloudFeatures: () => request<typeof import('@shared/cloud-features').cloudFeatures>('/features'),
   renewMedia: (projectId: string, id: string) => signAssets(request, projectId, [id], true),
@@ -778,6 +779,7 @@ export const api = {
 
       const statusPath = `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch/${encodeURIComponent(submitted.jobId)}`;
       const finished = await pollCloudStitch(request, statusPath, initialJob, {
+        locale,
         signal: scope,
         reportJob,
       });

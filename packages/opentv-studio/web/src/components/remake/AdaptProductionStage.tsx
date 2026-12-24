@@ -513,7 +513,7 @@ export function AdaptProductionStage({
       if (mountedRef.current) setRevision(prev => prev === pending ? { ...revision, proposal } : prev);
     } catch (err) {
       if (mountedRef.current) setRevision(prev => prev === pending
-        ? { ...revision, error: remakeErrorMessage(err, '导演暂时无法调整这一镜。') } : prev);
+        ? { ...revision, error: remakeErrorMessage(err, '导演暂时无法调整这一镜。', t.linkErrors) } : prev);
     }
   };
 

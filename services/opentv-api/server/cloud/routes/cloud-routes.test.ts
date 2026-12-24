@@ -10,7 +10,7 @@ import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia } from '../pilot/media.ts';
-import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
+import { canonicalQuoteNodeScope, fingerprint, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { stores } from './assets/media.ts';
@@ -1086,4 +1086,76 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(patchMissingCanvas.status, 404);
     assert.equal(projectTitleMutated, false, 'unknown canvasId must abort PATCH atomically before mutating project title');
   });
+});
+
+describe('Generation catalog rejections', () => {
+  const graph = { nodes: [{ id: 'n1', type: 'image', data: { model: 'image-model' } }], edges: [] };
+  const graphText = JSON.stringify(graph);
+  const binding = { canvasId: 'c1', expectedRevision: '1', batchId: 'batch' };
+  const executionId = fingerprint('p1', binding, graphText);
+  const quote = { batch_id: binding.batchId, input_fingerprint: executionId, execution_id: executionId, node_id: null };
+  const client = {
+    async query(sql: string) {
+      if (sql.includes('FROM tv_projects')) return { rows: [{}] };
+      if (sql.includes('FROM tv_quote_confirmations')) return { rows: [quote], rowCount: 1 };
+      if (sql.includes('FROM tv_canvases')) {
+        return { rows: [{ graph: sql.includes('graph::text') ? graphText : graph, revision: binding.expectedRevision }] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  const db = { ...client, connect: async () => client } as unknown as Pool;
+  it('maps an invalid AMR origin to an unavailable service code', async () => {
+    const app = withActor(new Hono<CloudEnv>());
+    const media = pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test/invalid' });
+    app.route('/', generation(db, {} as Transport, { media }));
+    const response = await app.request('/projects/p1/canvases/c1/run', {
+      method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+    });
+    assert.equal(response.status, 503);
+    assert.equal((await response.json() as { errorCode: string }).errorCode, 'MEDIA_UNAVAILABLE');
+  });
+
+  it('logs only service failures with safe context and no upstream details', async t => {
+    const log = t.mock.method(console, 'error', () => {});
+    for (const status of [409, 503] as const) {
+      const app = withActor(new Hono<CloudEnv>());
+      const media = { catalog: async () => {
+        throw new Denied(status, 'PRIVATE_CODE', 'private upstream detail');
+      } };
+      app.route('/', generation(db, {} as Transport, { media }));
+      const response = await app.request('/projects/p1/canvases/c1/nodes/n1/run', {
+        method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+      });
+      assert.equal(response.status, status);
+    }
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+      ['[opentv-generation-dispatch-failed]', {
+        workspaceId: TEST_ACTOR.workspaceId, projectId: 'p1', canvasId: 'c1', detail: 'MEDIA_UNAVAILABLE',
+      }],
+    ]);
+  });
+
+  for (const suffix of ['/run', '/nodes/n1/run']) {
+    for (const [status, code, upstreamCode] of [
+      [400, 'MEDIA_REQUEST_INVALID', undefined], [409, 'MEDIA_CONFLICT', undefined],
+      [400, 'GENERATION_REQUEST_REJECTED', 'PRIVATE_UPSTREAM_CODE'],
+      [422, 'MEDIA_REQUEST_INVALID'], [503, 'MEDIA_UNAVAILABLE'],
+    ] as const) {
+      it(`preserves catalog HTTP ${status} (${code}) on ${suffix} without exposing upstream details`, async () => {
+        const media = pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'fixture' },
+          async () => Response.json({ code: upstreamCode, message: 'private upstream detail' }, { status }));
+        const app = withActor(new Hono<CloudEnv>());
+        app.route('/', generation(db, {} as Transport, { media }));
+        const response = await app.request('/projects/p1/canvases/c1' + suffix, {
+          method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+        });
+        assert.equal(response.status, status);
+        const body = await response.json() as { errorCode: string };
+        assert.equal(body.errorCode, code);
+        assert.doesNotMatch(JSON.stringify(body), /private upstream detail|PRIVATE_UPSTREAM_CODE/);
+      });
+    }
+  }
 });

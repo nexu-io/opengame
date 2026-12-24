@@ -72,6 +72,14 @@ const QUOTE_COPY: CloudQuoteCopy = {
 };
 
 describe('OPEND-8766 / OPEND-8767: Cloud job normalization & merge monotonicity', () => {
+  it('keeps unknown cloud diagnostics out of task queue errors', () => {
+    const job = workflowJob({
+      id: 'failed', projectId: 'p', canvasId: 'c', nodeId: 'n', status: 'failed',
+      errorCode: 'PRIVATE_CODE', errorMessage: 'local diagnostic',
+    });
+    assert.equal(formatQueueJobError(job, 'en-US'), getTaskQueueCopy('en-US').errors.generationFailed);
+  });
+
   it('normalizes __stitch__ sentinel, preserves server createdAt, and stays idempotent', () => {
     const stitchRow: JobRow = {
       id: 'job-stitch-1',

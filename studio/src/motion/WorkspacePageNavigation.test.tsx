@@ -2642,9 +2642,9 @@ it.each([
   if (drawer) {
     expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
-    expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).toBeNull();
   } else {
-    expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).not.toBeNull();
+    expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).toBeNull();
   }
   expect(sidebarPricing()!.closest(drawer ? pricingDrawer : '.om-app-sidebar-slot')).not.toBeNull();
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);

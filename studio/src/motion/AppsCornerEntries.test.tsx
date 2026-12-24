@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type Locale } from '../i18n/I18n';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { StageTopRightBar } from './AppsCornerEntries';
+import { useCommunityLink } from './CommunityLink';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -120,5 +121,51 @@ describe('StageTopRightBar single commercial entry', () => {
     expect(pricingLink).not.toBeNull();
     expect(pricingLink!.textContent).toBe('定价');
     expect(pricingLink!.textContent).not.toContain('4 折');
+  });
+});
+
+describe('OPEND-8792: useCommunityLink uses OpenDesign branding instead of OpenMotion', () => {
+  afterEach(() => {
+    if (root) {
+      act(() => {
+        root!.unmount();
+      });
+      root = null;
+    }
+    if (container) {
+      container.remove();
+      container = null;
+    }
+  });
+
+  function CommunityProbe() {
+    const community = useCommunityLink();
+    return <span data-testid="community-probe">{community.label}</span>;
+  }
+
+  function renderCommunityLabel(locale: Locale): string {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        <I18nProvider initialLocale={locale}>
+          <CommunityProbe />
+        </I18nProvider>,
+      );
+    });
+    return container.querySelector('[data-testid="community-probe"]')?.textContent ?? '';
+  }
+
+  it('uses OpenDesign Feishu branding in zh-CN without legacy OpenMotion text', () => {
+    const label = renderCommunityLabel('zh-CN');
+    expect(label).toBe('加入 OpenDesign 飞书群');
+    expect(label).not.toContain('OpenMotion');
+  });
+
+  it('uses OpenDesign Discord branding in English without legacy OpenMotion text', () => {
+    const label = renderCommunityLabel('en');
+    expect(label).toBe('Join OpenDesign on Discord');
+    expect(label).not.toContain('OpenMotion');
   });
 });

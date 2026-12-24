@@ -16,3 +16,9 @@ export function sanitizeSafeText(raw: string, maxLength = DEFAULT_MAX_SAFE_TEXT_
     .trim()
     .slice(0, maxLength);
 }
+
+// Older workers sometimes put the provider's sentence in the code field.
+export function publicFailureCode(value: unknown) {
+  const code = typeof value === 'string' ? value.trim() : '';
+  return /^[a-zA-Z0-9_.-]{1,80}$/.test(code) ? code : 'GENERATION_FAILED';
+}

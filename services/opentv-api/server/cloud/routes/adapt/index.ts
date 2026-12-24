@@ -9,7 +9,7 @@ import { digest as hash } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import { file } from '../assets/media.ts';
 import { body, digest, name, router, transaction } from '../projects/common.ts';
-import { failed, reserve, type Enqueue, type Ticket } from './jobs.ts';
+import { failed, reserve, type Enqueue, type Services, type Ticket } from './jobs.ts';
 import { type Draft, addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, samples, save, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
 import type { production } from './production.ts';
@@ -29,15 +29,16 @@ const action = binding.extend({
 const suggestions = z.object({ runId: name.optional(), excludeTitles: z.array(name).max(20).optional(),
   preferenceHint: z.string().max(8192).optional() });
 
-function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>): Enqueue {
+function productionQueue(db: Pool, { env }: Pick<NodeJS.Process, 'env'>, publish?: Services['publishFailure']): Enqueue {
   if (!env.REDIS_URL || !env.DATABASE_URL) return async () => { throw new Error('Adapt queue unavailable'); };
-  const queue = startQueue(db, env);
+  const queue = startQueue(db, env, undefined, undefined, publish);
   process.once('SIGTERM', () => queue.close());
   return queue.enqueue;
 }
 
-export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process), filming?: ReturnType<typeof production>,
-  directorAvailable = false, platformImport = false) {
+export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof production>,
+  directorAvailable = false, platformImport = false, publish?: Services['publishFailure']) {
+  const submitJob = enqueue ?? productionQueue(db, process, publish);
   const app = router();
   const studio = router();
   const prefix = (c: Context<CloudEnv>) => c.get('publicPagePrefix') ?? '';
@@ -75,9 +76,9 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
 
   async function submit(c: Context<CloudEnv>, ticket: Ticket) {
     try {
-      await enqueue(ticket);
+      await submitJob(ticket);
     } catch {
-      await failed(db, ticket);
+      await failed(db, ticket, undefined, undefined, publish);
       return c.json({ error: 'queue_unavailable' }, 503);
     }
     return accepted(c, ticket);

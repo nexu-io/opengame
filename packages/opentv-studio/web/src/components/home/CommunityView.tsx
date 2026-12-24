@@ -53,11 +53,11 @@ const TEMPLATES: ShowcaseTemplate[] = [
     aspectRatio: '9:16',
     titleZh: '霓虹雨夜 · 9:16 赛博悬疑短剧',
     titleEn: 'Neon Rain · 9:16 Cyber Suspense Short Drama',
-    subtitleZh: '完整 3 镜短剧工作流：Nano Banana 3 关键帧 + MiniMax H3 ($0.015/s) + Gemini TTS + 视频合成',
-    subtitleEn: 'Complete 3-shot drama DAG: Nano Banana 3 frames + MiniMax H3 ($0.015/s) + Gemini TTS + video editing',
+    subtitleZh: '完整 3 镜短剧工作流：Nano Banana 3 关键帧 + Seedance 2.0 竖屏视频 + BytePlus TTS 中文配音 + 视频合成',
+    subtitleEn: 'Complete 3-shot drama DAG: Nano Banana 3 frames + Seedance 2.0 video + BytePlus TTS + video editing',
     estCost: '$0.21 / 集',
     compareSavings: '节省 88%',
-    tags: ['短剧', '9:16', 'H3 $0.015/s'],
+    tags: ['霓虹雨夜', '短剧', '9:16', 'Seedance 2.0'],
     buildGraph: (aspectRatio) => {
       const nodes: CanvasNode[] = [
         {
@@ -93,10 +93,10 @@ const TEMPLATES: ShowcaseTemplate[] = [
           type: 'video',
           position: { x: 970, y: 80 },
           data: {
-            label: '分镜1 · H3 推镜视频',
+            label: '分镜1 · Seedance 2.0 推镜视频',
             nodeType: 'video',
             status: 'idle',
-            model: 'minimax/h3-developer/image-to-video',
+            model: 'doubao-seedance-2-0',
             mode: 'image-to-video',
             aspectRatio,
             durationSec: 5,
@@ -111,8 +111,10 @@ const TEMPLATES: ShowcaseTemplate[] = [
             label: '悬疑旁白 TTS',
             nodeType: 'audio',
             status: 'idle',
-            model: 'google/gemini-2.5-flash-tts',
+            model: 'byteplus-tts-2',
             mode: 'text-to-speech',
+            voiceId: 'zh_male_m191_uranus_bigtts',
+            speakerVoice: 'zh_male_m191_uranus_bigtts',
             prompt: '三年前那场雨夜，失踪的并不是一个人，而是整段被抹去的记忆。',
           },
         },
@@ -419,8 +421,8 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
         >
           <p className="otv-muted" style={{ margin: 0, maxWidth: 680 }}>
             {locale === 'zh-CN'
-              ? `使用 ${BRAND.displayName} + MiniMax H3 ($0.015/s) / HappyWan ($0.045/s) 制作 30 秒以上完整短剧或漫剧，单集成本控制在 $0.5 以内即可参赛。`
-              : `Produce a 30s+ short drama or motion comic under $0.50 per episode using ${BRAND.displayName} and 1/10-cost video models.`}
+              ? `使用 ${BRAND.displayName} + Seedance 2.0 / HappyWan 制作 30 秒以上完整短剧或漫剧，单集成本控制在 $0.5 以内即可参赛。`
+              : `Produce a 30s+ short drama or motion comic under $0.50 per episode using ${BRAND.displayName} and Seedance 2.0 / HappyWan video models.`}
           </p>
         </div>
 
@@ -457,8 +459,8 @@ export function CommunityView({ mode }: { mode: 'academy' | 'featured' | 'challe
       {
         title: locale === 'zh-CN' ? '01 · 5 分钟搭建 9:16 短剧 DAG 工作流' : '01 · Build a 9:16 Short Drama DAG in 5 Minutes',
         body: locale === 'zh-CN'
-          ? '从文本节点输入剧本 -> AI 导演台自动拆解分镜 -> 首帧生图 -> H3 生视频 -> 一键拼接导出。'
-          : 'Text prompt -> AI Director shotlist -> Keyframe image -> H3 clip -> Final cut.',
+          ? '从文本节点输入剧本 -> AI 导演台自动拆解分镜 -> 首帧生图 -> Seedance 2.0 生视频 -> 一键拼接导出。'
+          : 'Text prompt -> AI Director shotlist -> Keyframe image -> Seedance 2.0 clip -> Final cut.',
       },
       {
         title: locale === 'zh-CN' ? '02 · 如何用 @model / @node / @asset 让 Agent 精准编排' : '02 · Precision Orchestration with @ Mentions',

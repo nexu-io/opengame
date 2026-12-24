@@ -39,7 +39,7 @@ import {
   collectTouchedModelNodeIds,
   validateAuthoredNodeModels,
 } from '../pilot/catalog-guard.ts';
-import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
+import { adaptCanvasNodesForCloud, prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   buildQuoteDisplayMetadata,
@@ -60,7 +60,7 @@ import {
   type QuoteMediaEstimator,
 } from '../pilot/quotes.ts';
 import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
-import { channel, transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
   session as adaptSession,
@@ -692,7 +692,19 @@ export function internalSuperAgentRoutes(
     await next();
   });
 
-  const workflowTemplateCatalog = createCloudTemplateCatalog(options.fetchTemplates);
+  const templateCloudMedia = options.listCloudModels
+    ? {
+        catalog: async (actor: WorkspaceActor): Promise<CloudCatalogModelEntry[]> => {
+          const list = await options.listCloudModels!({
+            workspaceId: actor.workspaceId,
+            memberId: actor.memberId,
+            role: actor.role ?? 'editor',
+          });
+          return list ? [...list] : [];
+        },
+      }
+    : undefined;
+  const workflowTemplateCatalog = createCloudTemplateCatalog(options.fetchTemplates, templateCloudMedia);
 
   app.get('/health', c => c.json({ ok: true, service: 'opentv-api' }));
 
@@ -888,7 +900,15 @@ export function internalSuperAgentRoutes(
     let matchedInteractiveTemplate: (typeof INTERACTIVE_TEMPLATES)[number] | undefined;
     let extractedBundle: Awaited<ReturnType<typeof extractCloudTemplateBundle>>;
     if (templateId) {
-      const workflowTemplates = await workflowTemplateCatalog(locale);
+      const templateActor: WorkspaceActor = {
+        appUserId: resolvedScope.scope.memberId || 'super-agent',
+        memberId: resolvedScope.scope.memberId || 'super-agent',
+        workspaceId,
+        workspaceType: resolvedScope.scope.workspaceType,
+        role: 'editor',
+        writable: true,
+      };
+      const workflowTemplates = await workflowTemplateCatalog(locale, templateActor);
       matchedWorkflowTemplate = workflowTemplates.find(t => t.id === templateId);
       if (!matchedWorkflowTemplate) {
         matchedInteractiveTemplate = INTERACTIVE_TEMPLATES.find(t => t.id === templateId);
@@ -905,11 +925,27 @@ export function internalSuperAgentRoutes(
       }
       if (matchedWorkflowTemplate?.bundleUrl) {
         try {
-          extractedBundle = await extractCloudTemplateBundle(
+          const rawExtracted = await extractCloudTemplateBundle(
             matchedWorkflowTemplate,
             name || matchedWorkflowTemplate.name,
             options.fetchTemplates,
           );
+          if (rawExtracted) {
+            const liveCatalog = options.listCloudModels
+              ? await options.listCloudModels({
+                  workspaceId,
+                  memberId: templateActor.memberId,
+                  role: templateActor.role,
+                }).catch(() => undefined)
+              : undefined;
+            extractedBundle = {
+              ...rawExtracted,
+              canvases: rawExtracted.canvases.map(doc => ({
+                ...doc,
+                nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
+              })),
+            };
+          }
         } catch {
           // fail-open: fall back to inline template nodes when remote bundle cannot be fetched
           extractedBundle = undefined;
@@ -2623,32 +2659,11 @@ export function internalSuperAgentRoutes(
         });
         for (const job of dispatchPlan.enqueueJobs) {
           await bus.enqueue(input.workspaceId, job.id);
-          await bus.client
-            .publish(
-              channel(input.workspaceId) + 'proj:' + input.projectId,
-              JSON.stringify({
-                type: 'job:progress',
-                projectId: input.projectId,
-                canvasId: input.canvasId,
-                nodeId: job.nodeId,
-                jobId: job.id,
-                payload: {
-                  job: {
-                    id: job.id,
-                    runId: dispatchPlan.runId,
-                    projectId: input.projectId,
-                    canvasId: input.canvasId,
-                    nodeId: job.nodeId,
-                    status: 'queued',
-                  },
-                },
-                timestamp: new Date().toISOString(),
-              }),
-            )
-            .catch(() => {
-              // fail-open: SSE notification failure must not undo queued BullMQ job
-            });
         }
+        await publishJobSnapshots(db, bus.client, input.workspaceId, dispatchPlan.enqueueJobs.map(job => job.id))
+          .catch(() => {
+            // fail-open: notification failure must not undo queued jobs.
+          });
       }
     }
 
@@ -3658,6 +3673,7 @@ export function internalSuperAgentRoutes(
               // fail-open: return 503 MEDIA_STITCH_ENQUEUE_FAILED even if best-effort run status update fails
             });
           }
+          await publishJobSnapshots(db, bus.client, scope.workspaceId, failedJobIds).catch(() => {});
           return c.json(
             {
               error: 'MEDIA_STITCH_ENQUEUE_FAILED',
@@ -4365,9 +4381,10 @@ export function internalSuperAgentRoutes(
       input.title
       ?? (typeof rawStory.title === 'string' && rawStory.title.trim() ? rawStory.title.trim() : base.title);
 
+    const restoredRawStory = input.previous ? restoreOmittedStoryInlineMedia(rawStory, input.previous) : rawStory;
     return storySchema.parse({
       ...base,
-      ...rawStory,
+      ...restoredRawStory,
       schemaVersion: INTERACTIVE_SCHEMA_VERSION,
       storyVersion: input.previous ? input.previous.storyVersion : (typeof rawStory.storyVersion === 'number' ? rawStory.storyVersion : 1),
       id: input.storyId,
@@ -4492,6 +4509,32 @@ export function internalSuperAgentRoutes(
     return merged;
   }
 
+  function restoreOmittedStoryInlineMedia(
+    rawStory: Record<string, unknown>,
+    previous: InteractiveStoryDocument,
+  ): Record<string, unknown> {
+    const out: Record<string, unknown> = {
+      ...rawStory,
+      ...(rawStory.coverUrl === INLINE_MEDIA_OMITTED_MARKER ? { coverUrl: previous.coverUrl } : {}),
+      ...(rawStory.coverAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { coverAssetPath: previous.coverAssetPath } : {}),
+    };
+    if (Array.isArray(rawStory.cast) && Array.isArray(previous.cast) && previous.cast.length > 0) {
+      const prevCastById = new Map(previous.cast.map(member => [member.id, member]));
+      out.cast = rawStory.cast.map(member => {
+        if (!member || typeof member !== 'object' || Array.isArray(member)) return member;
+        const rec = member as Record<string, unknown>;
+        const prev = typeof rec.id === 'string' ? prevCastById.get(rec.id.trim()) : undefined;
+        if (!prev) return member;
+        return {
+          ...rec,
+          ...(rec.referenceUrl === INLINE_MEDIA_OMITTED_MARKER ? { referenceUrl: prev.referenceUrl } : {}),
+          ...(rec.referenceAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { referenceAssetPath: prev.referenceAssetPath } : {}),
+        };
+      });
+    }
+    return out;
+  }
+
   function mergeInteractiveNodePatch(
     existingNode: StoryNode,
     incomingRaw: Record<string, unknown>,
@@ -4502,6 +4545,16 @@ export function internalSuperAgentRoutes(
       incomingRaw.position && typeof incomingRaw.position === 'object' && !Array.isArray(incomingRaw.position)
         ? incomingRaw.position
         : existingNode.position;
+    const incomingChoiceTrigger =
+      incomingRaw.choiceTrigger && typeof incomingRaw.choiceTrigger === 'object' && !Array.isArray(incomingRaw.choiceTrigger)
+        ? (incomingRaw.choiceTrigger as Record<string, unknown>)
+        : incomingRaw.choice_trigger && typeof incomingRaw.choice_trigger === 'object' && !Array.isArray(incomingRaw.choice_trigger)
+          ? (incomingRaw.choice_trigger as Record<string, unknown>)
+          : undefined;
+    const mergedChoiceTrigger =
+      existingNode.choiceTrigger && incomingChoiceTrigger
+        ? { ...existingNode.choiceTrigger, ...incomingChoiceTrigger }
+        : incomingChoiceTrigger ?? existingNode.choiceTrigger;
     return normalizeInteractiveNode(
       {
         ...existingNode,
@@ -4509,6 +4562,7 @@ export function internalSuperAgentRoutes(
         id: existingNode.id,
         position: mergedPosition,
         ...(mergedMedia ? { media: mergedMedia } : {}),
+        ...(mergedChoiceTrigger ? { choiceTrigger: mergedChoiceTrigger } : {}),
       },
       index,
     );
@@ -4789,11 +4843,7 @@ export function internalSuperAgentRoutes(
           }
 
           const sanitizedStoryPatch = rawStoryObj
-            ? {
-                ...rawStoryObj,
-                ...(rawStoryObj.coverUrl === INLINE_MEDIA_OMITTED_MARKER ? { coverUrl: previous.coverUrl } : {}),
-                ...(rawStoryObj.coverAssetPath === INLINE_MEDIA_OMITTED_MARKER ? { coverAssetPath: previous.coverAssetPath } : {}),
-              }
+            ? restoreOmittedStoryInlineMedia(rawStoryObj, previous)
             : undefined;
           const merged = storySchema.parse({
             ...previous,

@@ -495,6 +495,25 @@ describe('OPEND-8760 Unified MCP Kernel + Contract 2 /canvas/stitch + Policy', (
     );
     assert.notEqual(normalMixed.isError, true);
     assert.equal(h.quoteRequests.length, 1, 'Normal non-stitch mixed dryRun must still route to /quotes/preview');
+
+    // PR #1811 [P2]: dryRun=true with subAction="stitch" + conflicting non-stitch stage (e.g. "production")
+    // MUST let explicit stitch intent override stage and route to 0-credit stitch preview (0 /quotes/preview calls).
+    const conflictingStage = await h.dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: h.projectId,
+        action: 'stage_produce',
+        params: { dryRun: true, subAction: 'stitch', stage: 'production' },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(conflictingStage.isError, true, 'subAction=stitch + stage=production dryRun should succeed as 0-credit stitch preview');
+    assert.equal(conflictingStage.structuredContent?.confirmationRequired, false);
+    assert.equal(conflictingStage.structuredContent?.editorOnly, true);
+    assert.equal(conflictingStage.structuredContent?.costCredits, '0');
+    assert.deepEqual(conflictingStage.structuredContent?.editorNodeIds, ['ed_ep1', 'ed_ep2']);
+    assert.equal(h.quoteRequests.length, 1, 'subAction=stitch + stage=production dryRun must make 0 additional /quotes/preview calls');
   });
 
   it('aligns tv-policy post-402 circuit breaker to permit 0-credit stitch without quoteId while still blocking paid stage_produce', () => {

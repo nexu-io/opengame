@@ -13,6 +13,7 @@ import { dispatch, inspectDue, recoverStaleEditorHandoffs, type Services } from 
 import { guardApiRequests } from '../../../request-guard.ts';
 import { buildCloudVideoBody, orderKey, planSteps, type Plan } from './plan.ts';
 import { advance, type Transport } from './queue.ts';
+import { writeNodeFailure } from './media.ts';
 
 describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', () => {
   it('plans image, video, audio (speech & music), and text steps with opendesign: prefix stripped and DAG dependencies preserved', () => {
@@ -2325,4 +2326,45 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(savedMime, 'video/mp4', 'video saveUrl fallback contentType must be video/mp4');
     assert.equal(fMime.job.status, 'succeeded');
   });
+});
+
+it('run:completed exposes exactly the failed job projections from job:progress', async () => {
+  const jobs = [' RATE_LIMITED ', ' ', null, 'private provider trace'].map((errorCode, i) => ({
+    id: 'j' + i, nodeId: 'n' + i, projectId: 'p', canvasId: 'c', runId: 'run',
+    status: 'failed', errorCode, errorMessage: 'private provider trace',
+  }));
+  const db = { connect: async () => ({
+    async query(sql: string) { return { rows: sql.includes('FOR UPDATE OF j') ? jobs : [] }; },
+    release() {},
+  }) } as unknown as Pool;
+  const events: string[] = [];
+  const bus = {
+    load: async () => ({ steps: [] }),
+    client: { publish: async (_topic: string, body: string) => events.push(body) },
+  } as unknown as Transport;
+  await advance(db, bus, 'ws', 'run');
+  const batch = JSON.parse(events.pop()!);
+  assert.equal(batch.type, 'run:completed');
+  assert.equal(batch.payload.counts.failed, 4);
+  assert.deepEqual(batch.payload.failedNodes, events.map(event => {
+    const { id, nodeId, errorCode, errorMessage } = JSON.parse(event).payload.job;
+    return { nodeId, jobId: id, errorCode, errorMessage };
+  }));
+  assert.doesNotMatch(JSON.stringify(batch), /private provider trace/);
+  assert.equal(jobs[0].errorMessage, 'private provider trace');
+});
+
+it('the locked failure update compares bigint order sequences before replacing a newer take', async () => {
+  const active = 9007199254740993n;
+  const cx = {
+    async query(sql: string, args: string[]) {
+      if (sql.includes('FROM tv_jobs')) return { rows: [{ project_id: 'p', canvas_id: 'c', node_id: 'n' }] };
+      assert.match(sql, /FOR UPDATE OF c/);
+      assert.match(sql, /\$8::bigint\s*>=\s*COALESCE\(\(t.data->>'activeOrderSeq'\)::bigint,\s*0\)/);
+      return { rowCount: BigInt(args[7]) >= active ? 1 : 0 };
+    },
+  } as unknown as Parameters<typeof writeNodeFailure>[0];
+  const fail = (seq: bigint) => writeNodeFailure(cx, 'ws', 'j', 'TIMEOUT', 'internal only', String(seq));
+  assert.equal(await fail(active - 1n), undefined);
+  assert.deepEqual(await fail(active + 1n), { projectId: 'p', canvasId: 'c' });
 });

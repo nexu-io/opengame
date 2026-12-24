@@ -21,33 +21,6 @@
   color: var(--motion-strong);
 }
 
-/* Bottom-left sidebar download button */
-.sidebarDownloadLink {
-  display: flex;
-  align-items: center;
-  gap: var(--motion-space-6);
-  width: 100%;
-  min-height: var(--motion-space-40);
-  box-sizing: border-box;
-  padding-inline: var(--motion-space-8);
-  border-radius: var(--motion-radius-md);
-  background: color-mix(in srgb, var(--motion-text) 8%, var(--design-shell));
-  color: var(--motion-text);
-  font-size: var(--motion-text-sm);
-  font-weight: var(--motion-weight-medium);
-  text-align: start;
-  text-decoration: none;
-}
-
-.sidebarDownloadLink svg {
-  flex: none;
-}
-
-.sidebarDownloadLink:is(:hover, :focus-visible) {
-  background: color-mix(in srgb, var(--motion-text) 14%, var(--design-shell));
-  color: var(--motion-strong);
-}
-
 /* Bottom-right Intercom-style floating help button */
 .floatingHelpRoot {
   position: fixed;

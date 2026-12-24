@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import JSZip from 'jszip';
 import type { Pool } from 'pg';
 import type { CloudEnv } from '../../auth/session.ts';
+import { browserCanvas } from '../../failure-response.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { normalizeGeneratedAssetId, stores } from '../assets/media.ts';
 import { tvProjectReadableSql } from './common.ts';
@@ -204,7 +205,7 @@ export async function exportCloudProjectBundle(
   const canvasEntries: Array<{ id: string; name: string; file: string; doc: Record<string, unknown> }> = [];
 
   for (const [idx, row] of canvasRes.rows.entries()) {
-    const doc = materializeCanvasForExport(row, lightweight);
+    const doc = materializeCanvasForExport(browserCanvas(row), lightweight);
     const { referencedIds: refs, pathByAssetId: paths } = collectReferencedAssets(doc, !lightweight);
     for (const id of refs) referencedIds.add(id);
     for (const [id, rel] of paths) {

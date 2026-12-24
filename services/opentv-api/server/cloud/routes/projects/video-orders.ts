@@ -2,6 +2,7 @@ import type { Context } from 'hono';
 import type { Pool } from 'pg';
 import type { Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
+import { browserCanvas } from '../../failure-response.ts';
 import { readCanvas } from '../../db/index.ts';
 import { checkTvProjectAccess } from './common.ts';
 
@@ -73,7 +74,7 @@ export async function recoverCloudVideoOrder(
 
   const loadCanvas = async () => {
     const canvas = await readCanvas(db, actor.workspaceId, projectId, row.canvasId);
-    return canvas ? { id: row.canvasId, ...canvas } : undefined;
+    return canvas ? browserCanvas({ id: row.canvasId, ...canvas }) : undefined;
   };
 
   if (row.orderStatus === 'succeeded' || row.jobStatus === 'succeeded') {

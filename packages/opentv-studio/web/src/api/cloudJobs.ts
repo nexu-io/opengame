@@ -1,10 +1,13 @@
 import type { AdaptSessionDetail, RemakeLibraryItem } from '../../../../../packages/opentv-shared/remake-types.ts';
 import type { JobStatus } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { AssetItem, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
+import { cloudEn, cloudZh } from '../i18n/cloud.ts';
+import type { Locale } from '../i18n/locale.ts';
 import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
 export interface CloudJobMeta {
+  runCreatedAt?: string;
   runId?: string;
   cloudStatus?: JobStatus;
   errorCode?: string | null;
@@ -15,6 +18,7 @@ export interface CloudJobMeta {
 }
 
 export type TaskQueueJob = WorkflowJob & CloudJobMeta;
+export type CloudJob = TaskQueueJob;
 
 export type JobRow = Pick<WorkflowJob, 'id' | 'projectId' | 'canvasId'> & {
   nodeId?: string | null;
@@ -225,6 +229,7 @@ export function workflowJob(row: JobRow, nowIso?: string): TaskQueueJob {
     ...(row.workflowJobId !== undefined ? { workflowJobId: row.workflowJobId } : {}),
     ...(row.message !== undefined ? { message: row.message } : finished ? {} : { message: rawStatus }),
     ...(error ? { error } : {}),
+    ...(row.runCreatedAt ? { runCreatedAt: row.runCreatedAt } : {}),
     ...(row.runId ? { runId: row.runId } : {}),
     ...(cloudStatus ? { cloudStatus } : {}),
     ...(errorCode ? { errorCode } : {}),
@@ -294,6 +299,7 @@ export async function pollCloudStitch(
   opts: {
     signal?: AbortSignal;
     reportJob?: (job: WorkflowJob, expired?: boolean) => void;
+    locale?: Locale;
     intervalMs?: number;
     timeoutMs?: number;
     maxTransientFailures?: number;
@@ -369,13 +375,16 @@ export async function pollCloudStitch(
       }
 
       const normalizedJob = normalizeCloudStitchJob(snap.job, fallback);
+      if (normalizedJob.status === 'error') {
+        normalizedJob.error = (opts.locale === 'zh-CN' ? cloudZh : cloudEn).stitchFailed;
+      }
       lastJob = normalizedJob;
       reportJob?.(normalizedJob);
       if (normalizedJob.status === 'completed') {
         return { job: normalizedJob, asset: snap.asset };
       }
       if (normalizedJob.status === 'error') {
-        throw new ApiError(normalizedJob.error || 'Cloud stitch job failed', 500, snap);
+        throw new ApiError(normalizedJob.error ?? cloudEn.stitchFailed, 500, { code: 'MEDIA_STITCH_FAILED' });
       }
       if (normalizedJob.status === 'cancelled') {
         throw new JobCancelledError(normalizedJob.error || 'Export cancelled');
@@ -437,6 +446,14 @@ async function readAdaptResult(read: CloudRequest, submission: Submission, signa
 
 type Snapshot<T> = { status: JobStatus; errorCode?: string | null; errorMessage?: string | null; result?: T; result_payload?: T; job?: JobRow };
 
+// Adapt screens translate terminal failures from codes only, including legacy snapshots.
+export class AdaptJobError extends ApiError {
+  constructor(kind?: string, code?: string | null) {
+    const videoOnly = code === 'ADAPT_ANALYSIS_FAILED' && kind !== 'adapt_analyze';
+    super('', 500, { code: videoOnly || !code ? 'GENERATION_FAILED' : code });
+  }
+}
+
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
 ) {
@@ -464,11 +481,6 @@ export async function pollCloudResult<T>(
     const status = snapshot.job?.status ?? snapshot.status;
     if (status === 'cancelled' || status === 'failed' || status === 'skipped_upstream_failed') onTerminal?.();
     if (status === 'cancelled') throw new JobCancelledError();
-    const errorCode = snapshot.errorCode ?? snapshot.job?.errorCode ?? undefined;
-    const errorMessage = snapshot.errorMessage ?? snapshot.job?.errorMessage ?? undefined;
-    if (status === 'failed' && submission.kind?.startsWith('adapt_')) {
-      throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
-    }
     if (status === 'succeeded') {
       const result = snapshot.result ?? snapshot.result_payload ?? await readAdaptResult(retryRead, submission, lifetime);
       if (result === undefined) throw new Error('Missing job result');
@@ -482,7 +494,7 @@ export async function pollCloudResult<T>(
       return result as T;
     }
     if (!['queued', 'running', 'submitting', 'cancelling'].includes(status)) {
-      throw new ApiError(errorMessage || 'Job failed', 500, errorCode ? { code: errorCode } : undefined);
+      throw new AdaptJobError(submission.kind, snapshot.errorCode ?? snapshot.job?.errorCode);
     }
     await pause(lifetime, interval);
   }
@@ -545,15 +557,23 @@ export type CloudQuoteCard = {
   nodeIds?: string[];
   pricedNodeIds?: string[];
 };
+export async function previewQuote(
+  request: CloudRequest, project: string, batch: CloudQuoteBatch, signal: AbortSignal,
+) {
+  const path = '/projects/' + encodeURIComponent(project) + '/quote-confirmations';
+  const card = await request<CloudQuoteCard>(path, { method: 'POST', body: JSON.stringify(batch), signal });
+  signal.throwIfAborted();
+  if (!card.quoteId || !/^\d+$/.test(card.baselineCost) || !/^\d+$/.test(card.retakeCap)) throw new Error('Invalid quote');
+  return card;
+}
+
 export async function quoteBatch(
   request: CloudRequest, project: string, batch: CloudQuoteBatch, signal: AbortSignal,
   approve: (card: CloudQuoteCard) => Promise<boolean>,
 ) {
   const path = '/projects/' + encodeURIComponent(project) + '/quote-confirmations';
   const init = { method: 'POST', body: JSON.stringify(batch), signal };
-  const card = await request<CloudQuoteCard>(path, init);
-  signal.throwIfAborted();
-  if (!card.quoteId || !/^\d+$/.test(card.baselineCost) || !/^\d+$/.test(card.retakeCap)) throw new Error('Invalid quote');
+  const card = await previewQuote(request, project, batch, signal);
   if (!await approve(card)) return;
   signal.throwIfAborted();
   // Confirmation creates the run. Never submit another paid run on a lost acknowledgement.

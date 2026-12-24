@@ -36,7 +36,7 @@ import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } fro
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { SettingsDialog } from './settingsPrimitives';
-import { SidebarFooterLinks, TopBarRouterLink } from './AppsCornerEntries';
+import { HelpMenu, TopBarRouterLink } from './AppsCornerEntries';
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
@@ -1848,19 +1848,21 @@ export function AppSidebar({
       <div className="om-app-sidebar-upgrade" data-monetization-safe-zone="sidebar" onPointerEnter={() => scheduleCloseFlyout(70)}>
         <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} isCreatePage={isNewTaskActive} />
       </div>
-      <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        {showFooterAccount && (
-          <div className="om-app-sidebar-foot-account">
-            <ApplicationAccountMenu
-              variant="sidebar"
-              settings={settings}
-              openSettings={section => navigateAndClose(() => openSettings(section))}
-              trackingPage={trackingPage}
-            />
-          </div>
-        )}
-        <SidebarFooterLinks trackingPage={trackingPage} showHelp={showHelp} />
-      </div>
+      {(showFooterAccount || showHelp) && (
+        <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
+          {showFooterAccount && (
+            <div className="om-app-sidebar-foot-account">
+              <ApplicationAccountMenu
+                variant="sidebar"
+                settings={settings}
+                openSettings={section => navigateAndClose(() => openSettings(section))}
+                trackingPage={trackingPage}
+              />
+            </div>
+          )}
+          {showHelp && <HelpMenu inDrawer />}
+        </div>
+      )}
       {flyoutPortal}
     </aside>
   );

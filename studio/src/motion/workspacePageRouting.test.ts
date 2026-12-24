@@ -679,3 +679,45 @@ it('redirects legacy cloud model links to English for an unsupported browser loc
     setCachedCloudDisklessMode(null);
   }
 });
+
+it('round-trips TV history entries and drops the previous workspace route on reset', () => {
+  const source = 'https://example.test/studios/tv';
+  const paths = ['/featured?template=%E4%B8%AD%26%2B%3F', '/remake?session=a%2Fb&run=1%2B2', '/projects/p/canvas/c'];
+  let href = source;
+  for (const tvPath of [...paths, ...paths.slice().reverse(), ...paths]) {
+    const next = new URL(workspacePageHref(href, { tvPath }), source);
+    expect(next.pathname + next.search).toBe('/studios/tv' + tvPath);
+    const restored = readWorkspacePage(next.search, '', next.pathname);
+    expect(restored.tvPath).toBe(tvPath);
+    expect(restored.template).toBeNull();
+    expect(workspacePageHref(next.href, { tvPath: null })).toBe('/studios/tv');
+    href = next.href;
+  }
+});
+
+it('ignores host controls reported by TV and refuses paths outside its mount', () => {
+  const source = 'https://example.test/studios/tv';
+  expect(workspacePageHref(source, { tvPath: '/featured?template=t&workspaceId=w&effectiveWriteAccess=writable&embed=1&returnTo=evil' }))
+    .toBe('/studios/tv/featured?template=t');
+  for (const tvPath of ['//evil.test', '/%2e%2e/admin', '/\\evil.test', 'https://evil.test']) {
+    expect(workspacePageHref(source, { tvPath })).toBe('/studios/tv');
+  }
+});
+
+it.each([
+  '/projects/p%2Fq/canvas/c%3Fx',
+  '/projects/p/interactive/c?story=story_01&mode=play',
+  '/projects/p/storyboard/c?from=remake&session=s&run=r',
+  '/remake?adapt=legacy',
+])('keeps TV deep link %s scoped to its destination', tvPath => {
+  const source = new URL('https://example.test/studios/tv' + tvPath);
+  expect(readWorkspacePage(source.search, '', source.pathname).tvPath).toBe(tvPath);
+  expect(workspacePageHref(source.href, { tvPath: null })).toBe('/studios/tv');
+});
+
+it.each(['/featured?template=t', '/remake?session=s&run=r', '/projects/p/storyboard/c?from=remake&session=s&run=r'])(
+  'retains allowlisted parameters in legacy tvPath %s', path => {
+    const search = new URLSearchParams({ tvPath: path + '&workspaceId=forged', template: 'outer' });
+    expect(readWorkspacePage('?' + search, '', '/studios/tv').tvPath).toBe(path);
+  },
+);

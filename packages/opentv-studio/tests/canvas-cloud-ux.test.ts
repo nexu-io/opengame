@@ -305,6 +305,10 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.match(summaryZh, /其余 2 个节点/);
 
     const fallback = { changed: 'changed', failed: 'failed' };
+    assert.equal(
+      formatCloudQuoteError(new ApiError('HTTP 400', 400, { detail: 'Private provider detail' }), 'en-US', fallback),
+      fallback.failed,
+    );
     assert.match(
       formatCloudQuoteError(new ApiError('HTTP 402', 402), 'zh-CN', fallback),
       /积分不足/,
@@ -425,6 +429,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           listJobsCalls1 += 1;
           throw new ApiError('HTTP 503', 503);
         },
+        confirmCloudRun: (runId) => requests1.push(runId),
         updateJob: () => {},
         createBatchId: () => 'batch-1',
       },
@@ -434,6 +439,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.deepEqual(requests1, [
       '/projects/proj-1/quote-confirmations',
       '/projects/proj-1/quote-confirmations/q-ok/confirm',
+      'run-confirmed-1',
     ]);
     assert.equal(listJobsCalls1, 1);
     assert.equal(toasts1.length, 1);
@@ -492,9 +498,8 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
             startedAt: '2026-12-22T00:00:00Z',
           },
         ],
-        updateJob: (job) => {
-          reconciledJobs.push(job);
-        },
+        confirmCloudRun: (runId) => requests2.push(runId),
+        updateJob: (job) => reconciledJobs.push(job),
         createBatchId: () => 'batch-2',
       },
       { nodeIds: ['vid-1'] },
@@ -551,6 +556,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
         listJobs: async () => {
           assert.fail('listJobs must not run on definite 402 rejection');
         },
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
         createBatchId: () => 'batch-3',
       },
@@ -588,6 +594,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           return undefined;
         },
         listJobs: async () => [],
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
       },
       { nodeIds: ['ed-orphan'] },
@@ -621,6 +628,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
           throw new ApiError('HTTP 409', 409, { error: 'REVISION_CONFLICT' });
         },
         listJobs: async () => [],
+        confirmCloudRun: () => assert.fail('Only an acknowledged run may be marked confirmed'),
         updateJob: () => {},
       },
       { nodeIds: ['vid-1'] },
@@ -705,4 +713,70 @@ describe('OPEND-8406: Artifact pane embed detection and attach message builder',
       }
     }
   });
+});
+
+describe('Cloud generation dock', () => {
+  it('reads the same saved node revision and total as Generate without confirming', async () => {
+    const { savedDockQuote } = await import('../web/src/store/cloudQuotePlan.ts');
+    const { previewQuote } = await import('../web/src/api/cloudJobs.ts');
+    const { rememberCanvasBase } = await import('../web/src/store/canvasBase.ts');
+    for (const [type, data, total] of [
+      ['image', { resolution: '2K', batchCount: 4 }, '40'],
+      ['image', { mode: 'image-to-image' }, '15'],
+      ['audio', { mode: 'text-to-speech' }, '7'],
+      ['video', { batchCount: 4 }, '0'],
+    ] as const) {
+      const node = makeNode('n', type, { model: 'opendesign:demo', ...data });
+      const canvas = { ...makeCanvas([node]), revision: '9' };
+      rememberCanvasBase(undefined, canvas);
+      const saved = savedDockQuote(canvas, node);
+      assert.deepEqual(saved, { canvasId: 'canvas-1', expectedRevision: '9', nodeId: 'n' });
+      const paths: string[] = [];
+      const card = await previewQuote(async <T>(path: string, init?: RequestInit) => {
+        paths.push(path);
+        assert.deepEqual(JSON.parse(String(init?.body)), { ...saved, batchId: 'preview' });
+        return { quoteId: 'q', baselineCost: total, retakeCap: '0' } as T;
+      }, canvas.projectId, { ...saved, batchId: 'preview' }, new AbortController().signal);
+      assert.deepEqual(paths, ['/projects/proj-1/quote-confirmations']);
+      assert.equal(card.baselineCost, total);
+      const draft = { ...canvas, nodes: [{ ...node, data: { ...node.data, batchCount: 3 } }] };
+      rememberCanvasBase(canvas, draft);
+      assert.equal(savedDockQuote(draft, draft.nodes[0]), undefined);
+    }
+  });
+});
+
+it('counts unique draft references without treating text edges or audio assets as images', async () => {
+  const { draftImageCount } = await import('../../opentv-shared/media-estimate.ts');
+  const ref = { id: 'a', relativePath: 'a.png', kind: 'image' as const, name: 'a', createdAt: '' };
+  const target = makeNode('target', 'image', { inputAssets: [ref, { ...ref, id: 'b', kind: 'audio' }] });
+  const source = makeNode('ref', 'image', { outputAssets: [ref, { ...ref, id: 'c', relativePath: 'c.png' }] });
+  const canvas = makeCanvas([source, target, makeNode('caption', 'text')], [
+    { id: 'a', source: 'ref', target: 'target' },
+    { id: 'b', source: 'caption', target: 'target' },
+  ]);
+  assert.equal(draftImageCount(target, canvas), 2);
+});
+
+it('uses saved batch totals verbatim and multiplies draft unit prices only once', async () => {
+  const { cloudDockLabel } = await import('../web/src/store/cloudQuotePlan.ts');
+  assert.equal(cloudDockLabel({ saved: true, credits: '40' }, 12, 4, 'Est.'), '⚡40');
+  assert.equal(cloudDockLabel({ saved: true, credits: '0' }, 12, 4, 'Est.'), '⚡0');
+  assert.equal(cloudDockLabel({ saved: true }, 12, 4, 'Est.'), '');
+  assert.equal(cloudDockLabel({ saved: false }, 12, 4, 'Est.'), 'Est. ⚡48');
+  assert.equal(cloudDockLabel({ saved: false }, 0, 4, '预估'), '预估 ⚡0');
+});
+
+it('keeps reference assets for image targets even on a frame handle', async () => {
+  const { draftImageCount } = await import('../../opentv-shared/media-estimate.ts');
+  const source = makeNode('source', 'image', {
+    inputAssets: ['a', 'b'].map(id => ({
+      id, relativePath: id + '.png', kind: 'image', role: 'reference', name: id, createdAt: '',
+    })),
+  });
+  const target = makeNode('target', 'image');
+  const canvas = makeCanvas([source, target], [
+    { id: 'e', source: source.id, target: target.id, targetHandle: 'first_frame' },
+  ]);
+  assert.equal(draftImageCount(target, canvas), 2);
 });

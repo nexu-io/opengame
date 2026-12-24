@@ -447,7 +447,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
 
 // The existing gen consumer accepts video orders only. Use a separate BullMQ
 // consumer for Adapt, sharing the API pool and forwarding all FFmpeg to Lane C.
-export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, prefix = 'bull') {
+export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, prefix = 'bull', publishFailure?: Services['publishFailure']) {
   const connection = redis(env);
   const producer = { prefix, connection: { ...connection, maxRetriesPerRequest: 1 } };
   const name = 'tv-worker-gen-adapt';
@@ -466,10 +466,11 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
     return { ...result.outputs, source: { ...result.outputs.source,
       duration: info?.duration, hasAudio: info?.hasAudio, width: info?.width, height: info?.height } };
   }, request);
+  handlers.publishFailure = publishFailure;
   handlers.recordFailure = async (key, code) => (await queue.getBackend().client).set(key, code, { EX: 3600 });
   const worker = new Worker<Ticket>(name, async job => {
     // Never re-submit a paid request after losing the worker lock.
-    if (job.attemptsStarted > 1) return failed(db, job.data, 'ADAPT_ANALYSIS_FAILED');
+    if (job.attemptsStarted > 1) return failed(db, job.data, 'ADAPT_ANALYSIS_FAILED', undefined, publishFailure);
     return execute(db, job.data, handlers);
   }, { connection, prefix, concurrency: 4, lockDuration: 120_000 });
   const unavailable = () => console.error('Adapt queue unavailable');

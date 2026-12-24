@@ -59,6 +59,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     let confirmedBaseline = 100n;
     let reservedCost = 0n;
     const insertedJobs: string[] = [];
+    const progress: Array<{ runCreatedAt: string }> = [];
     const enqueuedBusJobs: string[] = [];
     let canvasInsertCount = 0;
     let canvasUpdateCount = 0;
@@ -151,7 +152,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockBus: Transport = {
       client: {
-        async publish() {
+        async publish(_channel: string, body: string) {
+          const event = JSON.parse(body);
+          if (event.type === 'job:progress') progress.push(event.payload.job);
           return 1;
         },
       } as unknown as Transport['client'],
@@ -280,6 +283,10 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const mockPool = {
       async query(sql: string, params: unknown[] = []) {
+        if (sql.includes('j.job_id = ANY')) {
+          assert.match(sql, /r.created_at AS "runCreatedAt"/);
+          return { rows: [{ id: insertedJobs[0], projectId: 'p', runCreatedAt: new Date(0) }] };
+        }
         if (sql === 'SELECT 1') return { rows: [{ '?column?': 1 }], rowCount: 1 };
         if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
           return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
@@ -658,6 +665,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(okRetake.status, 202);
     assert.equal(insertedJobs.length, 1);
     assert.equal(enqueuedBusJobs.length, 1);
+    assert.equal(progress[0]?.runCreatedAt, new Date(0).toISOString());
 
     // 7. Honest Sculta 3D endpoints: GET /sculta/health (no projectId, ready: false), non-health -> 501 SCULTA_CLOUD_UNAVAILABLE
     const scultaHealth = await app.request('/sculta/health', {
@@ -2907,5 +2915,203 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(postListRes.status, 200);
     const listedStories = ((await postListRes.json()) as { stories: Array<{ id: string }> }).stories;
     assert.deepEqual(listedStories.map(s => s.id), ['story-z-newer', 'story-a-older']);
+
+    // 4. OPEND-8872 + OPEND-8874 edge cases:
+    //    - partial nested `choiceTrigger` patch preserves untouched `triggerAtMs`/`timeoutChoiceId`
+    //    - round-tripping `[inline-media-omitted]` on `coverUrl` & `cast[].referenceUrl` restores persisted media cleanly
+    stories.get('story-a-older')!.draft.cast = [
+      { id: 'cast-1', name: 'Lin Ye', referenceUrl: firstNodeSvgUrl },
+    ];
+    const nestedPatchRes = await app.request('/projects/p-int/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'update',
+        params: {
+          storyId: 'story-a-older',
+          story: {
+            coverUrl: '[inline-media-omitted]',
+            cast: [{ id: 'cast-1', name: 'Lin Ye Updated', referenceUrl: '[inline-media-omitted]' }],
+            nodes: [{ id: firstNodeId, choiceTrigger: { countdownMs: 9500 } }],
+          },
+        },
+      }),
+    });
+    assert.equal(nestedPatchRes.status, 200);
+    const persistedAfterNested = stories.get('story-a-older')!.draft as {
+      coverUrl?: string;
+      cast?: Array<{ id: string; name: string; referenceUrl?: string }>;
+      nodes: Array<{ choiceTrigger?: Record<string, unknown> }>;
+    };
+    assert.ok(persistedAfterNested.coverUrl?.startsWith('data:image/svg+xml'));
+    assert.equal(persistedAfterNested.cast?.[0]?.name, 'Lin Ye Updated');
+    assert.equal(persistedAfterNested.cast?.[0]?.referenceUrl, firstNodeSvgUrl);
+    assert.deepEqual(persistedAfterNested.nodes[0].choiceTrigger, {
+      mode: 'at_time',
+      triggerAtMs: 2500,
+      countdownMs: 9500,
+      timeoutChoiceId: 'c-timeout',
+      timeoutTargetNodeId: persistedNodesBefore[1].id,
+      pauseOnPrompt: true,
+    });
+  });
+
+  it('OPEND-8875: POST /canvases instantiating built-in workflow templates adapts models & TTS voices against live catalog', async () => {
+    const token = 'test-internal-token-tpl-live';
+    let persistedGraph: { nodes: Array<{ id: string; type: string; data: Record<string, unknown> }> } | undefined;
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK' || sql.includes('pg_advisory_xact_lock')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('FROM tv_internal_canvas_requests')) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (sql.includes('INSERT INTO tv_projects')) {
+          return { rows: [{ id: 'p-tpl-live', title: 'Neon Rain' }], rowCount: 1 };
+        }
+        if (sql.includes('INSERT INTO tv_canvases')) {
+          persistedGraph = JSON.parse(String(params[3]));
+          return { rows: [{ id: 'c-tpl-live', revision: '1' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      release() {},
+    };
+    const mockPool = {
+      query: mockClient.query,
+      async connect() {
+        return mockClient;
+      },
+    } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token, {
+      fetchTemplates: async () => new Response('offline', { status: 503 }),
+      listCloudModels: async () => [
+        {
+          id: 'opendesign:nano-banana-3',
+          name: 'Nano Banana 3',
+          displayName: 'Nano Banana 3',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'image',
+          categories: ['Image'],
+          description: '',
+          supportedModes: ['text-to-image', 'image-to-image'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:doubao-seedance-2-0-260128',
+          name: 'Seedance 2.0',
+          displayName: 'Seedance 2.0',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'video',
+          categories: ['Video'],
+          description: '',
+          supportedModes: ['image-to-video'],
+          source: 'live',
+        },
+        {
+          id: 'opendesign:byteplus-tts-2',
+          name: 'BytePlus TTS 2',
+          displayName: 'BytePlus TTS 2',
+          providerId: 'opendesign-account',
+          providerKind: 'opendesign-account',
+          modality: 'audio',
+          audioSubKind: 'tts',
+          voices: ['zh_female_vv_uranus_bigtts', 'zh_male_nextgen_uranus_bigtts'],
+          defaultVoice: 'zh_female_vv_uranus_bigtts',
+          categories: ['Audio'],
+          description: '',
+          supportedModes: ['text-to-speech'],
+          source: 'live',
+        },
+      ],
+    });
+
+    const res = await app.request('/canvases', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-tpl-live-1',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        name: '霓虹雨夜测试',
+        templateId: 'tpl-short-drama-9x16',
+      }),
+    });
+    assert.equal(res.status, 201);
+    assert.ok(persistedGraph);
+    const clip = persistedGraph!.nodes.find(n => n.id === 'n-clip-1');
+    const tts = persistedGraph!.nodes.find(n => n.id === 'n-tts-1');
+    assert.equal(clip?.data.model, 'opendesign:doubao-seedance-2-0-260128');
+    assert.equal(tts?.data.model, 'opendesign:byteplus-tts-2');
+    assert.equal(
+      tts?.data.voiceId,
+      'zh_male_nextgen_uranus_bigtts',
+      'SuperAgent template creation must reconcile TTS voice dynamically against live catalog male voices',
+    );
   });
 });
+
+for (const scenario of ['worker started', 'enqueue failed', 'worker won the race']) {
+  it('editor stitch publishes committed job and run state when ' + scenario, async () => {
+    const token = 't'.repeat(32);
+    let jobStatus = 'queued', runStatus = 'running', inTransaction = false;
+    let jobId = '', runId = '';
+    const events: string[] = [];
+    const runCreatedAt = new Date('2026-01-01T00:00:00Z');
+    const client = {
+      async query(sql: string, args: string[] = []) {
+        if (sql === 'BEGIN') inTransaction = true;
+        if (sql === 'COMMIT' || sql === 'ROLLBACK') inTransaction = false;
+        if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm', visibility: 'team' }], rowCount: 1 };
+        if (sql.includes('FROM tv_canvases')) return { rows: [{ canvas_id: 'c', revision: '1', graph: {
+          nodes: [{ id: 'editor', type: 'editor', data: { editorTimeline: { clips: [{ assetId: 'clip' }] } } }],
+        } }] };
+        if (sql.includes('FROM tv_project_assets')) return { rows: [{ asset_id: 'clip' }] };
+        if (sql.includes('INSERT INTO tv_jobs')) [, jobId, runId] = args;
+        if (sql.includes('UPDATE tv_jobs')) {
+          if (jobStatus !== 'queued') return { rowCount: 0, rows: [] };
+          jobStatus = 'failed';
+          return { rowCount: 1, rows: [{ run_id: runId }] };
+        }
+        if (sql.includes('UPDATE tv_dag_runs')) {
+          assert.ok(inTransaction);
+          assert.deepEqual(args.slice(0, 2), ['ws', runId]);
+          runStatus = 'failed';
+        }
+        if (sql.includes('FROM tv_jobs j JOIN tv_dag_runs')) {
+          assert.equal(inTransaction, false);
+          return { rows: [{ id: jobId, nodeId: 'editor', canvasId: 'c', projectId: 'p', runId,
+            runCreatedAt, status: jobStatus, errorMessage: 'private media diagnostic' }] };
+        }
+        return { rows: [] };
+      },
+      release() {},
+    };
+    const pool = { ...client, connect: async () => client } as unknown as Pool;
+    const bus = {
+      async enqueueMedia() {
+        if (scenario !== 'enqueue failed') jobStatus = 'running';
+        if (scenario !== 'worker started') throw Error('queue unavailable');
+      },
+      client: { async publish(_channel: string, body: string) { events.push(body); } },
+    } as unknown as Transport;
+    const app = internalSuperAgentRoutes(pool, token, { bus });
+    app.onError((_error, c) => c.json({ error: 'unavailable' }, 500));
+    const res = await app.request('/projects/p/canvas/stitch', {
+      method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws', memberId: 'm', canvasId: 'c' }),
+    });
+    assert.equal(res.status, scenario === 'worker started' ? 202 : 500, await res.text());
+    assert.equal(runStatus, scenario === 'enqueue failed' ? 'failed' : 'running');
+    assert.equal(events.length, 1);
+    const { job } = JSON.parse(events[0]).payload;
+    assert.equal(job.status, scenario === 'enqueue failed' ? 'failed' : 'running');
+    assert.equal(job.runCreatedAt, runCreatedAt.toISOString());
+    assert.equal(job.errorMessage, null);
+  });
+}
