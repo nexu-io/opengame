@@ -29,7 +29,11 @@ import {
   resolveTemplateMode,
   TemplateDetailModal,
 } from './TemplateDetailModal';
-import { filterVisibleCategories, sanitizeTemplateDisplayText } from './templateHelpers';
+import {
+  filterVisibleCategories,
+  sanitizeTemplateDisplayText,
+  selectFeaturedCatalogTemplates,
+} from './templateHelpers';
 import { requestSuperAgentHandoff } from './superAgentHandoff';
 import { isStudioEmbed } from '../../utils/studioEmbed';
 import { cloudEnabled } from '../../api/cloud';
@@ -158,18 +162,13 @@ export function FeaturedTemplateWall({
       };
     };
 
-    const mappedPrism: FeaturedCanvasCase[] = templates
-      .filter((tpl) => tpl.source === 'prism')
-      .map(toFeaturedCase);
-
-    // When Prism returns published templates, keep the catalog authoritative without appending
-    // legacy repository or inline starter fallback cards (used only for offline/empty fallback).
-    if (mappedPrism.length > 0) {
-      return mappedPrism.sort((a, b) => rankTemplate(a) - rankTemplate(b));
+    const selected = selectFeaturedCatalogTemplates(templates);
+    if (selected.mode === 'catalog') {
+      return selected.items.map(toFeaturedCase).sort((a, b) => rankTemplate(a) - rankTemplate(b));
     }
 
-    const mappedRepoNew: FeaturedCanvasCase[] = templates
-      .filter((tpl) => tpl.source === 'repository' && !fallbackByServerId.has(tpl.id))
+    const mappedRepoNew: FeaturedCanvasCase[] = selected.repoExtra
+      .filter((tpl) => !fallbackByServerId.has(tpl.id))
       .map(toFeaturedCase);
 
     const fallbackItems = FEATURED_CANVAS_CASES.map((item): FeaturedCanvasCase => {

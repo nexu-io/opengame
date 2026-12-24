@@ -134,12 +134,16 @@ test('OPEND-8875: built-in short-drama & comic-changan workflow templates expose
   assert.ok(shortDrama && changan);
   assert.ok(shortDrama.name.includes('霓虹雨夜') && shortDrama.tags.includes('霓虹雨夜'));
   assert.ok(changan.name.includes('赛博长安') && changan.tags.includes('赛博长安'));
-  for (const tpl of [shortDrama, changan]) {
+  for (const tpl of BUILTIN_WORKFLOW_TEMPLATES) {
+    assert.doesNotMatch(tpl.name, /\bH3\b|MiniMax H3/i, `${tpl.id} name must not expose legacy MiniMax H3`);
+    assert.doesNotMatch(tpl.description, /\bH3\b|MiniMax H3/i, `${tpl.id} description must not expose legacy MiniMax H3`);
     for (const node of tpl.nodes) {
       const model = String((node.data as Record<string, unknown>)?.model ?? '');
       assert.equal(model.includes('minimax/h3'), false, `${tpl.id}/${node.id} must not default to unavailable MiniMax H3`);
       assert.equal(model.includes('gemini-2.5-flash-tts'), false, `${tpl.id}/${node.id} must not default to English Gemini TTS`);
     }
+  }
+  for (const tpl of [shortDrama, changan]) {
     const tts = tpl.nodes.find(n => n.type === 'audio');
     const ttsData = (tts?.data as Record<string, unknown>) ?? {};
     assert.equal(ttsData.model, 'byteplus-tts-2');
