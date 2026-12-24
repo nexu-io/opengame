@@ -38,7 +38,7 @@ export function createDesignIntegration(env: NodeJS.ProcessEnv, db: Transactiona
     : undefined;
   const pilot = origin && internalToken && authority
     ? createDesignPilot({
-      authority, resources, resolveCredential: createBrowserPilotResolver(db, checkPlatform),
+      authority, resources, resolveCredential: createBrowserPilotResolver(db, checkPlatform, checkOpenGameSession),
       metering: createDesignMetering({
         origin, internalToken, ...(serviceToken && { serviceToken }), ...(fetcher && { fetcher }),
       }),
@@ -88,7 +88,7 @@ export function createDesignIntegration(env: NodeJS.ProcessEnv, db: Transactiona
   }
 
   function bindBuiltinTool(binding: BuiltinToolBinding, policy: BuiltinToolPolicy) {
-    return bindTool(binding, createBuiltinToolResolver(db, policy, checkPlatform));
+    return bindTool(binding, createBuiltinToolResolver(db, policy, checkPlatform, checkOpenGameSession));
   }
 
   // Resolve the hook at delivery time so the runtime's persistent Pilot cleanup runs first.

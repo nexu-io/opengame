@@ -4,7 +4,7 @@ import { adaptContractAAuthorizer } from '../contracts/auth.js';
 import { recordAgentChange, type AgentChangeInput, type WriteDeps } from '../write/index.js';
 import { livePlatformIdentity, type CheckPlatformSource } from './platform-session.js';
 import { liveBrowserIdentity } from './session.js';
-import type { DesignPilotCredential } from './pilot.js';
+import { liveOpenGameIdentity, type CheckOpenGameSession, type DesignPilotCredential } from './pilot.js';
 import type { DesignAccessGrant, DesignAccessRequest } from './design-auth-context.js';
 import {
   createDesignAuthorize, DesignAccessError, validId,
@@ -41,13 +41,20 @@ export type BuiltinToolBinding = Extract<DesignToolBinding, { source: 'builtin' 
 export type BuiltinToolPolicy = (tool: string, request: DesignAccessRequest) => boolean;
 
 /** The trusted registry supplies current tool restrictions. Never resolve MCP IDs as browser sessions. */
-export function createBuiltinToolResolver(db: Queryable, policy: BuiltinToolPolicy,
-  checkPlatform?: CheckPlatformSource): DesignToolHost['resolveCredential'] {
+export function createBuiltinToolResolver(
+  db: Queryable,
+  policy: BuiltinToolPolicy,
+  checkPlatform?: CheckPlatformSource,
+  checkOpenGameSession?: CheckOpenGameSession,
+): DesignToolHost['resolveCredential'] {
   return async (id, workspaceId, kind) => {
     if (kind !== 'session' || !validId(id) || !validId(workspaceId) || typeof policy !== 'function') return null;
     const mounted = id.startsWith('platform:');
-    const session = mounted ? await livePlatformIdentity(db, id, workspaceId, checkPlatform, true)
-      : await liveBrowserIdentity(db, id);
+    const session = mounted
+      ? await livePlatformIdentity(db, id, workspaceId, checkPlatform, true)
+      : id.startsWith('opengame:')
+        ? await liveOpenGameIdentity(db, id, workspaceId, checkOpenGameSession)
+        : await liveBrowserIdentity(db, id);
     if (!session) return null;
     return {
       credentialKind: 'session', credentialId: session.id, credentialRevision: session.credentialRevision,
@@ -113,7 +120,7 @@ export function bindDesignTool(host: DesignToolHost, binding: DesignToolBinding)
     const grant = await createDesignAuthorize({ authUserId, appUserId, workspaceId, allows: op => principal.allows(op) },
       host.authority, db && host.transactionResources ? host.transactionResources(db) : host.resources)(request);
     // AMR may have taken us past revocation or expiry.
-    if ((entryWriter || (source === 'builtin' && credentialId.startsWith('platform:'))) &&
+    if ((entryWriter || (source === 'builtin' && (credentialId.startsWith('platform:') || credentialId.startsWith('opengame:')))) &&
         (await resolve()).allows(request) !== true) denied();
     return grant;
   }
