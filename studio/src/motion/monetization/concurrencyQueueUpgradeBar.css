@@ -10,7 +10,11 @@
   box-sizing: border-box;
   border: 0;
   border-radius: var(--motion-radius-xl);
-  background: var(--motion-inset);
+  background: var(--motion-panel);
+}
+
+:where([data-theme="paper"]) .om-concurrency-queue-bar {
+  background: color-mix(in srgb, var(--motion-inset) 45%, var(--motion-bg));
 }
 
 .om-concurrency-queue-bar__main {
