@@ -3487,7 +3487,7 @@ export function internalSuperAgentRoutes(
       };
     }
     const merged: Record<string, unknown> = { ...existingMedia, ...inc };
-    const existingRec = existingMedia as Record<string, unknown>;
+    const existingRec = existingMedia as unknown as Record<string, unknown>;
     for (const key of ['url', 'posterUrl', 'assetPath', 'posterPath', 'audioUrl', 'audioPath'] as const) {
       if (merged[key] === INLINE_MEDIA_OMITTED_MARKER) {
         if (existingRec[key] !== undefined) {
