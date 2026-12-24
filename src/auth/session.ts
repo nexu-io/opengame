@@ -241,6 +241,10 @@ export interface ResolvedBrowserSession {
   expiresAt: Date;
 }
 
+function isBrowserSessionTokenLengthValid(token: string): boolean {
+  return Boolean(token) && token.length >= 24 && token.length <= 256;
+}
+
 /**
  * Resolve a browser `om_session` cookie authoritatively from PG `auth_sessions`
  * (with optional short-lived Redis lookup cache invalidated on revoke/switch).
@@ -255,21 +259,15 @@ export async function resolveBrowserSession(
     onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
   },
 ): Promise<ResolvedBrowserSession | null> {
-  if (!rawToken || rawToken.length < 24 || rawToken.length > 256) return null;
+  if (!isBrowserSessionTokenLengthValid(rawToken)) return null;
   return await resolveBrowserSessionByTokenHash(store, sha256Hex(rawToken), options);
 }
 
-/** {@link resolveBrowserSession} by the token hash, for server-side checks of a session whose token they never hold. */
-export async function resolveBrowserSessionByTokenHash(
+async function readBrowserSessionMetadata(
   store: AuthStore,
   tokenHash: string,
-  options: {
-    authMode: AuthMode;
-    requestedWorkspaceId?: string | null;
-    cache?: AuthKeyValueCache;
-    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
-  },
-): Promise<ResolvedBrowserSession | null> {
+  options: { cache?: AuthKeyValueCache; forLogout?: boolean },
+): Promise<CachedSessionPayload | null> {
   const cacheKey = sessionCacheKey(tokenHash);
 
   // Enforce One Tap logout revocation even if /auth/logout completed after
@@ -303,7 +301,7 @@ export async function resolveBrowserSessionByTokenHash(
   }
 
   let sessionMeta: CachedSessionPayload | null = null;
-  if (options.cache) {
+  if (options.cache && !options.forLogout) {
     const cached = await options.cache.get(cacheKey);
     if (cached) {
       try {
@@ -336,7 +334,7 @@ export async function resolveBrowserSessionByTokenHash(
       csrfTokenHash: row.csrfTokenHash,
       expiresAtMs: row.expiresAt.getTime(),
     };
-    if (options.cache) {
+    if (options.cache && !options.forLogout) {
       const remainingSec = Math.floor((sessionMeta.expiresAtMs - Date.now()) / 1000);
       if (remainingSec > 0) {
         await options.cache.set(
@@ -346,9 +344,34 @@ export async function resolveBrowserSessionByTokenHash(
         );
       }
     }
-    void store.touchSession(row.id).catch(() => {});
+    if (!options.forLogout) void store.touchSession(row.id).catch(() => {});
   }
 
+  return sessionMeta;
+}
+
+/** Logout checks the active token owner even when its selected membership has been pruned. */
+export async function resolveBrowserLogoutOwner(store: AuthStore, rawToken: string, cache?: AuthKeyValueCache) {
+  if (!isBrowserSessionTokenLengthValid(rawToken)) return null;
+  const session = await readBrowserSessionMetadata(store, sha256Hex(rawToken), { cache, forLogout: true });
+  if (!session) return null;
+  const user = await store.findUserById(session.userId);
+  return user ? { userId: user.id, appUserId: user.appUserId } : null;
+}
+
+/** {@link resolveBrowserSession} by the token hash, for server-side checks of a session whose token they never hold. */
+export async function resolveBrowserSessionByTokenHash(
+  store: AuthStore,
+  tokenHash: string,
+  options: {
+    authMode: AuthMode;
+    requestedWorkspaceId?: string | null;
+    cache?: AuthKeyValueCache;
+    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
+  },
+): Promise<ResolvedBrowserSession | null> {
+  const sessionMeta = await readBrowserSessionMetadata(store, tokenHash, { cache: options.cache });
+  if (!sessionMeta) return null;
   let targetWorkspaceId = sessionMeta.workspaceId;
   if (options.requestedWorkspaceId) {
     if (!isUuid(options.requestedWorkspaceId)) {
@@ -365,7 +388,7 @@ export async function resolveBrowserSessionByTokenHash(
     if (replacement) membership = await store.findMembership(replacement, sessionMeta.userId);
   }
   if (!membership) {
-    if (options.requestedWorkspaceId && options.requestedWorkspaceId !== sessionMeta.workspaceId) {
+    if (options.requestedWorkspaceId) {
       throw new CloudError(
         'WORKSPACE_FORBIDDEN',
         'You do not have access to the requested workspace.',
@@ -399,6 +422,41 @@ export async function resolveBrowserSessionByTokenHash(
   };
 }
 
+export async function personalSelectionForMissingTeam(
+  store: AuthStore,
+  userId: string,
+  workspaceId: string,
+): Promise<string | undefined> {
+  const old = await store.findWorkspaceById(workspaceId);
+  if (old?.workspaceType !== 'team' || !old.externalWorkspaceId) return;
+  return (await store.listUserWorkspaces(userId)).find(
+    row => row.workspaceType === 'personal' && row.externalWorkspaceId,
+  )?.id;
+}
+
+/** A document hint may use a temporary personal selection, but must never persist it. */
+export function resolveDocumentSession(
+  store: AuthStore,
+  rawToken: string,
+  options: { authMode: AuthMode; cache?: AuthKeyValueCache; onMissingSelection?: () => void },
+) {
+  return resolveBrowserSession(store, rawToken, {
+    ...options,
+    // A pruned team can still bootstrap via a verified personal membership.
+    onMissingSelection: options.authMode === 'oidc'
+      ? async (userId, workspaceId) => {
+          options.onMissingSelection?.();
+          if (options.cache) {
+            const current = await store.findActiveSessionByTokenHash(sha256Hex(rawToken));
+            if (!current || current.userId !== userId) return;
+            if (current.workspaceId !== workspaceId) return current.workspaceId;
+          }
+          return personalSelectionForMissingTeam(store, userId, workspaceId);
+        }
+      : undefined,
+  });
+}
+
 /**
  * Boolean-only browser session probe for document-level auth hints (`<meta name="openmotion-auth">`
  * and the navigation-scoped editor preloads it gates).
@@ -413,19 +471,11 @@ export async function hasActiveBrowserSessionToken(
   options: {
     authMode: AuthMode;
     cache?: AuthKeyValueCache;
+    onMissingSelection?: () => void;
   },
 ): Promise<boolean> {
   try {
-    return Boolean(
-      await resolveBrowserSession(store, rawToken, {
-        ...options,
-        // Never treat a signed-in user as logged out just because their last active team workspace was removed (OPEND-8359).
-        onMissingSelection: async (userId) => {
-          const remaining = await store.listUserWorkspaces(userId);
-          return (remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0])?.id;
-        },
-      }),
-    );
+    return Boolean(await resolveDocumentSession(store, rawToken, options));
   } catch {
     return false;
   }

@@ -191,6 +191,19 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(opentvCalls).toHaveLength(0);
   });
 
+  it('warns about repeat billing before confirming a quote with running nodes', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard({ activeNodeIds: ['running'] })} isLatest />
+        </I18nProvider>,
+      );
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('already running');
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
   it('opens balance gate on 402 and shows conflict error on 409 REVISION_CONFLICT', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       if (init?.method === 'GET') return new Response('', { status: 404 });

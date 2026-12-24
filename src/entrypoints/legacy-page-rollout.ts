@@ -5,7 +5,7 @@ import { Counter, Gauge } from 'prom-client';
 import { studioCountryVary } from '../../shared/runtime-country.ts';
 import {
   hasActiveBrowserSessionToken, oidcEndSessionOnLogoutCacheKeyForHash, parseCookies,
-  readBrowserSessionToken, resolveBrowserSession, serializeCookie,
+  readBrowserSessionToken, resolveDocumentSession, serializeCookie,
 } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { AppConfig } from '../infra/config.ts';
@@ -63,7 +63,7 @@ function bucket(kind: 'user' | 'guest', id: string) {
   return createHash('sha256').update('apps-pages:v1:' + kind + ':' + id).digest().readUInt32BE(0) % 10000;
 }
 
-type Session = Awaited<ReturnType<typeof resolveBrowserSession>> | undefined;
+type Session = Awaited<ReturnType<typeof resolveDocumentSession>> | undefined;
 
 async function decide(cache: AuthKeyValueCache, session: Session, guest: string | undefined) {
   const raw = await boundedRead('control', () => cache.get(controlKey));
@@ -102,11 +102,13 @@ export function createPageRollout(config: AppConfig, store: AuthStore, cache: Au
     const token = readBrowserSessionToken(cookies);
     // Preserve the original document probe outside the rollout. For eligible pages,
     // distinguish an inconclusive lookup from a confirmed guest and reuse it for HTML.
+    let missingSelection = false;
+    const probe = { authMode, cache, onMissingSelection: () => { missingSelection = true; } };
     const session = token && target
-      ? await boundedRead('session', () => resolveBrowserSession(store, token, { authMode, cache }))
+      ? await boundedRead('session', () => resolveDocumentSession(store, token, probe))
       : null;
     const hasSession = token && !target && !alias
-      ? await hasActiveBrowserSessionToken(store, token, { authMode, cache })
+      ? await hasActiveBrowserSessionToken(store, token, probe)
       : session === undefined ? undefined : session !== null;
     const cloudAuthState = authMode === 'dev' ? 'dev'
       : request.headers.has('authorization') || hasSession ? 'session'
@@ -132,6 +134,6 @@ export function createPageRollout(config: AppConfig, store: AuthStore, cache: Au
       if (studio || target) documents.inc({ site: studio ? 'studio' : 'apps', page, status: response.status });
       return response;
     }
-    return { cookies, hasSession, cloudAuthState, redirect, finish, vary, eligible: Boolean(target) };
+    return { cookies, hasSession, cloudAuthState, missingSelection, redirect, finish, vary, eligible: Boolean(target) };
   };
 }

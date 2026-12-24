@@ -1,3 +1,6 @@
+import { clearFreshSummaries, readFreshCloudSummary, recordFreshCloudSummary } from './cloudSummaryCache';
+import { onWorkspaceRevoked } from '../utils/trackingContextFetch';
+import { coldTeamRecovery, exitWorkspaceEntityRoute, recoveredFromRemovedTeam, rememberVerifiedTeam } from './workspaceSwitchExit';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -14,7 +17,7 @@ import {
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { beginLaneLogout, finishLaneLogout, markOdSilentSignInResolved, pendingGameLogout, resetOdSilentSignInAfterSignIn, startOdSilentSignInIfEligible } from './odSilentSignIn';
 import { suppressOneTapAfterConfirmedLogout } from './googleOneTap';
-import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
+import { cancelAuthPendingIntent, hadAuthenticatedSession, markAuthenticatedSession } from './authRecoveryStore';
 import { clearPrivateSwrCache, dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity, subscribeRemoteAccountChange } from './swrCache';
 import { resetMotionTrackingIdentity } from './trackingIdentity';
 import type { V2Area, V2Page } from '../../../tracking/v2/enums.ts';
@@ -264,6 +267,7 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
     noteOdSessionAccount(value.userId);
   }
+  rememberVerifiedTeam(value);
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
@@ -278,8 +282,6 @@ function subscribeHostedAccount(listener: () => void) {
     }
   };
 }
-const CLOUD_ACCOUNT_SUMMARY_FRESH_MS = 5_000;
-const CLOUD_BILLING_SUMMARY_FRESH_MS = 10_000;
 type CloudSummaryEpochStamp = {
   accountEpoch: number;
   billingEpoch: number;
@@ -292,8 +294,6 @@ type PendingCloudSummaryEntry = {
 };
 let pendingCloudAccountSummary: PendingCloudSummaryEntry | null = null;
 let pendingCloudBillingSummary: PendingCloudSummaryEntry | null = null;
-let recentCloudAccountSummary: { value: CloudSummaryApiResponse; at: number } | null = null;
-let recentCloudBillingSummary: { value: CloudSummaryApiResponse; at: number } | null = null;
 // An identity change discovered by a successful summary read is announced to
 // other account-scoped consumers, but the shared account store is already fresh.
 const verifiedSummaryEvents = new WeakSet<Event>();
@@ -307,41 +307,22 @@ let cloudAccountEpoch = 0;
 let cloudBillingEpoch = 0;
 function invalidateCloudAccountSummary(): void {
   pendingCloudAccountSummary = null;
-  recentCloudAccountSummary = null;
+  clearFreshSummaries('account');
   cloudAccountEpoch++;
 }
 function invalidateCloudBillingSummary(): void {
   pendingCloudBillingSummary = null;
-  recentCloudBillingSummary = null;
+  clearFreshSummaries('billing');
   cloudBillingEpoch++;
 }
-function recordFreshCloudSummary(raw: CloudSummaryApiResponse, billing: boolean): void {
-  if (raw.authenticated !== true) return;
-  const at = Date.now();
-  recentCloudAccountSummary = { value: raw, at };
-  if (billing) {
-    recentCloudBillingSummary = { value: raw, at };
-  }
+// Team membership can change while Studio is in the background. Still coalesce
+// simultaneous focus and visibility events onto the same in-flight billing read.
+export function expireTeamSummaryOnReturn(): void {
+  if (hostedAccountSummary?.activeWorkspace?.workspaceType !== 'team') return;
+  clearFreshSummaries();
 }
-function readFreshCloudSummary(billing: boolean): { value: CloudSummaryApiResponse; isBilling: boolean } | null {
-  const now = Date.now();
-  const billingFresh = recentCloudBillingSummary && now - recentCloudBillingSummary.at < CLOUD_BILLING_SUMMARY_FRESH_MS
-    ? recentCloudBillingSummary
-    : null;
-  if (billing) {
-    return billingFresh ? { value: billingFresh.value, isBilling: true } : null;
-  }
-  const accountFresh = recentCloudAccountSummary && now - recentCloudAccountSummary.at < CLOUD_ACCOUNT_SUMMARY_FRESH_MS
-    ? recentCloudAccountSummary
-    : null;
-  if (billingFresh && (!accountFresh || billingFresh.at >= accountFresh.at)) {
-    return { value: billingFresh.value, isBilling: true };
-  }
-  if (accountFresh) {
-    return { value: accountFresh.value, isBilling: false };
-  }
-  return null;
-}
+const workspaceRecoveryReads = new WeakSet<PendingCloudSummaryEntry>();
+
 export function resetAccountSummaryCacheForTest() {
   invalidateCloudAccountSummary();
   invalidateCloudBillingSummary();
@@ -372,31 +353,12 @@ function fetchCloudAccountSummary(
     stamp.billingEpoch = billingEpoch;
     stamp.isBilling = isBilling;
   };
+  // Explicit requests supersede both cached results and in-flight reads.
+  if (!options?.coalesce) {
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+  }
   if (options?.billing) {
-    if (!options.coalesce) {
-      invalidateCloudAccountSummary();
-      invalidateCloudBillingSummary();
-      const change = hostedAccountChange;
-      const accountEpoch = cloudAccountEpoch;
-      const billingEpoch = cloudBillingEpoch;
-      let entry!: PendingCloudSummaryEntry;
-      const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
-        .then(raw => {
-          if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
-            const at = Date.now();
-            recentCloudBillingSummary = { value: raw, at };
-            if (accountEpoch === cloudAccountEpoch) recentCloudAccountSummary = { value: raw, at };
-          }
-          return raw;
-        })
-        .finally(() => {
-          if (pendingCloudBillingSummary === entry) pendingCloudBillingSummary = null;
-        });
-      entry = { promise, accountEpoch, billingEpoch };
-      pendingCloudBillingSummary = entry;
-      applyStamp(accountEpoch, billingEpoch, true);
-      return promise;
-    }
     const fresh = readFreshCloudSummary(true);
     if (fresh) {
       applyStamp(cloudAccountEpoch, cloudBillingEpoch, true);
@@ -405,7 +367,7 @@ function fetchCloudAccountSummary(
     // Background chrome refreshes (mount, focus, visibilitychange, lazy routes) can overlap
     // or fire back-to-back. Coalesce in-flight and short-window settled reads; explicit reads bypass.
     if (!pendingCloudBillingSummary) {
-      invalidateCloudAccountSummary();
+      if (options.coalesce) invalidateCloudAccountSummary();
       const change = hostedAccountChange;
       const accountEpoch = cloudAccountEpoch;
       const billingEpoch = cloudBillingEpoch;
@@ -413,9 +375,7 @@ function fetchCloudAccountSummary(
       const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
         .then(raw => {
           if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
-            const at = Date.now();
-            recentCloudBillingSummary = { value: raw, at };
-            if (accountEpoch === cloudAccountEpoch) recentCloudAccountSummary = { value: raw, at };
+            recordFreshCloudSummary(raw, true, accountEpoch === cloudAccountEpoch);
           }
           return raw;
         })
@@ -427,28 +387,6 @@ function fetchCloudAccountSummary(
     }
     applyStamp(pendingCloudBillingSummary.accountEpoch, pendingCloudBillingSummary.billingEpoch, true);
     return pendingCloudBillingSummary.promise;
-  }
-  if (!options?.coalesce) {
-    invalidateCloudAccountSummary();
-    invalidateCloudBillingSummary();
-    const change = hostedAccountChange;
-    const accountEpoch = cloudAccountEpoch;
-    const billingEpoch = cloudBillingEpoch;
-    let entry!: PendingCloudSummaryEntry;
-    const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
-      .then(raw => {
-        if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
-          recentCloudAccountSummary = { value: raw, at: Date.now() };
-        }
-        return raw;
-      })
-      .finally(() => {
-        if (pendingCloudAccountSummary === entry) pendingCloudAccountSummary = null;
-      });
-    entry = { promise, accountEpoch, billingEpoch };
-    pendingCloudAccountSummary = entry;
-    applyStamp(accountEpoch, billingEpoch, false);
-    return promise;
   }
   const fresh = readFreshCloudSummary(false);
   if (fresh) {
@@ -469,7 +407,7 @@ function fetchCloudAccountSummary(
     const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
       .then(raw => {
         if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
-          recentCloudAccountSummary = { value: raw, at: Date.now() };
+          recordFreshCloudSummary(raw, false);
         }
         return raw;
       })
@@ -505,8 +443,7 @@ async function readHostedAccountSummaryWithRaw(
       if (pending && raw.authenticated === false) finishLaneLogout(pending.raw);
       // Clear cached settled summaries without bumping epochs so the caller's own
       // `superseded()` check does not discard this `signed-out` result.
-      recentCloudAccountSummary = null;
-      recentCloudBillingSummary = null;
+      clearFreshSummaries();
       signedOut = account;
       confirmedGuest = raw.authenticated === false || (raw.authenticated == null && raw.state === 'signed-out');
     } catch (error) {
@@ -514,8 +451,7 @@ async function readHostedAccountSummaryWithRaw(
       if (change !== hostedAccountChange) throw error;
       confirmedGuest = true;
       if (pending) finishLaneLogout(pending.raw);
-      recentCloudAccountSummary = null;
-      recentCloudBillingSummary = null;
+      clearFreshSummaries();
     }
   }
   const silentAttempt = !checkingLogout && startOdSilentSignInIfEligible();
@@ -804,8 +740,19 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       syncAccountAttributionBoundary(value);
       setMotionSignedIn(value.state === 'signed-in');
       let identityChanged = false;
-      const previousHostedState = hostedAccountSummary?.state ?? null;
+      const previousAccount = hostedAccountSummary;
+      const previousHostedState = previousAccount?.state ?? null;
       const previousPrivateIdentity = getPrivateSwrIdentity();
+      if (cloud && !previousAccount && coldTeamRecovery(value, rawForCache?.recoveredFromTeam)) {
+        value = { ...value, recoveredFromTeam: true };
+      }
+      const recovered = cloud && recoveredFromRemovedTeam(previousAccount, value);
+      // A different tab can switch workspaces while both memberships remain valid.
+      const previousId = previousAccount?.state === 'signed-in' ? previousAccount.activeWorkspace?.id : null;
+      const nextId = value.state === 'signed-in' ? value.activeWorkspace?.id : null;
+      const shouldExit = recovered || (cloud && previousId && nextId && previousId !== nextId);
+      // Disarm auto-resume before a subscriber can observe the new signed-in workspace.
+      if (recovered) cancelAuthPendingIntent();
       if (cloud) {
         if (value.state === 'signed-in') {
           setCloudAuthHint('authenticated');
@@ -822,7 +769,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       if (cloud) publishHostedAccount(value);
       else setLocalAccount(value);
       setError(false);
-      if (identityChanged) {
+      if (identityChanged || shouldExit) {
         if (motionLaneEnabled() && value.state === 'signed-in' && rawForCache?.authenticated === true) {
           resetOdSilentSignInAfterSignIn(pending, value.userId);
         }
@@ -832,9 +779,14 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         if (rawForCache && value.state === 'signed-in') {
           recordFreshCloudSummary(rawForCache, cacheAsBilling);
         }
+        if (shouldExit) {
+          const generation = hostedAccountChange;
+          await exitWorkspaceEntityRoute();
+          if (generation !== hostedAccountChange) return;
+        }
         const event = new Event('motion:account-changed');
         verifiedSummaryEvents.add(event);
-        if (!silentSignedIn && previousHostedState === null && previousPrivateIdentity === null && !knownGuest && value.state === 'signed-in') {
+        if (!recovered && !silentSignedIn && previousHostedState === null && previousPrivateIdentity === null && !knownGuest && value.state === 'signed-in') {
           markInitialAccountHydrationEvent(event);
         }
         window.dispatchEvent(event);
@@ -882,6 +834,19 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
       }
       void refresh(false, true);
     };
+    const recoverWorkspace = () => {
+      if (!cloud || hostedAccountSummary?.activeWorkspace?.workspaceType !== 'team') return;
+      // Supersede reads started before the denial. All hooks and concurrent
+      // denied requests then share one fresh, server-authoritative summary.
+      // A denial of the recovery read itself also joins that read, without retrying.
+      if (!pendingCloudAccountSummary || !workspaceRecoveryReads.has(pendingCloudAccountSummary)) {
+        invalidateCloudAccountSummary();
+        invalidateCloudBillingSummary();
+      }
+      void refresh(false, true);
+      if (pendingCloudAccountSummary) workspaceRecoveryReads.add(pendingCloudAccountSummary);
+    };
+    const unsubscribe = onWorkspaceRevoked(recoverWorkspace);
     const resync = () => {
       if (cloud && isCloudSignOutDispatch()) return;
       if (cloud) {
@@ -894,6 +859,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
     window.addEventListener('motion:account-resync', resync);
     return () => {
       request.current++;
+      unsubscribe();
       window.removeEventListener('motion:account-changed', update);
       window.removeEventListener('motion:account-resync', resync);
     };

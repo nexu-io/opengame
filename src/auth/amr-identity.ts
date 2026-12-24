@@ -4,6 +4,7 @@ import {
   type DesktopHandoffPlanTier,
 } from '../../shared/desktop-auth-handoff.ts';
 import {
+  isWorkspaceLifecycleWritable,
   resolveEffectiveWriteAccess,
   type AmrWorkspaceRole,
   type AuthContext,
@@ -142,6 +143,51 @@ export interface AmrWorkspaceDirectoryEntry {
   readonly workspaceType: 'personal' | 'team';
   readonly role: AmrWorkspaceRole;
   readonly lifecycleState: string;
+}
+
+interface LiveAmrWorkspaceMeta {
+  readonly externalWorkspaceId: string;
+  readonly workspaceName: string;
+  readonly workspaceType: 'personal' | 'team';
+  readonly role: WorkspaceRole;
+  readonly lifecycleState?: string;
+  readonly effectiveWriteAccess?: EffectiveWriteAccess;
+}
+
+export function collectLiveAmrWorkspaces(
+  active: AmrWorkspaceSnapshot | null | undefined,
+  directory: readonly AmrWorkspaceDirectoryEntry[] | undefined,
+): Map<string, LiveAmrWorkspaceMeta> {
+  const live = new Map<string, LiveAmrWorkspaceMeta>();
+  if (directory) {
+    for (const entry of directory) {
+      if (!entry?.workspaceId?.trim() || entry.lifecycleState === 'deleted') continue;
+      live.set(entry.workspaceId, {
+        externalWorkspaceId: entry.workspaceId,
+        workspaceName: entry.workspaceName,
+        workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
+        role: mapAmrRoleToMotionRole(entry.role),
+        lifecycleState: entry.lifecycleState,
+        ...(!isWorkspaceLifecycleWritable(entry.lifecycleState)
+          ? { effectiveWriteAccess: 'read_only' as const }
+          : {}),
+      });
+    }
+  }
+  if (active?.workspaceId && active.lifecycleState !== 'deleted') {
+    live.set(active.workspaceId, {
+      externalWorkspaceId: active.workspaceId,
+      workspaceName: active.workspaceName,
+      workspaceType: active.workspaceType === 'team' ? 'team' : 'personal',
+      role: mapAmrRoleToMotionRole(active.role),
+      lifecycleState: active.lifecycleState,
+      effectiveWriteAccess: resolveEffectiveWriteAccess(
+        active.effectiveWriteAccess,
+        active.lifecycleState,
+      ),
+    });
+  }
+  return live;
 }
 
 export interface AmrIdentityLookupResponse {
@@ -521,27 +567,7 @@ export class AmrIdentityClient {
 
     const data = lookup.data;
     const hasDirectory = Array.isArray(data.workspaces);
-    const liveByExternalId = new Map<
-      string,
-      { workspaceName: string; workspaceType: 'personal' | 'team'; role: WorkspaceRole }
-    >();
-    if (data.workspace && data.workspace.lifecycleState !== 'deleted') {
-      liveByExternalId.set(data.workspace.workspaceId, {
-        workspaceName: data.workspace.workspaceName,
-        workspaceType: data.workspace.workspaceType === 'team' ? 'team' : 'personal',
-        role: mapAmrRoleToMotionRole(data.workspace.role),
-      });
-    }
-    if (hasDirectory) {
-      for (const entry of data.workspaces!) {
-        if (entry.lifecycleState === 'deleted' || !entry.workspaceId?.trim()) continue;
-        liveByExternalId.set(entry.workspaceId, {
-          workspaceName: entry.workspaceName,
-          workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
-          role: mapAmrRoleToMotionRole(entry.role),
-        });
-      }
-    }
+    const liveByExternalId = collectLiveAmrWorkspaces(data.workspace, hasDirectory ? data.workspaces : undefined);
 
     const displayName = data.name || input.displayName || user?.displayName || 'User';
     const email = data.email ?? input.email ?? user?.email ?? null;
@@ -582,6 +608,8 @@ export class AmrIdentityClient {
               name: live.workspaceName || ws.name,
               workspaceType: live.workspaceType,
               role: live.role,
+              ...(live.lifecycleState ? { lifecycleState: live.lifecycleState } : {}),
+              ...(live.effectiveWriteAccess ? { effectiveWriteAccess: live.effectiveWriteAccess } : {}),
             }
           : ws;
       });

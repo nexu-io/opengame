@@ -642,28 +642,17 @@ export class InMemoryAuthStore implements AuthStore {
   async pruneStaleAmrMemberships(userId: string, activeExternalWorkspaceIds: readonly string[]): Promise<number> {
     const allowed = new Set(activeExternalWorkspaceIds.map((id) => id.trim()).filter(Boolean));
     if (allowed.size === 0) return 0;
-    const staleIds = new Set<string>();
+    let removed = 0;
     for (const key of [...this.memberships.keys()]) {
       const [wsId, uId] = key.split(':');
       if (uId !== userId) continue;
       const ws = this.workspaces.get(wsId);
       if (ws?.externalWorkspaceId && !allowed.has(ws.externalWorkspaceId)) {
         this.memberships.delete(key);
-        staleIds.add(wsId);
+        removed += 1;
       }
     }
-    if (staleIds.size > 0) {
-      const remaining = await this.listUserWorkspaces(userId);
-      const fallback = remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0];
-      if (fallback) {
-        for (const sess of this.sessions.values()) {
-          if (sess.userId === userId && staleIds.has(sess.workspaceId)) {
-            sess.workspaceId = fallback.id;
-          }
-        }
-      }
-    }
-    return staleIds.size;
+    return removed;
   }
 
   async findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null> {
@@ -1460,21 +1449,6 @@ export function createPgAuthStore(db: Database): AuthStore {
           ),
         )
         .returning({ workspaceId: workspaceMembers.workspaceId });
-      if (deleted.length > 0) {
-        const remaining = await this.listUserWorkspaces(userId);
-        const fallback = remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0];
-        if (fallback) {
-          await db
-            .update(authSessions)
-            .set(asUpdate(authSessions, { workspaceId: fallback.id }))
-            .where(
-              and(
-                eq(authSessions.userId, userId),
-                inArray(authSessions.workspaceId, staleIds),
-              ),
-            );
-        }
-      }
       return deleted.length;
     },
 

@@ -189,6 +189,25 @@ it('includes first-time guests only at full rollout on both replicas and restore
   }
 });
 
+it('keeps a pruned team session signed in during rollout without preloading the old project', async () => {
+  const { b, store, switchTo } = replicas();
+  const project = (id: 'personal' | 'team') => store.projectAmrUserAndWorkspace({
+    oidcSub: 'member', appUserId: 'member', displayName: 'Member', externalWorkspaceId: id,
+    workspaceName: id, workspaceType: id, role: 'owner',
+  });
+  await project('personal');
+  const { user, workspace } = await project('team');
+  const session = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+  await store.pruneStaleAmrMemberships(user.id, ['personal']);
+  await switchTo(0);
+  const response = await b.request('/editor/' + PROJECT_ID, { headers: { ...nav, cookie: 'om_session=' + session.token } });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /name="openmotion-auth" content="session"/);
+  assert.doesNotMatch(html, /data-editor-bootstrap/);
+  assert.equal((await store.findActiveSessionByTokenHash(session.tokenHash))?.workspaceId, workspace.id);
+});
+
 it('bounds each migration read and preserves known and unknown document state across failures', { timeout: 5000 }, async () => {
   const { b, c, store, cache, switchTo } = replicas();
   const session = await createBrowserSession(store, await accountIds(store));

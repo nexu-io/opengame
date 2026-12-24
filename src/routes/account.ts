@@ -4,7 +4,7 @@ import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { VERSION } from '../../shared/version.ts';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
-import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
+import { getAuthContext, listAccountWorkspaces, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
 import { sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
@@ -58,59 +58,21 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       c.header('Vary', 'Cookie, Authorization');
       const refresh = c.req.query('refresh') === 'true';
       const gatewayCtx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
-      const syncDeps = {
-        authMode: deps.config.AUTH_MODE,
-        store: deps.authStore,
-        amrIdentity: deps.amrIdentity,
-        cache: deps.cache,
-      };
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
         deps.authStore.findUserById(auth.userId),
         deps.authStore.findWorkspaceById(auth.workspaceId),
-        syncAmrWorkspacesForUser(syncDeps, auth, { bypassCache: true }),
+        listAccountWorkspaces(c, auth, { store: deps.authStore, config: deps.config, amrIdentity: deps.amrIdentity }),
         deps.gateway.getBillingSummary
           ? deps.gateway.getBillingSummary(gatewayCtx, { refresh })
           : Promise.resolve(null),
         deps.gateway.listMediaModels(gatewayCtx, { refresh }).catch(() => null),
       ]);
-      let resolvedActiveWorkspace = activeWorkspace;
-      let resolvedRole = auth.role;
-      if (
-        deps.config.AUTH_MODE === 'oidc' &&
-        deps.amrIdentity &&
-        workspaces.length > 0 &&
-        !workspaces.some((ws) => ws.id === auth.workspaceId)
-      ) {
-        const fallbackWs = workspaces.find((ws) => ws.workspaceType !== 'team') ?? workspaces[0]!;
-        if (auth.authMethod === 'session_cookie' && auth.sessionId) {
-          await deps.authStore.updateSessionWorkspace(auth.sessionId, fallbackWs.id, auth.workspaceId).catch(() => {});
-          const sessionTokenHash = c.get('sessionTokenHash');
-          await syncSessionCachesAfterWorkspaceSwitch(
-            deps.cache,
-            sessionTokenHash,
-            fallbackWs.externalWorkspaceId,
-          );
-        }
-        resolvedActiveWorkspace = (await deps.authStore.findWorkspaceById(fallbackWs.id)) ?? activeWorkspace;
-        resolvedRole = fallbackWs.role;
-      }
-
-      const activeWorkspaceIdForMatch = resolvedActiveWorkspace?.id ?? auth.workspaceId;
-      const activeExternalIdForMatch = resolvedActiveWorkspace?.externalWorkspaceId ?? auth.externalWorkspaceId ?? null;
-      const liveActiveMeta = workspaces.find(
-        (ws) =>
-          ws.id === activeWorkspaceIdForMatch ||
-          (activeExternalIdForMatch !== null && ws.externalWorkspaceId === activeExternalIdForMatch),
-      );
-      const activeLifecycleState =
-        liveActiveMeta?.lifecycleState ??
-        (activeWorkspaceIdForMatch === auth.workspaceId ? auth.amrWorkspaceLifecycleState ?? undefined : undefined);
-      const fallbackWriteAccess: EffectiveWriteAccess =
-        resolvedRole === 'viewer' ? 'read_only' : 'writable';
+      // Recovery is complete before this read. Only use permissions from the verified workspace.
+      const liveActiveMeta = workspaces.find(ws => ws.id === auth.workspaceId);
+      const activeLifecycleState = liveActiveMeta?.lifecycleState ?? auth.amrWorkspaceLifecycleState ?? undefined;
+      const fallbackWriteAccess: EffectiveWriteAccess = auth.role === 'viewer' ? 'read_only' : 'writable';
       const effectiveWriteAccess = resolveEffectiveWriteAccess(
-        liveActiveMeta?.effectiveWriteAccess ??
-          (activeWorkspaceIdForMatch === auth.workspaceId ? auth.effectiveWriteAccess : undefined) ??
-          fallbackWriteAccess,
+        liveActiveMeta?.effectiveWriteAccess ?? auth.effectiveWriteAccess ?? fallbackWriteAccess,
         activeLifecycleState,
       );
 
@@ -123,6 +85,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         authMode: auth.authMode,
         authMethod: auth.authMethod,
         upgradeHandoffEnabled: Boolean(deps.upgradeHandoffEnabled),
+        recoveredFromTeam: c.get('recoveredFromTeam'),
         patAuthEnabled: Boolean(deps.config.PAT_AUTH_ENABLED),
         consoleUrl,
         user: {
@@ -133,14 +96,14 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           avatarUrl: user?.avatarUrl ?? null,
           planTier: billing?.plan ?? user?.planTier ?? null,
         },
-        activeWorkspace: resolvedActiveWorkspace
+        activeWorkspace: activeWorkspace
           ? {
-              id: resolvedActiveWorkspace.id,
-              slug: resolvedActiveWorkspace.slug,
-              name: resolvedActiveWorkspace.name,
-              role: resolvedRole,
-              externalWorkspaceId: resolvedActiveWorkspace.externalWorkspaceId,
-              workspaceType: resolvedActiveWorkspace.workspaceType === 'team' ? 'team' : 'personal',
+              id: activeWorkspace.id,
+              slug: activeWorkspace.slug,
+              name: activeWorkspace.name,
+              role: auth.role,
+              externalWorkspaceId: activeWorkspace.externalWorkspaceId,
+              workspaceType: activeWorkspace.workspaceType === 'team' ? 'team' : 'personal',
               ...(activeLifecycleState ? { lifecycleState: activeLifecycleState } : {}),
               effectiveWriteAccess,
             }
@@ -148,7 +111,7 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
               id: auth.workspaceId,
               slug: 'workspace',
               name: 'Workspace',
-              role: resolvedRole,
+              role: auth.role,
               externalWorkspaceId: auth.externalWorkspaceId ?? null,
               workspaceType: auth.workspaceType === 'team' ? 'team' : 'personal',
               ...(activeLifecycleState ? { lifecycleState: activeLifecycleState } : {}),

@@ -309,16 +309,17 @@ test('OPEND-7941: local ModelGateway turn-scoped sync streams progress without w
       assert.equal(failedMid?.state, 'failed');
       assert.equal(failedMid?.superseded, undefined, 'Pre-existing concurrent sibling must NOT supersede an unrelated failed sibling');
 
-      await pollUntil(
-        async () => {
-          const snap = await service.get(chat.id);
-          return snap.turnActivity?.liveMediaJobs?.find(j => j.id === 'req-queued-slot')?.stage === 'queued';
+      // The two jobs have independent grace timers and can settle in either order.
+      const afterGraceSnap = await pollUntil(
+        () => service.get(chat.id),
+        snap => {
+          const jobs = snap.turnActivity?.liveMediaJobs;
+          return jobs?.find(j => j.id === 'req-queued-slot')?.stage === 'queued'
+            && jobs?.find(j => j.id === 'req-non-uuid')?.state === 'queued';
         },
-        Boolean,
         { timeoutMs: 3_000, intervalMs: 50 },
       );
 
-      const afterGraceSnap = await service.get(chat.id);
       const queuedAfterGrace = afterGraceSnap.turnActivity?.liveMediaJobs?.find(j => j.id === 'req-queued-slot');
       assert.equal(queuedAfterGrace?.state, 'queued');
       assert.equal(queuedAfterGrace?.stage, 'queued');

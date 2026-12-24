@@ -14,6 +14,7 @@ export interface CloudWorkspaceSummary {
 }
 
 export interface CloudAccountSummary extends AccountSummary {
+  recoveredFromTeam?: boolean;
   userId?: string;
   appUserId?: string | null;
   authMode?: 'oidc' | 'dev';
@@ -36,6 +37,7 @@ export interface CloudAccountSummary extends AccountSummary {
 }
 
 export interface CloudSummaryApiResponse {
+  recoveredFromTeam?: boolean;
   authenticated?: boolean;
   authMode?: 'oidc' | 'dev';
   authMethod?: CloudAccountSummary['authMethod'];

@@ -1,4 +1,8 @@
+const globalRoot = '/api/account';
+
 export const accountPaths = {
+  globalRoot,
+  globalSummary: `${globalRoot}/summary`,
   root: '/motion-api/account',
   signupOffer: '/motion-api/account/signup-grant-usage',
   summary: '/motion-api/account/summary',

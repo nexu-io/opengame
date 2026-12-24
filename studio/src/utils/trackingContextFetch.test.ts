@@ -2,7 +2,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { appendLandingAttribution, captureLandingAttribution, currentTrackingContext } from '../../../tracking/browser-attribution';
 import { gatewayRequest } from '../motion/gatewayClient';
-import { installTrackingContextFetch, trackingContextRequestInit } from './trackingContextFetch';
+import { projectSourceReadUrl } from '../../../shared/project-source-url';
+import { studioApiFetch } from './studioApiFetch';
+import { apiUrl } from '../../../shared/api-paths';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
+import { installTrackingContextFetch, onWorkspaceRevoked, trackingContextRequestInit } from './trackingContextFetch';
 
 const context = '22222222-2222-2222-2222-222222222222';
 const landing = new URLSearchParams({
@@ -149,4 +153,110 @@ it('adds the same stored context to all same-origin cloud and motion API fetches
     uninstall();
   }
   expect(host.fetch).toBe(fetcher);
+});
+
+it('signals only trusted workspace revocations and never replays a denied operation', async () => {
+  const notify = vi.fn();
+  const fetcher = vi.fn<typeof fetch>();
+  const host = Object.assign(new EventTarget(), { location: window.location, fetch: fetcher }) as unknown as Window;
+  const unsubscribe = onWorkspaceRevoked(notify);
+  const uninstall = installTrackingContextFetch(host);
+  try {
+    for (const [path, marker, redirected, expected, status = 403] of [
+      [apiUrl('phase1/call'), '1', false, 1],
+      ['/cloud-api/super-agent/chats', '1', false, 2],
+      [apiUrl('account/workspaces/switch'), '1', false, 3],
+      [apiUrl('projects'), '0', false, 3],
+      [apiUrl('projects'), '1', true, 3],
+      ['https://other.example/cloud-api/projects', '1', false, 3],
+      ['/unrelated', '1', false, 3],
+      [apiUrl('account/summary?refresh=true'), '1', false, 4],
+      [apiUrl('projects'), '0', false, 4, 404],
+      [apiUrl('projects'), '1', false, 5, 404],
+    ] as const) {
+      const denied = new Response('denied', { status, headers: { 'X-Workspace-Revoked': marker } });
+      Object.defineProperties(denied, { url: { value: new URL(path, location.href).href }, redirected: { value: redirected } });
+      fetcher.mockResolvedValueOnce(denied);
+      expect(await host.fetch(path, { method: 'POST' })).toBe(denied);
+      expect(notify).toHaveBeenCalledTimes(expected);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(10);
+  } finally {
+    uninstall();
+    unsubscribe();
+  }
+});
+
+it('recognizes the configured site API prefix for workspace denials without replaying writes', async () => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: window.location.origin,
+    pagePrefix: '/studio',
+    apiPrefix: '/studio/_api/site',
+    authPrefix: '/studio/_api/game',
+    assetPrefix: '/studio-assets/game/build',
+  }));
+  resetPublicBaseCache();
+  const notify = vi.fn();
+  const unsubscribe = onWorkspaceRevoked(notify);
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', fetcher);
+  const uninstall = installTrackingContextFetch();
+  try {
+    for (const [path, count] of [
+      ['/studio/_api/site/api/projects/x', 1],
+      ['/studio/_api/site/motion-api/projects', 2],
+      ['/studio/_api/site/cloud-api/games', 3],
+      ['/studio/_api/site-other/api/projects/x', 3],
+      ['/studio/_api/game/api/projects/x', 3],
+      ['https://other.example/studio/_api/site/api/projects/x', 3],
+    ] as const) {
+      const denied = new Response('denied', { status: 404, headers: { 'X-Workspace-Revoked': '1' } });
+      Object.defineProperty(denied, 'url', { value: new URL(path, location.href).href });
+      fetcher.mockResolvedValueOnce(denied);
+      expect(await window.fetch(path, { method: 'POST' })).toBe(denied);
+      expect(notify).toHaveBeenCalledTimes(count);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  } finally {
+    uninstall();
+    unsubscribe();
+    document.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
+  }
+});
+
+it('recovers only on same-origin editor denials without retrying or changing editor headers', async () => {
+  const notify = vi.fn();
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', fetcher);
+  const unsubscribe = onWorkspaceRevoked(notify);
+  const uninstall = installTrackingContextFetch();
+  window.history.replaceState(null, '', '/explore?' + landing);
+  captureLandingAttribution();
+  expect(currentTrackingContext()).toBe(context);
+  const path = projectSourceReadUrl('current', 'index.html');
+  const otherOrigin = new URL(path, 'https://other.example').href;
+  try {
+    for (const [url, status, marked, redirected, expected] of [
+      [path, 403, true, false, 1],
+      [path, 404, true, false, 2],
+      [path, 404, false, false, 2],
+      [path, 401, true, false, 2],
+      [path, 403, true, true, 2],
+      [otherOrigin, 403, true, false, 2],
+      ['/api-other/projects', 403, true, false, 2],
+    ] as const) {
+      const denied = new Response('denied', { status });
+      if (marked) denied.headers.set('X-Workspace-Revoked', '1');
+      Object.defineProperties(denied, { url: { value: new URL(url, location.href).href }, redirected: { value: redirected } });
+      fetcher.mockResolvedValueOnce(denied);
+      expect(await studioApiFetch(url, { method: 'POST' })).toBe(denied);
+      expect(notify).toHaveBeenCalledTimes(expected);
+      expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).has('X-Tracking-Context')).toBe(false);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(7);
+  } finally {
+    uninstall();
+    unsubscribe();
+  }
 });

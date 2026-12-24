@@ -193,24 +193,38 @@ test('OPEND-8324: outputs recovery skips when design project is already mounted,
     }),
     true,
   );
+  const tvCanvas = {
+    id: 'tv:1',
+    kind: 'web' as const,
+    title: 'TV',
+    url: '/opentv-app/projects/p1/canvas/c1',
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const tvTurn = {
+    chat: { ...baseChat, artifacts: [tvCanvas] },
+    mountedProjects: [],
+  };
+  assert.equal(isDesignOutputsRecoveryEligible({ ...tvTurn, turnArtifactIds: new Set([tvCanvas.id]) }), false);
+  assert.equal(isDesignOutputsRecoveryEligible({ ...tvTurn, presentedArtifactIds: new Set([tvCanvas.id]) }), false);
+  assert.equal(isDesignOutputsRecoveryEligible({
+    ...tvTurn,
+    chat: {
+      ...tvTurn.chat,
+      intent: 'chat',
+      artifacts: [{ ...tvCanvas, url: '/opentv-app/projects/tv-1/canvas/c-1?cloud=1&embed=studio' }],
+    },
+    turnArtifactIds: new Set([tvCanvas.id]),
+  }), false);
+  // A prior TV canvas or an ordinary web preview still permits recovery in a Design conversation.
+  assert.equal(isDesignOutputsRecoveryEligible(tvTurn), true);
   assert.equal(
     isDesignOutputsRecoveryEligible({
-      chat: {
-        ...baseChat,
-        intent: 'chat',
-        artifacts: [{
-          id: 'tv:1',
-          kind: 'web',
-          title: 'TV',
-          url: '/opentv-app/projects/tv-1/canvas/c-1?cloud=1&embed=studio',
-          createdAt: 1,
-          updatedAt: 1,
-        }],
-      },
-      mountedProjects: [],
-      turnArtifactIds: new Set(['tv:1']),
+      ...tvTurn,
+      chat: { ...tvTurn.chat, artifacts: [{ ...tvCanvas, url: '/preview/index.html' }] },
+      turnArtifactIds: new Set([tvCanvas.id]),
     }),
-    false,
+    true,
   );
   const interactiveArtifact = {
     id: 'tv-interactive:tv-1:story-1',

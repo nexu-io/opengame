@@ -1,20 +1,8 @@
 import { isUuid } from '../../shared/project-validation.ts';
-import {
-  isWorkspaceLifecycleWritable,
-  resolveEffectiveWriteAccess,
-  type AuthContext,
-  type AuthMode,
-  type EffectiveWriteAccess,
-  type WorkspaceRole,
-} from '../contracts/auth.ts';
+import type { AuthContext, AuthMode, EffectiveWriteAccess } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { amrPilotIdentitySchema } from './amr-pilot-auth.ts';
-import {
-  mapAmrRoleToMotionRole,
-  type AmrIdentityClient,
-  type AmrWorkspaceDirectoryEntry,
-  type AmrWorkspaceSnapshot,
-} from './amr-identity.ts';
+import { collectLiveAmrWorkspaces, type AmrIdentityClient } from './amr-identity.ts';
 import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from './session.ts';
 import type {
   AuthKeyValueCache,
@@ -28,51 +16,6 @@ export interface WorkspaceSyncDeps {
   readonly store: AuthStore;
   readonly amrIdentity?: AmrIdentityClient;
   readonly cache?: AuthKeyValueCache;
-}
-
-interface LiveAmrWorkspaceMeta {
-  readonly externalWorkspaceId: string;
-  readonly workspaceName: string;
-  readonly workspaceType: 'personal' | 'team';
-  readonly role: WorkspaceRole;
-  readonly lifecycleState?: string;
-  readonly effectiveWriteAccess?: EffectiveWriteAccess;
-}
-
-function collectLiveAmrWorkspaces(
-  active: AmrWorkspaceSnapshot | null | undefined,
-  directory: readonly AmrWorkspaceDirectoryEntry[] | undefined,
-): Map<string, LiveAmrWorkspaceMeta> {
-  const live = new Map<string, LiveAmrWorkspaceMeta>();
-  if (directory) {
-    for (const entry of directory) {
-      if (!entry?.workspaceId || entry.lifecycleState === 'deleted') continue;
-      live.set(entry.workspaceId, {
-        externalWorkspaceId: entry.workspaceId,
-        workspaceName: entry.workspaceName,
-        workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
-        role: mapAmrRoleToMotionRole(entry.role),
-        lifecycleState: entry.lifecycleState,
-        ...(!isWorkspaceLifecycleWritable(entry.lifecycleState)
-          ? { effectiveWriteAccess: 'read_only' as const }
-          : {}),
-      });
-    }
-  }
-  if (active?.workspaceId && active.lifecycleState !== 'deleted') {
-    live.set(active.workspaceId, {
-      externalWorkspaceId: active.workspaceId,
-      workspaceName: active.workspaceName,
-      workspaceType: active.workspaceType === 'team' ? 'team' : 'personal',
-      role: mapAmrRoleToMotionRole(active.role),
-      lifecycleState: active.lifecycleState,
-      effectiveWriteAccess: resolveEffectiveWriteAccess(
-        active.effectiveWriteAccess,
-        active.lifecycleState,
-      ),
-    });
-  }
-  return live;
 }
 
 /**

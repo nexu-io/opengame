@@ -15,7 +15,7 @@ import { languages, useI18n, type Locale } from '../i18n/I18n';
 import { setStudioTheme, useStudioThemePreference } from '../utils/studioTheme';
 import { exportDesktopDiagnosticBundle, getDesktopBridge, isDesktopApp } from '../utils/platformHost';
 import { useOdSilentSignInPending } from './odSilentSignIn';
-import { signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
+import { expireTeamSummaryOnReturn, signOutHostedAccount, syncHostedActiveWorkspace, useAccountSummary, type CloudWorkspaceSummary } from './AccountSettings';
 import { buildTeamConsoleUrl } from './teamInvite';
 import { startDirectAccountSignIn } from './directSignIn';
 import { clickMethod, clickOption, trackStudioClick } from './editorTracking';
@@ -61,34 +61,10 @@ import { preloadWorkspacePage } from '../router/lazyPages';
 import { canInviteWorkspaceMembers } from './workspaceInvite';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import { RiAddLine, RiArrowRightSLine, RiCodeSSlashLine, RiComputerLine, RiDownload2Line, RiExternalLinkLine, RiGlobalLine, RiGroupLine, RiHistoryLine, RiLoginBoxLine, RiMore2Line, RiPaletteLine, RiPlugLine, RiQuestionLine, RiRefreshLine, RiSettings3Line, RiSparklingLine, RiStackLine, RiSunLine, RiUser3Line, RiUserAddLine } from 'open-design-ui/icons';
-
-/**
- * Resolve a safe workspace-level destination when switching workspaces from a
- * workspace-scoped entity route (e.g. `/agent/<chatId>`, `/design/projects/<id>`,
- * `/editor/<id>`) so the app exits the previous workspace's entity cleanly instead
- * of refetching it under the new workspace and showing a load failure (OPEND-8451).
- */
-export function workspaceSwitchExitHref(href: string): string | null {
-  try {
-    const url = new URL(href, 'http://localhost');
-    const path = url.pathname.replace(/\/+$/, '') || '/';
-    if (/^\/agent\/.+/.test(path)) return '/agent';
-    if (/^\/design\/projects\/.+/.test(path)) return '/design';
-    if (/^\/editor\/.+/.test(path)) return '/motion';
-    if (/^\/assets\/.+/.test(path)) return '/assets';
-    if (/^\/scenarios\/[^/]+\/.+/.test(path)) return '/scenarios';
-    if (/^\/studios\/tv\/.+/.test(path)) return '/studios/tv';
-    if (path === '/studios/game' && (url.searchParams.has('game') || url.searchParams.has('project'))) {
-      return '/studios/game';
-    }
-    if (url.searchParams.has('chat')) return '/agent';
-    if (url.searchParams.has('designProject')) return '/design';
-    if (url.searchParams.has('project') || /^#project\/.+/.test(url.hash)) return '/explore';
-    return null;
-  } catch {
-    return null;
-  }
-}
+import { useToast } from '../hooks/useToast';
+import { StudioToastViewport } from '../components/StudioToastViewport';
+import { recoveredFromRemovedTeam, workspaceSwitchExitHref } from './workspaceSwitchExit';
+export { workspaceSwitchExitHref } from './workspaceSwitchExit';
 
 const avatarSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const themeLabels = { light: 'Light', dark: 'Dark', system: 'System' } as const;
@@ -110,22 +86,43 @@ export function WorkspaceUtilityActions({ openSettings }: { openSettings: (secti
   </nav>;
 }
 
-export function ApplicationAccountMenu({
-  settings,
-  openSettings,
-  trackingPage,
-  variant = 'header',
-}: {
+export function ApplicationAccountMenu(props: ApplicationAccountMenuProps) {
+  const { t } = useI18n();
+  const { toasts, dismissToast, showToast } = useToast();
+  const { account, refresh } = useAccountSummary();
+  const previous = useRef(account);
+  useEffect(() => {
+    if (recoveredFromRemovedTeam(previous.current, account)) {
+      notifyProvidersChanged();
+      showToast(t('You no longer have access to this team. We switched you to your personal workspace.'), 'info');
+    }
+    previous.current = account;
+  }, [account, t, showToast]);
+  return <>
+    <AccountMenuContent {...props} account={account} refresh={refresh} />
+    <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
+  </>;
+}
+
+type ApplicationAccountMenuProps = {
   settings: SettingsSection | null;
   openSettings: (section: SettingsSection) => void;
   trackingPage?: CreativePage;
   variant?: 'header' | 'sidebar';
-}) {
+};
+
+function AccountMenuContent({
+  account,
+  refresh,
+  settings,
+  openSettings,
+  trackingPage,
+  variant = 'header',
+}: ApplicationAccountMenuProps & Pick<ReturnType<typeof useAccountSummary>, 'account' | 'refresh'>) {
   const { t, locale, setLocale } = useI18n();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
-  const { account, refresh } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
   const showGuestAvatar = usesHostedStudioAccount(cloudWeb) && account?.state === 'signed-out';
   useEffect(() => {
@@ -184,6 +181,7 @@ export function ApplicationAccountMenu({
           return;
         }
       }
+      expireTeamSummaryOnReturn();
       void refresh(true, true);
     };
     window.addEventListener('blur', onLeave);
@@ -209,33 +207,10 @@ export function ApplicationAccountMenu({
   const activeWorkspace = signedIn ? account?.activeWorkspace ?? null : null;
   const workspaces = signedIn ? (account?.workspaces ?? (activeWorkspace ? [activeWorkspace] : [])) : [];
   const canInviteMembers = Boolean(activeWorkspace) && canInviteWorkspaceMembers(signedIn, activeWorkspace);
-  const lastObservedWorkspaceIdRef = useRef<string | null>(null);
-  const manualSwitchInFlightRef = useRef(false);
-  useEffect(() => {
-    const currentId = activeWorkspace?.id ?? null;
-    if (!signedIn || !currentId) {
-      lastObservedWorkspaceIdRef.current = null;
-      return;
-    }
-    const previousId = lastObservedWorkspaceIdRef.current;
-    lastObservedWorkspaceIdRef.current = currentId;
-    if (!previousId || previousId === currentId || manualSwitchInFlightRef.current) return;
-    // Server recovered a revoked/removed workspace back to personal workspace (OPEND-8359):
-    // leave any stale workspace-scoped entity route cleanly and notify mounted surfaces.
-    const exitHref = typeof window !== 'undefined' ? workspaceSwitchExitHref(window.location.href) : null;
-    void (async () => {
-      if (exitHref) {
-        await navigateWorkspaceHistory(exitHref, true);
-      }
-      window.dispatchEvent(new Event('motion:account-changed'));
-      notifyProvidersChanged();
-    })();
-  }, [signedIn, activeWorkspace?.id]);
-  const switchWorkspace = async (workspaceId: string, _externalWorkspaceId?: string | null) => {
+  const switchWorkspace = async (workspaceId: string) => {
     if (!workspaceId || workspaceId === activeWorkspace?.id) return;
     if (!confirmWorkspaceSwitchIfDirty(locale.toLowerCase().startsWith('zh'))) return;
     trackV2ElementClicked({ ...v2RouteFields, area: 'user_menu', element: 'section_select', option_value: 'other' });
-    manualSwitchInFlightRef.current = true;
     try {
       // Single authoritative session write with CAS guard against concurrent cross-tab switches
       // (OPEND-8266 review #01, decoupled at `/api/account/*` per architecture review 2/3).
@@ -258,7 +233,6 @@ export function ApplicationAccountMenu({
           await navigateWorkspaceHistory(exitHref, true);
         }
         if (conflict?.activeWorkspace?.id) {
-          lastObservedWorkspaceIdRef.current = conflict.activeWorkspace.id;
           syncHostedActiveWorkspace(conflict.activeWorkspace);
         }
         window.dispatchEvent(new Event('motion:account-resync'));
@@ -266,8 +240,10 @@ export function ApplicationAccountMenu({
       }
       if (!res.ok) {
         // Stale/removed team clicked (403/404): refresh account state so removed team disappears and UI recovers.
-        manualSwitchInFlightRef.current = false;
-        void refresh(true, true);
+        if (res.status === 403 || res.status === 404) {
+          // A denied choice invalidates even a fresh personal summary and any earlier reads.
+          await refresh(true, false);
+        }
         return;
       }
       const payload = (await res.json().catch(() => null)) as { activeWorkspace?: CloudWorkspaceSummary | null } | null;
@@ -282,15 +258,12 @@ export function ApplicationAccountMenu({
         await navigateWorkspaceHistory(exitHref, true);
       }
       if (nextWorkspace) {
-        lastObservedWorkspaceIdRef.current = nextWorkspace.id;
         syncHostedActiveWorkspace(nextWorkspace);
       }
       window.dispatchEvent(new Event('motion:account-changed'));
       notifyProvidersChanged();
     } catch {
       // Keep menu resilient on transient network errors.
-    } finally {
-      manualSwitchInFlightRef.current = false;
     }
   };
   const openTeamConsole = (intent: 'members' | 'invite' | 'create') => {

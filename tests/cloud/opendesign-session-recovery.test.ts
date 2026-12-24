@@ -1,12 +1,16 @@
+import { accountPaths } from '../../gateway/account-paths.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { AmrIdentityClient, type AmrWorkspaceDirectoryEntry, type AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
-import { hasActiveBrowserSessionToken, SESSION_COOKIE_NAME, sessionCacheKey } from '../../src/auth/session.ts';
+import { AmrIdentityClient, amrIdentityCacheKey, type AmrWorkspaceDirectoryEntry, type AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
+import { SESSION_COOKIE_NAME, hasActiveBrowserSessionToken, oneTapUserLogoutEpochCacheKey, sessionCacheKey } from '../../src/auth/session.ts';
 import { InMemoryAuthStore, sha256Hex, type AuthKeyValueCache } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
+import { createProjectsRouter } from '../../src/routes/projects.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
+import { createAuthRoutes } from '../../src/auth/routes.ts';
 import { createAuthMiddleware } from '../../src/auth/middleware.ts';
 import { Hono } from 'hono';
 
@@ -86,7 +90,7 @@ function createMockAmrClient(
       if (requested && state.fallbackToDefaultOnMissing) {
         ws = state.workspaces.get(state.defaultWorkspaceId);
       } else {
-        return new Response(JSON.stringify({ error: 'workspace_not_found', code: 'WORKSPACE_NOT_FOUND' }), {
+        return new Response(JSON.stringify({ error: 'workspace_not_found', code: 'workspace_member_required' }), {
           status: 404,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -177,10 +181,8 @@ function postJson(routes: ReturnType<typeof createInternalSessionRoutes>, path: 
   });
 }
 
-test('OPEND-7962: removed team member recovers to Personal on bootstrap, blocks non-bootstrap/re-login access, and can switch directly to Personal', async () => {
-  const store = new InMemoryAuthStore();
-  const cache = createMemoryCache();
-  const amrState: MockAmrUserState = {
+function teamMemberState(): MockAmrUserState {
+  return {
     active: true,
     status: 'active',
     authUserId: 'oidc_member_1',
@@ -215,7 +217,256 @@ test('OPEND-7962: removed team member recovers to Personal on bootstrap, blocks 
       ],
     ]),
   };
+}
 
+function browserApp(store: InMemoryAuthStore, cache: AuthKeyValueCache, amrIdentity: AmrIdentityClient) {
+  const config = oidcConfig();
+  const app = new Hono();
+  app.route('/', createAuthRoutes({ config, store, cache, amrIdentity }));
+  const accountAuth = createAuthMiddleware({ config, store, cache, amrIdentity });
+  const accountRoutes = createAccountRoutes({
+    config,
+    authStore: store,
+    amrIdentity,
+    cache,
+    gateway: {
+      providerId: 'mock',
+      mode: 'mock',
+      listMediaModels: async () => [],
+      getBillingSummary: async () => ({ plan: 'free', mediaEntitlement: 'free', unavailable: false }),
+    } as never,
+  });
+  for (const prefix of [apiUrl('account'), accountPaths.globalRoot]) {
+    app.use(prefix + '/*', accountAuth);
+    app.route(prefix, accountRoutes);
+  }
+  return app;
+}
+
+for (const path of [apiUrl('account/summary'), accountPaths.globalSummary]) {
+  test(`OPEND-8359: ${path} preserves a team lock during refresh and only recovers after removal`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const headers = { cookie: seeded.cookie };
+    // AMR locks the team between authentication and the account directory read.
+    const sync = client.syncAndListLiveWorkspaces.bind(client);
+    client.syncAndListLiveWorkspaces = async (...args) => {
+      const team = state.workspaces.get('ws_team_1');
+      if (team) state.workspaces.set('ws_team_1', { ...team, lifecycleState: 'locked' });
+      return sync(...args);
+    };
+    const locked = await app.request(path + '?refresh=true', { headers });
+    assert.equal(locked.status, 200);
+    const body = await locked.json();
+    assert.equal(body.activeWorkspace.id, seeded.session.workspaceId);
+    assert.equal(body.activeWorkspace.lifecycleState, 'locked');
+    assert.equal(body.activeWorkspace.effectiveWriteAccess, 'read_only');
+    assert.equal(body.recoveredFromTeam, undefined);
+    assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, seeded.session.workspaceId);
+
+    state.workspaces.delete('ws_team_1');
+    const recovered = await app.request(path + '?refresh=true', { headers });
+    assert.equal(recovered.status, 200);
+    const personal = await recovered.json();
+    assert.equal(personal.recoveredFromTeam, true);
+    assert.equal(personal.activeWorkspace.externalWorkspaceId, state.defaultWorkspaceId);
+    assert.equal(personal.activeWorkspace.lifecycleState, 'active');
+    assert.equal(personal.activeWorkspace.effectiveWriteAccess, 'writable');
+    assert.equal(personal.activeWorkspace.role, 'owner');
+  });
+}
+
+for (const root of [accountPaths.globalRoot, accountPaths.root]) {
+  test(`OPEND-8359: ${root} denies a switch from a revoked team without moving the session`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const teamId = seeded.session.workspaceId;
+    const headers = { cookie: seeded.cookie, Origin: oidcConfig().APP_PUBLIC_ORIGIN };
+    assert.equal((await app.request(root + '/summary', { headers })).status, 200);
+    state.workspaces.delete('ws_team_1');
+    const result = await app.request(root + '/workspaces/switch', {
+      method: 'POST', headers, body: JSON.stringify({ workspaceId: teamId, expectedWorkspaceId: teamId }),
+    });
+    assert.equal(result.status, 403);
+    assert.equal(result.headers.get('X-Workspace-Revoked'), '1');
+    assert.equal((await result.json()).code, 'WORKSPACE_FORBIDDEN');
+    assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, teamId);
+  });
+}
+
+for (const owner of ['matching', 'different', 'revoked', 'unspecified'] as const) {
+  test(`OPEND-8359: logout after team pruning (owner check: ${owner})`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const cookie = seeded.cookie;
+    assert.equal(await hasActiveBrowserSessionToken(store, seeded.rawToken, { authMode: 'oidc', cache }), true);
+    assert.ok(await cache.get(sessionCacheKey(seeded.tokenHash)));
+    state.workspaces.delete('ws_team_1');
+    assert.equal(await store.pruneStaleAmrMemberships(seeded.userId, [state.defaultWorkspaceId]), 1);
+    if (owner === 'revoked') await store.revokeSessionByTokenHash(seeded.tokenHash);
+
+    const headers = new Headers({ cookie, Origin: oidcConfig().APP_PUBLIC_ORIGIN });
+    if (owner !== 'unspecified') {
+      headers.set('x-expected-app-user-id', encodeURIComponent(owner === 'different' ? 'app_other' : state.appUserId));
+    }
+    const logout = await app.request('/auth/logout', { method: 'POST', headers });
+    const active = await store.findActiveSessionByTokenHash(seeded.tokenHash);
+    const barrier = await cache.get(oneTapUserLogoutEpochCacheKey(seeded.userId));
+    if (owner === 'different' || owner === 'revoked') {
+      assert.equal(logout.status, owner === 'different' ? 409 : 200);
+      assert.deepEqual(await logout.json(), owner === 'different'
+        ? { ok: false, code: 'ACCOUNT_MISMATCH' }
+        : { ok: true, status: 'no_session' });
+      assert.equal(logout.headers.has('set-cookie'), false);
+      assert.equal(barrier, null);
+      assert.equal(active?.workspaceId, owner === 'different' ? seeded.session.workspaceId : undefined);
+      return;
+    }
+    assert.equal(logout.status, 200);
+    assert.deepEqual(await logout.json(), { ok: true });
+    assert.ok(logout.headers.get('set-cookie')?.includes(SESSION_COOKIE_NAME + '=; Path=/; Max-Age=0'));
+    assert.equal(active, null);
+    assert.ok(barrier);
+    assert.equal(await cache.get(sessionCacheKey(seeded.tokenHash)), null);
+    assert.equal((await app.request('/auth/me', { headers: { cookie } })).status, 401);
+  });
+}
+
+for (const [bootstrap, membership] of [
+  ['/auth/me', 'stale'],
+  ['/auth/me', 'pruned'],
+  [apiUrl('account/summary'), 'stale'],
+  [apiUrl('account/summary'), 'pruned'],
+  [accountPaths.globalSummary, 'stale'],
+  [accountPaths.globalSummary, 'pruned'],
+] as const) {
+  test(`OPEND-8359: ${bootstrap} recovers the original cookie after team removal with ${membership} local membership`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const teamId = seeded.session.workspaceId;
+    const personal = (await store.listUserWorkspaces(seeded.userId)).find(w => w.externalWorkspaceId === state.defaultWorkspaceId);
+    assert.ok(personal);
+    const headers = { cookie: seeded.cookie };
+    const teamHeaders = { ...headers, 'X-OpenMotion-Workspace-Id': teamId };
+    const resource = apiUrl('account/resolution-cap');
+    assert.equal((await app.request(resource, { headers })).status, 200);
+
+    state.workspaces.delete('ws_team_1');
+    if (membership === 'pruned') {
+      assert.equal(await store.pruneStaleAmrMemberships(seeded.userId, [state.defaultWorkspaceId]), 1);
+    } else {
+      // A member can lose access before the cached identity expires.
+      assert.ok(await cache.get(amrIdentityCacheKey(state.authUserId, 'ws_team_1')));
+    }
+    assert.equal(await hasActiveBrowserSessionToken(store, seeded.rawToken, { authMode: 'oidc', cache }), true);
+    if (membership === 'stale') {
+      const write = await app.request(resource, {
+        method: 'POST',
+        headers: { ...headers, Origin: oidcConfig().APP_PUBLIC_ORIGIN },
+      });
+      assert.equal(write.status, 404);
+      assert.equal(write.headers.get('X-Workspace-Revoked'), '1');
+      assert.equal((await write.json() as { code: string }).code, 'PROJECT_NOT_FOUND');
+      assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, teamId);
+    }
+    const protectedResponse = await app.request(resource, { headers });
+    assert.equal(protectedResponse.headers.get('X-Workspace-Revoked'), '1');
+    for (const denied of [
+      protectedResponse,
+      await app.request(bootstrap, { headers: teamHeaders }),
+    ]) {
+      assert.equal(denied.status, 403);
+      assert.equal((await denied.json() as { code: string }).code, 'WORKSPACE_FORBIDDEN');
+    }
+    assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, teamId);
+
+    const recovered = await app.request(bootstrap, { headers });
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.headers.get('X-OpenMotion-Workspace-Recovered'), '1');
+    const body = await recovered.json() as {
+      authenticated: boolean;
+      user: { id: string };
+      recoveredFromTeam?: boolean;
+      activeWorkspaceId?: string;
+      activeWorkspace?: { id: string };
+      workspaces: Array<{ id: string }>;
+    };
+    assert.equal(body.authenticated, true);
+    assert.equal(body.recoveredFromTeam, true);
+    assert.equal(body.user.id, seeded.userId);
+    assert.equal(bootstrap === '/auth/me' ? body.activeWorkspaceId : body.activeWorkspace?.id, personal.id);
+    assert.deepEqual(body.workspaces.map(w => w.id), [personal.id]);
+    const session = await store.findActiveSessionByTokenHash(seeded.tokenHash);
+    assert.equal(session?.id, seeded.session.id);
+    assert.equal(session?.workspaceId, personal.id);
+
+    const refreshed = await app.request('/auth/me', { headers });
+    assert.equal(refreshed.status, 200);
+    const current = await refreshed.json() as { activeWorkspaceId: string; recoveredFromTeam?: boolean };
+    assert.equal(current.activeWorkspaceId, personal.id);
+    assert.equal(current.recoveredFromTeam, undefined);
+    assert.equal((await app.request(resource, { headers })).status, 200);
+    const scoped = await app.request(resource, { headers: teamHeaders });
+    assert.equal(scoped.status, 403);
+    assert.equal(scoped.headers.has('X-Workspace-Revoked'), false);
+  });
+}
+
+for (const bootstrap of ['/auth/me', apiUrl('account/summary')]) {
+  test(`OPEND-8359: reloading ${bootstrap} bypasses a cached positive team membership`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const headers = { cookie: seeded.cookie };
+    assert.equal((await app.request(bootstrap, { headers })).status, 200);
+    assert.ok(await cache.get(amrIdentityCacheKey(state.authUserId, 'ws_team_1')));
+    state.workspaces.delete('ws_team_1');
+    const refreshed = await app.request(bootstrap, { headers });
+    assert.equal(refreshed.status, 200);
+    const session = await store.findActiveSessionByTokenHash(seeded.tokenHash);
+    assert.ok(session);
+    assert.equal((await store.findWorkspaceById(session.workspaceId))?.externalWorkspaceId, state.defaultWorkspaceId);
+  });
+}
+
+test('OPEND-8359: an inactive AMR account cannot recover through its local Personal membership', async () => {
+  const store = new InMemoryAuthStore();
+  const cache = createMemoryCache();
+  const state = teamMemberState();
+  const { client } = createMockAmrClient(state, cache);
+  const app = browserApp(store, cache, client);
+  const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+  await store.pruneStaleAmrMemberships(seeded.userId, [state.defaultWorkspaceId]);
+  state.active = false;
+  const response = await app.request('/auth/me', { headers: { cookie: seeded.cookie } });
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.has('X-Workspace-Revoked'), false);
+  assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, seeded.session.workspaceId);
+});
+
+test('OPEND-7962: removed team member recovers to Personal on bootstrap, blocks non-bootstrap/re-login access, and can switch directly to Personal', async () => {
+  const store = new InMemoryAuthStore();
+  const cache = createMemoryCache();
+  const amrState = teamMemberState();
   const { client: amrIdentity } = createMockAmrClient(amrState, cache);
   const seeded = await seedDualWorkspaceUser(store, amrState, 'ws_team_1');
   const routes = createInternalSessionRoutes({
@@ -536,26 +787,7 @@ test('OPEND-7962: removing a team member prunes stale local team on re-login and
   amrState.workspaces.delete('ws_team_max');
 
   // Mount /motion-api/account with live AMR identity wired.
-  const app = new Hono();
-  app.use(
-    '/motion-api/account/*',
-    createAuthMiddleware({ config, store, cache, amrIdentity }),
-  );
-  app.route(
-    '/motion-api/account',
-    createAccountRoutes({
-      config,
-      authStore: store,
-      amrIdentity,
-      cache,
-      gateway: {
-        providerId: 'mock',
-        mode: 'mock',
-        listMediaModels: async () => [],
-        getBillingSummary: async () => ({ plan: 'free', mediaEntitlement: 'free', unavailable: false }),
-      } as never,
-    }),
-  );
+  const app = browserApp(store, cache, amrIdentity);
 
   // 3. Attempting to switch into stale local team UUID MUST be rejected 403 WORKSPACE_FORBIDDEN.
   const switchRes = await app.request('http://127.0.0.1:4173/motion-api/account/workspaces/switch', {
@@ -737,3 +969,37 @@ test('OPEND-8359: removing a member while their active browser session is on the
   });
   assert.equal(explicitTeamRes.status, 403);
 });
+
+for (const method of ['GET', 'PATCH']) {
+  test(`OPEND-8359: a cached team role cannot authorize project ${method} before recovery`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const calls: string[] = [];
+    app.use(apiUrl('projects') + '*', createAuthMiddleware({ config: oidcConfig(), store, cache, amrIdentity: client }));
+    app.route('/', createProjectsRouter({
+      workspace: {
+        async getCatalog() { calls.push('read'); return { projects: [] }; },
+        async renameProject() { calls.push('rename'); return { applied: true }; },
+      },
+    } as never));
+    const headers = { cookie: seeded.cookie, Origin: oidcConfig().APP_PUBLIC_ORIGIN };
+    const request = () => app.request(apiUrl(method === 'GET' ? 'projects' : 'projects/fixture'), {
+      method, headers, body: method === 'PATCH' ? JSON.stringify({ title: 'After' }) : undefined,
+    });
+    assert.equal((await request()).status, 200);
+    assert.deepEqual(calls, method === 'GET' ? ['read'] : ['rename', 'read']);
+    calls.length = 0;
+    assert.ok(await cache.get(amrIdentityCacheKey(state.authUserId, 'ws_team_1')));
+    state.workspaces.delete('ws_team_1');
+    const denied = await request();
+    assert.equal(denied.status, method === 'GET' ? 403 : 404);
+    assert.equal(denied.headers.get('X-Workspace-Revoked'), '1');
+    assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, seeded.session.workspaceId);
+    assert.equal((await app.request('/auth/me', { headers })).status, 200);
+    assert.deepEqual(calls, [], 'Do not execute or replay the revoked operation');
+  });
+}

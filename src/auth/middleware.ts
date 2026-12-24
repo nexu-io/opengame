@@ -1,3 +1,5 @@
+import { accountPaths } from '../../gateway/account-paths.ts';
+import { apiRelativePath } from '../../shared/api-paths.ts';
 import type { Context, MiddlewareHandler } from 'hono';
 import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.ts';
 import {
@@ -15,10 +17,8 @@ import {
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger } from '../infra/logger.ts';
-import {
-  mapAmrRoleToMotionRole,
-  type AmrIdentityClient,
-} from './amr-identity.ts';
+import { mapAmrRoleToMotionRole, type AmrIdentityClient } from './amr-identity.ts';
+import { resolveDesignSession } from './design-session.ts';
 import { createDevTenantProvisioner, verifyDevPat } from './dev-auth.ts';
 import {
   buildOAuth21Config,
@@ -35,13 +35,10 @@ import {
   readBrowserSessionToken,
   isMutatingMethod,
   parseCookies,
+  personalSelectionForMissingTeam,
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
-import {
-  recoverRevokedBrowserSessionWorkspace,
-  syncSessionCachesAfterWorkspaceSwitch,
-} from './workspace-sync.ts';
 import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
 
 export type AuthEnv = {
@@ -52,8 +49,29 @@ export type AuthEnv = {
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
+    recoveredFromTeam?: true;
   };
 };
+
+function workspaceOverride(request: Request) {
+  return request.headers.get('x-openmotion-workspace-id');
+}
+
+// Membership can disappear between authentication and the live directory read.
+// Never combine another workspace with the original workspace's role or billing.
+export async function listAccountWorkspaces(
+  c: Context<AuthEnv>,
+  auth: AuthContext,
+  deps: Pick<AuthMiddlewareDeps, 'store' | 'amrIdentity' | 'config'>,
+) {
+  if (deps.config.AUTH_MODE !== 'oidc' || !deps.amrIdentity) return deps.store.listUserWorkspaces(auth.userId);
+  const workspaces = await deps.amrIdentity.syncAndListLiveWorkspaces(deps.store, auth, { bypassCache: true });
+  if (workspaces.some(ws => ws.id === auth.workspaceId)) return workspaces;
+  if (auth.authMethod === 'session_cookie' && auth.workspaceType === 'team' && !workspaceOverride(c.req.raw)) {
+    c.header('X-Workspace-Revoked', '1');
+  }
+  throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
+}
 
 export interface AuthMiddlewareDeps {
   config: AppConfig;
@@ -316,7 +334,7 @@ export async function resolveOptionalTrackingAuth(
   request: Request,
 ): Promise<AuthContext | null> {
   try {
-    const requestedWorkspaceId = request.headers.get('x-openmotion-workspace-id') ?? null;
+    const requestedWorkspaceId = workspaceOverride(request);
 
     const authHeader = request.headers.get('authorization');
     if (authHeader !== undefined && authHeader !== null) {
@@ -353,7 +371,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
   const provisionDev = createDevTenantProvisioner(deps.store, deps.config);
 
   return async (c, next) => {
-    const requestedWorkspaceId = c.req.header('x-openmotion-workspace-id') ?? null;
+    const requestedWorkspaceId = workspaceOverride(c.req.raw);
 
     // Branch A: Explicit Authorization header (always validated strictly; never falls back on invalid token).
     const authHeader = c.req.header('authorization');
@@ -398,22 +416,33 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     const sessionCookie = readBrowserSessionToken(cookies);
     if (sessionCookie) {
       try {
-        let missingTeamWorkspaceId: string | undefined;
-        const canAutoRecoverRevokedTeam =
-          !requestedWorkspaceId &&
-          (c.req.method === 'GET' ||
-            c.req.method === 'HEAD' ||
-            c.req.path === '/motion-api/account/workspaces/switch' ||
-            c.req.path === '/api/account/workspaces/switch');
+        const amr = deps.config.AUTH_MODE === 'oidc' ? deps.amrIdentity : undefined;
+        const bootstrap = !requestedWorkspaceId && c.req.method === 'GET' &&
+          (c.req.path === '/auth/me' || c.req.path === accountPaths.globalSummary || apiRelativePath(c.req.path) === '/account/summary');
+        const revoked = (error?: CloudError) => {
+          if (!requestedWorkspaceId) {
+            c.header('X-Workspace-Revoked', '1');
+            // A switch denies membership with 403. Keep AMR's 404 for writes to the former team's resources.
+            const switching = c.req.method === 'POST' && (
+              c.req.path === `${accountPaths.globalRoot}/workspaces/switch` ||
+              apiRelativePath(c.req.path) === '/account/workspaces/switch'
+            );
+            if (!switching && isMutatingMethod(c.req.method) && error?.code === 'PROJECT_NOT_FOUND') return error;
+          }
+          return new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
+        };
+        let missingTeam: string | undefined;
         const resolved = await resolveBrowserSession(deps.store, sessionCookie, {
           authMode: deps.config.AUTH_MODE,
           requestedWorkspaceId,
           cache: deps.cache,
-          onMissingSelection: canAutoRecoverRevokedTeam
+          onMissingSelection: amr
             ? async (userId, workspaceId) => {
-                missingTeamWorkspaceId = workspaceId;
-                const remaining = await deps.store.listUserWorkspaces(userId);
-                return (remaining.find((w) => w.workspaceType !== 'team') ?? remaining[0])?.id;
+                const personal = await personalSelectionForMissingTeam(deps.store, userId, workspaceId);
+                if (!personal) return;
+                if (!bootstrap) throw revoked();
+                missingTeam = workspaceId;
+                return personal;
               }
             : undefined,
         });
@@ -435,56 +464,19 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
           );
         }
         let auth: AuthContext;
-        try {
+        if (amr && (missingTeam || resolved.auth.workspaceType === 'team')) {
+          const selection = await resolveDesignSession(deps, amr, resolved, {
+            allowRecovery: bootstrap,
+            missingTeam,
+            onRevoked: revoked,
+          });
+          auth = selection.auth;
+          if (selection.recoveredFromTeam) {
+            c.set('recoveredFromTeam', true);
+            c.header('X-OpenMotion-Workspace-Recovered', '1');
+          }
+        } else {
           auth = await finalizeAuthContext(deps, resolved.auth, 'web');
-          if (missingTeamWorkspaceId && auth.sessionId && auth.workspaceId !== missingTeamWorkspaceId) {
-            await deps.store
-              .updateSessionWorkspace(auth.sessionId, auth.workspaceId, missingTeamWorkspaceId)
-              .catch(() => {});
-            await syncSessionCachesAfterWorkspaceSwitch(
-              deps.cache,
-              resolved.tokenHash,
-              auth.externalWorkspaceId,
-            );
-            c.header('X-OpenMotion-Workspace-Recovered', '1');
-          } else if (
-            canAutoRecoverRevokedTeam &&
-            resolved.auth.workspaceType === 'team' &&
-            auth.workspaceType === 'personal' &&
-            auth.workspaceId !== resolved.auth.workspaceId &&
-            resolved.auth.sessionId
-          ) {
-            await deps.store
-              .updateSessionWorkspace(resolved.auth.sessionId, auth.workspaceId, resolved.auth.workspaceId)
-              .catch(() => {});
-            await syncSessionCachesAfterWorkspaceSwitch(
-              deps.cache,
-              resolved.tokenHash,
-              auth.externalWorkspaceId,
-            );
-            c.header('X-OpenMotion-Workspace-Recovered', '1');
-          }
-        } catch (finalizeError) {
-          if (
-            canAutoRecoverRevokedTeam &&
-            isCloudError(finalizeError) &&
-            finalizeError.code === 'PROJECT_NOT_FOUND'
-          ) {
-            const recovered = await recoverRevokedBrowserSessionWorkspace(
-              {
-                authMode: deps.config.AUTH_MODE,
-                store: deps.store,
-                amrIdentity: deps.amrIdentity,
-                cache: deps.cache,
-              },
-              { auth: resolved.auth, tokenHash: resolved.tokenHash },
-            );
-            if (!recovered) throw finalizeError;
-            auth = { ...recovered, entry: 'web' };
-            c.header('X-OpenMotion-Workspace-Recovered', '1');
-          } else {
-            throw finalizeError;
-          }
         }
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
@@ -575,7 +567,7 @@ export function createMcpBearerAuthMiddleware(deps: AuthMiddlewareDeps): Middlew
           deps,
           oauthCfg,
           bearer,
-          c.req.header('x-openmotion-workspace-id') ?? null,
+          workspaceOverride(c.req.raw),
           provisionDev,
           true,
         );

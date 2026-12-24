@@ -10,15 +10,16 @@ import type {
   OpenGameWorkspaceSelectRequest,
   OpenGameWorkspaceSelectResponse,
 } from '../../packages/opendesign-contracts/src/index.ts';
+import { resolveDesignSession } from '../auth/design-session.ts';
 import { createDevTenantProvisioner } from '../auth/dev-auth.ts';
 import type { AmrIdentityClient, AmrIdentityLookupResponse } from '../auth/amr-identity.ts';
 import { syncAmrPilotSessionWorkspaceCache } from '../auth/amr-pilot-auth.ts';
 import { isPatToken, verifyPat } from '../auth/pat.ts';
 import {
   parseCookies,
+  personalSelectionForMissingTeam,
   readBrowserSessionToken,
   resolveBrowserSession,
-  type ResolvedBrowserSession,
   sessionCacheKey,
 } from '../auth/session.ts';
 import {
@@ -75,100 +76,6 @@ function readBearerToken(authorization: string | undefined): string | null {
   return match?.[1] ?? null;
 }
 
-// Only the unscoped Design bootstrap may repair a stale browser selection.
-// Recheck AMR before persisting anything. Never change the account default.
-async function resolveDesignSession(
-  deps: InternalSessionRoutesDeps,
-  amr: AmrIdentityClient,
-  session: ResolvedBrowserSession,
-  allowRecovery: boolean,
-  missingTeam?: string,
-): Promise<{ auth: AuthContext; identity: AmrIdentityLookupResponse }> {
-  const local = session.auth;
-  const denied = () => new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
-  let workspaceMismatch = false;
-  const verify = async (workspaceId: string | null | undefined, recovering: boolean) => {
-    let directory: AmrIdentityLookupResponse | undefined;
-    workspaceMismatch = false;
-    const auth = await amr.verifyAndEnrichAuthContext(deps.store, local, {
-      requestedExternalWorkspaceId: workspaceId,
-      bypassCache: true,
-      validateIdentity(identity) {
-        const ws = identity.workspace;
-        if (
-          !ws ||
-          identity.status !== 'active' ||
-          identity.authUserId !== local.authUserId ||
-          (local.appUserId && identity.appUserId !== local.appUserId)
-        ) {
-          throw denied();
-        }
-        if (workspaceId && ws.workspaceId !== workspaceId) {
-          workspaceMismatch = true;
-          throw denied();
-        }
-        if (
-          recovering &&
-          (!local.appUserId ||
-            ws.workspaceType !== 'personal' ||
-            ws.lifecycleState !== 'active' ||
-            (!missingTeam && identity.workspaces?.some(row => row.workspaceId === local.externalWorkspaceId)))
-        ) {
-          throw denied();
-        }
-        directory = identity;
-      },
-    });
-    if (!directory) throw denied();
-    return { auth, identity: directory };
-  };
-  let personal = local.externalWorkspaceId;
-  if (!missingTeam) {
-    try {
-      return await verify(local.externalWorkspaceId, false);
-    } catch (error) {
-      const revokedTeam =
-        isCloudError(error) &&
-        (error.code === 'PROJECT_NOT_FOUND' || (error.code === 'WORKSPACE_FORBIDDEN' && workspaceMismatch));
-      if (!allowRecovery || !revokedTeam || local.workspaceType !== 'team' || !local.externalWorkspaceId) {
-        throw error;
-      }
-      personal = (await deps.store.listUserWorkspaces(local.userId)).find(
-        row => row.workspaceType === 'personal' && row.externalWorkspaceId,
-      )?.externalWorkspaceId;
-      if (!personal && local.authUserId) {
-        const fallback = await amr.lookupIdentity(local.authUserId, { bypassCache: true });
-        if (fallback.kind === 'ok' && fallback.data.workspace?.workspaceType === 'personal') {
-          personal = fallback.data.workspace.workspaceId;
-        }
-      }
-      if (!personal) throw error;
-    }
-  }
-  if (!personal || !local.sessionId) throw denied();
-  const verified = await verify(personal, true);
-  const changed = await deps.store.updateSessionWorkspace(
-    local.sessionId,
-    verified.auth.workspaceId,
-    missingTeam ?? local.workspaceId,
-  );
-  await deps.cache?.del(sessionCacheKey(session.tokenHash));
-  await syncAmrPilotSessionWorkspaceCache(deps.cache, session.tokenHash, verified.auth.externalWorkspaceId);
-  if (!changed) {
-    // Another tab may already have repaired this exact session. Do not accept a switch or sign-out.
-    const latest = await deps.store.findActiveSessionByTokenHash(session.tokenHash);
-    if (
-      !latest ||
-      latest.id !== local.sessionId ||
-      latest.userId !== local.userId ||
-      latest.workspaceId !== verified.auth.workspaceId
-    ) {
-      throw denied();
-    }
-  }
-  return verified;
-}
-
 /**
  * Contract 1 internal HTTP routes mounted on `opengame-api`:
  * - `POST /api/internal/session/resolve`
@@ -218,12 +125,8 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       const resolved = await resolveBrowserSession(deps.store, sessionToken, {
         onMissingSelection: allowMissingFallback
           ? async (userId, workspaceId) => {
-              const old = await deps.store.findWorkspaceById(workspaceId);
-              if (old?.workspaceType !== 'team' || !old.externalWorkspaceId) return;
               missingTeam = workspaceId;
-              return (await deps.store.listUserWorkspaces(userId)).find(
-                row => row.workspaceType === 'personal' && row.externalWorkspaceId,
-              )?.id;
+              return personalSelectionForMissingTeam(deps.store, userId, workspaceId);
             }
           : undefined,
         authMode: deps.config.AUTH_MODE,
@@ -235,7 +138,7 @@ export function createInternalSessionRoutes(deps: InternalSessionRoutesDeps): Ho
       let identity: AmrIdentityLookupResponse | undefined;
       if (deps.config.AUTH_MODE === 'oidc' && !options.skipActiveAmrCheck) {
         if (!deps.amrIdentity) throw new CloudError('AUTH_UNAVAILABLE', 'Identity unavailable', { status: 503 });
-        ({ auth, identity } = await resolveDesignSession(deps, deps.amrIdentity, resolved, allowRecovery, missingTeam));
+        ({ auth, identity } = await resolveDesignSession(deps, deps.amrIdentity, resolved, { allowRecovery, missingTeam }));
       }
       return {
         auth,

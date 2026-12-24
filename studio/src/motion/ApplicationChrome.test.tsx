@@ -982,7 +982,9 @@ it('does not broadcast switch success on 409 CAS conflict and triggers silent ac
   }));
   vi.stubGlobal('fetch', fetchStub);
   const accountChanged = vi.fn();
-  const accountResync = vi.fn();
+  const originalHref = window.location.href;
+  window.history.replaceState(null, '', '/design/projects/previous-team');
+  const accountResync = vi.fn(() => window.location.pathname);
   window.addEventListener('motion:account-changed', accountChanged);
   window.addEventListener('motion:account-resync', accountResync);
   try {
@@ -1020,10 +1022,12 @@ it('does not broadcast switch success on 409 CAS conflict and triggers silent ac
     );
     await click(teamItem);
     await vi.waitFor(() => expect(accountResync).toHaveBeenCalledTimes(1));
+    expect(accountResync).toHaveReturnedWith('/design');
     expect(accountChanged).not.toHaveBeenCalled();
   } finally {
     window.removeEventListener('motion:account-changed', accountChanged);
     window.removeEventListener('motion:account-resync', accountResync);
+    window.history.replaceState(null, '', originalHref);
     vi.unstubAllGlobals();
   }
 });
@@ -1127,6 +1131,23 @@ it('prompts before switching workspace when dirty drafts exist and aborts if use
   }
 });
 
+it('exits entity routes using the configured Studio page prefix after a workspace change', () => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: window.location.origin,
+    pagePrefix: '/studio',
+    apiPrefix: '/studio/_api/site',
+    authPrefix: '/studio/_api/game',
+    assetPrefix: '/studio-assets/game/build',
+  }));
+  resetPublicBaseCache();
+  const origin = window.location.origin;
+  expect(workspaceSwitchExitHref(origin + '/studio/design/projects/old-team')).toBe('/design');
+  expect(workspaceSwitchExitHref(origin + '/studio/agent/old-chat')).toBe('/agent');
+  expect(workspaceSwitchExitHref(origin + '/studio/game/?game=old-game')).toBe('/studios/game');
+  expect(workspaceSwitchExitHref(origin + '/studio/design/')).toBeNull();
+  expect(workspaceSwitchExitHref(origin + '/studio-other/agent/old-chat')).toBeNull();
+});
+
 it('exits workspace-scoped entity routes before broadcasting motion:account-changed on workspace switch (OPEND-8451)', async () => {
   expect(workspaceSwitchExitHref('https://example.test/agent/853efcea-6506-5b00-ab03-bd55899763f9')).toBe('/agent');
   expect(workspaceSwitchExitHref('https://example.test/design/projects/proj-123')).toBe('/design');
@@ -1196,6 +1217,24 @@ it('exits workspace-scoped entity routes before broadcasting motion:account-chan
     fetchSpy.mockRestore();
     window.history.replaceState(null, '', originalHref);
   }
+});
+
+it('announces recovery only when the old team disappears from the same user directory', () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = trackedRoot(container);
+  const team = { id: 'old', workspaceType: 'team' };
+  const personal = { id: 'own', workspaceType: 'personal' };
+  const render = (activeWorkspace: typeof team, workspaces: typeof team[]) => {
+    accountHook.account = { state: 'signed-in', userId: 'member', activeWorkspace, workspaces };
+    act(() => root.render(<I18nProvider initialLocale="en"><ApplicationAccountMenu settings={null} openSettings={() => {}} /></I18nProvider>));
+  };
+  render(team, [team, personal]);
+  render(personal, [team, personal]);
+  expect(document.body.textContent).not.toContain('You no longer have access to this team.');
+  render(team, [team, personal]);
+  render(personal, [personal]);
+  expect(document.body.textContent).toContain('You no longer have access to this team. We switched you to your personal workspace.');
 });
 
 it('bypasses stale billing cache on window focus return after leaving the tab to refresh workspace directory (ODC-48)', async () => {
