@@ -622,6 +622,21 @@ export function resolveAudioEstimateTextForGraph(
  * never drift on legacy template model mapping, upstream TTS text, or live catalog retries
  * (OPEND-8758).
  */
+/**
+ * Shared predicate for whether a canvas node requires live AMR catalog metadata
+ * (image/video/audio capabilities, defaults, or voices) during quote pricing and
+ * post-confirm verification. Centralizing this keeps preview, confirm, retake,
+ * `runs.ts`, and interactive generation in lockstep, including typeless priced nodes.
+ */
+export function nodeNeedsMediaCatalog(
+  item: { type?: string; data?: Record<string, unknown> },
+): boolean {
+  if (isSpeechNode(item as CanvasNode)) return true;
+  const kind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
+  if (kind === 'image' || kind === 'video' || kind === 'audio') return true;
+  return kind === '' && hasPricedModel(item);
+}
+
 export async function priceSelectedCanvasNodes<
   T extends { id: string; type?: string; data: Record<string, unknown> },
 >(
@@ -648,18 +663,32 @@ export async function priceSelectedCanvasNodes<
   // confirmation snapshots, retakes, and `/models/estimate` resolve identical catalog defaults
   // (e.g. defaultResolution / defaultDuration / capabilities.audio) instead of pricing against
   // un-cataloged fallbacks during quote preview and failing parity checks with 409 QUOTE_CHANGED.
-  const needsMediaCatalog = needsLegacyResolution || rawSelected.some((item) => {
-    const kind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
-    return kind === '' || kind === 'image' || kind === 'video' || kind === 'audio';
-  });
+  const needsMediaCatalog = needsLegacyResolution || rawSelected.some(nodeNeedsMediaCatalog);
   let liveCatalog: CloudCatalogModelEntry[] | undefined = options?.catalog ? [...options.catalog] : undefined;
   let catalogLoaded = options?.catalog !== undefined;
+  let catalogAttempts = options?.catalog !== undefined ? 1 : 0;
+  let catalogInFlight: Promise<CloudCatalogModelEntry[] | undefined> | undefined;
   const loadLiveCatalog = async (): Promise<CloudCatalogModelEntry[] | undefined> => {
     if (catalogLoaded) return liveCatalog;
-    catalogLoaded = true;
+    // Allow one retry after a failed upfront load (e.g. transient catalog hiccup recovered
+    // by the time estimateUnit catches a validation error) while bounding total calls to 2.
+    if (catalogAttempts >= 2) return liveCatalog;
+    if (catalogInFlight) return catalogInFlight;
+    catalogAttempts += 1;
     if (typeof media.catalog === 'function') {
-      liveCatalog = await media.catalog(actor).catch(() => undefined);
+      catalogInFlight = media.catalog(actor)
+        .then((loaded) => {
+          liveCatalog = loaded;
+          catalogLoaded = true;
+          return loaded;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          catalogInFlight = undefined;
+        });
+      return catalogInFlight;
     }
+    catalogLoaded = true;
     return liveCatalog;
   };
   if (needsMediaCatalog && !catalogLoaded) {
@@ -1135,8 +1164,7 @@ export function quotes(
           await verifyWriter(amr, session.rows[0].auth_user_id, actor);
 
           const needsSpeech = isSpeechNode(targetNode);
-          const rawKind = String(targetNode.type ?? (targetNode.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
-          const needsMediaCatalog = needsSpeech || rawKind === 'image' || rawKind === 'video' || rawKind === 'audio';
+          const needsMediaCatalog = nodeNeedsMediaCatalog(targetNode);
           const catalog = needsMediaCatalog && media.catalog
             ? (needsSpeech ? await media.catalog(actor) : await media.catalog(actor).catch(() => []))
             : [];

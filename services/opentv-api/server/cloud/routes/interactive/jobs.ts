@@ -10,6 +10,7 @@ import {
   confirmedQuoteGraph,
   confirmedQuoteScope,
   hasPricedModel,
+  nodeNeedsMediaCatalog,
   planQuotedSteps,
   quoteBatchCounts,
   resolveDeferredQuoteVerification,
@@ -24,7 +25,6 @@ import {
   verifyConfirmedNodesParity,
 } from '../../pilot/quote-snapshot.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../../packages/opentv-shared/types.ts';
-import { isSpeechNode } from '../../workers/gen/plan.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { advance, jobResponse, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
@@ -115,11 +115,7 @@ async function generate(
     const pricedTargetNodes = targetNodes.filter(hasPricedModel);
     const needsCatalog = Boolean(
       typeof cloudMedia?.catalog === 'function'
-      && targetNodes.some((n: CanvasNode) => {
-        if (isSpeechNode(n)) return true;
-        const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
-        return kind === 'image' || kind === 'video' || kind === 'audio';
-      }),
+      && targetNodes.some(nodeNeedsMediaCatalog),
     );
     const needsPricing = Boolean(
       confirmedSnapshot

@@ -8,6 +8,7 @@ import {
   confirmedQuoteGraph,
   confirmedQuoteScope,
   hasPricedModel,
+  nodeNeedsMediaCatalog,
   planQuotedSteps,
   resolveDeferredQuoteVerification,
   runnableQuoteNodes,
@@ -19,7 +20,7 @@ import {
   parseConfirmedQuoteSnapshot,
   verifyConfirmedNodesParity,
 } from '../../pilot/quote-snapshot.ts';
-import { isSpeechNode, orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
+import { orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
 import { advance, jobView, type JobView, type Transport } from '../../workers/gen/queue.ts';
 
 interface Start {
@@ -99,11 +100,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     const pricedTargetNodes = targetNodes.filter(hasPricedModel);
     const needsCatalog = Boolean(
       typeof input.media?.catalog === 'function'
-      && targetNodes.some((n: CanvasNode) => {
-        if (isSpeechNode(n)) return true;
-        const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
-        return kind === 'image' || kind === 'video' || kind === 'audio';
-      }),
+      && targetNodes.some(nodeNeedsMediaCatalog),
     );
     const canPrice = Boolean(
       confirmedSnapshot

@@ -161,7 +161,11 @@ export function createCachedModelEstimator(
     }
 
     let catalog = preloadedCatalog;
-    if (!catalog && (initialPrepared.modality === 'image' || initialPrepared.modality === 'video') && mediaService.catalog) {
+    if (
+      !catalog
+      && (initialPrepared.modality === 'image' || initialPrepared.modality === 'video' || initialPrepared.modality === 'audio')
+      && mediaService.catalog
+    ) {
       catalog = await mediaService.catalog(actor).catch(() => undefined);
     }
     const catalogEntry = findCatalogModel(catalog, initialPrepared.bareModel, initialPrepared.modality);
