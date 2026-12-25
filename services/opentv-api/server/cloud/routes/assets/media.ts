@@ -1,6 +1,7 @@
 import type { Context } from 'hono';
 import type { Pool } from 'pg';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { detectMediaMimeType } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { tvProjectReadableSql } from '../projects/common.ts';
@@ -9,7 +10,42 @@ import { tvProjectReadableSql } from '../projects/common.ts';
 // Scope the sibling project/material file handlers to that same application pool.
 export const stores = new WeakMap<Pool, Storage>();
 
-export type Media = { blob_sha256: string | null; remote_cdn_url?: string | null; size_bytes?: string };
+export type Media = {
+  blob_sha256: string | null;
+  remote_cdn_url?: string | null;
+  size_bytes?: string;
+  mime_type?: string | null;
+};
+
+const GENERIC_MIME_TYPES = new Set(['application/octet-stream', 'binary/octet-stream']);
+const MIME_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+
+export function isGenericMimeType(mime?: string | null): boolean {
+  if (!mime) return true;
+  const normalized = mime.split(';')[0]?.trim().toLowerCase() ?? '';
+  return !normalized || GENERIC_MIME_TYPES.has(normalized);
+}
+
+export function normalizeMimeType(mime?: string | null): string | undefined {
+  if (!mime) return undefined;
+  const normalized = mime.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!normalized || GENERIC_MIME_TYPES.has(normalized) || !MIME_TYPE_RE.test(normalized)) {
+    return undefined;
+  }
+  return normalized.slice(0, 128);
+}
+
+export function sanitizeUploadFilename(raw?: string | null): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const leaf = raw
+    .toWellFormed()
+    .replace(/[\r\n\x00-\x1f\x7f]+/g, ' ')
+    .split(/[\\/]/)
+    .pop()
+    ?.trim();
+  if (!leaf) return undefined;
+  return Array.from(leaf).slice(0, 255).join('').toWellFormed() || undefined;
+}
 
 function remote(media: Media) {
   const url = media.remote_cdn_url && URL.parse(media.remote_cdn_url);
@@ -71,16 +107,21 @@ export async function signed(
   store: Storage,
   workspace: string,
   media: Media,
-  options?: { downloadFilename?: string },
+  options?: { downloadFilename?: string; responseContentType?: string },
 ) {
   const responseContentDisposition = options?.downloadFilename
     ? formatAttachmentDisposition(options.downloadFilename)
     : undefined;
+  const responseContentType = normalizeMimeType(media.mime_type) ?? normalizeMimeType(options?.responseContentType);
+  const signOpts =
+    responseContentDisposition || responseContentType
+      ? {
+          ...(responseContentDisposition ? { responseContentDisposition } : {}),
+          ...(responseContentType ? { responseContentType } : {}),
+        }
+      : undefined;
   const url = media.blob_sha256
-    ? await store.signGet(
-        blobKey(workspace, media.blob_sha256),
-        responseContentDisposition ? { responseContentDisposition } : undefined,
-      )
+    ? await store.signGet(blobKey(workspace, media.blob_sha256), signOpts)
     : remote(media);
   if (!url) return;
   return {
@@ -101,7 +142,7 @@ export async function file(c: Context<CloudEnv>, db: Pool, media?: Media, fallba
     if (!media.blob_sha256) return c.body(null, remote(media) ? 200 : 404);
     if (!await store.exists(blobKey(workspace, media.blob_sha256))) return c.body(null, 404);
     if (media.size_bytes) c.header('Content-Length', media.size_bytes);
-    c.header('Content-Type', 'application/octet-stream');
+    c.header('Content-Type', normalizeMimeType(media.mime_type) ?? 'application/octet-stream');
     return c.body(null, 200);
   }
   const downloadFlag = c.req.query('download')?.trim().toLowerCase();
@@ -120,7 +161,8 @@ export async function file(c: Context<CloudEnv>, db: Pool, media?: Media, fallba
 
 export const INTERNAL_ADAPT_PROJECT_ID = 'adapt-studio';
 const internalProjectId = INTERNAL_ADAPT_PROJECT_ID;
-const generatedAssetExtRe = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|png|jpe?g|webp|mp3|wav|m4a)$/i;
+const generatedAssetExtRe =
+  /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|m4v|webm|mov|png|jpe?g|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac|srt|vtt|txt|md|json|glb|gltf)$/i;
 
 export function normalizeGeneratedAssetId(assetId: string) {
   return assetId.replace(generatedAssetExtRe, '$1');
@@ -155,8 +197,10 @@ export async function assetDownloadUrl(
   const workspace = actor.workspaceId;
   const candidates = resolveAssetLookupCandidates(asset);
   if (!candidates.length) return c.body(null, 404);
-  const { rows } = await db.query<Media & { exact?: boolean }>(
+  const { rows } = await db.query<Media & { exact?: boolean; filename?: string | null }>(
     `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
+      COALESCE(NULLIF(a.mime_type, ''), b.mime_type) AS mime_type,
+      a.filename,
       (a.asset_id = $3) AS exact
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
@@ -167,8 +211,14 @@ export async function assetDownloadUrl(
     [workspace, project, asset, candidates, actor.workspaceType ?? 'personal', actor.memberId],
   );
   if (!rows.length) return c.body(null, 404);
-  const filename = requestedFilename?.trim() || asset;
-  const target = await signed(store, workspace, rows[0], { downloadFilename: filename });
+  const row = rows[0];
+  let mimeType = normalizeMimeType(row.mime_type);
+  if (!mimeType && row.blob_sha256) {
+    const recovered = await recoverLegacyBlobMimes(db, store, workspace, [row.blob_sha256]);
+    mimeType = recovered.get(row.blob_sha256);
+  }
+  const filename = requestedFilename?.trim() || row.filename?.trim() || asset;
+  const target = await signed(store, workspace, { ...row, mime_type: mimeType ?? row.mime_type }, { downloadFilename: filename });
   if (!target) return c.body(null, 404);
   return c.json({
     url: target.url,
@@ -183,8 +233,10 @@ export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string,
   const actor = c.get('actor');
   const candidates = resolveAssetLookupCandidates(asset);
   if (!candidates.length) return c.body(null, 404);
-  const { rows } = await db.query<Media & { exact?: boolean }>(
+  const { rows } = await db.query<Media & { exact?: boolean; filename?: string | null }>(
     `SELECT a.blob_sha256, a.remote_cdn_url, b.size_bytes::text,
+      COALESCE(NULLIF(a.mime_type, ''), b.mime_type) AS mime_type,
+      a.filename,
       (a.asset_id = $3) AS exact
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
@@ -194,7 +246,14 @@ export async function assetFile(c: Context<CloudEnv>, db: Pool, project: string,
     ORDER BY exact DESC LIMIT 1`,
     [actor.workspaceId, project, asset, candidates, actor.workspaceType ?? 'personal', actor.memberId],
   );
-  return file(c, db, rows[0], asset);
+  const row = rows[0];
+  const store = stores.get(db);
+  if (row && store && row.blob_sha256 && isGenericMimeType(row.mime_type)) {
+    const recovered = await recoverLegacyBlobMimes(db, store, actor.workspaceId, [row.blob_sha256]);
+    const sniffed = recovered.get(row.blob_sha256);
+    if (sniffed) row.mime_type = sniffed;
+  }
+  return file(c, db, row, row?.filename?.trim() || asset);
 }
 
 export type CloudAssetMetadata = {
@@ -216,6 +275,7 @@ const EXT_METADATA: Record<string, { kind: CloudAssetMetadata['kind']; mimeType:
   gif: { kind: 'image', mimeType: 'image/gif' },
   svg: { kind: 'image', mimeType: 'image/svg+xml' },
   mp4: { kind: 'video', mimeType: 'video/mp4' },
+  m4v: { kind: 'video', mimeType: 'video/mp4' },
   webm: { kind: 'video', mimeType: 'video/webm' },
   mov: { kind: 'video', mimeType: 'video/quicktime' },
   mp3: { kind: 'audio', mimeType: 'audio/mpeg' },
@@ -223,6 +283,7 @@ const EXT_METADATA: Record<string, { kind: CloudAssetMetadata['kind']; mimeType:
   m4a: { kind: 'audio', mimeType: 'audio/mp4' },
   aac: { kind: 'audio', mimeType: 'audio/aac' },
   ogg: { kind: 'audio', mimeType: 'audio/ogg' },
+  flac: { kind: 'audio', mimeType: 'audio/flac' },
   srt: { kind: 'script', mimeType: 'application/x-subrip' },
   vtt: { kind: 'script', mimeType: 'text/vtt' },
   txt: { kind: 'script', mimeType: 'text/plain' },
@@ -250,12 +311,83 @@ const DEFAULT_EXT_BY_KIND: Record<CloudAssetMetadata['kind'], string> = {
   other: '',
 };
 
-function inferFromPath(value: string | null | undefined): { kind: CloudAssetMetadata['kind']; mimeType: string } | undefined {
+export function inferFromPath(value: string | null | undefined): { kind: CloudAssetMetadata['kind']; mimeType: string } | undefined {
   if (!value) return undefined;
   const clean = value.split(/[?#]/)[0] ?? '';
   const match = /\.([a-z0-9]{2,5})$/i.exec(clean);
   if (!match) return undefined;
   return EXT_METADATA[match[1].toLowerCase()];
+}
+
+export function mimeToAssetKind(mimeType?: string | null): CloudAssetMetadata['kind'] | undefined {
+  const normalized = normalizeMimeType(mimeType);
+  if (!normalized) return undefined;
+  if (normalized.startsWith('image/')) return 'image';
+  if (normalized.startsWith('video/')) return 'video';
+  if (normalized.startsWith('audio/')) return 'audio';
+  if (normalized === 'model/gltf-binary' || normalized === 'model/gltf+json') return 'model3d';
+  if (
+    normalized.startsWith('text/')
+    || normalized === 'application/json'
+    || normalized === 'application/x-subrip'
+  ) {
+    return 'script';
+  }
+  return undefined;
+}
+
+export function resolveDeclaredUploadMime(
+  filename?: string | null,
+  rawMimeType?: string | null,
+): string | undefined {
+  const fromExt = inferFromPath(filename)?.mimeType;
+  const declared = normalizeMimeType(rawMimeType);
+  return declared ?? fromExt;
+}
+
+const MAX_LEGACY_MIME_PROBES_PER_REQUEST = 24;
+const LEGACY_MIME_PROBE_CONCURRENCY = 8;
+
+/**
+ * Lazily sniffs the first 64 bytes of legacy S3 blobs that were uploaded before
+ * `tv_workspace_blobs.mime_type` existed (OPEND-9146), and persists the verified
+ * MIME type back to Postgres so subsequent reads require zero S3 probes.
+ */
+export async function recoverLegacyBlobMimes(
+  db: Pool,
+  store: Storage | undefined,
+  workspace: string,
+  blobShas: readonly string[],
+): Promise<Map<string, string>> {
+  const recovered = new Map<string, string>();
+  if (!store || typeof store.readHead !== 'function') return recovered;
+  const unique = [...new Set(blobShas.filter(Boolean))].slice(0, MAX_LEGACY_MIME_PROBES_PER_REQUEST);
+  if (!unique.length) return recovered;
+
+  for (let i = 0; i < unique.length; i += LEGACY_MIME_PROBE_CONCURRENCY) {
+    const batch = unique.slice(i, i + LEGACY_MIME_PROBE_CONCURRENCY);
+    await Promise.all(
+      batch.map(async sha => {
+        try {
+          const head = await store.readHead(blobKey(workspace, sha), 64);
+          if (!head || head.byteLength === 0) return;
+          const sniffed = normalizeMimeType(detectMediaMimeType(head));
+          if (!sniffed) return;
+          recovered.set(sha, sniffed);
+          await db.query(
+            `UPDATE tv_workspace_blobs
+             SET mime_type = $3
+             WHERE workspace_id = $1 AND sha256 = $2
+               AND (mime_type IS NULL OR mime_type IN ('', 'application/octet-stream', 'binary/octet-stream'))`,
+            [workspace, sha, sniffed],
+          ).catch(() => {});
+        } catch {
+          // fail-open: never break asset listing on transient S3 read errors
+        }
+      }),
+    );
+  }
+  return recovered;
 }
 
 function normalizeAssetKind(value: unknown): CloudAssetMetadata['kind'] | undefined {
@@ -381,10 +513,14 @@ export async function listAssets(
     assetId: string;
     blobSha256: string | null;
     remoteCdnUrl: string | null;
+    filename?: string | null;
+    assetMimeType?: string | null;
+    blobMimeType?: string | null;
     sizeBytes: string | null;
     createdAt: string;
   }>(`SELECT a.project_id AS "projectId", p.title AS "projectName",
     a.asset_id AS "assetId", a.blob_sha256 AS "blobSha256", a.remote_cdn_url AS "remoteCdnUrl",
+    a.filename AS "filename", a.mime_type AS "assetMimeType", b.mime_type AS "blobMimeType",
     b.size_bytes::text AS "sizeBytes", p.created_at AS "createdAt"
     FROM tv_project_assets a
     JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
@@ -408,6 +544,20 @@ export async function listAssets(
   const metadataByKey = extractCanvasAssetMetadata(canvasRes.rows);
   const store = stores.get(db);
 
+  // Lazily sniff and backfill legacy blobs lacking a verified MIME type (OPEND-9146)
+  // so misclassified uploaded media (e.g. MP4 stuck as other/image) recovers automatically.
+  const legacyShasToProbe = rows
+    .filter(row => {
+      if (!row.blobSha256) return false;
+      if (!isGenericMimeType(row.blobMimeType)) return false;
+      if (!isGenericMimeType(row.assetMimeType)) return false;
+      // Skip probing when the asset ID or stored filename already carries a concrete extension.
+      if (inferFromPath(row.filename) || inferFromPath(row.assetId)) return false;
+      return true;
+    })
+    .map(row => row.blobSha256!);
+  const recoveredMimes = await recoverLegacyBlobMimes(db, store, workspace, legacyShasToProbe);
+
   // Resolve metadata and apply kind/coversOnly filters BEFORE S3 presigning so
   // Home cover lookups never sign hundreds of unused workspace assets.
   const enriched = rows.map(row => {
@@ -415,15 +565,41 @@ export async function listAssets(
     const fromCanvas =
       metadataByKey.get(`${row.projectId}:${row.assetId}`)
       ?? metadataByKey.get(`${row.projectId}:${normalized}`);
+    const verifiedBlobMime = normalizeMimeType(
+      (row.blobSha256 ? recoveredMimes.get(row.blobSha256) : undefined) ?? row.blobMimeType,
+    );
+    const storedAssetMime = normalizeMimeType(row.assetMimeType);
+    const fromStoredName = inferFromPath(row.filename);
     const fromExt = inferFromPath(row.assetId) ?? inferFromPath(row.remoteCdnUrl);
-    const kind = fromCanvas?.kind ?? fromExt?.kind ?? 'other';
-    const mimeType = fromCanvas?.mimeType ?? fromExt?.mimeType ?? DEFAULT_MIME_BY_KIND[kind];
+
+    // Verified binary/upload metadata must override stale canvas-node fallback guesses
+    // (e.g. a legacy MP4 previously mis-added into an image node as image/png).
+    const authoritativeMime = verifiedBlobMime ?? storedAssetMime ?? fromStoredName?.mimeType ?? fromExt?.mimeType;
+    const authoritativeKind = mimeToAssetKind(authoritativeMime) ?? fromStoredName?.kind ?? fromExt?.kind;
+    const kind = authoritativeKind ?? fromCanvas?.kind ?? 'other';
+    const mimeType = authoritativeMime ?? fromCanvas?.mimeType ?? DEFAULT_MIME_BY_KIND[kind];
     const ext = DEFAULT_EXT_BY_KIND[kind];
+
+    const storedFilename = sanitizeUploadFilename(row.filename);
+    const canvasName = fromCanvas?.name;
+    const canvasNameKind = inferFromPath(canvasName)?.kind;
+    const safeCanvasName =
+      canvasName && (!authoritativeKind || !canvasNameKind || canvasNameKind === authoritativeKind)
+        ? canvasName
+        : undefined;
+    const idWithExt = ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId;
     const displayName =
-      fromCanvas?.name
-      ?? (ext && !row.assetId.includes('.') ? `${row.assetId}${ext}` : row.assetId);
-    const relativePath = fromCanvas?.relativePath ?? displayName;
-    const source: 'generated' | 'uploaded' = fromCanvas?.source ?? (fromCanvas ? 'generated' : 'uploaded');
+      storedFilename
+      ?? safeCanvasName
+      ?? idWithExt;
+    const canvasRelKind = inferFromPath(fromCanvas?.relativePath)?.kind;
+    const safeCanvasRel =
+      fromCanvas?.relativePath
+      && (!authoritativeKind || canvasRelKind === authoritativeKind || (!ext && !canvasRelKind))
+        ? fromCanvas.relativePath
+        : undefined;
+    const relativePath = safeCanvasRel ?? idWithExt;
+    const source: 'generated' | 'uploaded' = fromCanvas?.source ?? 'uploaded';
     return {
       row,
       fromCanvas,
@@ -461,11 +637,13 @@ export async function listAssets(
         const signedEntry = await signed(store, workspace, {
           blob_sha256: row.blobSha256,
           remote_cdn_url: row.remoteCdnUrl,
+          mime_type: mimeType,
         }).catch(() => undefined);
         if (signedEntry?.url) previewUrl = signedEntry.url;
       }
+      const { filename: _rawFilename, assetMimeType: _assetMime, blobMimeType: _blobMime, ...baseRow } = row;
       return {
-        ...row,
+        ...baseRow,
         kind,
         ...(mimeType ? { mimeType } : {}),
         name: displayName,

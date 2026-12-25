@@ -315,3 +315,138 @@ test('POST /assets/sign resolves prefixed paths, tolerates partial missing IDs i
   });
   assert.equal(hiddenRes.status, 404);
 });
+
+test('OPEND-9146: listAssets recovers legacy misclassified MP4 via 64-byte Range sniff, overrides stale image node, and signs ResponseContentType', async () => {
+  const { listAssets, stores } = await import('./media.ts');
+  const { uploadCloudBlob } = await import('../../../../../../packages/opentv-shared/cloud-upload.ts');
+  type Pool = import('pg').Pool;
+  type Storage = import('../../storage/index.ts').Storage;
+
+  const legacyUuid = '47474747-4747-4747-4747-474747474747';
+  const freshUuid = '58585858-5858-4858-8858-585858585858';
+  const mp4Sha = 'c'.repeat(64);
+  const freshSha = 'd'.repeat(64);
+  const mp4Header = Uint8Array.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+
+  const backfilledMimes: Array<{ sha: string; mime: string }> = [];
+  const signCalls: Array<{ key: string; options?: Record<string, unknown> }> = [];
+  const fakeDb = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes('UPDATE tv_workspace_blobs')) {
+        backfilledMimes.push({ sha: String(params[1]), mime: String(params[2]) });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('FROM tv_project_assets')) {
+        return {
+          rows: [
+            {
+              projectId: 'proj-47',
+              projectName: 'Project 47',
+              assetId: legacyUuid,
+              blobSha256: mp4Sha,
+              remoteCdnUrl: null,
+              filename: null,
+              assetMimeType: null,
+              blobMimeType: null,
+              sizeBytes: '500000000',
+              createdAt: '2026-12-25T04:20:00Z',
+            },
+            {
+              projectId: 'proj-47',
+              projectName: 'Project 47',
+              assetId: freshUuid,
+              blobSha256: freshSha,
+              remoteCdnUrl: null,
+              filename: 'OTVC70-500MB.mp4',
+              assetMimeType: 'video/mp4',
+              blobMimeType: 'video/mp4',
+              sizeBytes: '500000000',
+              createdAt: '2026-12-25T04:25:00Z',
+            },
+          ],
+          rowCount: 2,
+        };
+      }
+      if (sql.includes('FROM tv_canvases')) {
+        // Simulate Project 47 where the legacy MP4 was previously added into an image node as kind='other'
+        return {
+          rows: [
+            {
+              projectId: 'proj-47',
+              canvasId: 'canvas-1',
+              graph: {
+                nodes: [
+                  {
+                    id: 'n-broken-img',
+                    type: 'image',
+                    data: {
+                      outputAssets: [
+                        { id: legacyUuid, relativePath: legacyUuid, name: `${legacyUuid}.png`, kind: 'other' },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const fakeStore = {
+    async readHead(key: string) {
+      if (key.endsWith(mp4Sha)) return mp4Header;
+      return null;
+    },
+    async signGet(key: string, options?: Record<string, unknown>) {
+      signCalls.push({ key, options });
+      const ct = options?.responseContentType
+        ? `&response-content-type=${encodeURIComponent(String(options.responseContentType))}`
+        : '';
+      return `https://s3.example.test/${key}?X-Amz-Date=20261225T042500Z&X-Amz-Expires=900${ct}`;
+    },
+  } as unknown as Storage;
+  stores.set(fakeDb, fakeStore);
+
+  const videos = await listAssets(fakeDb, 'ws-1', 'proj-47', '', { kind: 'video' });
+  assert.equal(videos.length, 2);
+
+  const legacy = videos.find(v => v.assetId === legacyUuid)!;
+  assert.equal(legacy.kind, 'video');
+  assert.equal(legacy.mimeType, 'video/mp4');
+  assert.equal(legacy.name, `${legacyUuid}.mp4`);
+  assert.equal(legacy.relativePath, `${legacyUuid}.mp4`);
+  assert.ok(legacy.url.includes('response-content-type=video%2Fmp4'));
+  assert.deepEqual(backfilledMimes, [{ sha: mp4Sha, mime: 'video/mp4' }]);
+
+  const fresh = videos.find(v => v.assetId === freshUuid)!;
+  assert.equal(fresh.kind, 'video');
+  assert.equal(fresh.mimeType, 'video/mp4');
+  assert.equal(fresh.name, 'OTVC70-500MB.mp4');
+  // relativePath stays keyed by assetId so /assets/sign, copy, and delete resolve tv_project_assets.asset_id
+  assert.equal(fresh.relativePath, `${freshUuid}.mp4`);
+  assert.ok(fresh.url.includes('response-content-type=video%2Fmp4'));
+
+  // Verify uploadCloudBlob sends original filename & MIME on /assets/uploads/init
+  const seenInitBodies: Array<Record<string, unknown>> = [];
+  const file = new File([mp4Header], 'OTVC70-500MB.mp4', { type: 'video/mp4' });
+  const uploaded = await uploadCloudBlob<{ blobSha256: string }>(
+    async (path, init) => {
+      if (path.endsWith('/init')) {
+        seenInitBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { deduplicated: true, blobSha256: freshSha } as never;
+      }
+      throw new Error(`unexpected request: ${path}`);
+    },
+    async () => '"etag"',
+    new AbortController().signal,
+    file,
+    'proj-47',
+  );
+  assert.equal(uploaded.blobSha256, freshSha);
+  assert.equal(seenInitBodies[0]?.filename, 'OTVC70-500MB.mp4');
+  assert.equal(seenInitBodies[0]?.mimeType, 'video/mp4');
+});

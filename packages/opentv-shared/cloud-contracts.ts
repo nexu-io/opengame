@@ -9,6 +9,8 @@ export interface InitUploadRequest {
   projectId?: string;
   sizeBytes: number;
   sha256?: string;
+  filename?: string;
+  mimeType?: string;
 }
 
 export function validUpload(input: InitUploadRequest) {

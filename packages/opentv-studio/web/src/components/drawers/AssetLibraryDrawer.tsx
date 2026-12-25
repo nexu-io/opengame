@@ -358,8 +358,11 @@ export const AssetLibraryDrawer: React.FC = () => {
       pushToast(isZh ? `已将「${asset.name}」添加到画布` : `Added "${asset.name}" to canvas`, 'success');
       return;
     }
-    const nodeType =
-      asset.kind === 'video' ? 'video' : asset.kind === 'audio' ? 'audio' : 'image';
+    if (asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio') {
+      pushToast(t.app.unsupportedCanvasAsset, 'warning');
+      return;
+    }
+    const nodeType = asset.kind;
     const inferredAr = inferAspectRatioFromDimensions(asset.width, asset.height);
     addNode(nodeType, {
       data: {
@@ -692,10 +695,10 @@ export const AssetLibraryDrawer: React.FC = () => {
                 <div
                   key={tileKey}
                   className="otv-asset-tile"
-                  draggable={!previewable}
-                  onDragStart={previewable ? undefined : startDrag}
-                  onDragEnd={previewable ? undefined : endDrag}
-                  title={previewable ? undefined : t.app.mediaPreview.insertHint}
+                  draggable={!previewable && asset.kind !== 'other'}
+                  onDragStart={previewable || asset.kind === 'other' ? undefined : startDrag}
+                  onDragEnd={previewable || asset.kind === 'other' ? undefined : endDrag}
+                  title={previewable ? undefined : asset.kind === 'other' ? t.app.unsupportedCanvasAsset : t.app.mediaPreview.insertHint}
                 >
                   {previewable && (
                     <Button
@@ -726,7 +729,7 @@ export const AssetLibraryDrawer: React.FC = () => {
                       asset.kind !== 'video' &&
                       asset.kind !== 'audio' &&
                       asset.kind !== 'script' &&
-                      asset.kind !== 'model3d' && <RiImageLine size={20} className="otv-subtle" aria-hidden="true" />}
+                      asset.kind !== 'model3d' && <RiFileTextLine size={20} className="otv-subtle" aria-hidden="true" />}
                     <span
                       className={cn('otv-badge otv-drawer-badge-abs', crossStudio && 'otv-asset-studio-badge')}
                       title={badgeText}
@@ -739,8 +742,10 @@ export const AssetLibraryDrawer: React.FC = () => {
                         <RiFileTextLine size={10} aria-hidden="true" />
                       ) : asset.kind === 'model3d' ? (
                         <ModelAssetIcon size={10} />
-                      ) : (
+                      ) : asset.kind === 'image' ? (
                         <RiImageLine size={10} aria-hidden="true" />
+                      ) : (
+                        <RiFileTextLine size={10} aria-hidden="true" />
                       )}
                       <span className="otv-asset-badge-label">{badgeText}</span>
                     </span>
@@ -782,13 +787,15 @@ export const AssetLibraryDrawer: React.FC = () => {
                         variant="secondary"
                         size="xs"
                         className="otv-asset-add"
-                        disabled={!activeProjectId || isImporting}
+                        disabled={!activeProjectId || isImporting || asset.kind === 'other'}
                         title={
-                          crossStudio
-                            ? isZh
-                              ? '安全引用到当前 TV 画布'
-                              : 'Import safely to TV canvas'
-                            : t.app.mediaPreview.add
+                          asset.kind === 'other'
+                            ? t.app.unsupportedCanvasAsset
+                            : crossStudio
+                              ? isZh
+                                ? '安全引用到当前 TV 画布'
+                                : 'Import safely to TV canvas'
+                              : t.app.mediaPreview.add
                         }
                         aria-label={t.app.mediaPreview.add}
                         onClick={() => void spawnAssetNode(asset)}

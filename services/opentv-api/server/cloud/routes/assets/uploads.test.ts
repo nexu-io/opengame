@@ -33,17 +33,21 @@ type SessionRow = {
   part_size_bytes: number | null;
   expected_sha256: string | null;
   multipart_id: string;
+  filename?: string | null;
+  mime_type?: string | null;
 };
 
 function createMemoryDb() {
   const sessions = new Map<string, SessionRow>();
+  const blobs = new Map<string, { sha256: string; mime_type: string | null }>();
+  const projectAssets: Array<{ project_id: string; asset_id: string; blob_sha256: string; filename: string | null; mime_type: string | null }> = [];
   const query = async (sql: string, params: unknown[] = []) => {
     const trimmed = sql.trim();
     if (trimmed === 'BEGIN' || trimmed === 'COMMIT' || trimmed === 'ROLLBACK') {
       return { rows: [], rowCount: 0 };
     }
     if (trimmed.startsWith('INSERT INTO tv_upload_sessions')) {
-      const [workspace_id, upload_id, project_id, member_id, size_bytes, part_size_bytes, expected_sha256, multipart_id] = params;
+      const [workspace_id, upload_id, project_id, member_id, size_bytes, part_size_bytes, expected_sha256, multipart_id, filename, mime_type] = params;
       sessions.set(`${workspace_id}:${upload_id}`, {
         workspace_id: String(workspace_id),
         upload_id: String(upload_id),
@@ -53,6 +57,8 @@ function createMemoryDb() {
         part_size_bytes: part_size_bytes == null ? null : Number(part_size_bytes),
         expected_sha256: expected_sha256 == null ? null : String(expected_sha256),
         multipart_id: String(multipart_id),
+        filename: filename == null ? null : String(filename),
+        mime_type: mime_type == null ? null : String(mime_type),
       });
       return { rows: [], rowCount: 1 };
     }
@@ -63,6 +69,22 @@ function createMemoryDb() {
       return { rows: [row], rowCount: 1 };
     }
     if (trimmed.startsWith('INSERT INTO tv_workspace_blobs')) {
+      const [workspace_id, sha256, , , mime_type] = params;
+      const key = `${workspace_id}:${sha256}`;
+      const existing = blobs.get(key);
+      const nextMime = typeof mime_type === 'string' && mime_type ? mime_type : existing?.mime_type ?? null;
+      blobs.set(key, { sha256: String(sha256), mime_type: nextMime });
+      return { rows: [], rowCount: 1 };
+    }
+    if (trimmed.startsWith('INSERT INTO tv_project_assets')) {
+      const [, project_id, asset_id, blob_sha256, filename, mime_type] = params;
+      projectAssets.push({
+        project_id: String(project_id),
+        asset_id: String(asset_id),
+        blob_sha256: String(blob_sha256),
+        filename: filename == null ? null : String(filename),
+        mime_type: mime_type == null ? null : String(mime_type),
+      });
       return { rows: [], rowCount: 1 };
     }
     if (trimmed.startsWith('UPDATE tv_upload_sessions')) {
@@ -73,29 +95,37 @@ function createMemoryDb() {
       sessions.delete(`${workspace_id}:${upload_id}`);
       return { rows: [], rowCount: 1 };
     }
-    return { rows: [], rowCount: 1 };
+    return { rows: [{ owner_member_id: 'm1' }], rowCount: 1 };
   };
   const client = { query, release() {} } as unknown as PoolClient;
   const db = { query, connect: async () => client } as unknown as Pool;
-  return { db, sessions };
+  return { db, sessions, blobs, projectAssets };
 }
 
-function createFakeStore() {
+function createFakeStore(headerBytes?: Uint8Array) {
   const signedLengths: number[] = [];
   const objects = new Set<string>();
+  const copyInputs: Array<Record<string, unknown>> = [];
+  const beginContentTypes: Array<string | undefined> = [];
   const store = {
     client: {
-      send: async (cmd: { constructor?: { name?: string }; input?: { Key?: string } }) => {
+      send: async (cmd: { constructor?: { name?: string }; input?: Record<string, unknown> }) => {
         if (cmd.constructor?.name === 'HeadObjectCommand') {
-          const key = cmd.input?.Key ?? '';
+          const key = String(cmd.input?.Key ?? '');
           if (!objects.has(key)) return null;
           return { ContentLength: sizeByKey.get(key) ?? 0 };
+        }
+        if (cmd.constructor?.name === 'CopyObjectCommand') {
+          copyInputs.push(cmd.input ?? {});
         }
         return {};
       },
       destroy() {},
     },
-    async begin() { return 'multipart-id'; },
+    async begin(_key: string, contentType?: string) {
+      beginContentTypes.push(contentType);
+      return 'multipart-id';
+    },
     async signPart(_key: string, _uploadId: string, partNumber: number, contentLength: number) {
       signedLengths[partNumber - 1] = contentLength;
       return `https://uploads.example.org/tv-assets/${_key}?partNumber=${partNumber}&len=${contentLength}`;
@@ -107,9 +137,12 @@ function createFakeStore() {
     async complete(key: string) { objects.add(key); },
     async abort() {},
     async hash() { return VALID_SHA; },
+    async inspectObject() {
+      return { sha256: VALID_SHA, header: headerBytes ?? new Uint8Array(0) };
+    },
   };
   const sizeByKey = new Map<string, number>();
-  return { store: store as unknown as ReturnType<typeof storage>, signedLengths, objects, sizeByKey };
+  return { store: store as unknown as ReturnType<typeof storage>, signedLengths, objects, sizeByKey, copyInputs, beginContentTypes };
 }
 
 function makeApp(db: Pool, store: ReturnType<typeof storage>, options?: UploadsOptions) {
@@ -358,4 +391,80 @@ test('uploads defaults to reading process.env.OPENTV_UPLOAD_PART_BYTES when opti
   const { partSizeBytes, parts } = await res.json() as { partSizeBytes: number; parts: unknown[] };
   assert.equal(partSizeBytes, 20 * MIB);
   assert.equal(parts.length, 2);
+});
+
+test('OPEND-9146: MP4 upload sniffs magic bytes, persists filename & video/mp4 MIME, and writes S3 ContentType', async () => {
+  const mp4Header = Uint8Array.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const { db, blobs, projectAssets } = createMemoryDb();
+  const { store, sizeByKey, copyInputs, beginContentTypes } = createFakeStore(mp4Header);
+  const sizeBytes = 500_000_000;
+
+  const app = makeApp(db, store, { partSizeBytes: 10 * MIB });
+  const initRes = await app.request('/init', {
+    method: 'POST',
+    body: JSON.stringify({
+      projectId: 'proj-47',
+      sizeBytes,
+      filename: 'OTVC70-500MB.mp4',
+      mimeType: 'application/octet-stream',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const { uploadId, parts } = await initRes.json() as { uploadId: string; parts: unknown[] };
+  assert.equal(beginContentTypes[0], 'video/mp4');
+
+  sizeByKey.set(`ws/ws1/uploads/${uploadId}`, sizeBytes);
+  const commitRes = await app.request(`/${uploadId}/commit`, {
+    method: 'POST',
+    body: JSON.stringify({ parts: makeParts(parts.length) }),
+  });
+  assert.equal(commitRes.status, 200);
+  const committed = await commitRes.json() as {
+    blobSha256: string;
+    asset: { projectId: string; assetId: string; name?: string; mimeType?: string; kind?: string };
+  };
+  assert.equal(committed.blobSha256, VALID_SHA);
+  assert.equal(committed.asset.name, 'OTVC70-500MB.mp4');
+  assert.equal(committed.asset.mimeType, 'video/mp4');
+  assert.equal(committed.asset.kind, 'video');
+  assert.equal(blobs.get(`ws1:${VALID_SHA}`)?.mime_type, 'video/mp4');
+  assert.equal(projectAssets[0]?.filename, 'OTVC70-500MB.mp4');
+  assert.equal(projectAssets[0]?.mime_type, 'video/mp4');
+  assert.equal(copyInputs[0]?.ContentType, 'video/mp4');
+  assert.equal(copyInputs[0]?.MetadataDirective, 'REPLACE');
+});
+
+test('OPEND-9146: unknown binary upload without media magic bytes stays untyped instead of defaulting to image', async () => {
+  const unknownHeader = Uint8Array.from([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+  const { db, blobs, projectAssets } = createMemoryDb();
+  const { store, sizeByKey, copyInputs } = createFakeStore(unknownHeader);
+
+  const app = makeApp(db, store, { partSizeBytes: 10 * MIB });
+  const initRes = await app.request('/init', {
+    method: 'POST',
+    body: JSON.stringify({
+      projectId: 'proj-bin',
+      sizeBytes: 128,
+      filename: 'archive.bin',
+      mimeType: 'application/octet-stream',
+    }),
+  });
+  assert.equal(initRes.status, 201);
+  const { uploadId } = await initRes.json() as { uploadId: string };
+
+  sizeByKey.set(`ws/ws1/uploads/${uploadId}`, 128);
+  const commitRes = await app.request(`/${uploadId}/commit`, {
+    method: 'POST',
+    body: JSON.stringify({ parts: makeParts(1) }),
+  });
+  assert.equal(commitRes.status, 200);
+  const committed = await commitRes.json() as {
+    asset: { name?: string; mimeType?: string; kind?: string };
+  };
+  assert.equal(committed.asset.name, 'archive.bin');
+  assert.equal(committed.asset.mimeType, undefined);
+  assert.equal(committed.asset.kind, undefined);
+  assert.equal(blobs.get(`ws1:${VALID_SHA}`)?.mime_type, null);
+  assert.equal(projectAssets[0]?.mime_type, null);
+  assert.equal(copyInputs[0]?.ContentType, 'application/octet-stream');
 });

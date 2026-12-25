@@ -97,11 +97,21 @@ export function detectMediaMimeType(bytes: Uint8Array, fallback?: string): strin
     bytes.byteLength >= 12
     && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
   ) {
-    // ISO Base Media File Format (`ftyp`): distinguish QuickTime (`qt  `) from MP4.
-    if (bytes[8] === 0x71 && bytes[9] === 0x74 && bytes[10] === 0x20 && bytes[11] === 0x20) {
+    // ISO Base Media File Format (`ftyp`): distinguish QuickTime (`qt  `) and M4A/M4B audio from MP4 video.
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (brand === 'qt  ') {
       return 'video/quicktime';
     }
+    if (brand === 'M4A ' || brand === 'M4B ') {
+      return 'audio/mp4';
+    }
     return 'video/mp4';
+  }
+  if (
+    bytes.byteLength >= 4
+    && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46
+  ) {
+    return 'model/gltf-binary';
   }
   if (
     bytes.byteLength >= 4

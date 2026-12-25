@@ -1492,8 +1492,11 @@ const CanvasInner: React.FC = () => {
         return;
       }
 
-      const nodeType: NodeType =
-        asset.kind === 'video' ? 'video' : asset.kind === 'audio' ? 'audio' : 'image';
+      if (asset.kind !== 'image' && asset.kind !== 'video' && asset.kind !== 'audio') {
+        pushToast(t.app.unsupportedCanvasAsset, 'warning');
+        return;
+      }
+      const nodeType: NodeType = asset.kind;
       const inferredAr = inferAspectRatioFromDimensions(asset.width, asset.height);
       addNode(nodeType, {
         position,

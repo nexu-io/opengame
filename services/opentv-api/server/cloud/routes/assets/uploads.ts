@@ -3,14 +3,22 @@ import { CopyObjectCommand } from '@aws-sdk/client-s3';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { validUpload } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { blobKey, temporaryKey, type Storage } from '../../storage/index.ts';
+import { detectMediaMimeType } from '../../auth/amr.ts';
+import { blobKey, IMMUTABLE_BLOB_CACHE_CONTROL, temporaryKey, type Storage } from '../../storage/index.ts';
 import {
   MAX_UPLOAD_FILE_BYTES,
   MAX_UPLOAD_PARTS,
   parseUploadPartBytes,
   validateUploadPartBytes,
 } from '../../upload-config.ts';
-import { body, digest, name, router, transaction, tvProjectReadableSql, tvProjectWritableSql } from '../projects/common.ts';
+import { body, digest, name, router, transaction, tvProjectReadableSql } from '../projects/common.ts';
+import {
+  inferFromPath,
+  mimeToAssetKind,
+  normalizeMimeType,
+  resolveDeclaredUploadMime,
+  sanitizeUploadFilename,
+} from './media.ts';
 import { bucketOf, metadata, removeObject } from './objects.ts';
 
 export interface UploadsOptions {
@@ -22,6 +30,8 @@ const initSchema = z.object({
   projectId: name.nullish().transform(id => id ?? undefined),
   sizeBytes: z.int().positive().max(MAX_UPLOAD_FILE_BYTES),
   sha256: digest.optional(),
+  filename: z.string().max(512).nullish().transform(raw => sanitizeUploadFilename(raw)),
+  mimeType: z.string().max(256).nullish().transform(raw => (typeof raw === 'string' ? raw.trim() || undefined : undefined)),
 }).refine(validUpload);
 const commitSchema = z.object({
   parts: z.array(z.object({
@@ -30,12 +40,34 @@ const commitSchema = z.object({
   })).min(1).max(MAX_UPLOAD_PARTS),
 }).refine(({ parts }) => parts.every((p, i) => p.partNumber === i + 1));
 
-async function bind(client: PoolClient, workspace: string, project: string | null | undefined, sha: string) {
+async function bind(
+  client: PoolClient,
+  workspace: string,
+  project: string | null | undefined,
+  sha: string,
+  meta?: { filename?: string; mimeType?: string },
+) {
   if (!project) return { blobSha256: sha };
   const assetId = randomUUID();
-  await client.query(`INSERT INTO tv_project_assets(workspace_id, project_id, asset_id, blob_sha256)
-    VALUES ($1, $2, $3, $4)`, [workspace, project, assetId, sha]);
-  return { blobSha256: sha, asset: { projectId: project, assetId, blobSha256: sha } };
+  const filename = sanitizeUploadFilename(meta?.filename);
+  const mimeType = normalizeMimeType(meta?.mimeType) ?? inferFromPath(filename)?.mimeType;
+  const kind = mimeToAssetKind(mimeType) ?? inferFromPath(filename)?.kind;
+  await client.query(
+    `INSERT INTO tv_project_assets(workspace_id, project_id, asset_id, blob_sha256, filename, mime_type)
+    VALUES ($1, $2, $3, $4, $5, $6)`,
+    [workspace, project, assetId, sha, filename ?? null, mimeType ?? null],
+  );
+  return {
+    blobSha256: sha,
+    asset: {
+      projectId: project,
+      assetId,
+      blobSha256: sha,
+      ...(filename ? { name: filename } : {}),
+      ...(mimeType ? { mimeType } : {}),
+      ...(kind ? { kind } : {}),
+    },
+  };
 }
 
 export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) {
@@ -48,7 +80,8 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
     if (!actor.writable) return c.json({ error: 'read_only' }, 403);
     const { workspaceId, memberId } = actor;
     const wsType = actor.workspaceType ?? 'personal';
-    const { projectId, sizeBytes, sha256 } = await body(c, initSchema);
+    const { projectId, sizeBytes, sha256, filename, mimeType: rawMimeType } = await body(c, initSchema);
+    const declaredMime = resolveDeclaredUploadMime(filename, rawMimeType);
     if (projectId) {
       const project = await db.query(
         `SELECT owner_member_id FROM tv_projects p
@@ -76,17 +109,23 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
           );
           if (!visibleRef.rowCount) return;
         }
-        const { rowCount } = await client.query(`UPDATE tv_workspace_blobs
-          SET unreferenced_at = CASE WHEN ref_count = 0 THEN now() END
-          WHERE workspace_id = $1 AND sha256 = $2 AND size_bytes = $3`, [workspaceId, sha256, sizeBytes]);
+        const { rowCount, rows } = await client.query<{ mime_type?: string | null }>(
+          `UPDATE tv_workspace_blobs
+          SET unreferenced_at = CASE WHEN ref_count = 0 THEN now() END,
+              mime_type = COALESCE(NULLIF(mime_type, ''), $4)
+          WHERE workspace_id = $1 AND sha256 = $2 AND size_bytes = $3
+          RETURNING mime_type`,
+          [workspaceId, sha256, sizeBytes, declaredMime ?? null],
+        );
         if (!rowCount || !await store.exists(blobKey(workspaceId, sha256))) return;
-        return bind(client, workspaceId, projectId, sha256);
+        const effectiveMime = normalizeMimeType(rows?.[0]?.mime_type) ?? declaredMime;
+        return bind(client, workspaceId, projectId, sha256, { filename, mimeType: effectiveMime });
       });
       if (hit) return c.json({ deduplicated: true, ...hit });
     }
     const uploadId = randomUUID();
     const Key = temporaryKey(workspaceId, uploadId);
-    const UploadId = await store.begin(Key);
+    const UploadId = await store.begin(Key, declaredMime);
     try {
       // Bind each URL to its expected length, including the short last part.
       const expiresAt = new Date(Date.now() + 900000).toISOString();
@@ -97,8 +136,9 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
         return { partNumber, putUrl, expiresAt };
       }));
       await db.query(`INSERT INTO tv_upload_sessions(workspace_id, upload_id, project_id, member_id,
-        size_bytes, part_size_bytes, expected_sha256, multipart_id, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now() + interval '24 hours')`,
-        [workspaceId, uploadId, projectId, memberId, sizeBytes, partSizeBytes, sha256, UploadId]);
+        size_bytes, part_size_bytes, expected_sha256, multipart_id, filename, mime_type, expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now() + interval '24 hours')`,
+        [workspaceId, uploadId, projectId, memberId, sizeBytes, partSizeBytes, sha256, UploadId, filename ?? null, declaredMime ?? null]);
       return c.json({ deduplicated: false, uploadId, partSizeBytes, parts }, 201);
     } catch (error) {
       await store.abort(Key, UploadId);
@@ -157,20 +197,44 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
       }
       const head = await metadata(store, Bucket, Key);
       if (!head) throw new Error('Missing completed upload');
-      const sha = head.ContentLength === size ? await store.hash(Key) : null;
+      const inspected =
+        head.ContentLength === size
+          ? (typeof store.inspectObject === 'function'
+              ? await store.inspectObject(Key, 64)
+              : { sha256: await store.hash(Key), header: new Uint8Array(0) })
+          : null;
+      const sha = inspected?.sha256 ?? null;
       if (!sha || (session.expected_sha256 && session.expected_sha256 !== sha)) {
         await client.query('UPDATE tv_upload_sessions SET expires_at = now() WHERE workspace_id = $1 AND upload_id = $2',
           [workspaceId, uploadId]);
         return c.json({ error: 'upload_mismatch' }, 422);
       }
+      const sniffedMime = inspected?.header.byteLength
+        ? normalizeMimeType(detectMediaMimeType(inspected.header))
+        : undefined;
+      const sessionFilename = sanitizeUploadFilename(session.filename);
+      const resolvedMime = sniffedMime ?? resolveDeclaredUploadMime(sessionFilename, session.mime_type);
       const dest = blobKey(workspaceId, sha);
       // Acquire the digest row before publication to serialize against GC.
-      await client.query(`INSERT INTO tv_workspace_blobs(workspace_id, sha256, s3_key, size_bytes)
-        VALUES ($1,$2,$3,$4) ON CONFLICT (workspace_id, sha256) DO UPDATE
-        SET unreferenced_at = CASE WHEN tv_workspace_blobs.ref_count = 0 THEN now() END`,
-        [workspaceId, sha, dest, size]);
-      const result = await bind(client, workspaceId, session.project_id, sha);
-      await store.client.send(new CopyObjectCommand({ Bucket, Key: dest, CopySource: Bucket + '/' + Key }));
+      await client.query(
+        `INSERT INTO tv_workspace_blobs(workspace_id, sha256, s3_key, size_bytes, mime_type)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT (workspace_id, sha256) DO UPDATE
+        SET unreferenced_at = CASE WHEN tv_workspace_blobs.ref_count = 0 THEN now() END,
+            mime_type = COALESCE(NULLIF($5, ''), tv_workspace_blobs.mime_type)`,
+        [workspaceId, sha, dest, size, resolvedMime ?? null],
+      );
+      const result = await bind(client, workspaceId, session.project_id, sha, {
+        filename: sessionFilename,
+        mimeType: resolvedMime,
+      });
+      await store.client.send(new CopyObjectCommand({
+        Bucket,
+        Key: dest,
+        CopySource: Bucket + '/' + Key,
+        MetadataDirective: 'REPLACE',
+        ContentType: resolvedMime ?? 'application/octet-stream',
+        CacheControl: IMMUTABLE_BLOB_CACHE_CONTROL,
+      }));
       // Keep the temporary object retryable until COMMIT. The expired row is
       // also a durable GC record if the following best-effort cleanup fails.
       await client.query('UPDATE tv_upload_sessions SET expires_at = now() WHERE workspace_id = $1 AND upload_id = $2',

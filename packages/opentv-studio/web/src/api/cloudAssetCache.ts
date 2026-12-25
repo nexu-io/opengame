@@ -65,7 +65,7 @@ const GENERATED_UUID_EXT_RE = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:
 // Generated media (video/image/audio) have a job UUID as the asset key and an extension display path.
 export function cloudAssetId(path: string) {
   return path.replace(
-    /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|png|jpe?g|webp|mp3|wav|m4a)$/i,
+    /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|m4v|webm|mov|png|jpe?g|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac|srt|vtt|txt|md|json|glb|gltf)$/i,
     '$1',
   );
 }
@@ -296,7 +296,11 @@ function sameAssetPath(a: string, b: string): boolean {
   try {
     const ua = new URL(a);
     const ub = new URL(b);
-    return ua.origin === ub.origin && ua.pathname === ub.pathname;
+    return (
+      ua.origin === ub.origin
+      && ua.pathname === ub.pathname
+      && (ua.searchParams.get('response-content-type') ?? '') === (ub.searchParams.get('response-content-type') ?? '')
+    );
   } catch {
     // fail-open: malformed URLs are treated as different so the newer value wins
     return false;

@@ -62,8 +62,14 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
     : client;
   return {
     client,
-    async begin(Key: string) {
-      const result = await client.send(new CreateMultipartUploadCommand({ Bucket, Key }));
+    async begin(Key: string, contentType?: string) {
+      const result = await client.send(
+        new CreateMultipartUploadCommand({
+          Bucket,
+          Key,
+          ...(contentType ? { ContentType: contentType } : {}),
+        }),
+      );
       if (!result.UploadId) throw new Error('Missing upload ID');
       return result.UploadId;
     },
@@ -133,11 +139,52 @@ export function storage(env: NodeJS.ProcessEnv, config: S3ClientConfig = {}, pub
       );
     },
     async hash(Key: string) {
+      const { sha256 } = await this.inspectObject(Key, 0);
+      return sha256;
+    },
+    async inspectObject(Key: string, headBytes = 64) {
       const { Body } = await client.send(new GetObjectCommand({ Bucket, Key }));
       if (!Body) throw new Error('Missing object body');
       const hash = createHash('sha256');
-      for await (const chunk of Body.transformToWebStream()) hash.update(chunk);
-      return hash.digest('hex');
+      const head = headBytes > 0 ? new Uint8Array(headBytes) : null;
+      let headLen = 0;
+      for await (const chunk of Body.transformToWebStream()) {
+        const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+        hash.update(bytes);
+        if (head && headLen < head.byteLength && bytes.byteLength > 0) {
+          const take = Math.min(head.byteLength - headLen, bytes.byteLength);
+          head.set(bytes.subarray(0, take), headLen);
+          headLen += take;
+        }
+      }
+      return {
+        sha256: hash.digest('hex'),
+        header: head ? head.subarray(0, headLen) : new Uint8Array(0),
+      };
+    },
+    async readHead(Key: string, maxBytes = 64): Promise<Uint8Array | null> {
+      const limit = Math.max(1, Math.floor(maxBytes));
+      try {
+        const { Body } = await client.send(
+          new GetObjectCommand({ Bucket, Key, Range: `bytes=0-${limit - 1}` }),
+        );
+        if (!Body) return null;
+        const head = new Uint8Array(limit);
+        let headLen = 0;
+        for await (const chunk of Body.transformToWebStream()) {
+          const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+          if (bytes.byteLength === 0) continue;
+          const take = Math.min(limit - headLen, bytes.byteLength);
+          head.set(bytes.subarray(0, take), headLen);
+          headLen += take;
+          if (headLen >= limit) break;
+        }
+        return head.subarray(0, headLen);
+      } catch (error) {
+        const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+        if (status === 404 || status === 416) return null;
+        return null;
+      }
     },
   };
 }

@@ -305,8 +305,8 @@ export async function copyCustomTemplateProjectAssets(
     if (sourceProjectId === targetProjectId || assetSet.size === 0) continue;
     const assetIds = [...assetSet];
     const { rows } = await client.query<{ asset_id: string }>(
-      `INSERT INTO tv_project_assets (workspace_id, project_id, asset_id, blob_sha256, remote_cdn_url)
-       SELECT workspace_id, $2, asset_id, blob_sha256, remote_cdn_url
+      `INSERT INTO tv_project_assets (workspace_id, project_id, asset_id, blob_sha256, remote_cdn_url, filename, mime_type)
+       SELECT workspace_id, $2, asset_id, blob_sha256, remote_cdn_url, filename, mime_type
        FROM tv_project_assets
        WHERE workspace_id = $1 AND project_id = $3 AND asset_id = ANY($4::text[])
        ON CONFLICT (workspace_id, project_id, asset_id) DO NOTHING

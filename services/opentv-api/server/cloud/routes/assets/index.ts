@@ -3,7 +3,17 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Storage } from '../../storage/index.ts';
 import { body, digest, name, router, tvProjectReadableSql } from '../projects/common.ts';
-import { assetFile, listAssets, resolveAssetLookupCandidates, signed, stores, type CloudAssetMetadata, type Media } from './media.ts';
+import {
+  assetFile,
+  isGenericMimeType,
+  listAssets,
+  recoverLegacyBlobMimes,
+  resolveAssetLookupCandidates,
+  signed,
+  stores,
+  type CloudAssetMetadata,
+  type Media,
+} from './media.ts';
 import { scheduleCleanup } from './objects.ts';
 import { uploads, type UploadsOptions } from './uploads.ts';
 
@@ -49,10 +59,12 @@ export function assets(db: Pool, storage: Storage, options?: UploadsOptions) {
     const uniqueIds = [...new Set(assetIds)];
     const lookupIds = [...new Set(uniqueIds.flatMap(resolveAssetLookupCandidates))];
     if (!lookupIds.length) return c.notFound();
-    const { rows } = await db.query<Media & { asset_id: string }>(
-      `SELECT a.asset_id, a.blob_sha256, a.remote_cdn_url
+    const { rows } = await db.query<Media & { asset_id: string; filename?: string | null }>(
+      `SELECT a.asset_id, a.blob_sha256, a.remote_cdn_url, a.filename,
+        COALESCE(NULLIF(a.mime_type, ''), b.mime_type) AS mime_type
       FROM tv_project_assets a
       JOIN tv_projects p ON p.workspace_id = a.workspace_id AND p.project_id = a.project_id
+      LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
       WHERE a.workspace_id = $1 AND a.project_id = $2 AND a.asset_id = ANY($3::text[])
         AND ${tvProjectReadableSql('p.', '$4', '$5')}`,
       [workspaceId, projectId, lookupIds, actor.workspaceType ?? 'personal', actor.memberId],
@@ -65,11 +77,29 @@ export function assets(db: Pool, storage: Storage, options?: UploadsOptions) {
       }
       return [id, undefined] as const;
     });
-    const matched = resolved.filter((pair): pair is readonly [string, Media & { asset_id: string }] => Boolean(pair[1]));
+    const matched = resolved.filter((pair): pair is readonly [string, Media & { asset_id: string; filename?: string | null }] => Boolean(pair[1]));
     if (!matched.length) return c.notFound();
+    const missingMimeShas = matched
+      .filter(([, row]) => row.blob_sha256 && isGenericMimeType(row.mime_type))
+      .map(([, row]) => row.blob_sha256!);
+    const recoveredMimes = missingMimeShas.length
+      ? await recoverLegacyBlobMimes(db, storage, workspaceId, missingMimeShas)
+      : new Map<string, string>();
     const signedEntries = await Promise.all(matched.map(async ([id, row]) => {
-      const downloadFilename = download ? (filename || id) : undefined;
-      return [id, await signed(storage, workspaceId, row, downloadFilename ? { downloadFilename } : undefined)] as const;
+      const downloadFilename = download ? (filename || row.filename?.trim() || id) : undefined;
+      const effectiveMime =
+        row.mime_type && !isGenericMimeType(row.mime_type)
+          ? row.mime_type
+          : (row.blob_sha256 ? recoveredMimes.get(row.blob_sha256) : undefined);
+      return [
+        id,
+        await signed(
+          storage,
+          workspaceId,
+          { ...row, mime_type: effectiveMime ?? row.mime_type },
+          downloadFilename ? { downloadFilename } : undefined,
+        ),
+      ] as const;
     }));
     const validEntries = signedEntries.filter(
       (entry): entry is readonly [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]),

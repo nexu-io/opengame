@@ -82,6 +82,7 @@ export const zh = {
   },
   app: {
     mediaPreview: { original: '查看原文件', insertHint: '拖到画布或点击 + 添加', add: '添加到画布', saved: '已保存', failed: '文件保存失败，请重试。' },
+    unsupportedCanvasAsset: '该文件类型暂不支持直接添加到画布',
     name: BRAND.displayName,
     ...voiceLauncherZh,
     tagline: '本地优先 · Agent 原生无限画布 AI 视频与短剧工作室',
