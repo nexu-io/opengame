@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -2963,4 +2963,202 @@ test('P1: applySourceUpdate installs verified prebuilt Studio bundle without run
   assert.equal(optOutRes.studioRebuilt, true);
   assert.equal(optOutRes.studioBuildSource, 'local_build');
   assert.equal(cdnRequestsWhenOptedOut, 0, 'OPENMOTION_UPDATE_PREBUILT_STUDIO=0 must skip CDN prebuilt fetches');
+});
+
+test('source update preserves checkout identity changes made during fetch', async t => {
+  for (const change of ['commit', 'branch', 'detach'] as const) {
+    await t.test(change, async subtest => {
+      const { checkout, dataDir, fakeHome, commitUpstream } = await createGitFixtures(subtest);
+      const before = await runGit(checkout, ['rev-parse', 'HEAD']);
+      await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 2;\n' }, 'Upstream update');
+      const tracker = createTrackingExec();
+      let changed = false;
+      let preservedCommit = before;
+
+      const result = await applySourceUpdate({
+        repoRoot: checkout,
+        dataDirectory: dataDir,
+        homeDirectory: fakeHome,
+        restartBackend: false,
+        exec: async (file, args, options) => {
+          const output = await tracker.exec(file, args, options);
+          if (file === 'git' && args.includes('fetch') && !changed) {
+            changed = true;
+            if (change === 'commit') {
+              await writeFile(path.join(checkout, 'local-note.txt'), 'saved during fetch\n');
+              await runGit(checkout, ['add', 'local-note.txt']);
+              await runGit(checkout, ['commit', '-m', 'Local work during fetch']);
+              preservedCommit = await runGit(checkout, ['rev-parse', 'HEAD']);
+            } else if (change === 'branch') {
+              await runGit(checkout, ['checkout', '-b', 'local-work']);
+            } else {
+              await runGit(checkout, ['checkout', '--detach']);
+            }
+          }
+          return output;
+        },
+      });
+
+      assert.equal(changed, true);
+      assert.equal(await runGit(checkout, ['rev-parse', 'HEAD']), preservedCommit, 'the updater must preserve the new checkout');
+      assert.equal(await runGit(checkout, ['branch', '--show-current']), change === 'commit' ? 'main' : change === 'branch' ? 'local-work' : '');
+      assert.equal(result.status, change === 'commit' ? 'non_fast_forward' : 'non_target_branch');
+      assert.equal(result.reason, 'checkout_changed_during_update');
+      assert.equal(result.updated, false);
+      assert.equal(result.currentCommit, preservedCommit);
+      assert.equal(tracker.gitCalls.some(args => args.includes('reset')), false);
+      assert.equal(tracker.npmCalls.length, 0);
+      assert.equal((await readUpdateState(dataDir))?.currentCommit, preservedCommit);
+      if (change === 'commit') {
+        assert.equal(await readFile(path.join(checkout, 'local-note.txt'), 'utf8'), 'saved during fetch\n');
+      }
+    });
+  }
+});
+
+test('source update preserves checkout changes instead of rolling them back after a failed build', async t => {
+  for (const change of ['commit', 'branch', 'edit'] as const) {
+    await t.test(change, async subtest => {
+      const { checkout, dataDir, fakeHome, commitUpstream } = await createGitFixtures(subtest);
+      const target = await commitUpstream({ 'studio/src/app.ts': 'export const v = 2;\n' }, 'Studio update');
+      const tracker = createTrackingExec({ failOnNpmRun: true });
+      let changed = false;
+      let preservedCommit = target;
+
+      const result = await applySourceUpdate({
+        repoRoot: checkout,
+        dataDirectory: dataDir,
+        homeDirectory: fakeHome,
+        restartBackend: false,
+        exec: async (file, args, options) => {
+          try {
+            return await tracker.exec(file, args, options);
+          } catch (error) {
+            if (args.includes('build:studio') && !changed) {
+              changed = true;
+              if (change === 'commit') {
+                await writeFile(path.join(checkout, 'local-note.txt'), 'saved during build\n');
+                await runGit(checkout, ['add', 'local-note.txt']);
+                await runGit(checkout, ['commit', '-m', 'Local work during build']);
+                preservedCommit = await runGit(checkout, ['rev-parse', 'HEAD']);
+              } else if (change === 'branch') {
+                await runGit(checkout, ['checkout', '-b', 'local-work']);
+              } else {
+                await writeFile(path.join(checkout, 'game-projects.ts'), 'export const localWork = true;\n');
+              }
+            }
+            throw error;
+          }
+        },
+      });
+
+      assert.equal(changed, true);
+      assert.equal(await runGit(checkout, ['rev-parse', 'HEAD']), preservedCommit, 'rollback must preserve the new checkout');
+      assert.equal(await runGit(checkout, ['branch', '--show-current']), change === 'branch' ? 'local-work' : 'main');
+      assert.equal(result.status, 'failed');
+      assert.equal(result.rolledBack, false);
+      assert.equal(result.reason, 'checkout_changed_during_update');
+      assert.equal(result.currentCommit, preservedCommit);
+      assert.match(result.error ?? '', /Vite build exploded; rollback skipped/);
+      assert.equal(tracker.gitCalls.filter(args => args.includes('reset')).length, 1, 'only the initial update reset may run');
+      assert.equal((await readUpdateState(dataDir))?.currentCommit, preservedCommit);
+      if (change === 'commit') {
+        assert.equal(await readFile(path.join(checkout, 'local-note.txt'), 'utf8'), 'saved during build\n');
+      } else if (change === 'edit') {
+        assert.equal(await readFile(path.join(checkout, 'game-projects.ts'), 'utf8'), 'export const localWork = true;\n');
+      }
+      const backupRoot = path.join(checkout, '.artifacts/install');
+      const backups = (await readdir(backupRoot)).filter(name => name.startsWith('update-rollback-'));
+      assert.equal(backups.length, 1, 'keep the old build available for recovery');
+      assert.equal(await readFile(path.join(backupRoot, backups[0], 'studio/build/index.html'), 'utf8'), '<html>v1</html>');
+    });
+  }
+});
+
+test('source update preserves checkout edits made during backend shutdown', async t => {
+  const { checkout, dataDir, fakeHome, commitUpstream } = await createGitFixtures(t);
+  const before = await runGit(checkout, ['rev-parse', 'HEAD']);
+  const target = await commitUpstream({ 'studio/src/app.ts': 'export const v = 2;\n' }, 'Studio update before shutdown');
+  const tracker = createTrackingExec();
+  const localWork = 'export const localWork = "saved during shutdown";\n';
+  let shutdownCalls = 0;
+
+  const result = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    homeDirectory: fakeHome,
+    platform: 'win32',
+    exec: tracker.exec,
+    shutdownBackend: async () => {
+      shutdownCalls += 1;
+      await writeFile(path.join(checkout, 'game-projects.ts'), localWork);
+      return { restarted: true, deferred: false };
+    },
+  });
+
+  assert.equal(shutdownCalls, 1);
+  assert.equal(await readFile(path.join(checkout, 'game-projects.ts'), 'utf8'), localWork, 'shutdown edits must survive without applying the update');
+  assert.equal(await runGit(checkout, ['rev-parse', 'HEAD']), before);
+  assert.equal(result.status, 'dirty_worktree');
+  assert.equal(result.updated, false);
+  assert.equal(result.currentCommit, before);
+  assert.equal(result.restarted, true);
+  assert.equal(result.failureStage, 'dirty_worktree');
+  assert.equal(result.errorKind, 'none');
+  assert.ok(result.dirtyFiles?.includes('game-projects.ts'));
+  assert.equal(tracker.gitCalls.some(args => args.includes('reset')), false);
+  assert.equal(tracker.npmCalls.length, 0);
+  const state = await readUpdateState(dataDir);
+  assert.equal(state?.currentCommit, before);
+  assert.equal(state?.remoteCommit, target);
+  assert.equal(state?.lastStatus, 'dirty_worktree');
+});
+
+test('source update preserves checkout changes after an initial reset fails', async t => {
+  const { checkout, dataDir, fakeHome, commitUpstream } = await createGitFixtures(t);
+  const before = await runGit(checkout, ['rev-parse', 'HEAD']);
+  const target = await commitUpstream({ 'game-projects.ts': 'export const gameVersion = 2;\n' }, 'Upstream update before reset failure');
+  const tracker = createTrackingExec();
+  let changed = false;
+  let preservedCommit = target;
+
+  const result = await applySourceUpdate({
+    repoRoot: checkout,
+    dataDirectory: dataDir,
+    homeDirectory: fakeHome,
+    restartBackend: false,
+    exec: async (file, args, options) => {
+      const output = await tracker.exec(file, args, options);
+      if (file === 'git' && args.includes('reset') && !changed) {
+        changed = true;
+        await writeFile(path.join(checkout, 'local-note.txt'), 'saved after the initial reset\n');
+        await runGit(checkout, ['add', 'local-note.txt']);
+        await runGit(checkout, ['commit', '-m', 'Local work after the initial reset']);
+        preservedCommit = await runGit(checkout, ['rev-parse', 'HEAD']);
+        throw Object.assign(new Error('Initial reset reported failure'), { killed: true, signal: 'SIGTERM' });
+      }
+      return output;
+    },
+  });
+
+  assert.equal(changed, true);
+  assert.equal(await runGit(checkout, ['rev-parse', 'HEAD']), preservedCommit, 'failed initial reset must preserve the external commit');
+  assert.equal(await runGit(checkout, ['branch', '--show-current']), 'main');
+  assert.equal(await readFile(path.join(checkout, 'local-note.txt'), 'utf8'), 'saved after the initial reset\n');
+  assert.equal(result.status, 'failed');
+  assert.equal(result.updated, false);
+  assert.equal(result.rolledBack, false);
+  assert.equal(result.reason, 'checkout_changed_during_update');
+  assert.equal(result.previousCommit, before);
+  assert.equal(result.currentCommit, preservedCommit);
+  assert.equal(result.failureStage, 'reset');
+  assert.equal(result.errorKind, 'timeout');
+  assert.match(result.error ?? '', /Initial reset reported failure; rollback skipped/);
+  assert.equal(tracker.gitCalls.filter(args => args.includes('reset')).length, 1, 'only the initial update reset may run');
+  assert.equal(tracker.npmCalls.length, 0);
+  const state = await readUpdateState(dataDir);
+  assert.equal(state?.currentCommit, preservedCommit);
+  assert.equal(state?.remoteCommit, target);
+  assert.equal(state?.branch, 'main');
+  assert.equal(state?.lastStatus, 'failed');
 });
