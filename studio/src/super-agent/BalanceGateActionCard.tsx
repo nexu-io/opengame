@@ -29,7 +29,9 @@ export interface BalanceGateActionCardProps {
   resolvedStudio: ResolvedGateStudio;
   account: AccountSummary | null | undefined;
   onRotateEntryId: () => void;
-  onRecovered?: () => void | Promise<unknown>;
+  onRecovered?: (source?: 'retry') => void | Promise<unknown>;
+  onBegin?: () => void;
+  retry?: () => void;
 }
 
 /**
@@ -46,7 +48,7 @@ export function BalanceGateActionCard({
   resolvedStudio,
   account,
   onRotateEntryId,
-  onRecovered,
+  onRecovered, onBegin, retry,
 }: BalanceGateActionCardProps) {
   const { locale, t } = useI18n();
   const cloud = useCloudWebMode();
@@ -241,8 +243,12 @@ export function BalanceGateActionCard({
     const className = isPrimary
       ? 'om-sa-deliverable-btn om-sa-action-card-btn'
       : 'om-sa-action-card-ghost om-sa-action-card-btn';
+    if (isPrimary && retry) {
+      label = t('Retry');
+      onButtonClick = retry;
+    }
     const content = isPrimary ? <span>{label}</span> : label;
-    if (cloud) {
+    if (cloud && !(isPrimary && retry)) {
       return (
         <a
           className={className}
@@ -252,8 +258,8 @@ export function BalanceGateActionCard({
           data-primary={isPrimary || undefined}
           data-cta={cta}
           aria-describedby={isPrimary ? descriptionId : undefined}
-          onClick={onAnchorClick}
-          onAuxClick={event => { if (event.button === 1) onAnchorClick(event); }}
+          onClick={event => { onBegin?.(); onAnchorClick(event); }}
+          onAuxClick={event => { if (event.button === 1) { onBegin?.(); onAnchorClick(event); } }}
         >
           {content}
         </a>
@@ -267,7 +273,7 @@ export function BalanceGateActionCard({
         data-primary={isPrimary || undefined}
         data-cta={cta}
         aria-describedby={isPrimary ? descriptionId : undefined}
-        onClick={onButtonClick}
+        onClick={() => { if (!retry) onBegin?.(); onButtonClick(); }}
       >
         {content}
       </Button>

@@ -8,7 +8,8 @@ import { consumeSuperAgentHandoff, queueSuperAgentHandoff } from '../motion/supe
 import { readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce } from '../motion/workspacePageRouting';
 import { resetAgentRuntimesCacheForTest } from '../motion/useAgentRuntimes';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { clearSuperAgentCache } from './superAgentClient';
+import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
+import { clearSuperAgentCache, peekCachedSuperAgentChat } from './superAgentClient';
 import { resetLaunchHostAgentForTests } from './launchHost';
 import { loadExecutionTimelineComponent } from './executionTimelinePreload';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
@@ -47,12 +48,14 @@ function makeChat(overrides: Partial<SuperAgentChat> & { id: string; title: stri
 
 function createHarness(options?: {
   cloud?: boolean;
+  hydration?: typeof hydrationCases[number];
   delayRuntimes?: boolean;
   delayCreate?: boolean;
   noLocalAgents?: boolean;
   existingChats?: Record<string, SuperAgentChat>;
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   clearSuperAgentCache();
   resetAgentRuntimesCacheForTest();
   resetLaunchHostAgentForTests();
@@ -61,6 +64,7 @@ function createHarness(options?: {
   setCachedCloudDisklessMode(cloud);
   setCloudAuthHint(cloud ? 'authenticated' : null);
 
+  const hydration = options?.hydration && chatHydration(options.hydration);
   const runtimesGate = options?.delayRuntimes ? deferred<void>() : null;
   const createDeferred = options?.delayCreate ? deferred<Response>() : null;
   const createBodies: unknown[] = [];
@@ -128,6 +132,10 @@ function createHarness(options?: {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), location.href);
       const method = (init?.method ?? 'GET').toUpperCase();
+      if (cloud && url.pathname.endsWith('/account/summary')) {
+        if (hydration) return hydration.read();
+        return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
+      }
       if (url.pathname.endsWith('/agent-runtimes') || url.pathname.endsWith('/settings/runtimes')) {
         if (!cloud) {
           return Response.json({
@@ -156,6 +164,7 @@ function createHarness(options?: {
       if (url.pathname.endsWith('/super-agent/chats') && method === 'POST') {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         createBodies.push(body);
+        if (hydration) return hydration.post(init!, () => Response.json({ conversation: createdChat(body), turnStarted: true }));
         if (createDeferred) return createDeferred.promise;
         return Response.json({ conversation: createdChat(body), turnStarted: true });
       }
@@ -200,12 +209,13 @@ function createHarness(options?: {
     act(() => root.unmount());
     container.remove();
     consumeSuperAgentHandoff();
-    setCloudAuthHint(null);
-    setCachedCloudDisklessMode(null);
+    act(() => {
+      setCloudAuthHint(null);
+      setCachedCloudDisklessMode(null);
+    });
     clearSuperAgentCache();
     resetAgentRuntimesCacheForTest();
     resetLaunchHostAgentForTests();
-    vi.unstubAllGlobals();
   });
 
   const render = async (props: {
@@ -237,6 +247,7 @@ function createHarness(options?: {
     container,
     onChatIdChange,
     createBodies,
+    hydration,
     runtimesGate,
     createDeferred,
     pilotRuntimeResponse,
@@ -491,3 +502,34 @@ it('defers announce and preserves new-chat auto-send across active mode-landing 
   expect(harness.container.querySelector('.om-sa-home')).toBeNull();
   expect(harness.container.querySelector('.om-sa-stream-title')?.textContent).toContain('Motion search campaign');
 });
+
+for (const autoSend of [true, false]) {
+  it.each(hydrationCases)(`${autoSend ? 'Home handoff' : 'Studio send'} during $stage hydration ($change)`, async testCase => {
+    const harness = createHarness({ hydration: testCase });
+    const hydration = harness.hydration!;
+    const restore = hydration.rejected && testCase.change === 'workspace';
+    const prompt = 'Make a bottle ad';
+    queueSuperAgentHandoff({
+      prompt, newChat: true, autoSend,
+      attachments: [{ id: 'asset-2', kind: 'asset', title: 'bottle.png', modality: 'image', versionId: 'v2' }],
+    });
+    await harness.render();
+    if (!autoSend) await act(async () => harness.container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+    await hydration.finish();
+    expect(harness.createBodies).toMatchObject([{ turn: { text: prompt, attachments: [{ id: 'asset-2' }] } }]);
+    const id = 'chat-created-1';
+    if (testCase.change === 'same') {
+      expect(harness.onChatIdChange).toHaveBeenCalledWith(id, true);
+      expect(peekCachedSuperAgentChat(id)?.id).toBe(id);
+      await harness.render({ chatId: id });
+      expect(harness.container.querySelector('.om-sa-home')).toBeNull();
+      expect(harness.container.textContent).toContain(prompt);
+    } else {
+      expect(harness.onChatIdChange).not.toHaveBeenCalledWith(id, true);
+      expect(peekCachedSuperAgentChat(id)).toBeUndefined();
+      expect(harness.container.textContent?.includes(prompt)).toBe(restore);
+      expect(harness.container.textContent?.includes('bottle.png')).toBe(restore);
+    }
+    expect(harness.container.querySelector('.om-sa-composer-editor')?.textContent).toBe(restore ? prompt : '');
+  });
+}

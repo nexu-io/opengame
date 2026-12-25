@@ -1,3 +1,4 @@
+import { captureChatSubmission } from "../account/runtime.ts";
 import { useSyncExternalStore } from "react";
 import type { SuperAgentHandoffPayload } from "../../../../../shared/capability-hub";
 import { getGameHost } from "../binding.ts";
@@ -22,7 +23,13 @@ function notifySnapshot(state: Slot) {
 }
 
 function createEntry(state: Slot, payload: SuperAgentHandoffPayload): PendingSuperAgentHandoffEntry {
-  return { id: `handoff-${++state.seq}`, queuedAt: Date.now(), payload };
+  return {
+    id: `handoff-${++state.seq}`,
+    queuedAt: Date.now(),
+    payload: payload.autoSend && !payload.submission
+      ? { ...payload, submission: captureChatSubmission() }
+      : payload,
+  };
 }
 
 function isEntry(

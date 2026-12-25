@@ -1,6 +1,7 @@
 import type { HostMapping } from '../../../build/resolve-host.ts';
 
 export default [
+  { from: 'studio/src/motion/chatOwner.ts', to: './runtime.ts', exports: ['captureChatSubmission', 'onceChatAccountBound'] },
   { from: 'studio/src/gameHostBoundary/availability.ts', to: './runtime.ts',
     exports: ['modelCatalogAvailable', 'useGameDraftGuard', 'useGameSessionRetry', 'useGameDraftReady', 'useGameBillingAvailable'] },
   { from: 'studio/src/gameHostBoundary/account.ts', to: './boundary.ts',

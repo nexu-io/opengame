@@ -100,6 +100,7 @@ function HomeComposer({ load, show, version }: Pick<Props, "load"> & {
   const submit = () => {
     const text = draft.current;
     if (sessionRetry || composing || loading || !text.trim()) return;
+    handoff.submission = gameAccount().captureChatSubmission();
     handoff.submit = text;
     setLoading(true);
   };

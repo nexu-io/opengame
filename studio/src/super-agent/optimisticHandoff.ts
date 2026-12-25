@@ -41,6 +41,9 @@ export type QueuedAutoSendHandoff = {
 };
 
 export type SuperAgentDraftSeed = {
+  restoreOnly?: boolean;
+  attachments?: SuperAgentResourceAttachment[];
+  submission?: SuperAgentHandoffPayload['submission'];
   id: number;
   text: string;
   requestId?: string;
@@ -61,6 +64,7 @@ export function buildHandoffDraftSeed(
   return {
     id,
     text: payload.prompt,
+    submission: payload.submission,
     ...(payload.requestId ? { requestId: payload.requestId } : {}),
     ...(includeGameBrief && payload.gameBriefRequestId ? { gameBriefRequestId: payload.gameBriefRequestId } : {}),
     ...(payload.hiddenInstructions ? { hiddenInstructions: payload.hiddenInstructions } : {}),

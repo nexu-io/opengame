@@ -1,3 +1,4 @@
+import { createChatOwners } from '../../../../../shared/chat-submission.ts';
 import type { HostInvokeResult, SessionAccount, SignInRequest } from '@opendesignai/contracts';
 import type { AccountSummary } from '../../../../../shared/provider-directory.ts';
 import type { GameHost, Off } from '../types.ts';
@@ -39,6 +40,7 @@ export async function createGameAccount(host: AccountHost) {
   signal.throwIfAborted();
   let account: SessionAccount = { state: 'unavailable' };
   let snapshot: AccountSummary = { state: 'unavailable', consoleUrl: basePath };
+  const owners = createChatOwners();
   let epoch = 0;
   let revision = 0;
   let workspaceVersion = 0;
@@ -103,6 +105,7 @@ export async function createGameAccount(host: AccountHost) {
     const confirmsLogin = nextOwner && (!previousOwner || (source === 'event' && nextOwner === previousOwner));
     if (confirmsLogin && signIn.deferConfirmation(next, ownerOf)) return;
     account = normalize(next);
+    if (account.state !== 'unavailable') owners.update(account.user?.id, account.workspace?.id);
     const switched = previousOwner !== nextOwner || previous.state !== account.state;
     if (switched) {
       // A guest signing in continues the same handoff. Leaving an authenticated scope
@@ -160,7 +163,11 @@ export async function createGameAccount(host: AccountHost) {
     signal.throwIfAborted();
     const stamp = ++revision;
     const current = epoch;
-    const next = await readSession({ refresh: forceBilling });
+    let next = await readSession({ refresh: forceBilling });
+    // Retry a transient bridge failure before retiring the signed-in editor and its pending send.
+    if (next.state === 'unavailable' && account.state === 'signed-in' && stamp === revision) {
+      next = await readSession({ refresh: forceBilling });
+    }
     signal.throwIfAborted();
     if (stamp === revision) {
       const applying = apply(next, forceBilling);
@@ -213,6 +220,7 @@ export async function createGameAccount(host: AccountHost) {
   }
 
   return {
+    captureChatSubmission: owners.capture,
     owner: () => ownerOf(account),
     diskless: () => true,
     subscribe: (listener: () => void) => subscribeTo(listeners, listener),

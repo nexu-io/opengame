@@ -1,3 +1,4 @@
+import { captureChatSubmission } from './chatOwner';
 import { useSyncExternalStore } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { warmModule } from '../utils/chunkLoadRecovery';
@@ -24,7 +25,7 @@ function createHandoffEntry(payload: SuperAgentHandoffPayload): PendingSuperAgen
   return {
     id: `handoff-${++handoffEntrySeq}`,
     queuedAt: Date.now(),
-    payload,
+    payload: payload.autoSend && !payload.submission ? { ...payload, submission: captureChatSubmission() } : payload,
   };
 }
 
