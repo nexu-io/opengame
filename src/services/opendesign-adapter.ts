@@ -1,3 +1,4 @@
+import { fitVelaReference, type ReferenceUpload } from './vela-reference.ts';
 import { normalizePlanTier } from './billing-plan.ts';
 import { Readable } from 'node:stream';
 import {
@@ -17,9 +18,15 @@ import { currentProductId, type ProductId } from '../../shared/product-identity.
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
-import { buildAmrVideoSubmitPayload, readInvalidAmrVideoParams, submitWithAmrVideoAdaptation } from './amr-video-adaptation.ts';
+import { readAmrValidation } from './amr-validation.ts';
+import { buildAmrVideoSubmitPayload } from './amr-video-adaptation.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
-import { normalizeImageParameters } from './image-profile-compat.ts';
+import { buildImageSubmitRequest, normalizeImageParameters } from './image-profile-compat.ts';
+import { createVelaCloudClient } from './vela-cloud-client.ts';
+import {
+  paidSubmissionError, prepareVelaRequest, submitPreparedTask, VALID_REMOTE_ID_REGEX,
+  type VelaMediaEndpoint, type VelaPrepareClient,
+} from './vela-prepare.ts';
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
@@ -46,7 +53,6 @@ import {
 } from './model-gateway.ts';
 
 const VALID_MODEL_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
-const VALID_REMOTE_ID_REGEX = /^[a-zA-Z0-9_-]{1,180}$/;
 const MAX_MODEL_LABEL_CHARS = 120;
 const MAX_JSON_BYTES = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES = 2_000_000;
@@ -70,6 +76,9 @@ export function modelCatalogCacheKey(
 }
 
 export interface OpenDesignGatewayOptions {
+  enableVelaPrepare?: boolean;
+  consoleUrl?: string;
+  velaClient?: (ctx: GatewayCallContext) => VelaPrepareClient;
   apiUrl: string;
   linkUrl: string;
   /** AMR service-to-service internal token sent via `x-internal-token` (NEVER as Authorization: Bearer). */
@@ -142,12 +151,11 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
   const rawCode = [error?.code, error?.error_code, body.error_code, body.code, body.error].find(
     (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
   );
-  const invalidParams = readInvalidAmrVideoParams(body, error);
   const status = error?.status ?? body.status;
   const retryAfterMs = headerRetryAfterMs ?? readBodyRetryAfterMs(body, error);
   return {
     rawCode,
-    ...(invalidParams.length > 0 ? { invalidParams } : {}),
+    ...readAmrValidation(body, error),
     status: typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
@@ -163,7 +171,7 @@ function httpGatewayError(status: number, body: Record<string, unknown> = {}, he
     status,
     retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
   });
-  return new GatewayError(error.code, error.message, { ...error, status, ...(details.invalidParams ? { invalidParams: details.invalidParams } : {}) });
+  return new GatewayError(error.code, error.message, { ...error, status, invalidParams: details.invalidParams, invalidReason: details.invalidReason });
 }
 
 function isTimeoutErrorLike(error: unknown): boolean {
@@ -213,6 +221,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
   readonly providerId = 'opendesign' as const;
   readonly mode = 'opendesign' as const;
 
+  private readonly velaClient?: OpenDesignGatewayOptions['velaClient'];
   private readonly apiUrl: string;
   private readonly linkUrl: string;
   private readonly internalToken: string;
@@ -258,6 +267,15 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     this.retryBaseDelayMs = options.retryBaseDelayMs;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.clientSource = options.clientSource ?? currentProductId();
+    this.velaClient = options.velaClient ?? (options.enableVelaPrepare
+      ? createVelaCloudClient({
+          consoleUrl: options.consoleUrl,
+          apiUrl: this.apiUrl,
+          fetcher: this.fetcher,
+          timeoutMs: this.requestTimeoutMs,
+          headers: ctx => this.buildHeaders(ctx),
+        })
+      : undefined);
   }
 
   /**
@@ -497,9 +515,12 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
    */
   async uploadReference(
     ctx: GatewayCallContext,
-    input: { bytes: Buffer; mimeType: string; idempotencyKey: string },
+    input: ReferenceUpload,
   ): Promise<{ remoteAssetId: string }> {
-    if (input.bytes.byteLength === 0 || input.bytes.byteLength > this.maxRefImageBytes) {
+    const bytes = this.velaClient && input.bytes.length > this.maxRefImageBytes
+      ? await fitVelaReference(input, this.maxRefImageBytes)
+      : input.bytes;
+    if (bytes.byteLength === 0 || bytes.byteLength > this.maxRefImageBytes) {
       throw new GatewayError(
         'asset_too_large',
         `Reference upload must be between 1 and ${this.maxRefImageBytes} bytes`,
@@ -515,7 +536,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         'Idempotency-Key': `${input.idempotencyKey}-upload`,
       }),
       body: JSON.stringify({
-        size_bytes: input.bytes.byteLength,
+        size_bytes: bytes.byteLength,
         mime_type: input.mimeType,
       }),
       signal: ctx.signal,
@@ -537,9 +558,9 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       method: 'PUT',
       headers: {
         'Content-Type': input.mimeType,
-        'Content-Length': String(input.bytes.byteLength),
+        'Content-Length': String(bytes.byteLength),
       },
-      body: new Uint8Array(input.bytes),
+      body: new Uint8Array(bytes),
       redirect: 'error',
       signal: ctx.signal,
     });
@@ -675,7 +696,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       input.modality === 'audio' && inferredAudioKind === 'speech' ? 'text-to-speech' : input.mode;
     const modelForValidation: Model =
       input.model ??
-      (input.modality === 'image'
+      (input.modality === 'image' && !this.velaClient
         ? await this.hydrateImageModel(ctx, input.modelId)
         : (input.modality === 'audio' && input.mode === 'text-to-audio'
             ? await this.hydrateAudioModel(ctx, input.modelId, input.mode)
@@ -695,12 +716,19 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const hasInputs = input.inputs.length > 0;
     let resolved: Record<string, unknown>;
     try {
-      resolved = resolveGenerationParameters(
-        modelForValidation,
-        normalizeImageParameters(modelForValidation, input.parameters, hasInputs),
-        input.inputs,
-      );
-      validateGenerationOptions(modelForValidation, resolved, hasInputs);
+      if (hasInputs && input.parameters.images !== undefined) {
+        throw new Error('Cannot combine uploaded images with parameters.images.');
+      }
+      if (this.velaClient) {
+        resolved = input.parameters;
+      } else {
+        resolved = resolveGenerationParameters(
+          modelForValidation,
+          normalizeImageParameters(modelForValidation, input.parameters, hasInputs),
+          input.inputs,
+        );
+        validateGenerationOptions(modelForValidation, resolved, hasInputs);
+      }
     } catch (error) {
       if (error instanceof GatewayError) throw error;
       throw new GatewayError(
@@ -711,7 +739,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     const mediaApi = `${this.apiUrl}/api/v1/media`;
-    let endpoint: string;
+    let endpoint: VelaMediaEndpoint;
     let payload: Record<string, unknown>;
 
     if (input.modality === 'audio') {
@@ -722,88 +750,55 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
         resolvedParameters: resolved,
       }));
     } else if (input.modality === 'image') {
-      const wireParams = this.buildImageWireParameters(resolved);
-      const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
-      const isEdit =
-        imageIds.length > 0 || (Array.isArray(resolved.images) && resolved.images.length > 0);
-      endpoint = isEdit ? '/images/edits' : '/images/generations';
-      payload = {
-        ...wireParams,
-        model: input.modelId,
-        prompt: input.prompt,
-        ...(imageIds.length > 0 ? { images: imageIds } : {}),
-      };
+      ({ endpoint, payload } = buildImageSubmitRequest(input, resolved, Boolean(this.velaClient)));
     } else {
       endpoint = '/videos/tasks';
-      payload = await buildAmrVideoSubmitPayload({
-        input, resolved, modelForValidation,
-        hydrateVideoModel: async (modelId) => this.listMediaModels(ctx).then((ms) => ms.find((m) => m.modelId === modelId && m.modality === 'video')).catch((e) => { if (ctx.signal?.aborted) throw e; return undefined; }),
-      });
+      payload = buildAmrVideoSubmitPayload(input, resolved);
     }
 
-    const postSubmit = (submitPayload: Record<string, unknown>, idempotencyKey: string) => this.requestJson(`${mediaApi}${endpoint}`, {
-      method: 'POST',
-      headers: this.buildHeaders(ctx, {
-        'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey,
-        ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
-        ...(this.apiUrl === 'https://amr-api.open-design.ai' && { 'X-Source-Product': 'openmotion', 'X-OpenMotion-Job-Id': input.jobId }),
-      }),
-      body: JSON.stringify(submitPayload), signal: ctx.signal,
-    });
-    const rethrowOrTimeout = async (err: unknown): Promise<never> => {
-      if (ctx.signal?.aborted || !isTimeoutErrorLike(err)) throw err;
-      throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
+    const client = this.velaClient?.(ctx);
+    const idempotencyKey = ctx.idempotencyKey ?? input.jobId;
+    // Custom gateways keep their existing idempotency protocol. Official AMR uses
+    // the same job header for both products and validates it as a UUID.
+    const headers = {
+      ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
+      ...(this.apiUrl === 'https://amr-api.open-design.ai' && { 'X-Source-Product': this.clientSource, 'X-OpenMotion-Job-Id': input.jobId }),
     };
-    const submitted = await submitWithAmrVideoAdaptation({
-      modality: input.modality, payload, baseIdempotencyKey: ctx.idempotencyKey ?? input.jobId, postSubmit,
-      isAdaptableError: (err) => err instanceof GatewayError && err.status === 400 && err.code === 'invalid_request' && !err.outcomeUnknown ? (err.invalidParams ?? []) : null,
-      onRetryError: rethrowOrTimeout,
-      onNonAdaptableError: async (err) => {
-        if (err instanceof MissingSignupOptionsError) err.message = signupRestrictionMessage(signupGrantImageModel(await this.getSignupGrantOffer(ctx.signal), input.modelId)?.parameters);
-        return rethrowOrTimeout(err);
-      },
-    });
+    const prepared = client && await prepareVelaRequest(client, endpoint, payload, { signal: ctx.signal, headers });
+    let submitted: Record<string, unknown>;
+    try {
+      if (prepared && client?.submitPrepared) {
+        const remoteTaskId = await submitPreparedTask(client, prepared, { idempotencyKey, signal: ctx.signal, headers });
+        return { remoteTaskId };
+      }
+      submitted = await this.requestJson(`${mediaApi}${endpoint}`, {
+        method: 'POST',
+        headers: this.buildHeaders(ctx, {
+          'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, ...headers,
+        }),
+        body: JSON.stringify(prepared?.request ?? payload),
+        signal: ctx.signal,
+      });
+    } catch (err) {
+      if (err instanceof MissingSignupOptionsError) {
+        err.message = signupRestrictionMessage(signupGrantImageModel(await this.getSignupGrantOffer(ctx.signal), input.modelId)?.parameters);
+      }
+      if (err instanceof GatewayError) throw paidSubmissionError(err);
+      if (ctx.signal?.aborted) throw err;
+      const code = isTimeoutErrorLike(err) ? 'upstream_timeout' : 'request_state_unknown';
+      throw new GatewayError(code, undefined, { outcomeUnknown: true });
+    }
 
     if (typeof submitted.task_id !== 'string' || !VALID_REMOTE_ID_REGEX.test(submitted.task_id)) {
       const details = readErrorDetails(submitted);
       if (details.rawCode || details.status) {
         const error = classifyGatewayError(details);
-        throw new GatewayError(error.code, error.message, { ...error, status: details.status });
+        throw paidSubmissionError(new GatewayError(error.code, error.message, { ...error, status: details.status }));
       }
-      throw new GatewayError('provider_error', 'OpenDesign gateway did not return a valid task ID');
+      throw new GatewayError('request_state_unknown', undefined, { outcomeUnknown: true });
     }
 
     return { remoteTaskId: submitted.task_id };
-  }
-
-  private buildImageWireParameters(parameters: Record<string, unknown>): Record<string, unknown> {
-    const hasRatio = parameters.aspect_ratio !== undefined;
-    const hasResolution = parameters.resolution !== undefined;
-    if (!hasRatio && !hasResolution) return parameters;
-    if (parameters.size !== undefined) {
-      throw new GatewayError('invalid_request', 'Cannot combine size with aspect_ratio or resolution.', {
-        status: 400,
-      });
-    }
-    if (parameters.output !== undefined) {
-      throw new GatewayError('invalid_request', 'Cannot combine output with aspect_ratio or resolution.', {
-        status: 400,
-      });
-    }
-    if (
-      typeof parameters.aspect_ratio !== 'string' ||
-      !parameters.aspect_ratio.trim() ||
-      typeof parameters.resolution !== 'string' ||
-      !parameters.resolution.trim()
-    ) {
-      throw new GatewayError(
-        'invalid_request',
-        'OpenDesign Cloud image requests require both aspect_ratio and resolution together, or an explicit output object.',
-        { status: 400 },
-      );
-    }
-    const { aspect_ratio, resolution, ...rest } = parameters;
-    return { ...rest, output: { aspect_ratio, resolution } };
   }
 
   async pollTask(

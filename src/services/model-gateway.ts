@@ -1,3 +1,5 @@
+import type { VelaBlock } from './vela-preflight.ts';
+import { type ReferenceUpload } from './vela-reference.ts';
 import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
 import type { ObservedRemoteMediaTask, SuperAgentLiveMediaRemoteEndpoint } from '../../shared/live-media-types.ts';
@@ -126,7 +128,7 @@ export interface PlatformModelGateway {
   listLinkModels?(ctx: GatewayCallContext): Promise<LinkModelEntry[]>;
   uploadReference(
     ctx: GatewayCallContext,
-    input: { bytes: Buffer; mimeType: string; idempotencyKey: string },
+    input: ReferenceUpload,
   ): Promise<{ remoteAssetId: string }>;
   submitTask(ctx: GatewayCallContext, input: GatewaySubmitInput): Promise<{ remoteTaskId: string }>;
   pollTask(
@@ -215,11 +217,14 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
 
 export const OUTCOME_UNKNOWN_CODES: ReadonlySet<string> = new Set([
   'request_state_unknown',
+  'request_in_progress',
+  'output_recovery_pending',
   'media_execution_unknown',
   'audio_outcome_unknown',
 ]);
 
 export class GatewayError extends Error {
+  readonly preflight?: VelaBlock;
   readonly code: string;
   readonly status?: number;
   readonly retryable: boolean;
@@ -228,6 +233,7 @@ export class GatewayError extends Error {
   readonly upstreamCode?: string;
   /** Structured allowlisted parameter names rejected by AMR (from `issues[].path` / `error.param`). */
   readonly invalidParams?: readonly string[];
+  readonly invalidReason?: string;
   /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
   readonly retryAfterMs?: number;
 
@@ -239,7 +245,9 @@ export class GatewayError extends Error {
       retryable?: boolean;
       outcomeUnknown?: boolean;
       upstreamCode?: string;
+      preflight?: VelaBlock;
       invalidParams?: readonly string[];
+      invalidReason?: string;
       retryAfterMs?: number;
     } = {},
   ) {
@@ -250,7 +258,9 @@ export class GatewayError extends Error {
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
     this.upstreamCode = options.upstreamCode;
+    this.preflight = options.preflight;
     this.invalidParams = options.invalidParams;
+    this.invalidReason = options.invalidReason;
     this.retryAfterMs = options.retryAfterMs;
   }
 }
@@ -347,7 +357,7 @@ export function createPlatformModelGateway(
     | 'OPENDESIGN_ASR_URL'
     | 'OPENDESIGN_BILLING_SYNC_ENABLED'
   > &
-    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_API_TOKEN'>>,
+    Partial<Pick<AppConfig, 'OPENDESIGN_INTERNAL_API_TOKEN' | 'OPENDESIGN_VELA_SDK_ENABLED' | 'OPENDESIGN_CONSOLE_URL'>>,
   options: CreateGatewayOptions = {},
 ): PlatformModelGateway {
   if (config.MODEL_GATEWAY_MODE === 'mock') {
@@ -368,6 +378,8 @@ export function createPlatformModelGateway(
     s2sApiKey: internalToken,
     asrUrl: config.OPENDESIGN_ASR_URL,
     billingSyncEnabled: config.OPENDESIGN_BILLING_SYNC_ENABLED,
+    enableVelaPrepare: config.OPENDESIGN_VELA_SDK_ENABLED,
+    consoleUrl: config.OPENDESIGN_CONSOLE_URL,
     ...options.opendesign,
   });
 }

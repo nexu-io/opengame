@@ -1,4 +1,5 @@
-import { generationFailureCode, persistedGenerationRejection, type TerminalMediaJobError } from './media-job-failure.ts';
+import { preserveReferenceDimensions, type ReferenceUpload } from '../services/vela-reference.ts';
+import { generationFailureDetails, persistedGenerationRejection, type TerminalMediaJobError } from './media-job-failure.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -7,14 +8,13 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { and, eq } from 'drizzle-orm';
-import { MAX_MEDIA_BYTES, ProviderError, mediaType } from '../../gateway/network.ts';
+import { MAX_MEDIA_BYTES, mediaType } from '../../gateway/network.ts';
 import { DEFAULT_GALLERY_THUMBNAIL_SPEC, type AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
 import { normalizeClientApp, normalizeStudio, normalizeWorkType, normalizeWorkspaceType, sanitizeV2EntityId, sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
 import type { V2FailureCategory, V2GenerationFailureCode, V2GenerationFailureStage, V2Modality } from '../../tracking/v2/enums.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { clearMediaBalanceCircuit, tripMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
-import { extractInvalidInputTrackingFields } from '../services/media-preflight-guidance.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
@@ -41,12 +41,13 @@ import {
 import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
 import {
   claimOrTakeOverMediaJob,
+  markMediaInFlight,
   parseMediaGenerationInput,
   tryCooperativeMediaBusyRequeue,
   yieldCooperativeMediaPoll,
   type ParsedGenerationInput,
 } from './media-claim-lifecycle.ts';
-import { classifyMediaGenerationFailure } from './media-generate-failure.ts';
+import { classifyMediaGenerationFailure, mediaFailureDetails, type MediaFailureContext } from './media-generate-failure.ts';
 import {
   defaultGenerateThumbnailBuffer,
   normalizeSdrPngFileIfApplicable,
@@ -140,7 +141,7 @@ export interface PlatformModelGateway {
   listMediaModels(ctx: GatewayCallContext): Promise<Model[]>;
   uploadReference(
     ctx: GatewayCallContext,
-    input: { bytes: Buffer; mimeType: string; idempotencyKey: string },
+    input: ReferenceUpload,
   ): Promise<{ remoteAssetId: string }>;
   submitTask(ctx: GatewayCallContext, input: GatewaySubmitInput): Promise<{ remoteTaskId: string }>;
   pollTask(
@@ -333,7 +334,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   const emitMediaResult = (
     jobState: 'completed' | 'failed' | 'cancelled',
     _assetCount: number,
-    failure?: { errorCode?: string; errorMessage?: string; stage?: string; upstreamErrorCode?: string },
+    failure?: MediaFailureContext,
   ) => {
     if (terminalResultTracked || !parsedModality || !deps.cloudTracking) return;
     terminalResultTracked = true;
@@ -344,10 +345,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const failInfo =
       outcome === 'failure'
         ? classifyGenerationFailure(failure?.errorCode, failure?.stage, safeUpstreamCode)
-        : undefined;
-    const invalidInputMeta =
-      failInfo?.failureCode === 'invalid_input'
-        ? extractInvalidInputTrackingFields(failure?.errorCode)
         : undefined;
     const createdAtMs = claimedJob?.createdAt ? claimedJob.createdAt.getTime() : startedRunMs;
     const queuedAtMs = spec?.attemptQueuedAtMs ?? createdAtMs;
@@ -392,9 +389,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             }
           : {}),
         ...(safeUpstreamCode ? { upstream_error_code: safeUpstreamCode } : {}),
-        ...(invalidInputMeta
-          ? { error_code: invalidInputMeta.errorCode, invalid_field: invalidInputMeta.invalidField, error_reason: invalidInputMeta.errorReason }
-          : {}),
+        ...(failInfo && mediaFailureDetails(failInfo.failureCode, failure)),
         duration_ms: durationMs,
         queue_ms: queueMs,
         ...(workId ? { work_id: workId } : {}),
@@ -709,6 +704,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
                 bytes,
                 mimeType: ref.mimeType,
                 idempotencyKey: uploadKey,
+                preserveDimensions: preserveReferenceDimensions(spec, ref.role),
               });
               const entry: GatewayUploadedInput = {
                 remoteAssetId: uploaded.remoteAssetId,
@@ -737,7 +733,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             throw error;
           });
           remoteId = submitted.remoteTaskId;
-          await deps.coordination?.clearConcurrencyProbe?.(workspaceId, spec.modality);
         } catch (submitErr) {
           if (
             currentStage === 'upstream'
@@ -793,9 +788,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         throw new Error('CLAIM_TOKEN_LOST');
       }
       claimedJob = { ...claimedJob, remoteId, deadlineAt: persistedDeadline };
-      await deps.promoteToInFlightPriority?.().catch(() => {
-        // fail-open: BullMQ priority promotion is best-effort after PG remote_id commit.
-      });
+      await markMediaInFlight(deps, workspaceId, spec.modality, jobId);
       await publishProgress('running', 'submitted', 25);
     } else if (claimedJob.remoteId !== remoteId || !claimedJob.deadlineAt) {
       const nextDeadline = claimedJob.deadlineAt ?? new Date(Date.now() + maxPollMs);
@@ -927,6 +920,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorCode,
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
+            outcomeUnknown,
           });
         }
         await settleGenerationReservation(deps.db, 'released').catch(() => { /* fail-open: terminal cleanup is best effort. */ });
@@ -1018,9 +1012,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           });
           emitMediaResult('failed', 0, {
             errorCode,
-            errorMessage,
             stage: 'upstream',
             upstreamErrorCode: pollResult.error?.upstreamCode,
+            outcomeUnknown,
           });
         }
         await settleGenerationReservation(deps.db, 'released').catch(() => { /* fail-open: terminal cleanup is best effort. */ });
@@ -1355,8 +1349,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         await publishProgress('cancelled', 'cancelled', 0);
         emitMediaResult('cancelled', 0);
       } else {
-        const errorCode = generationFailureCode(error);
-        const errorMessage = error instanceof Error ? error.message : 'Media generation failed';
+        const { errorCode, errorMessage, rawUpstreamCode, ...details } = generationFailureDetails(error);
         let finalizedState: 'failed' | 'cancelled' | null = null;
         try {
           const updatedFailed = await deps.db
@@ -1369,6 +1362,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
                 savePending,
                 errorCode,
                 errorMessage,
+                ...details,
                 ...(savePending ? {} : { workerId: null, claimToken: null }),
                 terminalAt: now,
                 updatedAt: now,
@@ -1433,17 +1427,14 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorMessage,
             remoteTerminal: false,
           });
-          const rawUpstreamCode =
-            error instanceof GatewayError
-              ? error.upstreamCode
-              : error instanceof ProviderError
-                ? (error.upstreamCode ?? (typeof error.status === 'number' ? `http_${error.status}` : undefined))
-                : undefined;
           const finalCode = pollTimedOut ? 'UPSTREAM_TIMEOUT' : errorCode;
           if (classifyGenerationFailure(finalCode, currentStage, rawUpstreamCode).failureCode === 'insufficient_balance') {
             await tripMediaBalanceCircuit(workspaceId, { redis: deps.balanceCircuitRedis });
           }
-          emitMediaResult('failed', 0, { errorCode: finalCode, errorMessage, stage: currentStage, upstreamErrorCode: rawUpstreamCode });
+          emitMediaResult('failed', 0, {
+            errorCode: finalCode, stage: currentStage, upstreamErrorCode: rawUpstreamCode,
+            gateway: error instanceof GatewayError ? error : undefined,
+          });
         }
       }
     }

@@ -292,6 +292,11 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: MODEL_GATEWAY_MODE
+            - name: OPENDESIGN_VELA_SDK_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OPENDESIGN_VELA_SDK_ENABLED
             - name: OPENDESIGN_API_URL
               valueFrom:
                 configMapKeyRef:

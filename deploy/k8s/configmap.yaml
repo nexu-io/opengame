@@ -60,6 +60,7 @@ data:
 
   # Unified OpenDesign Model Gateway
   MODEL_GATEWAY_MODE: "opendesign"
+  OPENDESIGN_VELA_SDK_ENABLED: "false"
   OPENDESIGN_API_URL: "https://amr-api.open-design.ai"
   OPENDESIGN_LINK_URL: "https://amr-link.open-design.ai"
   OPENDESIGN_CONSOLE_URL: "https://open-design.ai/cloud"

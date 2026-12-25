@@ -178,6 +178,7 @@ const rawConfigSchema = z.object({
   OAUTH_DCR_RATE_LIMIT_PER_MIN: z.coerce.number().int().min(1).max(1000).default(30),
 
   // Unified OpenDesign Model Gateway & AMR Identity
+  OPENDESIGN_VELA_SDK_ENABLED: booleanEnv.default(false),
   MODEL_GATEWAY_MODE: z.enum(['opendesign', 'mock']).default('opendesign'),
   PILOT_URLS: optionalNonEmptyString,
   AMR_API_INTERNAL_URL: optionalUrl,

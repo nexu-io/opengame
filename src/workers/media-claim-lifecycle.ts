@@ -244,35 +244,34 @@ export async function claimOrTakeOverMediaJob(params: {
     return { kind: 'cap_exceeded', row: queuedClaim.job };
   }
 
-  let candidate: typeof jobs.$inferSelect | undefined;
-  if (typeof db.select === 'function') {
+  const readCandidate = async () => {
+    if (typeof db.select !== 'function') return undefined;
     const retryQuery = db
       .select()
       .from(jobs)
       .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId)));
     const retryRows = typeof retryQuery?.limit === 'function' ? await retryQuery.limit(1) : await retryQuery;
-    candidate = Array.isArray(retryRows) ? (retryRows[0] as typeof jobs.$inferSelect | undefined) : undefined;
-  }
-
+    return Array.isArray(retryRows) ? (retryRows[0] as typeof jobs.$inferSelect | undefined) : undefined;
+  };
+  const isStale = (row: typeof jobs.$inferSelect) =>
+    row.claimToken !== null
+    && row.updatedAt instanceof Date
+    && now.getTime() - row.updatedAt.getTime() >= staleClaimTimeoutMs;
+  const snapshot = await readCandidate();
   if (
-    !candidate
-    || typeof candidate.id !== 'string'
-    || (candidate.state !== 'running' && candidate.state !== 'cancelling')
+    !snapshot
+    || typeof snapshot.id !== 'string'
+    || (snapshot.state !== 'running' && snapshot.state !== 'cancelling')
   ) {
-    return { kind: 'skipped', terminal: candidate?.state === 'cancelled' || candidate?.state === 'failed' };
+    return { kind: 'skipped', terminal: snapshot?.state === 'cancelled' || snapshot?.state === 'failed' };
   }
 
-  if (retrySave && (!candidate.savePending || !candidate.remoteId)) {
+  if (retrySave && (!snapshot.savePending || !snapshot.remoteId)) {
     return { kind: 'skipped' };
   }
 
-  const isUnlockedPollWakeup = !retrySave && candidate.claimToken === null && Boolean(candidate.remoteId);
-  const isStaleCrashTakeover =
-    candidate.claimToken !== null
-    && candidate.updatedAt instanceof Date
-    && now.getTime() - candidate.updatedAt.getTime() >= staleClaimTimeoutMs;
-
-  if (isStaleCrashTakeover && !candidate.remoteId) {
+  let candidate = snapshot;
+  if (isStale(snapshot) && !snapshot.remoteId) {
     const unknownMsg =
       'Worker interrupted before upstream task confirmation; check workspace assets before retrying';
     const failedUnknown = await db
@@ -296,18 +295,27 @@ export async function claimOrTakeOverMediaJob(params: {
         and(
           eq(jobs.id, jobId),
           eq(jobs.workspaceId, workspaceId),
-          eq(jobs.state, candidate.state),
-          eq(jobs.claimToken, candidate.claimToken!),
+          eq(jobs.state, snapshot.state),
+          eq(jobs.claimToken, snapshot.claimToken!),
+          isNull(jobs.remoteId),
+          eq(jobs.updatedAt, snapshot.updatedAt),
         ),
       )
       .returning();
-    if (failedUnknown.length === 0) {
+    if (failedUnknown.length > 0) {
+      return { kind: 'crashed_pre_submit', row: snapshot, message: unknownMsg };
+    }
+    // The owner may have persisted an ID or yielded to polling since our read.
+    const latest = await readCandidate();
+    if (!latest?.remoteId) {
       return { kind: 'skipped' };
     }
-    return { kind: 'crashed_pre_submit', row: candidate, message: unknownMsg };
+    candidate = latest;
   }
 
-  if ((isUnlockedPollWakeup || isStaleCrashTakeover) && candidate.remoteId) {
+  if (candidate.state !== 'running' && candidate.state !== 'cancelling') return { kind: 'skipped' };
+  const isUnlockedPollWakeup = !retrySave && candidate.claimToken === null && Boolean(candidate.remoteId);
+  if ((isUnlockedPollWakeup || isStale(candidate)) && candidate.remoteId) {
     const nextStage = candidate.stage && candidate.stage !== 'claiming' ? candidate.stage : retrySave ? 'saving' : 'polling';
     const buildClaimPatch = (state: 'running' | 'cancelling') =>
       asUpdate(jobs, {
@@ -376,6 +384,8 @@ export async function claimOrTakeOverMediaJob(params: {
           eq(jobs.id, jobId),
           eq(jobs.workspaceId, workspaceId),
           eq(jobs.state, candidate.state),
+          eq(jobs.remoteId, candidate.remoteId),
+          eq(jobs.updatedAt, candidate.updatedAt),
           candidate.claimToken === null ? isNull(jobs.claimToken) : eq(jobs.claimToken, candidate.claimToken),
         ),
       )
@@ -761,4 +771,23 @@ export async function yieldCooperativeMediaPoll(params: {
     progress: params.nextProgress,
     delayMs: params.delayMs,
   };
+}
+
+/** Update queue hints only after the remote task ID is durably recorded. */
+export async function markMediaInFlight(
+  deps: { coordination?: MediaQueueCoordinationStore; promoteToInFlightPriority?: () => Promise<void>; logger: Logger },
+  workspaceId: string, modality: AssetModality, jobId: string,
+): Promise<void> {
+  try {
+    await deps.coordination?.clearConcurrencyProbe?.(workspaceId, modality);
+  } catch {
+    // The probe also expires by TTL.
+    deps.logger.warn('Failed to clear media concurrency probe', { jobId, workspaceId });
+  }
+  try {
+    await deps.promoteToInFlightPriority?.();
+  } catch {
+    // The accepted task remains recoverable at its previous priority.
+    deps.logger.warn('Failed to promote in-flight media job', { jobId, workspaceId });
+  }
 }

@@ -4,6 +4,7 @@ import {
   admitWorkspaceMediaGeneration,
   cancelWorkspaceMediaJob,
   findWorkspaceMediaRequest,
+  requireMediaRequestId,
   resumeWorkspaceMediaJob,
   retrySaveWorkspaceMediaJob,
 } from './media-job-lifecycle.ts';
@@ -125,10 +126,10 @@ import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import type { Model } from '../../shared/gateway.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
-import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
+import { isUuid } from '../../shared/project-validation.ts';
 import { loadCaptionSourceOperations } from '../../shared/transcript-captions.ts';
 import { buildCloudBalanceLowGuidance, clearMediaBalanceCircuit, isMediaBalanceCircuitOpen, setMediaBalanceCircuitRedis, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
-import { runMediaGenerationPreflight } from '../services/media-preflight-guidance.ts';
+import { runMediaGenerationPreflight, splitCloudModelIdentity } from '../services/media-preflight-guidance.ts';
 import { VERSION } from '../../shared/version.ts';
 import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
 import type { StarsCache } from '../../shared/github-stars.ts';
@@ -1070,21 +1071,6 @@ async function readGsapFile(runtimeRoot: string, fileName = 'gsap.min.js'): Prom
 // Media Generation Job Port (PG `jobs` + BullMQ `media-generate` + Cancel Bus)
 // ---------------------------------------------------------------------------
 
-function splitCloudModelIdentity(rawModel: string): { modelProvider: string; modelId: string } {
-  const trimmed = rawModel.trim();
-  const colonIndex = trimmed.indexOf(':');
-  if (colonIndex > 0 && colonIndex < trimmed.length - 1) {
-    return {
-      modelProvider: trimmed.slice(0, colonIndex).trim().toLowerCase(),
-      modelId: trimmed.slice(colonIndex + 1).trim(),
-    };
-  }
-  return {
-    modelProvider: 'opendesign',
-    modelId: trimmed,
-  };
-}
-
 function createCloudMediaJobsPort(deps: {
   consoleUrl: string;
   db: Database;
@@ -1098,6 +1084,7 @@ function createCloudMediaJobsPort(deps: {
   assets: AssetLibraryService;
   cloudTracking?: CloudTrackingHandle;
   queuedCapPerWorkspace?: number;
+  preserveExplicitParameters?: boolean;
   balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }): MediaJobPort & {
   handleMediaAction(
@@ -1118,8 +1105,8 @@ function createCloudMediaJobsPort(deps: {
         applied: false,
       });
     }
-    const hasRequestId = typeof input.requestId === 'string' && input.requestId.trim() !== '';
-    const requestId = hasRequestId ? validateStableRequestId(input.requestId) : randomUUID();
+    const hasRequestId = input.requestId !== undefined;
+    const requestId = hasRequestId ? requireMediaRequestId(input.requestId) : randomUUID();
     const findExisting = () => findWorkspaceMediaRequest(deps.db, auth.workspaceId, requestId);
     // A cooldown blocks new submissions, not a lookup of an accepted request.
     // Keep payload validation below so a reused ID cannot mask a conflict.
@@ -1392,6 +1379,7 @@ function createCloudMediaJobsPort(deps: {
       resolvedProject: resolvedProjectAttribution,
     });
     parameters = runMediaGenerationPreflight({
+      preserveExplicitParameters: deps.preserveExplicitParameters,
       modelForValidation, matchedCatalogModel, catalogModels, parameters, prompt, resolvedRefs,
       requireSignupGrant: grantOnly, signupGrantModelIds,
       signup: activeGrantRule && { rule: activeGrantRule, consoleUrl: deps.consoleUrl },
@@ -3340,7 +3328,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
     config,
     libraryQuota: assets.libraryQuota,
   });
-  const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, balanceCircuitRedis: deps.balanceCircuitRedis });
+  const mediaJobs = createCloudMediaJobsPort({
+    db, queues, eventBus, assets, gateway, cloudTracking,
+    consoleUrl: config.OPENDESIGN_CONSOLE_URL,
+    queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE,
+    preserveExplicitParameters: config.MODEL_GATEWAY_MODE === 'opendesign' && config.OPENDESIGN_VELA_SDK_ENABLED,
+    balanceCircuitRedis: deps.balanceCircuitRedis,
+  });
 
   const previewTokenSecret = resolvePreviewTokenSecret(config);
   const defaultGameTemplatesRoot = path.join(runtimeRoot, 'templates', 'games');

@@ -1,3 +1,4 @@
+import { GatewayError, type GatewaySubmitInput } from './model-gateway.ts';
 import type { Model } from '../../shared/gateway.ts';
 
 export type ImageProfileEntry = { aspect_ratio: string; resolution: string };
@@ -7,8 +8,6 @@ export type ImageProfileEnvelope = {
   defaultProfile?: ImageProfileEntry;
   legacyAliases?: Record<string, ImageProfileEntry>;
 };
-
-const APPROXIMATE_RATIO_TOLERANCE = 0.025;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -29,15 +28,6 @@ function gcd(a: number, b: number): number {
     x = t;
   }
   return x || 1;
-}
-
-function parseAspectRatioValue(ratio: string): number | undefined {
-  const match = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(ratio);
-  if (!match) return undefined;
-  const w = Number(match[1]);
-  const h = Number(match[2]);
-  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return undefined;
-  return w / h;
 }
 
 /** Parse a WxH / W×H pixel dimension string into width, height, and exact reduced aspect ratio. */
@@ -95,28 +85,7 @@ function parseEnvelope(raw: unknown): ImageProfileEnvelope | undefined {
 export function readImageProfileEnvelope(model: Model, hasInputs = false): ImageProfileEnvelope | undefined {
   const rawProfiles = model.nativeOptions?.profiles;
   if (!isRecord(rawProfiles)) return undefined;
-  const primary = hasInputs ? parseEnvelope(rawProfiles.edits) : parseEnvelope(rawProfiles.generations);
-  return primary ?? parseEnvelope(rawProfiles.generations) ?? parseEnvelope(rawProfiles.edits);
-}
-
-function matchSupportedAspectRatio(entries: readonly ImageProfileEntry[], parsed: { width: number; height: number; ratio: string }): string | undefined {
-  if (entries.some((entry) => entry.aspect_ratio === parsed.ratio)) return parsed.ratio;
-  const targetValue = parsed.width / parsed.height;
-  let bestRatio: string | undefined;
-  let bestDiff = APPROXIMATE_RATIO_TOLERANCE;
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    if (seen.has(entry.aspect_ratio)) continue;
-    seen.add(entry.aspect_ratio);
-    const candidateValue = parseAspectRatioValue(entry.aspect_ratio);
-    if (candidateValue === undefined) continue;
-    const relDiff = Math.abs(candidateValue - targetValue) / Math.max(candidateValue, targetValue);
-    if (relDiff <= bestDiff) {
-      bestDiff = relDiff;
-      bestRatio = entry.aspect_ratio;
-    }
-  }
-  return bestRatio;
+  return parseEnvelope(hasInputs ? rawProfiles.edits : rawProfiles.generations);
 }
 
 function readSavedProfileDefaults(model: Model): { aspectRatio?: string; resolution?: string } {
@@ -158,7 +127,7 @@ function pickCompletedProfilePair(
   return undefined;
 }
 
-/** Convert common MCP pixel sizes (e.g. `1024x1024`, `1920x1080`, `1080×1920`) to the live catalog's image profile shape without silent cropping. */
+/** Only the selected operation’s published aliases can translate an explicit pixel size. */
 export function normalizeImagePixelSize(
   model: Model,
   parameters: Record<string, unknown>,
@@ -180,21 +149,7 @@ export function normalizeImagePixelSize(
     return { ...rest, aspect_ratio: alias.aspect_ratio, resolution: alias.resolution };
   }
 
-  const matchedRatio = matchSupportedAspectRatio(envelope.profiles, parsed);
-  if (!matchedRatio) return parameters;
-
-  const matching = envelope.profiles.filter((entry) => entry.aspect_ratio === matchedRatio);
-  const estimated = Math.max(parsed.width, parsed.height) >= 3000 ? '4K' : Math.max(parsed.width, parsed.height) >= 1800 ? '2K' : '1K';
-  const modelDefaultRes = nonEmptyString(model.defaults?.resolution);
-  const chosen =
-    matching.find((entry) => entry.resolution === estimated) ??
-    (envelope.defaultProfile ? matching.find((entry) => entry.resolution === envelope.defaultProfile!.resolution) : undefined) ??
-    (modelDefaultRes ? matching.find((entry) => entry.resolution === modelDefaultRes) : undefined) ??
-    matching[0];
-  if (!chosen) return parameters;
-
-  const { size: _size, ...rest } = parameters;
-  return { ...rest, aspect_ratio: chosen.aspect_ratio, resolution: chosen.resolution };
+  return parameters;
 }
 
 /** Complete a half-specified `aspect_ratio`/`resolution` or `output: { aspect_ratio | resolution }` from the live model catalog defaults. */
@@ -247,4 +202,56 @@ export function normalizeImageParameters(
   hasInputs = false,
 ): Record<string, unknown> {
   return completeImageOutputProfile(model, normalizeImagePixelSize(model, parameters, hasInputs), hasInputs);
+}
+
+function buildImageWireParameters(parameters: Record<string, unknown>, allowPartial: boolean): Record<string, unknown> {
+  const hasRatio = parameters.aspect_ratio !== undefined;
+  const hasResolution = parameters.resolution !== undefined;
+  if (!hasRatio && !hasResolution) return parameters;
+  if (parameters.size !== undefined) {
+    throw new GatewayError('invalid_request', 'Cannot combine size with aspect_ratio or resolution.', {
+      status: 400,
+    });
+  }
+  if (parameters.output !== undefined) {
+    throw new GatewayError('invalid_request', 'Cannot combine output with aspect_ratio or resolution.', {
+      status: 400,
+    });
+  }
+  // AMR resolves a top-level resolution against both flat sizes and output
+  // profiles. An output object would incorrectly require a published profile.
+  if (allowPartial && hasResolution && !hasRatio) return parameters;
+  if (!allowPartial && (
+    typeof parameters.aspect_ratio !== 'string' ||
+    !parameters.aspect_ratio.trim() ||
+    typeof parameters.resolution !== 'string' ||
+    !parameters.resolution.trim()
+  )) {
+    throw new GatewayError(
+      'invalid_request',
+      'OpenDesign Cloud image requests require both aspect_ratio and resolution together, or an explicit output object.',
+      { status: 400 },
+    );
+  }
+  const { aspect_ratio, resolution, ...rest } = parameters;
+  return { ...rest, output: { ...(hasRatio && { aspect_ratio }), ...(hasResolution && { resolution }) } };
+}
+
+export function buildImageSubmitRequest(
+  input: GatewaySubmitInput,
+  resolved: Record<string, unknown>,
+  allowPartial: boolean,
+): { endpoint: '/images/edits' | '/images/generations'; payload: Record<string, unknown> } {
+  const wireParams = buildImageWireParameters(resolved, allowPartial);
+  const imageIds = input.inputs.map((entry) => entry.remoteAssetId);
+  const isEdit =
+    imageIds.length > 0 || (Array.isArray(resolved.images) && resolved.images.length > 0);
+  const endpoint = isEdit ? '/images/edits' : '/images/generations';
+  const payload = {
+    ...wireParams,
+    model: input.modelId,
+    prompt: input.prompt,
+    ...(imageIds.length > 0 ? { images: imageIds } : {}),
+  };
+  return { endpoint, payload };
 }

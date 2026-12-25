@@ -522,6 +522,7 @@ export function runMediaGenerationPreflight(input: {
   readonly resolvedRefs: readonly { role?: string }[];
   readonly requireSignupGrant?: boolean;
   readonly signupGrantModelIds?: readonly string[];
+  readonly preserveExplicitParameters?: boolean;
   readonly signup?: { rule: SignupGrantModel; consoleUrl: string };
   readonly tracking?: PreflightTrackingContext;
 }): Record<string, unknown> {
@@ -565,6 +566,8 @@ export function runMediaGenerationPreflight(input: {
       }
       parameters = eligible;
     }
+    // Keep local validation and funding restrictions, but leave defaults to the SDK.
+    const preserveExplicit = input.preserveExplicitParameters && !input.signup;
     const isProfileDependentUnmatchedImage =
       modelForValidation.modality === 'image'
       && !matchedCatalogModel
@@ -574,7 +577,7 @@ export function runMediaGenerationPreflight(input: {
       && !/^(?:gpt-image-2\.6-|seedream-5\.(?:0(?:-(?:flash|pro))?|5)$)/.test(modelForValidation.modelId);
     if (isProfileDependentUnmatchedImage) {
       assertOpenDesignMediaRequestParameters(modelForValidation, parameters, prompt);
-      return parameters;
+      return preserveExplicit ? input.parameters : parameters;
     }
     const normalizedParameters = completeImageOutputProfile(modelForValidation, parameters, hasInputRefs);
     validateImageProfileWithGuidance({
@@ -587,7 +590,7 @@ export function runMediaGenerationPreflight(input: {
     const resolvedParams = resolveGenerationParameters(modelForValidation, normalizedParameters, resolvedRefs);
     validateGenerationOptions(modelForValidation, resolvedParams, hasInputRefs);
     assertOpenDesignMediaRequestParameters(modelForValidation, resolvedParams, prompt);
-    return normalizedParameters;
+    return preserveExplicit ? input.parameters : normalizedParameters;
   } catch (error) {
     emitPreflightFailure(tracking, error);
     if (isCloudError(error)) throw error;
@@ -608,4 +611,19 @@ export function runMediaGenerationPreflight(input: {
       },
     );
   }
+}
+
+export function splitCloudModelIdentity(rawModel: string): { modelProvider: string; modelId: string } {
+  const trimmed = rawModel.trim();
+  const colonIndex = trimmed.indexOf(':');
+  if (colonIndex > 0 && colonIndex < trimmed.length - 1) {
+    return {
+      modelProvider: trimmed.slice(0, colonIndex).trim().toLowerCase(),
+      modelId: trimmed.slice(colonIndex + 1).trim(),
+    };
+  }
+  return {
+    modelProvider: 'opendesign',
+    modelId: trimmed,
+  };
 }
