@@ -45,12 +45,8 @@ export interface EntitlementModalRequest {
   preferPopup?: boolean;
   /** True only when the caller actually saved the user's prompt draft to resume after sign-in. */
   draftPreserved?: boolean;
-  /**
-   * Optional pending draft saved to `sessionStorage` ONLY if popup sign-in is blocked
-   * and falls back to full-page OIDC redirect. Keeps `WorkspaceFrame` auto-resume from
-   * double-replaying or racing with an in-flight popup attempt.
-   */
-  pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
+  /** Save only on confirmed sign-in or redirect, never just because the prompt opened. */
+  pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'> & { idempotencyKey?: string };
   /** Persist caller-owned state only when a full-page sign-in is unavoidable. */
   onBeforeAuthRedirect?: () => void;
   /** Called in place after popup sign-in refreshes the session, before closing the modal. */

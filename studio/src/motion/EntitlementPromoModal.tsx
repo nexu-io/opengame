@@ -7,7 +7,6 @@ import { useV2RouteContext } from '../router/V2RouteContext';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
 import { hostedPopupApi } from '../utils/hostedPopup';
 import { isDesktopApp } from '../utils/platformHost';
-import type { AuthPendingDraft } from './authRecoveryStore';
 import { newCampaignEntryId } from './campaignAttribution';
 import {
   delegateUpgradeToMonetizationGate,
@@ -20,6 +19,7 @@ import type {
   EntitlementAttributionContext,
   EntitlementHookId,
   EntitlementModalMode,
+  EntitlementModalRequest,
 } from './entitlementModalBus';
 import { trackV2ElementClicked } from './trackingV2';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
@@ -34,7 +34,7 @@ export interface EntitlementPromoModalProps {
   returnTo?: string;
   preferPopup?: boolean;
   draftPreserved?: boolean;
-  pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
+  pendingRedirectDraft?: EntitlementModalRequest['pendingRedirectDraft'];
   onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
   /** Offer an opening action for manual confirmation in the originating page. */

@@ -68,7 +68,7 @@ function isGameInteraction(pending: EntitlementPromoModalProps['pendingRedirectD
 function preserveDraft(props: EntitlementPromoModalProps, returnTo: string, savePending = !isGameInteraction(props.pendingRedirectDraft)) {
   clearGuestStudioAutoSubmit();
   const pending = props.pendingRedirectDraft;
-  if (pending && savePending) saveAuthPendingDraft({ ...pending, returnTo, autoResume: false });
+  if (pending && pending.action !== 'open_template_project' && savePending) saveAuthPendingDraft({ ...pending, returnTo, autoResume: false });
   props.onBeforeAuthRedirect?.();
   const draft = readAuthPendingDraft();
   if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
@@ -264,6 +264,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     };
   }, [attemptVersion, props.open, props.hookId, entryId, props.attribution?.studioId, props.attribution?.workType, returnTo]);
 
+  const pendingOpen = props.pendingRedirectDraft?.action === 'open_template_project' ? props.pendingRedirectDraft : null;
   const saveInteraction = () => {
     const pending = props.pendingRedirectDraft;
     const saved = readAuthPendingDraft();
@@ -309,6 +310,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     // Restore only explicit game clicks on a full-page redirect, without replacing
     // a saved authoring draft. In that case the player can repeat the click on return.
     saveInteraction();
+    if (pendingOpen) saveAuthPendingDraft({ ...pendingOpen, returnTo, autoResume: true });
     // The hosted login route independently invalidates the embedded and One Tap attempts.
     window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
   };
@@ -321,6 +323,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (closed.current || committed.current) return;
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
     committed.current = true;
+    if (pendingOpen) saveAuthPendingDraft({ ...pendingOpen, returnTo, autoResume: true });
     if (activeId.current) void request('finish', {}, activeId.current).catch(() => undefined);
     const googleFinished = completeGoogleAttempt('finish', googleChallenge.current);
     // A Google sign-in may restore the AMR browser session only after the account was confirmed.

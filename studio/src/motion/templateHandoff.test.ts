@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { motionApi } from './useWorkspace';
 import { TemplatePreparationBlockedError, findPreparedTemplate, prepareTemplateProject, preparedTemplateProjects, pendingTemplateProjects, rememberTemplateRequest, forgetTemplateRequest, templateHandoffPrompt, templateHandoffEnabled } from './templateHandoff';
 
@@ -149,4 +150,12 @@ it('points cloud streamable-http template handoff instructions to /install.md in
   expect(en).toContain('remove the legacy local registration');
   expect(en).not.toContain('github.com/nexu-io/openmotion');
   expect(en).not.toContain('/mcp-setup');
+});
+
+it.each([undefined, '', '  '])('removes a prepared record with invalid project ID %j without losing valid siblings', projectId => {
+  const key = 'motion.template-handoff.results';
+  const valid = { projectId: 'existing', templateId: template.id, requestId: 'request', sessionId: 'session', title: 'Saved' };
+  safeSessionStorage()!.setItem(key, JSON.stringify([{ ...valid, projectId }, valid]));
+  expect(preparedTemplateProjects()).toEqual([valid]);
+  expect(JSON.parse(safeSessionStorage()!.getItem(key)!)).toEqual([valid]);
 });

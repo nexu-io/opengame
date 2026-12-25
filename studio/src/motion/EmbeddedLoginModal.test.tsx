@@ -581,3 +581,27 @@ it('asks the browser to pan when only the visual viewport shrinks and the dialog
   expect(reveal).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(field);
 });
+
+it.each(['email', 'hosted'])('preserves a confirmed prepared project through %s sign-in', async method => {
+  const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  const pendingRedirectDraft = {
+    action: 'open_template_project' as const, projectId: 'prepared', templateId: 'template', idempotencyKey: 'request',
+  };
+  try {
+    await render({ pendingRedirectDraft, returnTo: '/explore?template=template' });
+    expect(readAuthPendingDraft()).toBeNull();
+    if (method === 'email') {
+      await fill('email', 'fixture@example.test');
+      await submit();
+      await fill('password', 'fixture-password');
+      await submit();
+      expect(confirmed).toHaveBeenCalledOnce();
+    } else {
+      await act(async () => { [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Continue on OpenDesign'))!.click(); });
+      expect(assign).toHaveBeenCalledOnce();
+    }
+    expect(readAuthPendingDraft()).toMatchObject({ ...pendingRedirectDraft, autoResume: true });
+  } finally {
+    assign.mockRestore();
+  }
+});

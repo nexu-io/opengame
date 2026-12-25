@@ -517,18 +517,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     const draftOnly = isHomeBriefDraftAction(intent.action);
     // Opening existing work is not generation; only creation actions report `studio_generate`.
     const hookId: EntitlementHookId = intent.hookId
-      ?? (intent.action === 'use_template' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
+      ?? (intent.action === 'use_template' || intent.action === 'open_template_project' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
     const persistDraft = () => saveAuthPendingDraft({
-      action: intent.action,
-      templateId: intent.templateId,
-      instruction: intent.instruction,
-      idempotencyKey: intent.idempotencyKey,
+      ...intent,
       returnTo,
       autoResume: !draftOnly,
     });
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
       // Home Send saves text only when sign-in starts. Opening clicks stay in this dialog.
-      const manual = hostedPopupApi && (intent.action === 'open_editor' || intent.action === 'use_template');
+      const prepared = intent.action === 'open_template_project';
+      const manual = hostedPopupApi && (prepared || intent.action === 'open_editor' || intent.action === 'use_template');
       const offerOpening = async () => {
         if (!matchesAuthReturnPath(returnTo)) return;
         const epoch = getPrivateStorageEpoch();
@@ -541,15 +539,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         const target = parent.pathname + parent.search + parent.hash;
         if (!isCurrentPrivateStorageEpoch(epoch) || !matchesAuthReturnPath(target)) return;
         setOpening({ epoch, draft: {
-          action: intent.action, templateId: intent.templateId, returnTo: target,
+          action: intent.action, templateId: intent.templateId, projectId: intent.projectId, returnTo: target,
           idempotencyKey: intent.idempotencyKey ?? crypto.randomUUID(), savedAt: Date.now(),
         } });
       };
-      if (!draftOnly && !manual) persistDraft();
+      if (!draftOnly && !manual && !prepared) persistDraft();
       openEntitlementModal({
         mode: 'guest', hookId, returnTo,
         ...(intent.entryId ? { entryId: intent.entryId } : {}),
         ...(intent.signInClickTracked ? { signInClickTracked: true } : {}),
+        ...(prepared && !manual ? { pendingRedirectDraft: intent } : {}),
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
         ...(manual ? { onOfferContinue: offerOpening } : {}),
       });
@@ -563,6 +562,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       window.location.assign(loginUrl);
     }
   }, [cloudWeb]);
+  const openingRef = useRef(opening);
+  useLayoutEffect(() => { openingRef.current = opening; }, [opening]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
     // Home drafts are restored by the original composer, never replayed.
     if (isHomeBriefDraftAction(draft.action)) return false;
@@ -609,6 +610,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       }
     }
     if (!matchesAuthReturnPath(draft.returnTo)) return false;
+    if (draft.action === 'open_template_project') {
+      const offer = openingRef.current;
+      const isCurrentOpening = offer?.draft === draft ? () => openingRef.current === offer && isCurrentPrivateStorageEpoch(offer.epoch) : undefined;
+      return draft.projectId ? workspace.open('projects', draft.projectId, { draft, isCurrentOpening }) : false;
+    }
     if (draft.action === 'use_template' && draft.templateId) {
       return sessionId
         ? workspace.createArtifact(sessionId, draft.templateId, draft.idempotencyKey)
@@ -698,16 +704,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         const retryReturnTo = readWorkspacePage(location.search, location.hash, location.pathname).template
           ? workspacePageHref(location.href, { template: null })
           : latest.returnTo;
-        saveAuthPendingDraft({
-          action: latest.action,
-          returnTo: retryReturnTo,
-          idempotencyKey: latest.idempotencyKey,
-          templateId: latest.templateId,
-          instruction: latest.instruction,
-          projectId: latest.projectId,
-          homeDraftSnapshot: latest.homeDraftSnapshot,
-          autoResume: false,
-        });
+        saveAuthPendingDraft({ ...latest, returnTo: retryReturnTo, autoResume: false });
         // The template detail is a modal dialog that makes the Continue prompt behind it inert.
         if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
@@ -1178,8 +1175,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     libraryBusy,
     switchingDisabled,
     guestMode,
-    onGuestTemplateSignIn: (templateId: string, requestId: string) =>
-      startGuestSignIn({ action: 'use_template', templateId, idempotencyKey: requestId }),
+    onGuestTemplateSignIn: (templateId: string, requestId: string, projectId?: string) =>
+      startGuestSignIn({ action: projectId === undefined ? 'use_template' : 'open_template_project', templateId, projectId, idempotencyKey: requestId }),
     workspaceError: guestMode && workspace.errorSource === 'connection' ? '' : workspace.error,
     cardPreview,
     libraryTrigger,

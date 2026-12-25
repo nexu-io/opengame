@@ -19,7 +19,7 @@ export type OverlayLayerProps = {
   libraryBusy: boolean;
   switchingDisabled: boolean;
   guestMode?: boolean;
-  onGuestTemplateSignIn?: (templateId: string, requestId: string) => void;
+  onGuestTemplateSignIn?: (templateId: string, requestId: string, projectId?: string) => void;
   workspaceError: string;
   cardPreview: RefObject<{ template: GalleryTemplate; locale: string } | null>;
   libraryTrigger: RefObject<HTMLElement | null>;
