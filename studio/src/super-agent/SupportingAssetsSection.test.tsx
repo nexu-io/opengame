@@ -544,6 +544,42 @@ describe('SupportingAssetsSection component', () => {
     }
   });
 
+  it('waits for a readable workspace image before enabling live preview and download', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const renderVersion = async (version: string) => {
+      const job: SuperAgentLiveMediaJob = {
+        id: 'hero-job', modality: 'image', capabilityId: 'image.edit', title: 'Hero',
+        state: 'completed', startedAt: 1000, updatedAt: 2000,
+        previewUrl: `/cloud-api/super-agent/file-content?rootKey=workspace%3Achat-1&path=hero.png&raw=1&v=${version}`,
+      };
+      await act(async () => {
+        root!.render(
+          <I18nProvider initialLocale="en">
+            <LiveMediaShelf jobs={[job]} artifacts={[]} onOpenArtifactId={vi.fn()} />
+          </I18nProvider>,
+        );
+      });
+      await flush();
+    };
+    const actions = () => Array.from(container!.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Preview: Hero"], button[aria-label="Download"]',
+    )).map(button => button.disabled);
+    const thumbnail = () => container!.querySelector<HTMLImageElement>('.om-sa-visual-card-img')!;
+    await renderVersion('pending');
+    expect(actions()).toEqual([true, true]);
+    await act(async () => { thumbnail().dispatchEvent(new Event('error')); });
+    expect(actions()).toEqual([true, true]);
+    expect(container.textContent).toContain('Saving asset…');
+    await renderVersion('committed');
+    expect(actions()).toEqual([true, true]);
+    await act(async () => { thumbnail().dispatchEvent(new Event('load')); });
+    expect(actions()).toEqual([false, false]);
+    await renderVersion('next');
+    expect(actions()).toEqual([true, true]);
+  });
+
   it('recovers a failed visual thumbnail when the artifact URL updates to a post-commit version (OPEND-6755)', async () => {
     const baseArtifact: SuperAgentArtifact = {
       id: 'pilot-asset:chat-1:assets/star.png',

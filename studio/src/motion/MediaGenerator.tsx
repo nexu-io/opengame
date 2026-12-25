@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
+import { isModelRunnableOnProvider, requiresImageSignupGrant } from '../../../shared/gateway';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
 import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
 import { peekCachedGateway } from './gatewayCache';
@@ -142,7 +143,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const choices = data?.models.filter(m => m.modality === mediaKind && (!editing || m.supportsImageReference) && (kind !== 'voice' || m.mode === 'text-to-speech') && (kind !== 'music' || m.mode !== 'text-to-speech')) ?? [];
   const available = (model: Model) => {
     const provider = data?.status.providers.find(p => p.id === model.provider);
-    return Boolean(provider?.available && provider.mediaEntitlement !== 'not-included');
+    if (model.modality !== 'image') return Boolean(provider?.available && provider.mediaEntitlement !== 'not-included');
+    // Timeline edits use project paths and cannot pin a workspace signup grant.
+    return Boolean(provider && isModelRunnableOnProvider(model, [provider]) && !requiresImageSignupGrant(model, provider));
   };
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
@@ -174,7 +177,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const selectedProvider = model ? data?.status.providers.find(p => p.id === model.provider) : undefined;
   const accountNotIncluded = Boolean(
     selectedProvider
-      ? selectedProvider.id === 'account' && selectedProvider.available && selectedProvider.mediaEntitlement === 'not-included'
+      ? selectedProvider.id === 'account' && selectedProvider.available && selectedProvider.mediaEntitlement === 'not-included' && model && !available(model)
       : !choices.some(available) && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
@@ -187,7 +190,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       });
       return;
     }
-    if (!model) return;
+    if (!model || (model.modality === 'image' && !available(model))) return;
     setBusy(true); setError('');
     try {
       const submitEpoch = getPrivateCacheEpoch();
@@ -237,6 +240,11 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   }
   submitRef.current = submit;
   async function retryFailedJob(failedJob: GenerationJob) {
+    if (failedJob.modality === 'image' && failedJob.model.provider === 'opendesign'
+      && data?.status.providers.some(provider => provider.id === 'opendesign' && provider.mediaEntitlement !== undefined)) {
+      const current = data.models.find(item => item.id === failedJob.model.id);
+      if (!current || !available(current)) throw new Error(t('Unavailable'));
+    }
     const accountEpoch = getPrivateCacheEpoch();
     const hasRef = Boolean(failedJob.reference?.path);
     const retryParameters = await resolveRetryVideoParameters({

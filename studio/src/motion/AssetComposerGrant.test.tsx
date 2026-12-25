@@ -60,7 +60,7 @@ const hostedSignupOffer = {
   }],
 };
 
-it('uses the hosted public offer for one sign-in action and saves the entered draft', async () => {
+it.each([true, false])('uses the hosted public offer for one sign-in action and saves the draft (preview %s)', async guestPreview => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { subscribeEntitlementModal } = await import('./entitlementModalBus');
@@ -77,8 +77,15 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
     path === 'account/signup-grant-usage' ? hostedSignupOffer : { state: 'signed-out' });
   try {
     await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
-      destination, guestPreview: true, remember, chooseModel: vi.fn(), catalog: {
-        catalog: { mode: 'opendesign', models: [], status: { routes: {}, providers: [], capabilities: [], agents: [] } },
+      destination, guestPreview, remember, chooseModel: vi.fn(), catalog: {
+        catalog: {
+          mode: 'opendesign',
+          models: guestPreview ? [] : [{
+            id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
+            label: 'signup-image', modality: 'image', mode: 'text-to-image', source: 'live',
+          }],
+          status: { routes: {}, providers: guestPreview ? [] : [{ ...unifiedCloudProvider, mediaEntitlement: 'unknown' }], capabilities: [], agents: [] },
+        },
         failed: false, retry: vi.fn(),
       },
     }} />));
@@ -107,6 +114,8 @@ it('uses the hosted public offer for one sign-in action and saves the entered dr
 
 it.each([
   ['0.005', 'active', false, false, true],
+  ['0.005', 'active', false, false, true, null, '15', false, false, true],
+  ['0.005', 'active', true, false, true, null, '0', false, true],
   ['0.03', 'active', false, false],
   ['0.005', 'active', true, false],
   ['0.005', 'active', true, true],
@@ -118,13 +127,14 @@ it.each([
   ['0', 'ineligible', false, false, false, null, '30.38', true],
   ['0', 'exhausted', false, false, false, null, '15', true],
   ['0.005', 'active', false, false, false, '2000-01-01T00:00:00Z'],
-] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false) => {
+] as const)('uses the hosted signup policy for %s, %s (warning %s, locked settings %s)', async (balanceUsd, status, showWarning, checkLocks, withReference = false, expiresAt = null, wallet = balanceUsd, ordinaryAccess = false, referenceGrant = false, legacyPaid = false) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { generationOptions } = await import('../../../shared/generation-options');
   const base: Model = {
     id: 'opendesign:signup-image', provider: 'opendesign', modelId: 'signup-image',
-    label: 'Configured image', source: 'live', supportsImageReference: true, maxInputImages: 1, modality: 'image', mode: 'text-to-image',
+    label: 'Configured image', source: 'live', modality: 'image', mode: 'text-to-image',
+    ...(referenceGrant ? { supportsImageReference: false, supportsSignupGrantReference: true } : { supportsImageReference: true, maxInputImages: 1 }),
     nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'high' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1536x1024' } },
   };
   const live = { ...base, generationOptions: generationOptions(base) };
@@ -135,7 +145,11 @@ it.each([
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   // A workspace that never received a grant has no personal model catalog.
-  const offer = status === 'ineligible' ? { enabled: true, defaultImageModelId: null, models: [] } : hostedSignupOffer;
+  const offer = status === 'ineligible' ? { enabled: true, defaultImageModelId: null, models: [] } : referenceGrant
+    ? { ...hostedSignupOffer, models: hostedSignupOffer.models.map(model => ({
+      ...model, textToImage: false, imageToImage: true, maxInputImages: 1, maxOutputImages: 1,
+    })) }
+    : hostedSignupOffer;
   gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'hosted-trial-user' }, billing: {
     plan: 'free', balanceUsd: wallet, hasBalance: Number(wallet) > 0,
     signupGrantUsage: { ...offer, status, balanceUsd, expiresAt },
@@ -147,14 +161,15 @@ it.each([
         catalog: { mode: 'opendesign', models: active || ordinaryAccess ? [live] : [], status: {
           routes: {}, providers: [{
             ...unifiedCloudProvider, available: active || ordinaryAccess || status === 'ineligible',
-            mediaEntitlement: withReference || ordinaryAccess ? 'included' : 'not-included',
+            mediaEntitlement: (withReference && !referenceGrant && !legacyPaid) || ordinaryAccess ? 'included' : 'not-included',
+            ...(legacyPaid ? { entitledModelIds: [base.id] } : {}),
             ...(status === 'ineligible' && !ordinaryAccess ? { signupGrantState: 'none' as const, entitledModelIds: [] } : {}),
           }], capabilities: [], agents: [],
         } }, failed: false, retry: vi.fn(),
       },
     }} />));
     expect(Boolean(container.querySelector('[data-testid="trial-low-upgrade-bar"]'))).toBe(showWarning);
-    expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(active && !withReference);
+    expect(Boolean(container.querySelector('[data-testid="picker-free-badge"]'))).toBe(active && (!withReference || referenceGrant));
     if (checkLocks) {
       const modelPicker = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
       await act(async () => modelPicker.click());
@@ -181,6 +196,12 @@ it.each([
     if (ordinaryAccess) {
       expect(generate).toHaveBeenCalledTimes(1);
       expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+      expect(open).not.toHaveBeenCalled();
+    } else if (referenceGrant) {
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        model: base.id, requireSignupGrant: true, references: [{ assetId: 'input', versionId: 'v1' }],
+        parameters: expect.objectContaining({ quality: 'medium', size: '1024x1024' }),
+      }));
       expect(open).not.toHaveBeenCalled();
     } else if (withReference) {
       expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -424,20 +445,26 @@ it.each([
 it.each([
   ['opengame', 'go', true],
   ['opengame', 'plus', false],
+  ['opengame', 'pro', false],
+  ['opengame', 'max', false],
+  ['opengame', 'ultra', false],
   ['openmotion', 'go', false],
 ] as const)('preserves the live route in a partial %s %s catalog', async (product, plan, supplement) => {
   const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
   const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
   const { mediaEditorDestination } = await import('./creativeStudios');
   const { guestMediaCatalog } = await import('./guestMediaCatalog');
-  const live: Model = { ...guestMediaCatalog.models.find(item => item.modality === 'image' && item.mode === 'text-to-image')!, source: 'live' };
+  const live: Model = { ...guestMediaCatalog.models.find(item => item.modality === 'image' && item.mode === 'text-to-image')!, source: 'live', imageAccess: 'catalog' };
   const provider: ProviderState = {
     ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'go' ? 'not-included' : 'included', entitledModelIds: [live.id],
   };
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', product);
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
-  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'partial' }, billing: { plan } });
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'partial' }, billing: {
+    plan, signupGrantUsage: provider.mediaEntitlement === 'included'
+      ? { ...hostedSignupOffer, status: 'active', balanceUsd: '1', expiresAt: null } : undefined,
+  } });
   try {
     const models = [live];
     await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', prompt: 'Sunset', references: [] }} studio={{
@@ -492,4 +519,63 @@ it.each(['free', 'go', 'pro'] as const)('keeps the Seedance 2.6 ratio for one re
     setCachedCloudDisklessMode(null);
     resetAccountSummaryCacheForTest();
   }
+});
+
+it('uses the account model override when a user re-clicks a preselected locked 2K option', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  closeMonetizationGate();
+
+  const gptImage2Base: Model = {
+    id: 'account:gpt-image-2',
+    provider: 'account',
+    modelId: 'gpt-image-2',
+    label: 'GPT Image 2',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    nativeOptions: {
+      profiles: {
+        generations: {
+          profiles: [
+            { aspect_ratio: '16:9', resolution: '2k' },
+            { aspect_ratio: '1:1', resolution: '1k' },
+            { aspect_ratio: '1:1', resolution: '2k' },
+          ],
+          default: { aspect_ratio: '16:9', resolution: '2k' },
+        },
+      },
+    },
+  };
+  const gptImage2: Model = { ...gptImage2Base, generationOptions: generationOptions(gptImage2Base) };
+  const plusCatalog = {
+    models: [gptImage2],
+    status: {
+      routes: { image: gptImage2.id },
+      providers: [{ id: 'account', label: 'OpenDesign', available: true, plan: 'plus', mediaEntitlement: 'included' as const, imageResolutionLimits: { default: '4K' as const, models: { 'gpt-image-2': '1K' as const } } }],
+    },
+  };
+
+  await act(async () => root.render(<AssetComposer
+    {...props}
+    draft={{ modality: 'image', model: gptImage2.id, prompt: 'Porcelain cup', references: [] }}
+    studio={{
+      catalog: { catalog: plusCatalog, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(),
+      remember: vi.fn(),
+      destination: mediaEditorDestination('text-to-image'),
+    }}
+  />));
+
+  await openImageSettings();
+  const locked2k = imageOptions('Resolution').find(el => el.textContent?.includes('2K'))!;
+  expect(locked2k).toBeTruthy();
+  expect(locked2k.dataset.locked).toBe('true');
+  await act(async () => locked2k.click());
+
+  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'resolution', resolutionLabel: '2K' });
+  expect(document.querySelector('.om-image-settings-popover')).toBeNull();
+  expect(generate).not.toHaveBeenCalled();
+  closeMonetizationGate();
 });

@@ -5,8 +5,7 @@ import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
 import { getPrivateSwrIdentity } from './swrCache';
-import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL } from '../../../shared/signup-grant';
-import { signupGrantImageModel, signupImageParameters } from '../../../shared/signup-grant';
+import { NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantImageModel, signupImageParameters } from '../../../shared/signup-grant';
 import { useCreationModels } from './useCreationModels';
 import { Button } from 'open-design-ui-studio/button';
 import * as tracking from './pageTracking';
@@ -39,6 +38,9 @@ import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
+import { exceedsResolutionCap, imageResolutionCap } from './imageResolution';
+import { nanoBananaAvailabilityMessage } from './nanoBananaHubNotice';
+import { imageResolutionCapForModel } from '../../../shared/image-resolution-cap';
 import { startSignupGrantLogin } from './accountLogin';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds, creationIcons } from './AssetCreationVisuals';
@@ -62,7 +64,7 @@ import { imageFeaturePrompt, imageFeatures, relightControls, type RelightChoices
 import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../../../shared/video-features';
 import { AssetChoice } from './AssetChoice';
 import { attachableReferenceLimit } from './creationModels';
-import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
+import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, providerDisplayName } from './imageMenuModels';
 import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
@@ -215,33 +217,24 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   // The catalog can arrive before the account summary. Keep preview rows tied to
   // the same executable set as submission, including live signup grants.
   const lockedPreview = previewCatalog && !selected ? preferred : undefined;
-  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
+  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && nb3Provider.mediaEntitlement !== 'included');
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
   const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const grantState = nb3Provider?.signupGrantState === 'active' && Date.parse(nb3Provider.signupGrantExpiresAt ?? '') <= Date.now()
     ? 'expired' : nb3Provider?.signupGrantState;
   const giftDoesNotCoverLite = grantState === 'active' && nb3Provider?.signupGrantCoversLite === false;
-  const refreshGift = nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted');
-  const nb3WithoutGiftStatus = Boolean(selected && (nb3Hub || nb3Model) && grantState === 'unknown');
+  const refreshGift = grantState === 'none' || grantState === 'expired' || grantState === 'exhausted';
+  const uncertainFunding = selected?.provider === 'opendesign' && selected.modality === 'image'
+    && (grantState === 'unknown' || account?.billingUnavailable || nb3Provider?.mediaEntitlement === 'unknown');
   const nb3LiteCatalogUnavailable = nb3Blocked && grantState === 'unknown'
     && (modelId ?? preferred?.id) !== `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3GrantMessage = nb3Blocked && !nb3FlagshipLocked
-    ? nb3LiteCatalogUnavailable
-      ? 'Nano Banana 3 Lite is not currently available for this workspace.'
-      : nb3Provider?.plan === 'go' || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`
-        ? 'Nano Banana 3 is not currently available for this workspace. Sync models and try again.'
-        : grantState === 'expired'
-          ? 'Your signup gift has expired.'
-          : grantState === 'exhausted' || grantState === 'none'
-            ? 'No active signup gift remains.'
-            : giftDoesNotCoverLite ? 'This signup gift does not cover Nano Banana 3 Lite.'
-            : 'Nano Banana 3 Lite is not currently available for this workspace. Sync models and try again.'
-    : undefined;
-  const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
+    ? nanoBananaAvailabilityMessage(grantState, nb3LiteCatalogUnavailable, giftDoesNotCoverLite) : undefined;
+  const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && selected?.imageAccess !== 'catalog' && grantState === 'active');
   const {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+    currentGrantModel, grantLimit, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+    grant, activeGrant, account, model: selected ?? preferred, referenceCount: draft.references.length, available, locale, trackingPage, effectiveStudioId, onError,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
   const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
@@ -263,16 +256,20 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       : !available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
   const accountPlan = selected?.provider === 'account' ? preferredProvider?.plan?.trim().toLowerCase() : undefined;
-  const highResLockedForPlan = Boolean(
-    selected?.provider === 'account'
+  const imageCap = currentGrantModel || selected?.modality !== 'image' ? undefined
+    : selected.provider === 'account' ? imageResolutionCapForModel(accountProvider?.imageResolutionLimits, selected.modelId)
+    : cloudWeb && unifiedCloudOnly && selected.provider === 'opendesign' ? imageResolutionCap(account, selected.modelId) : undefined;
+  const videoHighResLocked = Boolean(
+    selected?.modality === 'video' && selected.provider === 'account'
       && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
   );
-  const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
+  const isLockedHighRes = (value: string) => selected?.modality === 'image'
+    ? exceedsResolutionCap(value, imageCap) : videoHighResLocked && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const referenceModel = selected ?? lockedPreview;
-  const referenceLimit = Math.min(referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
+  const referenceLimit = Math.min(grantLimit, referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
   const maximumReferences = selected ? referenceLimit : 0;
-  const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
+  const attachableReferences = scene ? Math.min(grantLimit, attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities)) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
   const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
   const [videoMediaMode, setVideoMediaMode] = useState<'reference' | 'frames'>(() => {
@@ -367,6 +364,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const capabilityBlocked = Boolean(activeCapability && (activeCapability.status !== 'live' || !activeCapability.channels.gui));
   const minimumReferences = Math.max(
+    currentGrantModel?.textToImage === false ? 1 : 0,
     activeCapability?.input.minReferences ?? 0,
     featureRule?.minReferences ?? (scene && needsImage(scene) ? 1 : 0),
   );
@@ -448,7 +446,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
-    if (nb3FreeContext && !isModelRunnableOnProvider(selected, gateway?.status.providers ?? [])) {
+    if ((nb3FreeContext || selected.imageAccess === 'grant') && !isModelRunnableOnProvider(selected, gateway?.status.providers ?? [])) {
       void refreshAccount(true).then(() => notifyProvidersChanged());
       return;
     }
@@ -493,8 +491,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         throw new Error(t('One or more attached reference images are unavailable. Please re-attach and try again.'));
       }
       // Match MCP funding on the final request, including restored drafts and nested output resolution.
-      const coveredByGrant = currentGrantModel && !submittedReferences.length
-        && Boolean(signupImageParameters(currentGrantModel, submittedParameters, false));
+      const coveredByGrant = currentGrantModel && !draft.target
+        && Boolean(signupImageParameters(currentGrantModel, submittedParameters, false, submittedReferences.length));
       if (currentGrantModel && !coveredByGrant) {
         openGrantPricing('plan_locked');
         return;
@@ -692,7 +690,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   useEffect(() => {
     // A different model or uncertain gift funding requires explicit confirmation.
     const missingModel = !hostedGuest && modelId && gateway && !gateway.models.some(model => model.id === modelId);
-    if (autoSubmitDraftKey && active && (nb3WithoutGiftStatus || missingModel || (!hostedGuest && failed))) {
+    if (autoSubmitDraftKey && active && (uncertainFunding || missingModel || (!hostedGuest && failed))) {
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
       return;
     }
@@ -704,7 +702,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey, Date.now(), selected.id)) return;
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     void submitRef.current();
-  }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
+  }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, uncertainFunding, account?.state]);
   const showReferences = !scene && (maximumReferences > 0 || draft.references.length > 0);
   const referenceButton = (disabled = false) => <Button variant="ghost" size="sm" className="om-creation-reference"
     onClick={() => onReference()} disabled={disabled}><RiAddLine size={16} />{t('Reference asset')}</Button>;
@@ -945,7 +943,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           setSyncing(true);
           void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
         }}>{t(syncing ? 'Working…' : refreshGift ? 'Refresh account' : 'Sync models')}</Button>}
-        {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) &&
+        {(refreshGift || giftDoesNotCoverLite) &&
           <Button variant="ghost" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
       </div>}
     </div> : undefined;
@@ -1027,7 +1025,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }
     openBalanceGate({
       reason: 'plan_not_included',
-      requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
+      ...(lockedModel.modality !== 'image' ? { requiredPlan: 'plus' as const } : {}),
       pageName: trackingPage,
       studioId: effectiveStudioId,
       modality: draft.modality,
@@ -1041,8 +1039,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : gateway && !failed && (!cloudModelsUnavailable || previewCatalog || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
-      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
-      runnableModels={previewCatalog ? available : undefined}
+      accountPrompt={hostedGuest && draft.modality === 'image' ? 'sign-in' : accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
+      runnableModels={previewCatalog || (unifiedCloudOnly && !hostedGuest && draft.modality === 'image') ? available : undefined}
       onLockedModelClick={openLockedModel}
       popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>

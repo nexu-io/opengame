@@ -21,6 +21,7 @@ import {
 } from '../scenario/steps/MediaStepMonetization';
 import { ModelParameterPills } from './ModelParameterPills';
 import { DEFAULT_MODE_COMPOSER_OPTIONS, ModeComposerTopBar } from './ModeComposerControls';
+import { useComposerMonetizationGates } from './useComposerMonetizationGates';
 import { LiveMediaShelf } from './SupportingAssetsSection';
 
 const mocks = vi.hoisted(() => ({
@@ -294,7 +295,7 @@ describe('Super Agent P0 monetization gates', () => {
       trigger!.click();
     });
 
-    const lockBadge = document.querySelector('[data-testid="sa-model-picker-lock-pro"], [data-testid="sa-model-picker-lock-plus"]');
+    const lockBadge = document.querySelector('[data-testid="sa-model-picker-lock-upgrade"]');
     expect(lockBadge).not.toBeNull();
     expect(document.querySelector('.om-picker-yearend-footer')).toBeNull();
 
@@ -311,6 +312,46 @@ describe('Super Agent P0 monetization gates', () => {
     expect(gate?.kind).toBe('balance');
     expect(gate?.reason).toBe('plan_not_included');
     expect(gate?.hookId).toBe('model_picker_upgrade');
+  });
+
+  it('uses scoped image access and configured resolution caps independently of plan names', async () => {
+    const model: Model = { ...SAMPLE_IMAGE_MODELS[0]!, provider: 'opendesign', id: 'opendesign:custom', modelId: 'custom' };
+    const hosted = {
+      ...mocks.catalog.status.providers[0]!, id: 'opendesign', credentialSource: 'environment',
+      entitledModelIds: [model.id], signupGrantOnlyModelIds: [], mediaEntitlement: 'included',
+    } satisfies GatewayStatus['providers'][number];
+    function Probe({ provider }: { provider: GatewayStatus['providers'][number] }) {
+      const gates = useComposerMonetizationGates({ modeId: 'image', providers: [provider], openMenu: null, setOpenMenu: vi.fn() });
+      const image = provider.id === 'account' ? SAMPLE_IMAGE_MODELS[0]! : model;
+      const tier = gates.modelTierFor(image);
+      const locked = gates.isLockedHighResForModel(image);
+      return <div data-locked={tier.locked} data-2k={locked('2K')} data-4k={locked('4K')}>{tier.badge}</div>;
+    }
+    const check = async (provider: GatewayStatus['providers'][number], expected: boolean[]) => {
+      await act(async () => { root.render(<I18nProvider><Probe provider={provider} /></I18nProvider>); });
+      const row = container.querySelector('[data-locked]')!;
+      expect(['locked', '2k', '4k'].map(key => row.getAttribute('data-' + key) === 'true')).toEqual(expected);
+    };
+    mocks.account = { state: 'signed-in', plan: 'pro', imageResolutionLimits: { default: '1K', models: { custom: '2K' } } };
+    await check({ ...hosted }, [false, false, true]);
+    await check({ ...hosted, entitledModelIds: [] }, [true, false, true]);
+    const grant = { ...hosted, signupGrantOnlyModelIds: [model.id], signupGrantState: 'active' as const };
+    await check(grant, [false, false, false]);
+    expect(container.querySelector('[data-testid="sa-model-picker-free-badge"]')).not.toBeNull();
+    mocks.account.signupGrantUsage = {
+      enabled: true, status: 'active', balanceUsd: '1', expiresAt: null, defaultImageModelId: 'custom',
+      models: [{
+        publicModelId: 'custom', requestKind: 'image_generations', textToImage: false, imageToImage: true, maxInputImages: 1,
+        parameters: { size: { defaultValue: '1K', allowedValues: ['1K', '2k'] } },
+      }],
+    };
+    await check(grant, [false, false, true]);
+    mocks.account.imageResolutionLimits = { default: '4K' };
+    await check(grant, [false, false, true]);
+    await check({ ...hosted }, [false, false, false]);
+    await check({ ...grant, signupGrantExpiresAt: '2000-01-01T00:00:00Z' }, [true, false, false]);
+    await check({ ...hosted, credentialSource: 'stored', entitledModelIds: [] }, [false, false, false]);
+    await check({ ...mocks.catalog.status.providers[0]!, imageResolutionLimits: { default: '1K' } }, [false, true, true]);
   });
 
   it('mounts FailureCardGateButton on failed OpenDesign LiveMediaShelf cards and suppresses BYOK/unknown provider failures', async () => {
@@ -718,6 +759,11 @@ describe('Super Agent P0 monetization gates', () => {
       }),
     );
 
+    const originalProviders = mocks.catalog.status.providers;
+    mocks.catalog.status.providers = originalProviders.map(provider => ({
+      ...provider,
+      imageResolutionLimits: { default: '2K' },
+    }));
     try {
       // 1. FailureCardGateButton v2 view + click with paired entry_id and normalized studio ('ads' -> 'motion').
       const failedJob = {
@@ -835,6 +881,7 @@ describe('Super Agent P0 monetization gates', () => {
         },
       });
     } finally {
+      mocks.catalog.status.providers = originalProviders;
       resetTrackingV2ForTests();
       vi.unstubAllGlobals();
     }

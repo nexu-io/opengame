@@ -58,7 +58,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
 
   const [apps, setApps] = useState<WorkflowAppDefinition[]>([...BUILTIN_WORKFLOW_APPS]);
   const [bootstrap, setBootstrap] = useState<WorkflowAppBootstrapInfo | null>(null);
-  const models = useDramaAdModels(account, bootstrap?.modelPresets);
+  const models = useDramaAdModels(bootstrap?.modelPresets);
   const [runs, setRuns] = useState<WorkflowAppRunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
@@ -437,7 +437,7 @@ export function useWorkflowAppWorkbench(slug?: string | null) {
       showToast(t('Select at least one script with dialogue content.'));
       return;
     }
-    if (models.selectedImageModel && models.catalogProviders.length > 0 && !isModelRunnableOnProvider(models.selectedImageModel, models.catalogProviders)) {
+    if (models.selectedImageModel && models.catalogProviders.length > 0 && !models.liveImageModels.some(model => model.id === models.selectedImageModel?.id)) {
       models.openLockedModelGate(models.selectedImageModel, 'image');
       return;
     }

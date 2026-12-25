@@ -6,7 +6,6 @@ import {
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
 import { assetMediaUrl } from '../../../shared/asset-library';
-import { activeSignupGrant } from '../../../shared/signup-grant';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { buildAdsHeroHandoffPayload } from './adsHeroHandoff';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
@@ -473,11 +472,6 @@ export function ScenarioHub({
         }
 
         const isQuickHero = activeHeroChannel.id === 'quick-hero';
-        const activeGrant = cloudGuest ? undefined : activeSignupGrant(account?.signupGrantUsage);
-        const signupGrantImageModels = (activeGrant?.models ?? [])
-          .filter(model => model.requestKind === 'image_generations')
-          .map(model => model.modelId || model.publicModelId)
-          .filter((id): id is string => Boolean(id));
         const payload = buildAdsHeroHandoffPayload({
           scenarioDef,
           ensuredRun,
@@ -497,8 +491,9 @@ export function ScenarioHub({
           activeStyleLabel,
           activeStyleSub,
           isQuickHero,
-          signupGrantImageModels,
-          preferStarterGrantModels: !isPaidPlan || account?.hasBalance === false,
+          signupGrantUsage: !cloudGuest && (!isPaidPlan || account?.hasBalance === false)
+            ? account?.signupGrantUsage
+            : undefined,
           agentSelection: heroAgentSelectionRef.current ?? undefined,
           t,
         });

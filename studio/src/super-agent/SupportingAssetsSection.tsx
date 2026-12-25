@@ -22,13 +22,9 @@ import { ModelAssetPreview } from '../motion/ModelAssetPreview';
 import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
-import {
-  appendDownloadParam,
-  formatArtifactSubDetail,
-  safeFilenameSlug,
-  triggerFetchDownload,
-} from './ArtifactDeliverableCard';
+import { formatArtifactSubDetail } from './ArtifactDeliverableCard';
 import { LiveMediaFailureGateButton } from './LiveMediaFailureGateButton';
+import { useSupportingAssetDownload, useLiveWorkspaceImages } from './useSupportingAssetActions';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
 import {
@@ -119,13 +115,6 @@ function formatCompactTriangles(triangles?: number): string {
   if (typeof triangles !== 'number' || !Number.isFinite(triangles) || triangles <= 0) return '';
   if (triangles < 1000) return `${Math.round(triangles)}`;
   return `${(triangles / 1000).toFixed(triangles >= 100_000 ? 0 : 1)}k`;
-}
-
-function downloadExtFor(kind: SuperAgentArtifact['kind']): string {
-  if (kind === 'asset-video') return 'mp4';
-  if (kind === 'asset-audio') return 'mp3';
-  if (kind === 'asset-3d') return 'glb';
-  return 'png';
 }
 
 function inferAudioKindFromCapability(capabilityId?: string): AudioKind | undefined {
@@ -285,6 +274,7 @@ function HorizontalVisualRail({
 }
 
 type VisualAssetCardProps = {
+  onPendingImageLoad?: (url: string) => void;
   artifact: SuperAgentArtifact;
   mediaHeight: number;
   measuredDim?: { width: number; height: number };
@@ -295,6 +285,7 @@ type VisualAssetCardProps = {
 };
 
 function VisualAssetCard({
+  onPendingImageLoad,
   artifact,
   mediaHeight,
   measuredDim,
@@ -304,7 +295,7 @@ function VisualAssetCard({
   onOpenInAssets,
 }: VisualAssetCardProps) {
   const { t } = useI18n();
-  const [downloadBusy, setDownloadBusy] = useState(false);
+  const { downloadBusy, mediaDownloadUrl, handleDownload } = useSupportingAssetDownload(artifact, onNotify);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined');
@@ -315,7 +306,6 @@ function VisualAssetCard({
   const is3d = artifact.kind === 'asset-3d';
   const isVideo = artifact.kind === 'asset-video';
   const isImage = artifact.kind === 'asset-image';
-  const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
 
   useEffect(() => {
     if (!is3d || nearViewport) return;
@@ -379,6 +369,7 @@ function VisualAssetCard({
     }
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
+      if (posterSrc) onPendingImageLoad?.(posterSrc);
       setImgLoaded(true);
       if (isImage && !artifact.width && !artifact.height) {
         onMeasureDim?.(artifact.id, img.naturalWidth, img.naturalHeight);
@@ -386,23 +377,7 @@ function VisualAssetCard({
     } else if (srcChanged) {
       setImgLoaded(false);
     }
-  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc, rawPosterSrc]);
-
-  const handleDownload = async () => {
-    if (!mediaDownloadUrl || downloadBusy) return;
-    setDownloadBusy(true);
-    try {
-      const filename = await triggerFetchDownload(
-        mediaDownloadUrl,
-        `${safeFilenameSlug(artifact.title, artifact.id)}.${downloadExtFor(artifact.kind)}`,
-      );
-      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-    } finally {
-      setDownloadBusy(false);
-    }
-  };
+  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, onPendingImageLoad, posterSrc, rawPosterSrc]);
 
   const visualModality: 'image' | '3d' | 'video' = is3d ? '3d' : isVideo ? 'video' : 'image';
   const badge = visualBadgeSpec(visualModality, t);
@@ -423,7 +398,8 @@ function VisualAssetCard({
         type="button"
         className="om-sa-visual-card-trigger"
         aria-label={`${t('Preview')}: ${artifact.title}`}
-        title={tooltipText}
+        title={onPendingImageLoad ? t('Saving asset…') : tooltipText}
+        disabled={Boolean(onPendingImageLoad)}
         onClick={() => onPreview(artifact)}
       >
         <div
@@ -482,6 +458,7 @@ function VisualAssetCard({
                 decoding="async"
                 data-loaded={imgLoaded || undefined}
                 onLoad={event => {
+                  onPendingImageLoad?.(posterSrc);
                   setImgLoaded(true);
                   const { naturalWidth, naturalHeight } = event.currentTarget;
                   if (isImage && !artifact.width && !artifact.height && naturalWidth > 0 && naturalHeight > 0) {
@@ -521,7 +498,7 @@ function VisualAssetCard({
         </div>
 
         <div className="om-sa-visual-card-foot">
-          <strong className="om-sa-visual-card-title">{artifact.title}</strong>
+          <strong className="om-sa-visual-card-title">{onPendingImageLoad ? t('Saving asset…') : artifact.title}</strong>
           {modelMetaText && <small className="om-sa-visual-card-meta">{modelMetaText}</small>}
         </div>
       </Button>
@@ -534,7 +511,7 @@ function VisualAssetCard({
               className="om-sa-visual-action-btn"
               aria-label={t('Download')}
               title={t('Download')}
-              disabled={downloadBusy}
+              disabled={downloadBusy || Boolean(onPendingImageLoad)}
               onClick={() => void handleDownload()}
               icon={
                 <RemixIcon
@@ -694,9 +671,8 @@ function AudioAssetRow({
   onOpenInAssets,
 }: AudioAssetRowProps) {
   const { t } = useI18n();
-  const [downloadBusy, setDownloadBusy] = useState(false);
+  const { downloadBusy, mediaDownloadUrl, handleDownload } = useSupportingAssetDownload(artifact, onNotify);
 
-  const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
   const audioKind = resolveArtifactAudioKind(artifact);
   const kindKey = audioKindLabelKey(audioKind);
   const modelDetail = formatArtifactSubDetail((artifact.subtitle ?? '').trim(), t);
@@ -727,22 +703,6 @@ function AudioAssetRow({
       audio.seek(frac * dur, { play: true });
     } else if (el.paused) {
       void audio.toggle();
-    }
-  };
-
-  const handleDownload = async () => {
-    if (!mediaDownloadUrl || downloadBusy) return;
-    setDownloadBusy(true);
-    try {
-      const filename = await triggerFetchDownload(
-        mediaDownloadUrl,
-        `${safeFilenameSlug(artifact.title, artifact.id)}.mp3`,
-      );
-      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-    } finally {
-      setDownloadBusy(false);
     }
   };
 
@@ -967,7 +927,7 @@ export function SupportingAssetLightbox({
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
   const portalContainer = useStudioPortalContainer();
-  const [downloadBusy, setDownloadBusy] = useState(false);
+  const { downloadBusy, mediaDownloadUrl, handleDownload } = useSupportingAssetDownload(artifact, onNotify);
 
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
   const hasNav = siblings.length > 1 && currentIdx >= 0;
@@ -1005,7 +965,6 @@ export function SupportingAssetLightbox({
 
   if (!artifact) return null;
 
-  const mediaDownloadUrl = artifact.downloadUrl || (artifact.url ? appendDownloadParam(artifact.url) : undefined);
   const measured = measuredDims[artifact.id];
   const w = artifact.width ?? measured?.width;
   const h = artifact.height ?? measured?.height;
@@ -1031,22 +990,6 @@ export function SupportingAssetLightbox({
   }
   if (modelDetail) metaParts.push(modelDetail);
   const metaLine = metaParts.join(' · ');
-
-  const handleDownload = async () => {
-    if (!mediaDownloadUrl || downloadBusy) return;
-    setDownloadBusy(true);
-    try {
-      const filename = await triggerFetchDownload(
-        mediaDownloadUrl,
-        `${safeFilenameSlug(artifact.title, artifact.id)}.${downloadExtFor(artifact.kind)}`,
-      );
-      onNotify?.(t('Downloaded {name}', { name: filename }), 'info');
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : t('Download failed'), 'error');
-    } finally {
-      setDownloadBusy(false);
-    }
-  };
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
@@ -1601,6 +1544,8 @@ export function LiveMediaShelf({
     [filteredJobs],
   );
 
+  const { pendingImage, markReadable } = useLiveWorkspaceImages();
+
   const completedArtifactByJobId = useMemo(() => {
     const map = new Map<string, SuperAgentArtifact>();
     for (const job of jobs) {
@@ -1649,11 +1594,11 @@ export function LiveMediaShelf({
     for (const job of orderedVisualJobs) {
       if (job.state === 'completed') {
         const art = completedArtifactByJobId.get(job.id);
-        if (art) list.push(art);
+        if (art && !pendingImage(art)) list.push(art);
       }
     }
     return list;
-  }, [completedArtifactByJobId, orderedVisualJobs]);
+  }, [completedArtifactByJobId, orderedVisualJobs, pendingImage]);
 
   const lightboxAsset = useMemo(
     () => (lightboxAssetId ? completedVisualArtifacts.find(item => item.id === lightboxAssetId) ?? null : null),
@@ -1698,6 +1643,7 @@ export function LiveMediaShelf({
                   <VisualAssetCard
                     key={job.id}
                     artifact={art}
+                    onPendingImageLoad={pendingImage(art) ? markReadable : undefined}
                     mediaHeight={mediaHeight}
                     measuredDim={measuredDims[art.id]}
                     onMeasureDim={handleMeasureDim}
