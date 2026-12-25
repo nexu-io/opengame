@@ -12,4 +12,4 @@ Stripe moves from a button to a form, then takes the violet payment card out of 
 | 3.01–3.61 s | Lift the object from the form, flip once and reveal the accompanying figure. | The film slide turns past its striped back. “03” names the scene. |
 | 3.61–5.00 s | Settle on the left and hold the caption on the right. | Hold on the coastline and the title “Coast study”. |
 
-[Editable composition](index.html) · [OpenMotion film](film.mp4) · [Side by side](comparison.mp4) · [Portrait comparison](comparison.mobile.mp4)
+[Editable composition](index.html) · [OpenMotion film](https://releases.open-design.ai/open-game/media/sha256/db7d555f7e96fd75a0aa3f967dc98b153416bae3a6bffd8ef19072c05b2ef2c5.mp4) · [Side by side](https://releases.open-design.ai/open-game/media/sha256/77110127fa2ccb98e5836db09711be7d37e26e51c0693298efcac424e4f3ff2a.mp4) · [Portrait comparison](https://releases.open-design.ai/open-game/media/sha256/0d486ceaa82cfdddcd6887170c1f1e42a211e9ab0493be566f25ceae0410f2d2.mp4)
