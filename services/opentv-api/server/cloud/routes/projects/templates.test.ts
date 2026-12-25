@@ -901,8 +901,6 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
 
   const res = await app.request('http://opentv.test/projects/templates?locale=zh-CN&view=summary');
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get('cache-control'), 'private, max-age=60');
-  assert.equal(res.headers.get('vary'), 'x-od-workspace-id');
   const body = (await res.json()) as { templates: Array<{ id: string; coverImageUrl?: string; nodeCount?: number; nodes: unknown[]; i18n?: Record<string, unknown> }> };
   const prismItem = body.templates.find(t => t.id === 'prism-summary-1');
   assert.ok(prismItem);

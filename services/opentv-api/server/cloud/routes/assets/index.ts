@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Storage } from '../../storage/index.ts';
-import { workspaceHeader } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { body, digest, name, router, tvProjectReadableSql } from '../projects/common.ts';
 import { assetFile, listAssets, resolveAssetLookupCandidates, signed, stores, type CloudAssetMetadata, type Media } from './media.ts';
 import { scheduleCleanup } from './objects.ts';
@@ -34,10 +33,6 @@ export function assets(db: Pool, storage: Storage) {
       ...(projectIds ? { projectIds } : {}),
       ...(coversOnly ? { coversOnly: true } : {}),
     });
-    if (coversOnly) {
-      c.header('Cache-Control', 'private, max-age=30');
-      c.header('Vary', workspaceHeader);
-    }
     return c.json({ assets: items });
   });
 

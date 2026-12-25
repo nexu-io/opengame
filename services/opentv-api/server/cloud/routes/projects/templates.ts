@@ -6,7 +6,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
-import { workspaceHeader, type WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { isTemplateMedia } from '../../../../../../packages/opentv-shared/media-refs.ts';
 import {
   adaptCanvasNodesForCloud,
@@ -789,7 +789,6 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     const actor = c.get('actor');
     const locale = c.req.query('locale');
     const summaryView = c.req.query('view') === 'summary';
-    const refresh = c.req.query('refresh');
     const [custom, published] = await Promise.all([
       listWorkspaceCustomTemplates(db, actor.workspaceId),
       catalog(locale, actor),
@@ -799,10 +798,6 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     const templates = summaryView
       ? combined.map(tpl => summarizeTemplateForList(tpl, locale))
       : combined;
-    if (!refresh) {
-      c.header('Cache-Control', 'private, max-age=60');
-      c.header('Vary', workspaceHeader);
-    }
     return c.json({ templates });
   });
   app.get('/templates/:templateId/preview', async c => {
