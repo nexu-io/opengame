@@ -24,8 +24,6 @@ import {
   designScenarioToV2WorkSubCategory,
   designScenarioToV2WorkType,
   hasPersistedDesignEntry,
-  isAuthoredDesignProject,
-  isUnmodifiedDesignStarterPlaceholder,
 } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
@@ -43,7 +41,9 @@ import {
   designPreviewHref,
   designRoutes,
   hasDesignPreviewToken,
+  isAuthoredDesignProject,
   isDesignScenario,
+  isUnmodifiedDesignStarterPlaceholder,
   parseDesignPreviewTokenClaims,
 } from '../shared/design-project.ts';
 import { isTvInteractiveArtifact, isTvStudioArtifact, parseTvStudioArtifactUrl } from '../shared/tv-studio-host.ts';

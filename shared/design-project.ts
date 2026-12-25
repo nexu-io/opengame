@@ -463,3 +463,96 @@ export function designProjectPrompt(
     `Read it with openmotion_design_project action=get, edit with openmotion_design_edit action=write (expectedRevision), then call openmotion_design_project action=open.`,
   ].join('\n');
 }
+
+/**
+ * Shared Gate 1 authored-content check for Design Studio `work_usable_reached`:
+ * rejects untouched `source === 'blank'` starter stubs (still on initial `v1` with unchanged files)
+ * across both `DesignProjects.verify()` and Pilot delivery.
+ */
+export function isAuthoredDesignProject(input: {
+  readonly source?: string | null;
+  readonly versionCount?: number;
+  readonly versionLabel?: string | null;
+  readonly hasNewVersion?: boolean;
+  readonly currentRevision?: string | null;
+  readonly initialVersionRevision?: string | null;
+}): boolean {
+  if (input.hasNewVersion) return true;
+  if (input.source && input.source !== 'blank') return true;
+  if (typeof input.versionCount === 'number' && input.versionCount > 1) return true;
+  if (input.versionLabel && input.versionLabel !== 'v1') return true;
+  if (
+    input.currentRevision &&
+    input.initialVersionRevision &&
+    input.currentRevision !== input.initialVersionRevision
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export type DesignStarterVersionLister = {
+  listVersions(
+    id: string,
+    opts?: { cursor?: string; limit?: number },
+  ): Promise<{
+    versions: ReadonlyArray<Pick<DesignVersion, 'number' | 'entry' | 'files'>>;
+    nextCursor?: string | null;
+  }>;
+};
+
+/**
+ * Deterministically detects whether a Design project is still an unmodified blank starter placeholder
+ * by comparing the current entry file SHA-256 against the initial `v1` starter snapshot (matching
+ * `DesignProjects.recordAgentChange`).
+ *
+ * Non-blank projects (template, import, duplicate) and any modified blank project (including repeat
+ * viewing of already-built projects where `contentChanged === false`) always return `false`.
+ */
+export async function isUnmodifiedDesignStarterPlaceholder(
+  designs: DesignStarterVersionLister,
+  detail: Pick<DesignProjectDetail, 'id' | 'source' | 'entry' | 'files' | 'versionLabel'>,
+  options?: { readonly hasNewVersion?: boolean },
+): Promise<boolean> {
+  if (detail.source !== 'blank') return false;
+  const entryPath = typeof detail.entry === 'string' ? detail.entry.trim() : '';
+  const currentEntry = entryPath ? detail.files?.find(file => file.path === entryPath) : undefined;
+  if (!currentEntry || !currentEntry.size) return true;
+
+  const fallback = () => !isAuthoredDesignProject({
+    source: detail.source,
+    versionLabel: detail.versionLabel,
+    hasNewVersion: Boolean(options?.hasNewVersion),
+  });
+
+  try {
+    let cursor: string | undefined;
+    let initialVersion:
+      | { number: number; entry?: string; files: ReadonlyArray<{ path: string; sha256: string; size: number }> }
+      | undefined;
+    for (;;) {
+      const page = await designs.listVersions(detail.id, { limit: 50, ...(cursor ? { cursor } : {}) });
+      const foundV1 = page.versions.find(version => version.number === 1);
+      if (foundV1) {
+        initialVersion = foundV1;
+        break;
+      }
+      if (!page.nextCursor) {
+        initialVersion = page.versions.at(-1);
+        break;
+      }
+      cursor = page.nextCursor;
+    }
+    if (!initialVersion) {
+      return fallback();
+    }
+    const initialEntryPath = initialVersion.entry ?? entryPath;
+    const initialEntry =
+      initialVersion.files.find(file => file.path === initialEntryPath)
+      ?? initialVersion.files.find(file => file.path === entryPath);
+    if (!initialEntry?.sha256) return false;
+    return currentEntry.sha256 === initialEntry.sha256;
+  } catch {
+    return fallback();
+  }
+}

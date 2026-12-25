@@ -57,10 +57,11 @@ import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gate
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
 import {
-  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario, normalizeDesignScenario,
+  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isAuthoredDesignProject, isDesignScenario, isUnmodifiedDesignStarterPlaceholder, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignDeployMode, type DesignEditorApp, type DesignExportFormat,
   type DesignFile, type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignVersion,
 } from './shared/design-project.ts';
+export { isAuthoredDesignProject, isUnmodifiedDesignStarterPlaceholder };
 import {
   buildDegradedVisualReview,
   DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
@@ -119,89 +120,6 @@ export function hasPersistedDesignEntry(project: {
   const matched = project.files.find(file => file.path === entry);
   if (!matched) return false;
   return typeof matched.size === 'number' ? matched.size > 0 : true;
-}
-
-/**
- * Shared Gate 1 authored-content check for Design Studio `work_usable_reached`:
- * rejects untouched `source === 'blank'` starter stubs (still on initial `v1` with unchanged files)
- * across both `DesignProjects.verify()` and Pilot delivery.
- */
-export function isAuthoredDesignProject(input: {
-  readonly source?: string | null;
-  readonly versionCount?: number;
-  readonly versionLabel?: string | null;
-  readonly hasNewVersion?: boolean;
-  readonly currentRevision?: string | null;
-  readonly initialVersionRevision?: string | null;
-}): boolean {
-  if (input.hasNewVersion) return true;
-  if (input.source && input.source !== 'blank') return true;
-  if (typeof input.versionCount === 'number' && input.versionCount > 1) return true;
-  if (input.versionLabel && input.versionLabel !== 'v1') return true;
-  if (
-    input.currentRevision &&
-    input.initialVersionRevision &&
-    input.currentRevision !== input.initialVersionRevision
-  ) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * Deterministically detects whether a Design project is still an unmodified blank starter placeholder
- * by comparing the current entry file SHA-256 against the initial `v1` starter snapshot (matching
- * `DesignProjects.recordAgentChange`).
- *
- * Non-blank projects (template, import, duplicate) and any modified blank project (including repeat
- * viewing of already-built projects where `contentChanged === false`) always return `false`.
- */
-export async function isUnmodifiedDesignStarterPlaceholder(
-  designs: Pick<DesignProjects, 'listVersions'>,
-  detail: Pick<DesignProjectDetail, 'id' | 'source' | 'entry' | 'files' | 'versionLabel'>,
-  options?: { readonly hasNewVersion?: boolean },
-): Promise<boolean> {
-  if (detail.source !== 'blank') return false;
-  const entryPath = typeof detail.entry === 'string' ? detail.entry.trim() : '';
-  const currentEntry = entryPath ? detail.files?.find(file => file.path === entryPath) : undefined;
-  if (!currentEntry || !currentEntry.size) return true;
-
-  const fallback = () => !isAuthoredDesignProject({
-    source: detail.source,
-    versionLabel: detail.versionLabel,
-    hasNewVersion: Boolean(options?.hasNewVersion),
-  });
-
-  try {
-    let cursor: string | undefined;
-    let initialVersion:
-      | { number: number; entry?: string; files: ReadonlyArray<{ path: string; sha256: string; size: number }> }
-      | undefined;
-    for (;;) {
-      const page = await designs.listVersions(detail.id, { limit: 50, ...(cursor ? { cursor } : {}) });
-      const foundV1 = page.versions.find(version => version.number === 1);
-      if (foundV1) {
-        initialVersion = foundV1;
-        break;
-      }
-      if (!page.nextCursor) {
-        initialVersion = page.versions.at(-1);
-        break;
-      }
-      cursor = page.nextCursor;
-    }
-    if (!initialVersion) {
-      return fallback();
-    }
-    const initialEntryPath = initialVersion.entry ?? entryPath;
-    const initialEntry =
-      initialVersion.files.find(file => file.path === initialEntryPath)
-      ?? initialVersion.files.find(file => file.path === entryPath);
-    if (!initialEntry?.sha256) return false;
-    return currentEntry.sha256 === initialEntry.sha256;
-  } catch {
-    return fallback();
-  }
 }
 
 export type DesignAssetResolver = (ref: { assetId: string; versionId: string }) => Promise<{
