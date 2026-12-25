@@ -5,7 +5,7 @@ Version: 0.1.0 · Kind: source-backed remix example · Author: OpenMotion docume
 ## Reference and provenance
 
 - Source: [Hyperframes / canopy-part-title](https://github.com/heygen-com/hyperframes/tree/070b964d7b8cd844a893f0abbe8e0b7f1ac6d879/registry/blocks/canopy-part-title); Apache-2.0. Original source revision: `070b964d7b8cd844a893f0abbe8e0b7f1ac6d879`.
-- [Upstream reference video](../../assets/canopy-part-title/reference.mp4). The README pair is rendered from the bundled source with original versus changed content; it is not a blind reconstruction of the upstream MP4.
+- [Upstream reference video](https://releases.open-design.ai/open-game/media/sha256/10183cd740675a0d276516457fa3f5b8544a5c77eecec51359af2298a61bd179.mp4). The README pair is rendered from the bundled source with original versus changed content; it is not a blind reconstruction of the upstream MP4.
 - [Editable source](../../assets/canopy-part-title/index.html) · [Exact replacement preset](../../presets/canopy-part-title.json).
 - [Pack instructions](../../SKILL.md) · [Licenses and asset notes](../../NOTICE.md).
 
