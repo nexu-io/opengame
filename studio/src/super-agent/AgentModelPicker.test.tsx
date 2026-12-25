@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
+import * as accounts from '../motion/AccountSettings';
 import * as campaign from '../motion/campaignAttribution';
+import * as yearEnd from '../motion/yearEndTracking';
 import * as tracking from '../motion/trackingV2';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import * as upgradeRouting from '../motion/upgradeRouting';
+import * as modelPickerMenu from '../motion/ModelPickerMenu';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AgentModelPicker } from './AgentModelPicker';
 import { I18nProvider } from '../i18n/I18n';
+import type { AgentPreviewModel } from '../../../shared/agent-runtimes';
 import type { LocalAgent } from '../../../shared/local-agents';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 
@@ -23,11 +27,17 @@ const choices = [
   { id: 'gemini', label: 'Gemini CLI', agent: agent('gemini', 'Gemini CLI'), ready: true },
 ];
 
+function ControlledPicker(props: React.ComponentProps<typeof AgentModelPicker>) {
+  const [open, setOpen] = React.useState(props.open);
+  return <AgentModelPicker {...props} open={open} onOpenChange={setOpen} />;
+}
+
 async function mount(props: {
+  controlled?: boolean;
   compact?: boolean;
   studioId?: 'super_agent' | 'game' | 'motion' | 'design';
   onGuestPick?: (entryId: string) => void;
-  locked?: 'go' | 'plus' | 'pro';
+  locked?: AgentPreviewModel['minPlan'] | AgentPreviewModel[];
   noRunnableAgent?: boolean;
   open?: boolean;
   offline?: boolean;
@@ -38,13 +48,14 @@ async function mount(props: {
   onChangeSelection?: (next: unknown) => void;
   models?: LocalAgent['models'];
 }, reuse = false) {
+  const Picker = props.controlled ? ControlledPicker : AgentModelPicker;
   const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
-  const pilot = { ...available[0].agent, previewModels: props.locked
+  const pilot = { ...available[0].agent, previewModels: Array.isArray(props.locked) ? props.locked : props.locked
     ? [{ provider: 'p', id: 'b', label: 'Beta', minPlan: props.locked }] : [] };
   if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
-      <AgentModelPicker
+      <Picker
         open={props.open ?? true}
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
@@ -52,7 +63,7 @@ async function mount(props: {
         studioId={props.studioId}
         onGuestPick={props.onGuestPick}
         activeRuntime={props.locked ? {
-          id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [pilot], runnableAgentIds: [],
+          id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: props.offline ? 'offline' : 'online', agents: [pilot], runnableAgentIds: [],
         } : undefined}
         compact={props.compact}
         noRunnableAgent={props.noRunnableAgent}
@@ -257,7 +268,7 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
       expect(rows).toHaveLength(2);
       expect(rows[0].textContent).toContain('Alpha');
       expect(rows[1].textContent?.toLowerCase()).toContain(locked);
-      expect(Boolean(document.querySelector('.om-sa-model-yearend-bar')?.textContent?.includes('60% off'))).toBe(active);
+      expect(document.querySelector('.om-sa-model-yearend-bar')?.textContent).toContain('Upgrade plan for this model');
       await act(async () => rows[1].click());
       expect(track).toHaveBeenCalledWith(expect.objectContaining({
         area: 'entitlement_gate', hook_id: 'model_switcher_gate', element: onGuestPick ? 'sign_in' : 'upgrade',
@@ -275,4 +286,182 @@ it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked row
     }
   }
   closeMonetizationGate();
+});
+
+it('keeps guest previews locked when the local session still appears signed in', async () => {
+  const openPricingSpy = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockReturnValue('https://console.example.invalid');
+  const onChangeSelection = vi.fn();
+  const models = [{ id: 'p/a', label: 'Alpha' }, { id: 'p/b', label: 'Beta' }];
+  await mount({ locked: 'plus', models, onChangeSelection });
+  await searchModels('Beta');
+  const rows = document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].closest('[data-locked]')).not.toBeNull();
+  await act(async () => rows[0].click());
+  expect(onChangeSelection).not.toHaveBeenCalled();
+  expect(getMonetizationGateSnapshot()).toBeNull();
+  expect(openPricingSpy).toHaveBeenCalledWith(expect.objectContaining({ recommendedPlan: 'plus' }));
+  closeMonetizationGate();
+});
+
+it('marks only granted chats covered by the current active signup grant', async () => {
+  const summary = vi.spyOn(accounts, 'useAccountSummary');
+  const models = [{ id: 'p/a', label: 'Alpha' }, { id: 'p/image', label: 'Image' }];
+  const usage = {
+    enabled: true, defaultImageModelId: null, status: 'active' as const, balanceUsd: '1', expiresAt: null,
+    models: [
+      { publicModelId: 'first', modelId: 'a', requestKind: 'chat_completions' as const },
+      { publicModelId: 'second', modelId: 'image', requestKind: 'image_generations' as const },
+      { publicModelId: 'third', modelId: 'b', requestKind: 'chat_completions' as const },
+    ],
+  };
+  const trialRows = () => [...document.querySelectorAll('.om-sa-model-row')]
+    .filter(row => row.textContent?.includes('Free trial for new users')).map(row => row.querySelector('strong')?.textContent);
+  const renderGrant = async (grant?: accounts.CloudAccountSummary['signupGrantUsage'], error = false) => {
+    summary.mockReturnValue({
+      account: { state: 'signed-in', plan: 'free', signupGrantUsage: grant },
+      error, refresh: vi.fn(), setAccount: vi.fn(),
+    } as ReturnType<typeof accounts.useAccountSummary>);
+    await mount({ locked: 'go', models }, Boolean(document.querySelector('.om-sa-model-trigger')));
+    return trialRows();
+  };
+  expect(await renderGrant(usage)).toEqual(['Alpha']);
+  expect(await renderGrant()).toEqual([]);
+  expect(await renderGrant({ ...usage, status: 'exhausted' })).toEqual([]);
+  expect(await renderGrant({ ...usage, expiresAt: '2000-01-01T00:00:00Z' })).toEqual([]);
+  expect(await renderGrant({ ...usage, models: [] })).toEqual([]);
+  expect(await renderGrant(usage, true)).toEqual([]);
+});
+
+const mixedPreviews = [
+  { provider: 'p', id: 'claude-haiku', label: 'Haiku', minPlan: 'go' as const },
+  { provider: 'p', id: 'claude-opus-5.6', label: 'Opus', minPlan: 'pro' as const },
+  { provider: 'p', id: 'claude-opus-5.5', label: 'Opus Classic', minPlan: 'pro' as const },
+];
+const footer = () => document.querySelector<HTMLElement>('.om-sa-model-yearend-bar');
+async function searchModels(query: string) {
+  const input = document.querySelector<HTMLInputElement>('.om-sa-model-search input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('matches the footer to visible locked rows as the search changes', async () => {
+  const openPricingSpy = vi.spyOn(modelPickerMenu, 'openModelPickerPricing').mockReturnValue('https://console.example.invalid');
+  const onChangeSelection = vi.fn();
+  await mount({ locked: mixedPreviews, onChangeSelection });
+  for (const [query, recommendedPlan] of [['claude-opus-5.6', 'pro'], ['Haiku', 'plus'], ['opus', 'pro']]) {
+    await searchModels(query);
+    for (const action of [footer(), document.querySelector<HTMLElement>('[data-locked] [role="option"]')]) {
+      openPricingSpy.mockClear();
+      closeMonetizationGate();
+      await act(async () => action!.click());
+      expect(getMonetizationGateSnapshot()).toBeNull();
+      expect(openPricingSpy).toHaveBeenCalledWith(expect.objectContaining({ recommendedPlan }));
+    }
+  }
+  closeMonetizationGate();
+  expect(onChangeSelection).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('opens pricing without a selected tier for mixed results (campaign %s)', async active => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(active);
+  vi.spyOn(accounts, 'useAccountSummary').mockReturnValue({
+    account: { state: 'signed-in', plan: 'free' }, error: false, refresh: vi.fn(), setAccount: vi.fn(),
+  } as ReturnType<typeof accounts.useAccountSummary>);
+  setCachedCloudDisklessMode(true);
+  const onChangeSelection = vi.fn();
+  const track = vi.spyOn(tracking, 'trackV2ElementClicked').mockImplementation(() => undefined);
+  closeMonetizationGate();
+  const reports = [
+    vi.spyOn(yearEnd, 'reportYearEndView'), vi.spyOn(yearEnd, 'reportYearEndViewV2'),
+    vi.spyOn(yearEnd, 'reportYearEndClick'), vi.spyOn(yearEnd, 'reportYearEndClickV2'),
+  ];
+  await mount({ locked: mixedPreviews, studioId: 'game', onChangeSelection });
+  for (const query of ['', 'claude']) {
+    await searchModels(query);
+    track.mockClear();
+    const link = footer() as HTMLAnchorElement;
+    expect(link.target).toBe('_blank');
+    expect(link.textContent).toContain('Upgrade plan for this model');
+    link.addEventListener('click', event => event.preventDefault(), { once: true });
+    await act(async () => link.click());
+    expect(track).toHaveBeenCalledTimes(1);
+    for (const report of reports) expect(report).not.toHaveBeenCalled();
+    const url = new URL(link.href);
+    expect(url.searchParams.get('studio_id')).toBe('game');
+    expect(url.pathname).toBe('/auth/upgrade-handoff');
+    expect(url.searchParams.get('targetPath')).toBe('/pricing');
+    expect(url.searchParams.get('od_entry_source')).toContain('header_pricing');
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ hook_id: 'model_switcher_gate', element: 'upgrade' }), { studio: 'game' });
+    expect(url.href).not.toMatch(/requiredPlan|recommendedPlan|required_plan|recommended_plan/);
+    expect(getMonetizationGateSnapshot()).toBeNull();
+    expect(onChangeSelection).not.toHaveBeenCalled();
+  }
+});
+
+it('hides the footer when a search only matches granted models or nothing', async () => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  await mount({ locked: mixedPreviews, models: [{ id: 'p/a', label: 'Alpha' }] });
+  expect(footer()).not.toBeNull();
+  for (const query of ['Alpha', 'unknown']) {
+    await searchModels(query);
+    expect(footer()).toBeNull();
+  }
+});
+
+it('keeps guests on sign-in for both mixed and single-tier results', async () => {
+  const onGuestPick = vi.fn();
+  closeMonetizationGate();
+  await mount({ locked: mixedPreviews, onGuestPick });
+  for (const query of ['claude', 'opus']) {
+    await searchModels(query);
+    await act(async () => footer()!.click());
+  }
+  expect(onGuestPick).toHaveBeenCalledTimes(2);
+  expect(getMonetizationGateSnapshot()).toBeNull();
+});
+
+it('reports one Year-End exposure and click for the actual campaign link', async () => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  setCachedCloudDisklessMode(true);
+  vi.spyOn(accounts, 'useAccountSummary').mockReturnValue({
+    account: { state: 'signed-in', plan: 'max' }, error: false, refresh: vi.fn(), setAccount: vi.fn(),
+  } as ReturnType<typeof accounts.useAccountSummary>);
+  const view = vi.spyOn(yearEnd, 'reportYearEndViewV2');
+  const click = vi.spyOn(yearEnd, 'reportYearEndClickV2');
+  const legacy = vi.spyOn(yearEnd, 'reportYearEndClick');
+  await mount({ controlled: true, locked: [], models: [{ id: 'p/a', label: 'Alpha' }] });
+  const link = footer()!;
+  expect(link.textContent).toContain('60% off');
+  link.addEventListener('click', event => event.preventDefault(), { once: true });
+  await act(async () => link.click());
+  // Run after the click's queued entry-ID rotation, with the popover already closed.
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
+  expect(document.querySelector('.om-sa-model-trigger')?.getAttribute('aria-expanded')).toBe('false');
+  expect(view).toHaveBeenCalledOnce();
+  expect(click).toHaveBeenCalledOnce();
+  expect(legacy).toHaveBeenCalledOnce();
+});
+
+it.each([mixedPreviews, mixedPreviews.slice(0, 1)].map(locked => ({ locked })))('hides offline previews and their footer ($locked.length rows)', async ({ locked }) => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  await mount({ locked, offline: true });
+  expect(document.querySelector('[data-locked]')).toBeNull();
+  expect(footer()).toBeNull();
+});
+
+it('hides the campaign and skips exposure when Pilot grants are unavailable', async () => {
+  vi.spyOn(campaign, 'useBlackFridayActive').mockReturnValue(true);
+  vi.spyOn(accounts, 'useAccountSummary').mockReturnValue({
+    account: { state: 'signed-in', plan: 'free' }, error: false, refresh: vi.fn(), setAccount: vi.fn(),
+  } as ReturnType<typeof accounts.useAccountSummary>);
+  setCachedCloudDisklessMode(true);
+  const view = vi.spyOn(yearEnd, 'reportYearEndView');
+  const viewV2 = vi.spyOn(yearEnd, 'reportYearEndViewV2');
+  await mount({ locked: [], offline: true, models: [] });
+  expect(footer()).toBeNull();
+  expect(view).not.toHaveBeenCalled();
+  expect(viewV2).not.toHaveBeenCalled();
 });

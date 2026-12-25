@@ -1,5 +1,7 @@
 {
   "zh-CN": {
+    "Free trial for new users": "新用户免费试用",
+    "Locked models": "未解锁的模型",
     "Billing needs attention": "账单需要处理",
     "Credits required to continue": "需要补充额度以继续",
     "Concurrency limit reached": "已达并发任务上限",
@@ -171,6 +173,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "仅空间 Owner 可升级套餐或管理账单，请联系 Owner 处理。"
   },
   "ja": {
+    "Free trial for new users": "新規ユーザー無料体験",
+    "Locked models": "未解放のモデル",
     "Billing needs attention": "お支払い状況の確認が必要です",
     "Credits required to continue": "続行するにはクレジットが必要です",
     "Concurrency limit reached": "同時実行の上限に達しました",
@@ -342,6 +346,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "ワークスペースオーナーのみがプランのアップグレードと請求管理を行えます。"
   },
   "ko": {
+    "Free trial for new users": "신규 사용자 무료 체험",
+    "Locked models": "잠긴 모델",
     "Billing needs attention": "결제 확인이 필요합니다",
     "Credits required to continue": "계속하려면 크레딧이 필요합니다",
     "Concurrency limit reached": "동시 작업 한도에 도달했습니다",
@@ -513,6 +519,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "워크스페이스 소유자만 플랜을 업그레이드하거나 결제를 관리할 수 있습니다."
   },
   "de": {
+    "Free trial for new users": "Gratis für Neukunden testen",
+    "Locked models": "Gesperrte Modelle",
     "Billing needs attention": "Abrechnung prüfen",
     "Credits required to continue": "Guthaben zum Fortfahren erforderlich",
     "Concurrency limit reached": "Parallelitätslimit erreicht",
@@ -684,6 +692,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "Nur der Workspace-Inhaber kann den Tarif upgraden oder die Abrechnung verwalten."
   },
   "fr": {
+    "Free trial for new users": "Essai gratuit de bienvenue",
+    "Locked models": "Modèles verrouillés",
     "Billing needs attention": "Facturation à vérifier",
     "Credits required to continue": "Crédits requis pour continuer",
     "Concurrency limit reached": "Limite de tâches simultanées atteinte",
@@ -855,6 +865,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "Seul le propriétaire de l’espace de travail peut changer de forfait ou gérer la facturation."
   },
   "ru": {
+    "Free trial for new users": "Пробный доступ для новичков",
+    "Locked models": "Заблокированные модели",
     "Billing needs attention": "Требуется проверка оплаты",
     "Credits required to continue": "Нужны кредиты для продолжения",
     "Concurrency limit reached": "Достигнут лимит параллельных задач",
@@ -1026,6 +1038,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "Только владелец рабочего пространства может обновлять тариф и управлять оплатой."
   },
   "es": {
+    "Free trial for new users": "Prueba gratis para nuevos usuarios",
+    "Locked models": "Modelos bloqueados",
     "Billing needs attention": "La facturación requiere atención",
     "Credits required to continue": "Se necesitan créditos para continuar",
     "Concurrency limit reached": "Límite de tareas simultáneas alcanzado",
@@ -1197,6 +1211,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "Solo el propietario del espacio de trabajo puede mejorar el plan o gestionar la facturación."
   },
   "pt-BR": {
+    "Free trial for new users": "Teste grátis para novos usuários",
+    "Locked models": "Modelos bloqueados",
     "Billing needs attention": "Cobrança precisa de atenção",
     "Credits required to continue": "Créditos necessários para continuar",
     "Concurrency limit reached": "Limite de tarefas simultâneas atingido",
@@ -1368,6 +1384,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "Apenas o proprietário do espaço de trabalho pode fazer upgrade do plano ou gerenciar a cobrança."
   },
   "it": {
+    "Free trial for new users": "Prova gratuita per nuovi utenti",
+    "Locked models": "Modelli bloccati",
     "Billing needs attention": "Fatturazione da verificare",
     "Credits required to continue": "Crediti necessari per continuare",
     "Concurrency limit reached": "Limite di attività simultanee raggiunto",
@@ -1539,6 +1557,8 @@
     "Only the workspace owner can upgrade the plan or manage billing.": "Solo il proprietario del workspace può aggiornare il piano o gestire la fatturazione."
   },
   "tr": {
+    "Free trial for new users": "Yeni kullanıcılara ücretsiz deneme",
+    "Locked models": "Kilitli modeller",
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
     "Credits required to continue": "Devam etmek için kredi gerekli",
     "Concurrency limit reached": "Eşzamanlı görev sınırına ulaşıldı",

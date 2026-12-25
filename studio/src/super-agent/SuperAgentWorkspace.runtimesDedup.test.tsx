@@ -6,9 +6,12 @@ import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes
 import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { EntitlementModalHost } from '../motion/EntitlementModalHost';
+import { markExternalCheckoutPending } from '../motion/entitlementModalBus';
 import { AgentSettings } from '../motion/AgentSettings';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
-import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
+import { notifyRuntimesChanged, resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { clearSuperAgentCache } from './superAgentClient';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
@@ -101,6 +104,7 @@ function makeRuntimesPayload(online = true) {
 function installCloudFetchMock(options?: {
   deferFirstRuntimes?: boolean;
   runtimesOnline?: boolean;
+  preview?: () => boolean;
 }) {
   let runtimeCalls = 0;
   let resolveFirstRuntimes: ((response: Response) => void) | null = null;
@@ -115,7 +119,14 @@ function installCloudFetchMock(options?: {
           rejectFirstRuntimes = reject;
         });
       }
-      return Response.json(makeRuntimesPayload(options?.runtimesOnline ?? true));
+      const payload = makeRuntimesPayload(options?.runtimesOnline ?? true);
+      if (options?.preview) {
+        const agent = options.preview()
+          ? { ...PILOT_AGENT, previewModels: [{ provider: 'provider', id: 'b', label: 'Model B', minPlan: 'go' }] }
+          : { ...PILOT_AGENT, models: [...PILOT_AGENT.models, { id: 'provider/b', label: 'Model B', default: false }] };
+        payload.runtimes[0].agents = [agent];
+      }
+      return Response.json(payload);
     }
     if (url.startsWith('/cloud-api/account/summary')) {
       return Response.json({
@@ -464,4 +475,83 @@ it('does not trigger a duplicate GET or hook state reset when passive refresh({ 
   });
   expect(mock.runtimeCalls()).toBe(2);
   expect(latestState).toEqual({ loading: false, error: false, hasData: true });
+});
+
+function foregroundEvent(type: 'focus' | 'visibilitychange') {
+  const target = type === 'focus' ? window : document;
+  return act(async () => { target.dispatchEvent(new Event(type)); });
+}
+
+it('refreshes the open picker after upgrade even inside the focus throttle window', async () => {
+  let preview = true;
+  const mock = installCloudFetchMock({ preview: () => preview });
+  await act(async () => renderWorkspace({ active: true }));
+  const open = () => act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  await open();
+  const locked = () => document.querySelector<HTMLButtonElement>('[data-locked] [role="option"]');
+  expect(locked()?.textContent).toContain('Model B');
+  await act(async () => locked()!.click());
+  const recover = getMonetizationGateSnapshot()?.onRecovered;
+  closeMonetizationGate();
+  expect(recover).toBeTypeOf('function');
+  await open();
+  await foregroundEvent('focus');
+  const reads = mock.runtimeCalls();
+  preview = false;
+  await act(async () => { await recover!(); });
+  expect(mock.runtimeCalls()).toBe(reads + 1);
+  expect(locked()).toBeNull();
+  expect(document.querySelector('.om-sa-model-list')?.textContent).toContain('Model B');
+});
+
+it('shares throttled foreground reads across subscribers and ignores hidden tabs', async () => {
+  vi.useFakeTimers();
+  const mock = installCloudFetchMock();
+  await act(async () => renderWorkspace({ active: true, withAgentSettings: true }));
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!.click());
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await foregroundEvent('visibilitychange');
+  expect(mock.runtimeCalls()).toBe(1);
+  visible.mockReturnValue('visible');
+  await foregroundEvent('visibilitychange');
+  await foregroundEvent('focus');
+  expect(mock.runtimeCalls()).toBe(2);
+  vi.advanceTimersByTime(5000);
+  await foregroundEvent('focus');
+  expect(mock.runtimeCalls()).toBe(3);
+});
+
+it('skips ordinary tab returns but unlocks models after external checkout with the picker closed', async () => {
+  let preview = true;
+  const mock = installCloudFetchMock({ preview: () => preview });
+  const Subscriber = () => {
+    const { data } = useAgentRuntimes();
+    return <span>{data?.runtimes[0].agents[0].models.map(model => model.label).join(',')}</span>;
+  };
+  await act(async () => root.render(<><Subscriber /><EntitlementModalHost /></>));
+  await foregroundEvent('visibilitychange');
+  await foregroundEvent('focus');
+  expect(mock.runtimeCalls()).toBe(1);
+  expect(container.textContent).not.toContain('Model B');
+  markExternalCheckoutPending('header_pricing', '11111111-1111-4111-8111-111111111111');
+  preview = false;
+  await foregroundEvent('focus');
+  expect(mock.runtimeCalls()).toBe(2);
+  expect(container.textContent).toContain('Model B');
+});
+
+it('keeps loaded models visible without a loading state during background refresh', async () => {
+  installCloudFetchMock();
+  let latest!: ReturnType<typeof useAgentRuntimes>;
+  const Subscriber = () => { latest = useAgentRuntimes(); return null; };
+  await act(async () => root.render(<Subscriber />));
+  const previous = latest.data;
+  expect(previous).toBeTruthy();
+  const request = Promise.withResolvers<Response>();
+  globalThis.fetch = () => request.promise;
+  await act(async () => notifyRuntimesChanged());
+  expect(latest.data).toBe(previous);
+  expect(latest.loading).toBe(false);
+  await act(async () => request.resolve(Response.json(makeRuntimesPayload(true))));
+  expect(latest.data).not.toBe(previous);
 });

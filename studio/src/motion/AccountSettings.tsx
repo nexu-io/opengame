@@ -908,8 +908,8 @@ export function useAccountSignIn(area: GuideArea, showToast: ShowToast, provider
       || JSON.stringify(updated.signupGrantUsage) !== JSON.stringify(account?.signupGrantUsage)
       || JSON.stringify(updated.signupGrant) !== JSON.stringify(account?.signupGrant)));
     if (stateOrBillingChanged) notifyProvidersChanged();
-    // The header balance reads its own copy of the account; announce a new balance so it follows.
-    if (updated && updated.balance !== account?.balance) window.dispatchEvent(new Event('motion:account-changed'));
+    // A plan upgrade can change model access without changing the balance.
+    if (planChanged || (updated && updated.balance !== account?.balance)) window.dispatchEvent(new Event('motion:account-changed'));
     if (checkout) {
       tracking.reportEntitlementRefresh(
         inGenerator ? 'creative_studio' : 'settings',
