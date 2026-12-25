@@ -186,7 +186,10 @@
     "{count} turnaround(s) awaiting approval": "{count} 篇三视图待审定",
     "{done}/{total} clips ready": "{done}/{total} 段已完成",
     "{turns} lines · ~{sec}s": "{turns} 轮 · 约 {sec}s",
-    "{usd} / reroll": "{usd} / 次"
+    "{usd} / reroll": "{usd} / 次",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "当前登录账号已切换为 {account}，已阻止提交并保留脚本，请刷新页面后再试。",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "当前登录账号已切换，已阻止提交并保留脚本，请刷新页面后再试。",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "当前工作区已切换，已阻止提交并保留脚本，请刷新页面后再试。"
   },
   "ja": {
     "0% dialogue alteration": "セリフ・価格表現の改変 0%",
@@ -375,7 +378,10 @@
     "{count} turnaround(s) awaiting approval": "{count} 件の三面図が承認待ち",
     "{done}/{total} clips ready": "{done}/{total} カット完了",
     "{turns} lines · ~{sec}s": "{turns} 行・約 {sec}秒",
-    "{usd} / reroll": "{usd} / 回"
+    "{usd} / reroll": "{usd} / 回",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "ログイン中のアカウントが {account} に切り替わりました。送信を中止し台本を保持しています。ページを再読み込みしてから再試行してください。",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "ログイン中のアカウントが切り替わりました。送信を中止し台本を保持しています。ページを再読み込みしてから再試行してください。",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "ワークスペースが切り替わりました。送信を中止し台本を保持しています。ページを再読み込みしてから再試行してください。"
   },
   "ko": {
     "0% dialogue alteration": "대사·가격 표현 0% 변형",
@@ -564,7 +570,10 @@
     "{count} turnaround(s) awaiting approval": "승인 대기 중인 삼면도 {count}건",
     "{done}/{total} clips ready": "{done}/{total}개 클립 완료",
     "{turns} lines · ~{sec}s": "{turns}줄 · 약 {sec}초",
-    "{usd} / reroll": "{usd} / 회"
+    "{usd} / reroll": "{usd} / 회",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "로그인 계정이 {account}(으)로 변경되었습니다. 제출을 중단하고 스크립트를 보관했습니다. 페이지를 새로고침한 후 다시 시도해 주세요.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "로그인 계정이 변경되었습니다. 제출을 중단하고 스크립트를 보관했습니다. 페이지를 새로고침한 후 다시 시도해 주세요.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "워크스페이스가 변경되었습니다. 제출을 중단하고 스크립트를 보관했습니다. 페이지를 새로고침한 후 다시 시도해 주세요."
   },
   "de": {
     "0% dialogue alteration": "0 % Dialogänderung",
@@ -753,7 +762,10 @@
     "{count} turnaround(s) awaiting approval": "{count} Turnaround(s) warten auf Freigabe",
     "{done}/{total} clips ready": "{done}/{total} Clips fertig",
     "{turns} lines · ~{sec}s": "{turns} Zeilen · ~{sec}s",
-    "{usd} / reroll": "{usd} / Versuch"
+    "{usd} / reroll": "{usd} / Versuch",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "Das angemeldete Konto wurde auf {account} umgestellt. Das Absenden wurde gestoppt und deine Skripte wurden behalten. Bitte Seite neu laden und erneut versuchen.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "Das angemeldete Konto wurde geändert. Das Absenden wurde gestoppt und deine Skripte wurden behalten. Bitte Seite neu laden und erneut versuchen.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Dein Workspace wurde gewechselt. Das Absenden wurde gestoppt und deine Skripte wurden behalten. Bitte Seite neu laden und erneut versuchen."
   },
   "fr": {
     "0% dialogue alteration": "0 % d'altération des dialogues",
@@ -942,7 +954,10 @@
     "{count} turnaround(s) awaiting approval": "{count} planche(s) en attente de validation",
     "{done}/{total} clips ready": "{done}/{total} plans prêts",
     "{turns} lines · ~{sec}s": "{turns} répliques · ~{sec}s",
-    "{usd} / reroll": "{usd} / régénération"
+    "{usd} / reroll": "{usd} / régénération",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "Le compte connecté est désormais {account}. L'envoi a été bloqué et vos scripts ont été conservés. Actualisez la page avant de réessayer.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "Le compte connecté a changé. L'envoi a été bloqué et vos scripts ont été conservés. Actualisez la page avant de réessayer.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Votre espace de travail a changé. L'envoi a été bloqué et vos scripts ont été conservés. Actualisez la page avant de réessayer."
   },
   "ru": {
     "0% dialogue alteration": "0% искажений диалогов",
@@ -1131,7 +1146,10 @@
     "{count} turnaround(s) awaiting approval": "Ожидают одобрения: {count}",
     "{done}/{total} clips ready": "Готово клипов: {done}/{total}",
     "{turns} lines · ~{sec}s": "{turns} реплик · ~{sec}с",
-    "{usd} / reroll": "{usd} / попытка"
+    "{usd} / reroll": "{usd} / попытка",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "Активный аккаунт переключён на {account}. Отправка отменена, сценарии сохранены. Обновите страницу и повторите попытку.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "Активный аккаунт изменился. Отправка отменена, сценарии сохранены. Обновите страницу и повторите попытку.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Рабочее пространство изменилось. Отправка отменена, сценарии сохранены. Обновите страницу и повторите попытку."
   },
   "es": {
     "0% dialogue alteration": "0 % de alteración del diálogo",
@@ -1320,7 +1338,10 @@
     "{count} turnaround(s) awaiting approval": "{count} vista(s) pendientes de aprobación",
     "{done}/{total} clips ready": "{done}/{total} clips listos",
     "{turns} lines · ~{sec}s": "{turns} líneas · ~{sec}s",
-    "{usd} / reroll": "{usd} / intento"
+    "{usd} / reroll": "{usd} / intento",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "La cuenta conectada cambió a {account}. Se detuvo el envío y se conservaron tus guiones. Recarga la página antes de volver a intentarlo.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "La cuenta conectada cambió. Se detuvo el envío y se conservaron tus guiones. Recarga la página antes de volver a intentarlo.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Tu espacio de trabajo cambió. Se detuvo el envío y se conservaron tus guiones. Recarga la página antes de volver a intentarlo."
   },
   "pt-BR": {
     "0% dialogue alteration": "0% de alteração nos diálogos",
@@ -1509,7 +1530,10 @@
     "{count} turnaround(s) awaiting approval": "{count} folha(s) aguardando aprovação",
     "{done}/{total} clips ready": "{done}/{total} clipes prontos",
     "{turns} lines · ~{sec}s": "{turns} falas · ~{sec}s",
-    "{usd} / reroll": "{usd} / tentativa"
+    "{usd} / reroll": "{usd} / tentativa",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "A conta conectada mudou para {account}. O envio foi bloqueado e seus roteiros foram mantidos. Recarregue a página antes de tentar novamente.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "A conta conectada mudou. O envio foi bloqueado e seus roteiros foram mantidos. Recarregue a página antes de tentar novamente.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Seu espaço de trabalho mudou. O envio foi bloqueado e seus roteiros foram mantidos. Recarregue a página antes de tentar novamente."
   },
   "it": {
     "0% dialogue alteration": "0% di alterazione dei dialoghi",
@@ -1698,7 +1722,10 @@
     "{count} turnaround(s) awaiting approval": "{count} schede in attesa di approvazione",
     "{done}/{total} clips ready": "{done}/{total} clip pronte",
     "{turns} lines · ~{sec}s": "{turns} battute · ~{sec}s",
-    "{usd} / reroll": "{usd} / rigenerazione"
+    "{usd} / reroll": "{usd} / rigenerazione",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "L'account connesso è passato a {account}. L'invio è stato bloccato e gli script sono stati mantenuti. Ricarica la pagina prima di riprovare.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "L'account connesso è cambiato. L'invio è stato bloccato e gli script sono stati mantenuti. Ricarica la pagina prima di riprovare.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Il tuo spazio di lavoro è cambiato. L'invio è stato bloccato e gli script sono stati mantenuti. Ricarica la pagina prima di riprovare."
   },
   "tr": {
     "0% dialogue alteration": "Diyalogda %0 değişiklik",
@@ -1887,6 +1914,9 @@
     "{count} turnaround(s) awaiting approval": "Onay bekleyen {count} çoklu açı sayfası",
     "{done}/{total} clips ready": "{done}/{total} klip hazır",
     "{turns} lines · ~{sec}s": "{turns} satır · ~{sec}sn",
-    "{usd} / reroll": "{usd} / yenileme"
+    "{usd} / reroll": "{usd} / yenileme",
+    "Account switched to {account}. Refresh the page before submitting; your scripts have been kept.": "Oturum açılan hesap {account} olarak değişti. Gönderim durduruldu ve senaryolarınız korundu. Tekrar denemeden önce sayfayı yenileyin.",
+    "The signed-in account changed. Refresh the page before submitting; your scripts have been kept.": "Oturum açılan hesap değişti. Gönderim durduruldu ve senaryolarınız korundu. Tekrar denemeden önce sayfayı yenileyin.",
+    "Your workspace changed. Refresh the page before submitting; your scripts have been kept.": "Çalışma alanınız değişti. Gönderim durduruldu ve senaryolarınız korundu. Tekrar denemeden önce sayfayı yenileyin."
   }
 }

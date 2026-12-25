@@ -9,20 +9,54 @@ import {
 } from '../../../shared/workflow-apps';
 import { studioApiFetch } from '../utils/studioApiFetch';
 
+export interface WorkflowAppSessionOwner {
+  readonly userId: string;
+  readonly workspaceId: string;
+}
+
+interface WorkflowAppSessionConflictCurrent {
+  readonly user?: string;
+  readonly workspace?: string;
+  readonly label?: string;
+}
+
 class WorkflowAppHttpError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly current?: WorkflowAppSessionConflictCurrent;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, current?: WorkflowAppSessionConflictCurrent) {
     super(message);
     this.name = 'WorkflowAppHttpError';
     this.status = status;
     this.code = code;
+    this.current = current;
   }
 }
 
 export function isWorkflowAppAuthError(error: unknown): boolean {
   return error instanceof WorkflowAppHttpError && (error.status === 401 || error.code === 'UNAUTHORIZED');
+}
+
+export function getWorkflowAppSessionMismatch(
+  error: unknown,
+): { readonly kind: 'account' | 'workspace'; readonly label?: string } | null {
+  if (!(error instanceof WorkflowAppHttpError) || error.status !== 409) return null;
+  const label = typeof error.current?.label === 'string' && error.current.label.trim()
+    ? error.current.label.trim()
+    : undefined;
+  if (error.code === 'DRAFT_OWNER_MISMATCH') return { kind: 'account', label };
+  if (error.code === 'DRAFT_WORKSPACE_MISMATCH') return { kind: 'workspace', label };
+  return null;
+}
+
+function sessionOwnerHeaders(owner?: WorkflowAppSessionOwner): Record<string, string> {
+  if (!owner?.userId || !owner?.workspaceId) return {};
+  return {
+    'x-studio-draft-state': 'owned',
+    'x-studio-draft-user-id': owner.userId,
+    'x-studio-draft-workspace-id': owner.workspaceId,
+  };
 }
 
 async function requestJson<T>(suffix = '', init: RequestInit = {}): Promise<T> {
@@ -37,15 +71,22 @@ async function requestJson<T>(suffix = '', init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     let code: string | undefined;
+    let current: WorkflowAppSessionConflictCurrent | undefined;
     try {
-      const payload = (await response.json()) as { code?: string; error?: string; message?: string };
+      const payload = (await response.json()) as {
+        code?: string;
+        error?: string;
+        message?: string;
+        current?: WorkflowAppSessionConflictCurrent;
+      };
       if (typeof payload.code === 'string' && payload.code) code = payload.code;
       if (typeof payload.error === 'string' && payload.error) message = payload.error;
       else if (typeof payload.message === 'string' && payload.message) message = payload.message;
+      if (payload.current && typeof payload.current === 'object') current = payload.current;
     } catch {
       // fail-open: fall back to HTTP status when error payload is non-JSON.
     }
-    throw new WorkflowAppHttpError(message, response.status, code);
+    throw new WorkflowAppHttpError(message, response.status, code, current);
   }
   return (await response.json()) as T;
 }
@@ -77,9 +118,11 @@ export async function listWorkflowAppRuns(
 export async function submitWorkflowAppBatch(
   slug: string,
   input: CreateWorkflowAppBatchInput,
+  sessionOwner?: WorkflowAppSessionOwner,
 ): Promise<{ batchId: string; runs: WorkflowAppRunRecord[] }> {
   return requestJson<{ batchId: string; runs: WorkflowAppRunRecord[] }>(`/${encodeURIComponent(slug)}/runs`, {
     method: 'POST',
+    headers: sessionOwnerHeaders(sessionOwner),
     body: JSON.stringify(input),
   });
 }
@@ -88,11 +131,13 @@ export async function confirmWorkflowAppRun(
   slug: string,
   runId: string,
   feedback?: string,
+  sessionOwner?: WorkflowAppSessionOwner,
 ): Promise<WorkflowAppRunRecord> {
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/confirm`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify(feedback?.trim() ? { feedback: feedback.trim() } : {}),
     },
   );
@@ -102,11 +147,13 @@ export async function confirmWorkflowAppRun(
 export async function approveWorkflowAppRunsBatch(
   slug: string,
   runIds?: readonly string[],
+  sessionOwner?: WorkflowAppSessionOwner,
 ): Promise<{ approvedCount: number; runs: WorkflowAppRunRecord[] }> {
   return requestJson<{ approvedCount: number; runs: WorkflowAppRunRecord[] }>(
     `/${encodeURIComponent(slug)}/runs/approve-batch`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify(runIds && runIds.length > 0 ? { runIds } : {}),
     },
   );
@@ -116,11 +163,13 @@ export async function rerollWorkflowAppCast(
   slug: string,
   runId: string,
   adjustPrompt?: string,
+  sessionOwner?: WorkflowAppSessionOwner,
 ): Promise<WorkflowAppRunRecord> {
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/reroll-cast`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify(adjustPrompt?.trim() ? { adjustPrompt: adjustPrompt.trim() } : {}),
     },
   );
@@ -138,6 +187,7 @@ export async function rerollWorkflowAppShot(
         readonly videoModel?: string;
         readonly retryAllFailed?: boolean;
       },
+  sessionOwner?: WorkflowAppSessionOwner,
 ): Promise<WorkflowAppRunRecord> {
   const payload: Record<string, unknown> = {};
   if (typeof options === 'string') {
@@ -151,17 +201,23 @@ export async function rerollWorkflowAppShot(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/shots/${encodeURIComponent(String(shotIndex))}/reroll`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify(payload),
     },
   );
   return data.run;
 }
 
-export async function retryWorkflowAppStitch(slug: string, runId: string): Promise<WorkflowAppRunRecord> {
+export async function retryWorkflowAppStitch(
+  slug: string,
+  runId: string,
+  sessionOwner?: WorkflowAppSessionOwner,
+): Promise<WorkflowAppRunRecord> {
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/retry-stitch`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify({}),
     },
   );
@@ -172,21 +228,28 @@ export async function cloneWorkflowAppVariants(
   slug: string,
   runId: string,
   input: CloneVariantsInput,
+  sessionOwner?: WorkflowAppSessionOwner,
 ): Promise<{ batchId: string; runs: WorkflowAppRunRecord[] }> {
   return requestJson<{ batchId: string; runs: WorkflowAppRunRecord[] }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/clone-variants`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify(input),
     },
   );
 }
 
-export async function cancelWorkflowAppRun(slug: string, runId: string): Promise<WorkflowAppRunRecord> {
+export async function cancelWorkflowAppRun(
+  slug: string,
+  runId: string,
+  sessionOwner?: WorkflowAppSessionOwner,
+): Promise<WorkflowAppRunRecord> {
   const data = await requestJson<{ run: WorkflowAppRunRecord }>(
     `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/cancel`,
     {
       method: 'POST',
+      headers: sessionOwnerHeaders(sessionOwner),
       body: JSON.stringify({}),
     },
   );
