@@ -62,6 +62,7 @@ async function resolvable(candidates: string[]): Promise<Set<string>> {
     "../super-agent/composerInput.css",
     "../super-agent/motionMediaPicker.css",
     "../super-agent/motionComposer.css",
+    "../super-agent/modelPickerSearch.css",
     "../super-agent/modelCatalog.css",
     "../super-agent/creationHome.css",
     "../super-agent/homeTemplateGallery.css",
