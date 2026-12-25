@@ -7,11 +7,13 @@ import { readFileSync } from 'node:fs';
 
 export const { version }: { version: string } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const timeout = 3000;
+const defaultRedisCommandTimeout = 1000;
 type Probe = (signal: AbortSignal) => Promise<void>;
 export type Probes = Record<'postgres' | 'redis' | 'storage', Probe | undefined>;
 export type ManagedProbes = Probes & { close(): Promise<void> };
 export interface ProbeOptions {
   postgres?: Queryable;
+  redisCommandTimeoutMs?: number;
 }
 
 function createPostgresProbe(env: NodeJS.ProcessEnv, shared?: Queryable): { probe?: Probe; close(): Promise<void> } {
@@ -55,7 +57,7 @@ function createPostgresProbe(env: NodeJS.ProcessEnv, shared?: Queryable): { prob
   };
 }
 
-function createRedisProbe(env: NodeJS.ProcessEnv): { probe?: Probe; close(): void } {
+function createRedisProbe(env: NodeJS.ProcessEnv, commandTimeout = defaultRedisCommandTimeout): { probe?: Probe; close(): void } {
   const { REDIS_URL, REDIS_HOST, REDIS_PASSWORD } = env;
   if (!REDIS_URL && !REDIS_HOST) return { close() {} };
   let client: Redis | undefined;
@@ -76,7 +78,7 @@ function createRedisProbe(env: NodeJS.ProcessEnv): { probe?: Probe; close(): voi
     const options = {
       lazyConnect: true,
       connectTimeout: timeout,
-      commandTimeout: timeout,
+      commandTimeout,
       keepAlive: 10_000,
       maxRetriesPerRequest: 0,
       enableOfflineQueue: false,
@@ -147,7 +149,7 @@ export function createProbes(env: NodeJS.ProcessEnv, options: ProbeOptions = {})
   const custom = configured ? createS3Client(s3Options(env)) : undefined;
   const s3 = !custom && S3_BUCKET && S3_REGION ? new S3Client({ region: S3_REGION, maxAttempts: 1 }) : undefined;
   const postgres = createPostgresProbe(env, options.postgres);
-  const redis = createRedisProbe(env);
+  const redis = createRedisProbe(env, options.redisCommandTimeoutMs);
   return {
     postgres: postgres.probe,
     redis: redis.probe,

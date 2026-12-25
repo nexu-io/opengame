@@ -123,6 +123,32 @@ test('Redis probe reconnects transparently after a dropped idle or half-open con
   assert.equal(redis.stats().connections, 3);
 });
 
+test('Redis probe recovers from a silently blackholed reused socket within one readiness budget', async (t) => {
+  let stallOnce = false;
+  const redis = await startFakeRedis(t, {
+    onPing: () => {
+      if (stallOnce) {
+        stallOnce = false;
+        return 'stall';
+      }
+      return 'pong';
+    },
+  });
+  t.mock.method(console, 'error', () => {});
+  const probes = createProbes({ REDIS_URL: redis.url }, { redisCommandTimeoutMs: 50 });
+  t.after(() => probes.close());
+
+  const check = () => readiness({ postgres: async () => {}, redis: probes.redis, storage: async () => {} }, 500);
+
+  assert.equal((await check()).ok, true);
+  assert.equal(redis.stats().connections, 1);
+
+  // Silent blackhole on the reused socket hits the shorter commandTimeout, resets, and succeeds on a fresh socket.
+  stallOnce = true;
+  assert.equal((await check()).ok, true);
+  assert.equal(redis.stats().connections, 2);
+});
+
 test('Redis probe bounds stalled commands, resets the wedged socket, and recovers cleanly', async (t) => {
   let stall = false;
   const redis = await startFakeRedis(t, {

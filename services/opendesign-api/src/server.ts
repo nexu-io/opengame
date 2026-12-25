@@ -16,7 +16,7 @@ const observability = createCloudObservability(process.env, {
 const metrics = observability.createMetricsServer(process.env);
 const runtime = createRuntimeFromEnv(process.env, observability);
 const probes = createProbes(process.env, {
-  ...(runtime.design && { postgres: runtime.design.sessionDb ?? runtime.design.db }),
+  ...(runtime.healthDb && { postgres: runtime.healthDb }),
 });
 const platform = configuredPlatform(process.env, runtime.design);
 const mounted = platform && createApp(process.env.PREVIEW_PUBLIC_ORIGIN, probes,

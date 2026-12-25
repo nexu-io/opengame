@@ -300,6 +300,7 @@ export function createRuntimeFromEnv(
   checkPlatform?: CheckPlatformSource,
 ): {
   design?: DesignRuntime;
+  healthDb?: Queryable;
   s3?: ReturnType<typeof createS3Client>;
   close(): Promise<void>;
 } {
@@ -409,6 +410,7 @@ export function createRuntimeFromEnv(
   }
   return {
     ...(s3 && { s3 }),
+    healthDb: createPgDatabase(pool, { acquireMs: 2500, queryMs: 2500 }),
     design: {
       db: designDb, sessionDb: sessionDatabase(pool), presence,
       ...(mcp && { mcp }),
