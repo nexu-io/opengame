@@ -6,6 +6,8 @@ import { useNb3GiftJobRefresh } from './nb3GiftRefresh';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { AuthRecoveryNotice } from './authRecovery';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import { clearAuthPendingDraft, currentReturnToPath, hasPreservedUnsavedDraft, isHomeBriefDraftAction, matchesAuthReturnPath, readAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { navigateToHostedLogin } from './accountLogin';
 import { buildLoginUrl, useAccountSummary } from './AccountSettings';
@@ -512,6 +514,11 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       // Ignore history API restrictions in embedded frames.
     }
   }, [guestMode, onInvalidProject, page.explore, page.motion, page.settings, page.assets, page.studio]);
+  const [opening, setOpening] = useState<{ draft: AuthPendingDraft; epoch: number } | null>(null);
+  useEffect(() => subscribePrivateStorageInvalidation(() => setOpening(null)), []);
+  useEffect(() => {
+    if (opening && !matchesAuthReturnPath(opening.draft.returnTo)) setOpening(null);
+  }, [opening, routerLocation.pathname, routerLocation.search, routerLocation.hash]);
   const startGuestSignIn = useCallback((intent: GuestSignInIntent) => {
     const returnTo = currentReturnToPath();
     const draftOnly = isHomeBriefDraftAction(intent.action);
@@ -527,14 +534,31 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       autoResume: !draftOnly,
     });
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
-      // Home Send only saves the draft when the user actually starts sign-in.
-      // Returning from the login page must not start a billable generation.
-      if (!draftOnly) persistDraft();
+      // Home Send saves text only when sign-in starts. Opening clicks stay in this dialog.
+      const manual = hostedPopupApi && (intent.action === 'open_editor' || intent.action === 'use_template');
+      const offerOpening = async () => {
+        if (!matchesAuthReturnPath(returnTo)) return;
+        const epoch = getPrivateStorageEpoch();
+        const parent = new URL(returnTo, location.origin);
+        // Close the inert preview without changing the original page, including its trailing slash.
+        if (parent.searchParams.has('template')) {
+          parent.searchParams.delete('template');
+          await navigateWorkspaceHistory(parent, true);
+        }
+        const target = parent.pathname + parent.search + parent.hash;
+        if (!isCurrentPrivateStorageEpoch(epoch) || !matchesAuthReturnPath(target)) return;
+        setOpening({ epoch, draft: {
+          action: intent.action, templateId: intent.templateId, returnTo: target,
+          idempotencyKey: intent.idempotencyKey ?? crypto.randomUUID(), savedAt: Date.now(),
+        } });
+      };
+      if (!draftOnly && !manual) persistDraft();
       openEntitlementModal({
         mode: 'guest', hookId, returnTo,
         ...(intent.entryId ? { entryId: intent.entryId } : {}),
         ...(intent.signInClickTracked ? { signInClickTracked: true } : {}),
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
+        ...(manual ? { onOfferContinue: offerOpening } : {}),
       });
       return;
     }
@@ -1452,6 +1476,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             {cloudWeb && <AuthRecoveryNotice
               signedIn={!guestMode && Boolean(workspace.status)}
               onRetry={workspace.retryConnection}
+              opening={opening && (opening.draft.action !== 'open_editor' || workspace.catalogLoaded) ? opening : null}
+              onDismissOpening={() => setOpening(null)}
               onResumePendingDraft={resumePendingDraft}
             />}
             <div className="om-app-stage-body">

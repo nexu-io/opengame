@@ -1018,7 +1018,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               const entryId = newTrackingId();
               track('hub_hero', 'sign_in', { hookId: 'model_hub_signin', entryId });
               if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
-                openEntitlementModal({ mode: 'guest', hookId: 'model_hub_signin', entryId });
+                openEntitlementModal({ mode: 'guest', hookId: 'model_hub_signin', entryId }, { signInClickReported: true });
                 return;
               }
               setPendingAttribution('sign_in', 'model_hub_signin', entryId);

@@ -357,7 +357,7 @@ export function AssetsGuestEmptyState({
               hook_id: 'onboarding_signin',
               entry_id: clickedEntryId,
             });
-            openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId });
+            openEntitlementModal({ mode: 'guest', hookId: 'assets_empty', entryId: clickedEntryId }, { signInClickReported: true });
           }}
         >
           <RiLoginBoxLine size={16} />

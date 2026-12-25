@@ -6,7 +6,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 type ChallengeProps = { siteKey: string; resetKey: number; onTokenChange: (token: string | null) => void; appearance: "always" | "interaction-only" };
 type WidgetOptions = {
   sitekey: string;
-  action: string;
+  action?: string;
   language: string;
   theme: 'light' | 'dark';
   size: 'flexible' | 'compact';
@@ -57,8 +57,9 @@ function loadTurnstile(): Promise<TurnstileApi> {
   return scriptLoad;
 }
 
-/** The host only renders the challenge; AMR verifies its token and enrolled hostname. */
-export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance, theme }: ChallengeProps & {
+/** AMR verifies the challenge. Only the legacy embedded protocol supplies an action. */
+export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance, theme, onUnavailable }: ChallengeProps & {
+  onUnavailable?: () => void;
   theme: 'light' | 'dark';
 }) {
   const { locale, t } = useI18n();
@@ -90,6 +91,11 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
     const unavailable = () => {
       if (!active) return;
       invalidate();
+      if (onUnavailable) {
+        active = false;
+        onUnavailable();
+        return;
+      }
       setLoading(false);
       setFailed(true);
     };
@@ -98,9 +104,7 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
       api = ready;
       widget = ready.render(node, {
         sitekey: siteKey,
-        // Shared email-start/resend/password purpose, independent of the
-        // current form step. Each submission still requires a fresh token.
-        action: 'embedded_email',
+        ...(onUnavailable ? {} : { action: 'embedded_email' }),
         language: locale.toLowerCase(),
         theme,
         size,
@@ -120,7 +124,7 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
       active = false;
       if (widget !== undefined) api?.remove(widget);
     };
-  }, [appearance, locale, onTokenChange, resetKey, retry, siteKey, size, theme]);
+  }, [appearance, locale, onTokenChange, onUnavailable, resetKey, retry, siteKey, size, theme]);
   return <div>
     <div ref={container} />
     {loading && appearance === 'always' && <Skeleton style={{ height: size === 'compact' ? 150 : 65, width: '100%' }} />}

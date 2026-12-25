@@ -3,7 +3,8 @@ export type { GoogleAccountsIdApi, GoogleAccountsIdInitializeConfig, GoogleCrede
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
 export type { RegisteredLoginErrorCode } from './oneTapErrors';
 import { activeSignupGrant } from '../../../shared/signup-grant';
-import { useEffect, useRef, useState } from 'react';
+import { hostedPopupApi, hostedPopupPending, subscribeHostedPopup } from '../utils/hostedPopup';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -22,6 +23,7 @@ import { readWorkspacePage } from './workspacePageRouting';
 import { ENTITLEMENT_MODAL_OPEN_EVENT, isEntitlementModalOpen } from './entitlementModalBus';
 import { resolveV2PageArrival } from '../router/routeRegistry';
 import { startAmrSessionSync } from './amrSessionSync';
+import { runWithRequestTimeout } from './requestTimeout';
 import { publicUrl } from '../utils/publicBase';
 
 export const GOOGLE_GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client' as const;
@@ -80,11 +82,7 @@ let promptOwner: (() => void) | null = null;
 let oneTapGeneration = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
-
-function createFetchSignal(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  return AbortSignal.any([parentSignal, timeoutSignal]);
-}
+subscribeHostedPopup(() => { if (hostedPopupPending()) cancelLocalOneTapRuntime(); });
 
 export function getOneTapGeneration(): number {
   return oneTapGeneration;
@@ -652,6 +650,7 @@ export function useMotionGoogleOneTap({
     };
   }, []);
 
+  const popupPending = useSyncExternalStore(subscribeHostedPopup, hostedPopupPending, () => false);
   const silentSyncPending = useOdSilentSignInPending();
   const accountCheck = useOneTapAccountCheck();
   const retryAccount = accountError || (Boolean(readAccountState) && accountCheck === 'invalid');
@@ -661,11 +660,9 @@ export function useMotionGoogleOneTap({
     window.addEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
     return () => window.removeEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
   }, []);
-  const challengeReadyRef = useRef(onChallengeReady);
+  const challengeReadyRef = useRef(onChallengeReady), buttonReadyRef = useRef(onButtonReady), stayOnPageRef = useRef(stayOnPage);
   challengeReadyRef.current = onChallengeReady;
-  const buttonReadyRef = useRef(onButtonReady);
   buttonReadyRef.current = onButtonReady;
-  const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const oneTapSupported =
     ((!silentSyncPending && accountCheck !== 'pending') || Boolean(explicitButton)) &&
@@ -675,7 +672,7 @@ export function useMotionGoogleOneTap({
     !isCloudOneTapDisabled() &&
     typeof window !== 'undefined' &&
     window.parent === window &&
-    !isKnownCrawler();
+    !isKnownCrawler() && !popupPending && !(hostedPopupApi && modalOpen);
   const eligible = oneTapSupported && documentVisible && !accountError &&
     (!readAccountState || Boolean(explicitButton) || hasOneTapGuestEvidence()) &&
     account?.state === 'signed-out' &&
@@ -805,6 +802,13 @@ export function useMotionGoogleOneTap({
       cancelRun();
       void refreshRef.current();
     };
+    const postOneTap = (path: string, init: RequestInit, onHeaders?: (ok: boolean) => void) => runWithRequestTimeout(async signal => {
+      const response = await fetch(path, { ...init, signal });
+      if (!signal.aborted) onHeaders?.(response.ok);
+      const body: unknown = response.status === 404 && path === '/auth/one-tap/challenge'
+        ? null : await response.json().catch(() => null);
+      return { response, body };
+    }, exchangeTimeoutMs, abortController.signal);
     let credentialReceived = false;
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
     // once). The challenge and then the GIS script are fetched right away, so their round trips overlap that wait
@@ -815,16 +819,15 @@ export function useMotionGoogleOneTap({
       // Acquire a one-time anti-replay challenge bound to a same-origin HttpOnly cookie.
       let challenge: { challengeId: string; nonce: string; clientId: string; expiresAt: string };
       try {
-        const challengeRes = await fetch('/auth/one-tap/challenge', {
+        const { response: challengeRes, body } = await postOneTap('/auth/one-tap/challenge', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ attemptId, ...(explicitButton ? { explicit: true } : {}) }),
-          signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
         });
         if (!challengeRes.ok) {
           if (challengeRes.status !== 404 && !isStale()) {
-            const errData = (await challengeRes.json().catch(() => null)) as {
+            const errData = body as {
               code?: string;
               message?: string;
               error?: string;
@@ -844,8 +847,8 @@ export function useMotionGoogleOneTap({
           settleWithoutSignIn();
           return;
         }
-        const payload = (await challengeRes.json()) as Partial<typeof challenge>;
-        if (!payload.challengeId || !payload.nonce || !payload.clientId) {
+        const payload = body as Partial<typeof challenge> | null;
+        if (!payload?.challengeId || !payload.nonce || !payload.clientId) {
           if (!isStale()) {
             void trackMotion('onetap_prompt_observed', {
               surface: 'motion_web',
@@ -984,7 +987,8 @@ export function useMotionGoogleOneTap({
             const { attribution, referralCode, utmSource, utmMedium, utmCampaign, utmContent, utmTerm } =
               collectOneTapAttribution();
 
-            let exchangeRes: Response;
+            let exchangeOk: boolean;
+            let exchangeBody: unknown;
             try {
               const v2Active = isTrackingV2Active();
               const v2DeviceId = v2Active ? getOrCreateV2DeviceId() : undefined;
@@ -999,12 +1003,13 @@ export function useMotionGoogleOneTap({
                   })
                 : {};
               if (!explicitButton) {
-                const state = await probeBrowserSession(createFetchSignal(abortController.signal, exchangeTimeoutMs));
+                const state = await runWithRequestTimeout(probeBrowserSession, exchangeTimeoutMs, abortController.signal);
                 if (!stillGuest()) return;
                 if (state === 'authenticated') return syncExistingSession();
                 if (state !== 'guest') return settleWithoutSignIn();
               }
-              exchangeRes = await fetch('/auth/one-tap', {
+              let accepted: boolean | undefined;
+              const exchange = await postOneTap('/auth/one-tap', {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'content-type': 'application/json', ...v2Headers },
@@ -1024,8 +1029,17 @@ export function useMotionGoogleOneTap({
                       }
                     : {}),
                 }),
-                signal: createFetchSignal(abortController.signal, exchangeTimeoutMs),
+              }, ok => { accepted = ok; }).then(({ response, body }) => ({ ok: response.ok, body }), async error => {
+                if (isStale() || accepted === false || !isTimeoutLikeError(error)) throw error;
+                // The browser can commit the cookie before the body arrives. Never replay the credential.
+                const state = await runWithRequestTimeout(probeBrowserSession, exchangeTimeoutMs, abortController.signal);
+                if (state !== 'authenticated') throw error;
+                // Without response headers a different tab may have established the session.
+                return accepted ? { ok: true, body: { authenticated: true } } : null;
               });
+              if (isStale()) return;
+              if (!exchange) return syncExistingSession();
+              ({ ok: exchangeOk, body: exchangeBody } = exchange);
             } catch (err) {
               if (isStale()) return;
               const isTimeout = isTimeoutLikeError(err);
@@ -1045,7 +1059,7 @@ export function useMotionGoogleOneTap({
 
             if (isStale()) return;
 
-            const data = (await exchangeRes.json().catch(() => null)) as {
+            const data = exchangeBody as {
               authenticated?: boolean;
               user?: { id?: string; appUserId?: string | null; email?: string | null; displayName?: string };
               activeWorkspaceId?: string;
@@ -1056,9 +1070,8 @@ export function useMotionGoogleOneTap({
               error?: string;
             } | null;
 
-            if (isStale()) return;
             if (!explicitButton && data?.code === 'SESSION_ACTIVE') return syncExistingSession();
-            if (!exchangeRes.ok || !data?.authenticated) {
+            if (!exchangeOk || !data?.authenticated) {
               const errorCode = normalizeLoginErrorCode(data?.code);
               void trackMotion('onetap_login_failed', {
                 surface: 'motion_web',

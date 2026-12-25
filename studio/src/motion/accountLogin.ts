@@ -1,3 +1,4 @@
+import { isEntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
@@ -15,6 +16,8 @@ import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { appendV2AuthHandoffParams } from './trackingV2';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import { publicUrl } from '../utils/publicBase';
 
 export function buildLoginUrl(
@@ -105,9 +108,9 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
   if (!await resolvePendingCloudDisklessMode()) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
   }
-  const loginUrl = buildLoginUrl(returnTo, attribution);
-  recordAuthReturnExpectation({ returnTo, hookId: attribution.hookId });
   if (isDesktopApp()) {
+    const loginUrl = buildLoginUrl(returnTo, attribution);
+    recordAuthReturnExpectation({ returnTo, hookId: attribution.hookId });
     const result = await startDesktopBrowserLogin({ loginUrl, returnTo });
     if (!result.ok) {
       clearAuthReturnExpectation();
@@ -115,6 +118,16 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     }
     return;
   }
+  if (hostedPopupApi && hasEntitlementModalListeners()) {
+    openEntitlementModal({
+      mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
+      entryId: attribution.entryId, returnTo,
+      attribution: { studioId: attribution.studioId, workType: attribution.workType },
+    }, { signInClickReported: true });
+    return;
+  }
+  const loginUrl = buildLoginUrl(returnTo, attribution);
+  recordAuthReturnExpectation({ returnTo, hookId: attribution.hookId });
   try {
     window.location.assign(publicUrl(loginUrl));
   } catch (error) {

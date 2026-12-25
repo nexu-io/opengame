@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
 import {
   AUTH_PENDING_DRAFT_KEY,
+  PENDING_DRAFT_TTL_MS,
   AuthRecoveryNotice,
   HOME_DRAFT_STORAGE_KEY,
   classifyAuthHttpError,
@@ -33,6 +34,7 @@ import { normalizeRoutePathForTelemetry, sendAuthReturnStabilitySignal } from '.
 import { resetMotionTrackingForTests, setMotionTrackingEnabled } from './tracking';
 import { startPublishSignIn } from '../gameHostBoundary/account';
 import * as tracertClient from './tracertClient';
+import { getPrivateStorageEpoch, setPrivateSwrIdentity } from './swrCache';
 import { WORKSPACE_LOCATION_CHANGED } from '../utils/workspaceHistory';
 import { assetRequest } from './assetClient';
 import { AssetBrowserContent, useAssetBrowser } from './AssetBrowser';
@@ -57,6 +59,76 @@ afterEach(() => {
 });
 
 describe('authRecovery (A01 / A03)', () => {
+  it.each(['open_editor', 'use_template'] as const)('offers %s once and rejects a late click after switching accounts', async action => {
+    const draft = {
+      action, templateId: action === 'use_template' ? 'custom-agents' : undefined,
+      returnTo: '/', idempotencyKey: 'original-click', savedAt: Date.now(),
+    };
+    history.replaceState(null, '', '/');
+    setPrivateSwrIdentity({ userId: 'first' });
+    const opening = { draft, epoch: getPrivateStorageEpoch() };
+    const dismiss = vi.fn();
+    const creation = Promise.withResolvers<boolean>();
+    const resume = vi.fn(() => creation.promise);
+    try {
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en">
+          <AuthRecoveryNotice opening={opening} onDismissOpening={dismiss} onResumePendingDraft={resume} />
+        </I18nProvider>,
+      ));
+      const button = host.querySelector<HTMLButtonElement>('[data-kind="pending_draft"] button')!;
+      expect(button.textContent).toContain('Continue');
+      expect(resume).not.toHaveBeenCalled();
+      await act(async () => { button.click(); button.click(); });
+      expect(resume).toHaveBeenCalledExactlyOnceWith(draft);
+      await act(async () => creation.resolve(true));
+      expect(dismiss).toHaveBeenCalledOnce();
+      // A stale DOM click must be safe even before the account change has re-rendered the notice.
+      setPrivateSwrIdentity({ userId: 'second' });
+      await act(async () => button.click());
+      expect(resume).toHaveBeenCalledOnce();
+      expect(dismiss).toHaveBeenCalledTimes(2);
+      expect(readAuthPendingDraft()).toBeNull();
+    } finally {
+      setPrivateSwrIdentity(null);
+    }
+  });
+
+  describe.each(['open_editor', 'use_template'] as const)('manual %s deadline', action => {
+    it.each(['before expiry', 'timer fires', 'late click'])('%s', async scenario => {
+      vi.useFakeTimers();
+      const start = Date.now();
+      const resume = vi.fn(() => true);
+      const opening = { epoch: getPrivateStorageEpoch(), draft: {
+        action, templateId: action === 'use_template' ? 'custom-agents' : undefined,
+        returnTo: '/', savedAt: start, idempotencyKey: 'opening',
+      } };
+      function Notice() {
+        const [visible, setVisible] = useState(true);
+        return <AuthRecoveryNotice opening={visible ? opening : null} onDismissOpening={() => setVisible(false)}
+          onResumePendingDraft={resume} />;
+      }
+      try {
+        history.replaceState(null, '', '/');
+        await act(async () => root.render(<I18nProvider initialLocale="en"><Notice /></I18nProvider>));
+        await act(async () => vi.advanceTimersByTimeAsync(PENDING_DRAFT_TTL_MS - 1));
+        const button = host.querySelector<HTMLButtonElement>('[data-kind="pending_draft"] button')!;
+        expect(button.textContent).toContain('Continue');
+        if (scenario === 'timer fires') {
+          await act(async () => vi.advanceTimersByTimeAsync(1));
+        } else {
+          // A background tab can receive a click before its overdue timer runs.
+          if (scenario === 'late click') vi.setSystemTime(start + PENDING_DRAFT_TTL_MS);
+          await act(async () => button.click());
+        }
+        expect(resume).toHaveBeenCalledTimes(scenario === 'before expiry' ? 1 : 0);
+        expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('classifies 401 auth_required and 503 auth_unavailable distinctly', () => {
     expect(classifyAuthHttpError(401, { code: 'UNAUTHORIZED', errorCode: 'auth_required' })?.kind).toBe('auth_required');
     expect(classifyAuthHttpError(503, { code: 'AUTH_UNAVAILABLE', errorCode: 'auth_unavailable' })?.kind).toBe('auth_unavailable');

@@ -1,3 +1,4 @@
+import { hostedPopupApi } from '../utils/hostedPopup';
 import { getCachedCloudDisklessMode, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { ENTITLEMENT_HOOK_IDS, type EntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AuthPendingDraft } from './authRecoveryStore';
@@ -19,6 +20,8 @@ export interface EntitlementAttributionContext {
   modelProvider?: string;
   modality?: 'image' | 'video' | 'audio';
   studioId?: string;
+  workType?: string;
+  signInClickReported?: boolean;
   sceneId?: string;
   gameId?: string;
   templateId?: string;
@@ -52,6 +55,8 @@ export interface EntitlementModalRequest {
   onBeforeAuthRedirect?: () => void;
   /** Called in place after popup sign-in refreshes the session, before closing the modal. */
   onAuthSuccess?: () => void | Promise<void>;
+  /** Offer an opening action for manual confirmation in the originating page. */
+  onOfferContinue?: () => void | Promise<void>;
   /** Called when the user dismisses the guest sign-in prompt without signing in. */
   onAuthCancel?: () => void;
 }
@@ -96,9 +101,12 @@ export function setEntitlementModalOpenSignal(open: boolean): void {
   }
 }
 
-export function openEntitlementModal(request: EntitlementModalRequest): void {
+export function openEntitlementModal(request: EntitlementModalRequest, options?: { signInClickReported: boolean }): void {
+  const message = hostedPopupApi && request.mode === 'guest' && options?.signInClickReported
+    ? { ...request, attribution: { ...request.attribution, signInClickReported: true } }
+    : request;
   for (const listener of listeners) {
-    listener(request);
+    listener(message);
   }
 }
 

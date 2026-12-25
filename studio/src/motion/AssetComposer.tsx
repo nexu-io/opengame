@@ -1020,7 +1020,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
         returnTo: currentReturnToPath(),
         attribution: { studioId: effectiveStudioId, modality: draft.modality },
-      });
+      }, { signInClickReported: true });
       return;
     }
     openModelPickerPricing({

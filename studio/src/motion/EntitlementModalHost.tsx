@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18n';
 import { resolveNavTrackingPage, resolveV2PageArrival } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isEmbeddedAuthEnabled } from '../utils/cloudRuntime';
+import { hostedPopupApi } from '../utils/hostedPopup';
 import { isDesktopApp } from '../utils/platformHost';
 import { cancelAuthPendingIntent, currentReturnToPath } from './authRecoveryStore';
 import { newCampaignEntryId } from './campaignAttribution';
@@ -107,7 +108,7 @@ function emitHostExposure(
     },
     {
       studio: request.attribution?.studioId ?? activeCtx?.studio ?? fallbackArrival?.studio,
-      workType: request.attribution?.modality === 'video' ? 'motion' : undefined,
+      workType: request.attribution?.workType ?? (request.attribution?.modality === 'video' ? 'motion' : undefined),
       viewKey,
     },
   );
@@ -339,7 +340,7 @@ export function EntitlementModalHost() {
         return;
       }
 
-      if (isEmbeddedAuthEnabled() && !isDesktopApp()) {
+      if ((hostedPopupApi || isEmbeddedAuthEnabled()) && !isDesktopApp()) {
         const embeddedState: ActiveEmbeddedRequest = { kind: 'embedded', id, request: resolvedRequest };
         activeRef.current = embeddedState;
         setEntitlementModalOpenSignal(true);
@@ -395,7 +396,7 @@ export function EntitlementModalHost() {
 
   // Warm the embedded modal chunk during browser idle only when embedded auth is enabled.
   useEffect(() => {
-    if (typeof window === 'undefined' || !isEmbeddedAuthEnabled() || isDesktopApp()) return;
+    if (typeof window === 'undefined' || !(hostedPopupApi || isEmbeddedAuthEnabled()) || isDesktopApp()) return;
     let idleId: number | null = null;
     let timerId: number | null = null;
     const scheduleWarmup = () => {
@@ -511,6 +512,7 @@ export function EntitlementModalHost() {
       pendingRedirectDraft={active.request.pendingRedirectDraft}
       onBeforeAuthRedirect={active.request.onBeforeAuthRedirect}
       onAuthSuccess={active.request.onAuthSuccess}
+      onOfferContinue={active.request.onOfferContinue}
       onCompleted={() => setActive(current => (current?.id === active.id ? null : current))}
       onClose={() => {
         // Dismissing the guest sign-in prompt cancels the login intent saved by the click.

@@ -1,3 +1,6 @@
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
+import { newCampaignEntryId } from './campaignAttribution';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from 'open-design-ui/alert';
 import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
@@ -5,7 +8,7 @@ import { Button } from 'open-design-ui/button';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
-import { clearAuthReturnExpectation, clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, recordAuthReturnExpectation, saveAuthPendingDraft } from './authRecoveryStore';
+import { cancelAuthPendingIntent, clearAuthReturnExpectation, clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, recordAuthReturnExpectation, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
 import { stopExploreClarityForSignIn } from './exploreClarity';
 import { SignInShowcase } from './SignInShowcase';
@@ -15,10 +18,26 @@ import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
 import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { ProviderNetworkError } from '../api/hostedPopup';
+import { directEmail } from '../api/directEmail';
+import { isCurrentPrivateStorageEpoch } from './swrCache';
+import { beginStudioLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 import { RiCloseLine } from 'open-design-ui/icons';
 
-type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
+// Keep every direct sign-in control inside the same private surface.
+const directCaptureAttributes = hostedPopupApi ? {
+  'data-studio-auth-private': '',
+  'data-tracert-ignore': '',
+  'data-tracert-mask': '',
+  'data-ph-no-capture': '',
+  'data-sentry-block': '',
+  'data-sentry-mask': '',
+  'data-clarity-mask': 'true',
+} : undefined;
+
+type Begin = EmbeddedAuthFormProps['providers'] & { attemptId?: string; embeddedEmailEnabled: boolean };
 type Start = { kind: 'password' | 'register' | 'set_password' };
 type Verify = { stage: 'profile'; needsName: boolean };
 
@@ -42,11 +61,32 @@ const completeGoogleAttempt = (action: 'cancel' | 'finish', challengeId: string 
   ? fetch(`/auth/one-tap/${action}`, { method: 'POST', credentials: 'same-origin', headers: { 'x-one-tap-challenge': challengeId }, keepalive: true, signal: AbortSignal.timeout(3000) }).catch(() => undefined)
   : Promise.resolve(undefined);
 
+function isGameInteraction(pending: EntitlementPromoModalProps['pendingRedirectDraft']) {
+  return pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
+}
+
+function preserveDraft(props: EntitlementPromoModalProps, returnTo: string, savePending = !isGameInteraction(props.pendingRedirectDraft)) {
+  clearGuestStudioAutoSubmit();
+  const pending = props.pendingRedirectDraft;
+  if (pending && savePending) saveAuthPendingDraft({ ...pending, returnTo, autoResume: false });
+  props.onBeforeAuthRedirect?.();
+  const draft = readAuthPendingDraft();
+  if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
+}
+
+async function resumeGameInteraction(props: EntitlementPromoModalProps) {
+  if (!isGameInteraction(props.pendingRedirectDraft) || !props.onAuthSuccess) return;
+  try { await props.onAuthSuccess(); } catch {
+    // fail-open: The interaction owns its error feedback and the account is already confirmed.
+  }
+}
+
 export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const { locale, t } = useI18n();
   const theme = useShownStudioTheme();
-  const { account, error: accountError } = useAccountSummary();
+  const { account, error: accountError } = useAccountSummary({ enabled: !hostedPopupApi });
   const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const recordingBlocked = useRef(false);
   const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
   useEffect(() => {
@@ -59,20 +99,45 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [configuration, updateConfiguration] = useState<Begin | null>(null);
   // A configuration request may complete after a failed page-cache restore.
   const setConfiguration = (next: Begin | null) => updateConfiguration(recordingBlocked.current ? null : next);
+  const [providerFailed, setProviderFailed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [attemptVersion, setAttemptVersion] = useState(0);
+  const [emailExpired, setEmailExpired] = useState(false);
+  const [savedEmail, setSavedEmail] = useState('');
   const [googleError, setGoogleError] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
   const [googleNode, setGoogleNode] = useState<HTMLDivElement | null>(null);
   const [emailStarted, setEmailStarted] = useState(false);
   const closed = useRef(false);
   const committed = useRef(false);
+  // The signal identifies one email attempt in memory. A restart cannot reclaim a consumed click.
+  const interactionOwner = useRef<'guest' | AbortSignal | null>('guest');
+  const openingProviderStarted = useRef(false);
+  const cancelInteraction = () => {
+    if (!props.onOfferContinue && !isGameInteraction(props.pendingRedirectDraft)) return;
+    interactionOwner.current = null;
+    cancelAuthPendingIntent();
+  };
   const redirectIntent = useRef(false);
   const activeId = useRef<string | null>(null);
   const googleChallenge = useRef<string | null>(null);
   const returnTo = props.returnTo ?? currentReturnToPath();
-  const supportsFedCM = typeof window !== 'undefined' && 'IdentityCredential' in window;
+  const [direct, setDirect] = useState<ReturnType<typeof beginStudioLogin> & ReturnType<typeof directEmail>>();
+  const routeCtx = useV2RouteContext({ page: 'studio' });
+  const [fallbackEntry] = useState(() => hostedPopupApi && !props.entryId ? newCampaignEntryId() : undefined);
+  const entryId = props.entryId ?? fallbackEntry;
+  const reported = useRef(false);
+  useEffect(() => { reported.current = false; }, [props.open, entryId]);
+  const reportPrimaryClick = () => {
+    if (reported.current || props.attribution?.signInClickReported || !entryId) return;
+    reported.current = true;
+    reportEntitlementPrimaryClick(true, props.hookId, entryId, props.attribution, routeCtx);
+  };
+  const latest = useRef(props);
+  latest.current = props;
+  const saveForRedirect = useRef<() => void>(() => {});
+  const supportsFedCM = !hostedPopupApi && typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
     if (!props.open) return;
     const checkRecording = () => {
@@ -82,12 +147,49 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
       setFailed(true);
     };
     checkRecording();
-    if (!dialog.current?.open) dialog.current?.showModal();
+    if (!dialog.current?.open) {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.current?.showModal();
+    }
     window.addEventListener('pageshow', checkRecording);
     return () => window.removeEventListener('pageshow', checkRecording);
   }, [props.open]);
   useEffect(() => {
-    if (!props.open) return;
+    const modal = dialog.current;
+    if (!props.open || !modal || !window.matchMedia?.('(pointer: coarse)').matches) return;
+    const viewport = window.visualViewport;
+    const target = viewport ?? window;
+    let height = viewport?.height ?? window.innerHeight;
+    const revealField = () => {
+      const previous = height;
+      height = viewport?.height ?? window.innerHeight;
+      const field = document.activeElement;
+      if (height >= previous || window.matchMedia?.(showcaseQuery).matches || !modal.open ||
+          !(field instanceof HTMLInputElement) || !modal.contains(field)) return;
+      const bounds = modal.getBoundingClientRect();
+      const offset = viewport?.offsetTop ?? 0;
+      const top = Math.max(bounds.top + modal.clientTop, offset);
+      const bottom = Math.min(bounds.bottom - modal.clientTop, offset + height);
+      const input = field.getBoundingClientRect();
+      if (bottom <= top || (input.top >= top && input.bottom <= bottom)) return;
+
+      // Keep the action visible too when it fits, without moving an already visible field.
+      const action = field.form?.querySelector('button[type="submit"]')?.getBoundingClientRect();
+      const end = action && action.bottom - input.top <= bottom - top ? action.bottom : input.bottom;
+      if (modal.scrollHeight <= modal.clientHeight && viewport && height < window.innerHeight) {
+        // A visual-only shrink may leave no scroll range inside the dialog.
+        field.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      } else {
+        modal.scrollTop += input.top < top ? Math.floor(input.top - top) : Math.ceil(end - bottom);
+      }
+    };
+    target.addEventListener('resize', revealField);
+    return () => target.removeEventListener('resize', revealField);
+  }, [props.open]);
+  useEffect(() => {
+    setEmailExpired(false);
+    setProviderFailed(false);
+    if (!props.open) { openingProviderStarted.current = false; interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(recordingBlocked.current);
     setGoogleError(false);
@@ -101,9 +203,54 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     activeId.current = null;
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
+    if (hostedPopupApi) {
+      const originalInteraction = latest.current.onAuthSuccess;
+      const offer = latest.current.onOfferContinue;
+      const attempt = beginStudioLogin({
+        returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
+        onEmailExpired: () => setEmailExpired(true),
+        onExchanging: () => setRedirecting(true),
+        beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
+        cancel: () => latest.current.onClose(),
+        disconnect: failed => {
+          setProviderFailed(failed);
+          setRedirecting(false);
+        },
+        complete: async result => {
+          if (closed.current || committed.current) return;
+          committed.current = true;
+          const current = latest.current;
+          // Home composers provide their draft only through the save callback.
+          try { preserveDraft(current, returnTo); } catch {
+            // fail-open: A draft storage error cannot undo a confirmed session or block the original action.
+          }
+          const owner = interactionOwner.current;
+          interactionOwner.current = null;
+          const mayResume = result.method === 'provider'
+            ? owner === 'guest'
+            : owner === attempt.signal && result.ownerEpoch !== undefined
+              && current.onAuthSuccess === originalInteraction && isCurrentPrivateStorageEpoch(result.ownerEpoch);
+          if (mayResume && offer && current.onOfferContinue === offer) {
+            try { await offer(); } catch {
+              // fail-open: Navigation failures must not undo a confirmed login.
+            }
+          } else if (mayResume) await resumeGameInteraction(current);
+          if (!closed.current) (current.onCompleted ?? current.onClose)();
+        },
+      });
+      setDirect({ ...attempt, ...directEmail(attempt) });
+      void attempt.providers().then(result => {
+        if (attempt.current()) setConfiguration({ ...result, embeddedEmailEnabled: result.providers.includes('email') });
+      }).catch(error => {
+        if (!attempt.current()) return;
+        if (error instanceof ProviderNetworkError) setFailed(true);
+        else attempt.fallback();
+      });
+      return () => { closed.current = true; attempt.abort(); };
+    }
     void request<Begin>('begin').then(result => {
       if (disposed) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
-      activeId.current = result.attemptId;
+      activeId.current = result.attemptId ?? null;
       setConfiguration(result);
     }).catch(() => { if (!disposed) setFailed(true); });
     return () => {
@@ -115,25 +262,45 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         void completeGoogleAttempt('cancel', googleChallenge.current);
       }
     };
-  }, [attemptVersion, props.open]);
+  }, [attemptVersion, props.open, props.hookId, entryId, props.attribution?.studioId, props.attribution?.workType, returnTo]);
 
-  const preserveDraft = (saveRedirectIntent = true) => {
-    clearGuestStudioAutoSubmit();
-    if (saveRedirectIntent && props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
-    props.onBeforeAuthRedirect?.();
-    const draft = readAuthPendingDraft();
-    if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
+  const saveInteraction = () => {
+    const pending = props.pendingRedirectDraft;
+    const saved = readAuthPendingDraft();
+    if (pending && isGameInteraction(pending) && (!saved || isGameInteraction(saved))) {
+      saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
+    }
+  };
+  saveForRedirect.current = () => {
+    preserveDraft(props, returnTo);
+    if (interactionOwner.current !== 'guest') cancelInteraction();
+    else saveInteraction();
+  };
+  const restart = (address?: string) => {
+    if (direct && (savedEmail || props.onOfferContinue)) cancelInteraction();
+    setSavedEmail(address ?? '');
+    direct?.abort();
+    setConfiguration(null);
+    setFailed(false);
+    setEmailStarted(false);
+    setAttemptVersion(value => value + 1);
   };
   const close = () => {
+    const target = opener.current;
+    dialog.current?.close();
+    // Some browsers lose focus during teardown. Respect any focus chosen by the caller.
+    queueMicrotask(() => {
+      if (target?.isConnected && document.activeElement === document.body) target.focus({ preventScroll: true });
+    });
+    direct?.abort();
     closed.current = true;
     redirectIntent.current = false;
-    props.onClose();
+    if (direct && committed.current) (props.onCompleted ?? props.onClose)();
+    else props.onClose();
   };
   const hosted = async () => {
     if (redirectIntent.current || closed.current || committed.current) return;
-    const pending = props.pendingRedirectDraft;
-    const gameInteraction = pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
-    preserveDraft(!gameInteraction);
+    preserveDraft(props, returnTo);
     setRedirecting(true);
     redirectIntent.current = true;
     closed.current = true;
@@ -141,20 +308,16 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (!redirectIntent.current) return;
     // Restore only explicit game clicks on a full-page redirect, without replacing
     // a saved authoring draft. In that case the player can repeat the click on return.
-    const saved = readAuthPendingDraft();
-    if (gameInteraction && (!saved || saved.action === 'game_reaction' || saved.action === 'game_favorite')) {
-      saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
-    }
+    saveInteraction();
     // The hosted login route independently invalidates the embedded and One Tap attempts.
-    recordAuthReturnExpectation({ returnTo, hookId: props.hookId, action: pending?.action });
+    recordAuthReturnExpectation({ returnTo, hookId: props.hookId, action: props.pendingRedirectDraft?.action });
     window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
   };
   const authenticated = async (options: { viaGoogle?: boolean } = {}) => {
     if (closed.current || committed.current) return;
-    const action = props.pendingRedirectDraft?.action;
-    const resumeInteraction = (action === 'game_reaction' || action === 'game_favorite') && props.onAuthSuccess;
+    const resumeInteraction = isGameInteraction(props.pendingRedirectDraft) && props.onAuthSuccess;
     // Same-page game interactions use their live callback, not the redirect recovery store.
-    preserveDraft(!resumeInteraction);
+    preserveDraft(props, returnTo, !resumeInteraction);
     const confirmed = await probeHostedAccountAfterSignIn();
     if (closed.current || committed.current) return;
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
@@ -168,9 +331,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     window.dispatchEvent(new Event('motion:account-changed'));
     // Only replay explicit reaction/favorite clicks after account-scoped consumers advance.
     // Creation, remixing, and other authoring callbacks must remain user-initiated.
-    if (resumeInteraction) {
-      try { await resumeInteraction(); } catch { /* The interaction owns its error feedback. */ }
-    }
+    if (resumeInteraction) await resumeGameInteraction(props);
     if (closed.current) return;
     (props.onCompleted ?? props.onClose)();
   };
@@ -187,6 +348,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   if (!props.open) return null;
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+    {...directCaptureAttributes}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}
     {...authCaptureAttributes}>
@@ -198,20 +360,48 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         </div>}
         {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
-        {failed && !redirecting && <>
+        {failed && !redirecting && direct && <div className="om-auth-surface">
+          <Alert variant="error" compact className="w-full">{t('Check your internet connection and try again.')}</Alert>
+          <Button size="sm" variant="primary" type="button" onClick={() => restart(savedEmail)}>{t('Retry')}</Button>
+          <Button size="sm" variant="ghost" type="button" onClick={direct.fallback}>{t('Go to sign-in page')}</Button>
+        </div>}
+        {failed && !redirecting && !direct && <>
           <Alert variant="error" compact className="w-full">{t('Sign-in failed. Please try again or choose another sign-in method.')}</Alert>
           <Button size="sm" variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
         </>}
-        {configuration && !redirecting && <EmbeddedAuthForm key={attemptVersion} locale={locale} providers={{
+        {configuration && !redirecting && <EmbeddedAuthForm key={emailExpired ? 'expired' : attemptVersion}
+          expired={emailExpired} providerFailed={providerFailed} initialEmail={savedEmail} locale={locale} providers={{
           ...configuration,
           // Match hosted provider order without hiding or inventing configured methods.
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
-        }} transport={transport}
+        }} transport={direct?.transport ?? transport}
           theme={theme} compact={!showcaseVisible}
-          onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
+          onAuthenticated={direct?.finish ?? authenticated}
+          onEmailStart={direct ? address => {
+            setProviderFailed(false);
+            if (openingProviderStarted.current) cancelInteraction();
+            if (props.onOfferContinue || isGameInteraction(props.pendingRedirectDraft)) {
+              if (interactionOwner.current === 'guest') interactionOwner.current = direct.signal;
+              else if (savedEmail.toLowerCase() !== address.toLowerCase()) interactionOwner.current = null;
+              cancelAuthPendingIntent();
+            }
+            setSavedEmail(address);
+            reportPrimaryClick();
+          } : undefined}
+          onProvider={direct ? provider => {
+            setProviderFailed(false);
+            // A provider may sever its opener while the same login is still in progress.
+            // Retire the opening click only when the user actually starts another attempt.
+            if (openingProviderStarted.current || interactionOwner.current !== 'guest') cancelInteraction();
+            openingProviderStarted.current = Boolean(props.onOfferContinue);
+            reportPrimaryClick();
+            setRedirecting(true);
+            void direct.popup(provider);
+          } : hosted}
+          onHostedRecovery={direct?.fallback ?? hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
-          onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
+          onRestart={restart}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
           hideGoogleFallback={googleReady && !googleError && !emailStarted}
           renderGoogle={!emailStarted && supportsFedCM && <>
