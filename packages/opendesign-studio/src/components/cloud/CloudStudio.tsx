@@ -262,7 +262,8 @@ export function CloudStudio({
   const showPreviewTools = !source && !filesView && !archived && Boolean(path && /\.(?:html?|md|markdown)$/i.test(path));
   const compactHeader = embedded && headerWidth > 0 && headerWidth < 880;
   const tightHeader = embedded && headerWidth > 0 && headerWidth < 740;
-  const ultraTightHeader = embedded && headerWidth > 0 && headerWidth < 600;
+  const ultraTightHeader = embedded && headerWidth > 0 && headerWidth < 700;
+  const shareIconOnly = embedded && headerWidth > 0 && headerWidth < 540;
   return <section ref={editorRef} className={styles.editor} data-embedded={embedded} data-theme={theme}>
     <header
       ref={headerRef}
@@ -295,14 +296,14 @@ export function CloudStudio({
           onSourceChange(value === 'source');
         }}>
         <TabsList aria-label={project.title}>
-          <TabsTrigger value="preview" icon={<RiEyeLine />} aria-label={t('common.preview')}>
+          <TabsTrigger value="preview" icon={<RiEyeLine />} aria-label={t('common.preview')} title={ultraTightHeader ? t('common.preview') : undefined}>
             {ultraTightHeader ? null : t('common.preview')}
           </TabsTrigger>
-          <TabsTrigger value="source" icon={<RiCodeLine />} aria-label={t('fileViewer.source')}>
+          <TabsTrigger value="source" icon={<RiCodeLine />} aria-label={t('fileViewer.source')} title={ultraTightHeader ? t('fileViewer.source') : undefined}>
             {ultraTightHeader ? null : t('fileViewer.source')}
           </TabsTrigger>
           {onFilesViewChange && (
-            <TabsTrigger value="files" icon={<RiLayoutGridLine />} data-testid="cloud-mode-files" aria-label={designFilesTabLabel}>
+            <TabsTrigger value="files" icon={<RiLayoutGridLine />} data-testid="cloud-mode-files" aria-label={designFilesTabLabel} title={ultraTightHeader ? designFilesTabLabel : undefined}>
               {ultraTightHeader ? null : designFilesTabLabel}
             </TabsTrigger>
           )}
@@ -418,7 +419,9 @@ export function CloudStudio({
           } />
           {!archived && <CloudSharePanel key={project.projectId} cloud={cloud} revoked={revoked} trigger={
             <Button size="sm" variant={access.viewerOnly && access.canFork ? 'secondary' : 'primary'}
-              icon={<RiShareForwardLine />} disabled={revoked} aria-label={share}>{share}</Button>
+              icon={<RiShareForwardLine />} disabled={revoked} aria-label={share}>
+              {shareIconOnly ? null : share}
+            </Button>
           } />}
         </div>
         {!embedded && onToggleFullscreen && <CloudToolbarButton label={t('common.exitFullscreen')}

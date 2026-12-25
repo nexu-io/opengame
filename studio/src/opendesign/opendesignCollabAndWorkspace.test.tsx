@@ -1390,10 +1390,10 @@ it.each([{ workspaceType: 'personal' as const, manage: true }, { workspaceType: 
 describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => {
   it('keeps visibility in Share and shows an icon-only export trigger below 740px', async () => {
     let observedWidth = 960;
-    const resizeCallbacks: Array<() => void> = [];
+    const resizeCallbacks: Array<(entries: ResizeObserverEntry[], observer: ResizeObserver) => void> = [];
     vi.stubGlobal('ResizeObserver', class FakeResizeObserver {
-      private cb: () => void;
-      constructor(cb: () => void) { this.cb = cb; }
+      private cb: (entries: ResizeObserverEntry[], observer: ResizeObserver) => void;
+      constructor(cb: (entries: ResizeObserverEntry[], observer: ResizeObserver) => void) { this.cb = cb; }
       observe() { resizeCallbacks.push(this.cb); }
       disconnect() {}
     });
@@ -1414,14 +1414,14 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       expect(header.querySelector('button[role="switch"]')).toBeNull();
       expect(header.querySelector('button[aria-label="导出"]')).not.toBeNull();
       observedWidth = 740;
-      await act(async () => { for (const cb of resizeCallbacks) cb(); });
+      await act(async () => { for (const cb of resizeCallbacks) cb([], {} as ResizeObserver); });
       expect(header.getAttribute('data-compact')).toBe('true');
       expect(header.getAttribute('data-tight')).toBeNull();
       const full = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
       expect(full.textContent).toBe('导出');
       const downloadIcon = full.querySelector('svg')!.innerHTML;
       observedWidth = 640;
-      await act(async () => { for (const cb of resizeCallbacks) cb(); });
+      await act(async () => { for (const cb of resizeCallbacks) cb([], {} as ResizeObserver); });
       expect(header.getAttribute('data-tight')).toBe('true');
       const compact = header.querySelector<HTMLButtonElement>('button[aria-label="导出"]')!;
       expect(compact.textContent).toBe('');
@@ -1441,6 +1441,19 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       await act(async () => compact.click());
       await flushUi();
       expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
+
+      // ODC-66/174: at 1280px split pane widths (~640px), mode tabs collapse to icon-only so Share stays unclipped with text;
+      // below 540px, Share also compacts to icon-only while preserving its accessible label.
+      const previewTab = header.querySelector<HTMLButtonElement>('[role="tab"][aria-label="预览"]')!;
+      expect(previewTab.textContent).toBe('');
+      expect(previewTab.getAttribute('title')).toBe('预览');
+      const shareAt640 = header.querySelector<HTMLButtonElement>('button[aria-label="分享"]')!;
+      expect(shareAt640.textContent).toBe('分享');
+
+      observedWidth = 500;
+      await act(async () => { for (const cb of resizeCallbacks) cb([], {} as ResizeObserver); });
+      const shareAt500 = header.querySelector<HTMLButtonElement>('button[aria-label="分享"]')!;
+      expect(shareAt500.textContent).toBe('');
     } finally {
       rectSpy.mockRestore();
     }
