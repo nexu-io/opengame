@@ -22,7 +22,7 @@ export function isMultiplayerGameArtifact(artifact: Pick<SuperAgentArtifact, 'ki
   return artifact.kind === 'game-project' && artifact.subtitle?.endsWith(' · Multiplayer') === true;
 }
 
-export function localizedGameTitle(game: GameCard, locale: string): string {
+export function localizedGameTitle(game: Pick<GameCard, 'title' | 'i18n'>, locale: string): string {
   return game.i18n?.[locale]?.title || game.title;
 }
 

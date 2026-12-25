@@ -5,7 +5,7 @@ import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { DesignTemplateSummary } from '../../../shared/design-project';
-import type { GameCard } from '../../../shared/game-contract';
+import { isListedGameTemplate, type GameCard } from '../../../shared/game-contract';
 import { applyGameGalleryDisplayPolicy } from '../../../shared/template-display-policy';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
@@ -14,13 +14,14 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { HomeDesignCards } from '../design/scenes/HomeDesignShelf';
 import { useNearViewport } from '../hooks/useNearViewport';
 import { RemixIcon } from '../icons/RemixIcons';
+import { prioritizeVisibleCovers } from './prioritizeVisibleCovers';
 import { useI18n } from '../i18n/I18n';
 import type { AssetDraft } from '../motion/AssetComposer';
 import { AssetHoverVideo } from '../motion/AssetHoverVideo';
 import { HomeGameCard } from '../motion/HomeGameShelf';
 import { TemplateGalleryCard } from '../motion/TemplateGalleryCard';
 import { useWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { bundledGames, communityGames, gameApi, genreLabels, isMarketGame } from '../motion/game/gameCatalog';
+import { communityGames, gameApi, genreLabels, isMarketGame, loadBundledGames } from '../motion/game/gameCatalogRuntime';
 import { localizedGameTitle } from '../motion/game/gameSuperAgent';
 import { useGameGallery } from '../motion/game/useGameGallery';
 import { MODEL_HUB_LATEST_MODELS, type ModelHubId } from '../motion/modelHubMeta';
@@ -60,13 +61,24 @@ const batch = 24;
 // A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
 // with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
 // portrait covers, low-visual screenshots, and locale-mismatched artwork.
-// The live gallery is paginated and its first page does not contain all of these picks.
-// Cloud Docker builds prune templates/games/*/game.json down to starterBundledGames, so any
-// curated pick missing from bundledGames is hydrated on demand via gameApi.cloudCard().
+// Service builds retain only a subset of manifests. Match available picks without importing the offline library.
+const featuredMeta = import.meta.glob(
+  '../../../templates/games/{plants-vs-zombies,boba-tea-adventure,assault-duel-combat,zuma-marble-blast,dream-kitchen-chef,heroes-tactics-war,bear-dash-runner,billiards-3d-pro}/game.json',
+  { eager: true, import: 'default' },
+) as Record<string, Pick<GameCard, 'title' | 'i18n'>>;
 export const featuredGameIds = [
   'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
   'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
 ] as const;
+
+type FeaturedGame = Pick<GameCard, 'id' | 'source' | 'cover' | 'title' | 'i18n'>;
+export const bundledFeaturedById = new Map<string, FeaturedGame>();
+for (const id of featuredGameIds) {
+  const meta = featuredMeta[`../../../templates/games/${id}/game.json`];
+  if (meta && isListedGameTemplate(id)) {
+    bundledFeaturedById.set(id, { id, title: meta.title, i18n: meta.i18n, source: 'template', cover: 'cover.webp' });
+  }
+}
 
 const cloudFeaturedCardCache = new Map<string, GameCard>();
 
@@ -74,24 +86,10 @@ export function clearFeaturedGameCacheForTest() {
   cloudFeaturedCardCache.clear();
 }
 
-function buildBundledFeaturedMap(games: readonly GameCard[]): Map<string, GameCard> {
-  return new Map(
-    featuredGameIds.flatMap(id => {
-      const game = games.find(item => item.id === id);
-      return game ? [[id, { ...game, cover: 'cover.webp' }]] : [];
-    }),
-  );
-}
-
-function resolveFeaturedGames(
-  cloudCards: ReadonlyMap<string, GameCard>,
-  bundledById: ReadonlyMap<string, GameCard>,
-): GameCard[] {
+function resolveFeaturedGames(cloudCards: ReadonlyMap<string, GameCard>): FeaturedGame[] {
   return featuredGameIds.flatMap(id => {
-    const cloudCard = cloudCards.get(id);
-    if (cloudCard) return [cloudCard];
-    const bundled = bundledById.get(id);
-    return bundled ? [bundled] : [];
+    const game = cloudCards.get(id) ?? bundledFeaturedById.get(id);
+    return game ? [game] : [];
   });
 }
 
@@ -354,6 +352,35 @@ type Group = {
   loadMore?: () => void;
 };
 
+function useLocalGameCatalog(enabled: boolean) {
+  const [catalog, setCatalog] = useState<GameCard[] | 'failed' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let disposed = false;
+    // Keep the previous catalog (including an empty Prism result) during refresh.
+    const bundle = loadBundledGames().catch(() => null);
+    setCatalog(previous => previous === 'failed' ? null : previous);
+    void bundle.then(games => {
+      if (!disposed && games) setCatalog(previous => previous ?? games);
+    });
+    void gameApi.catalog().then(result => {
+      if (result.games.length || result.templateSource === 'prism') return result.games.filter(isMarketGame);
+      return bundle;
+    }, () => bundle).then(games => {
+      if (!disposed) setCatalog(games ?? 'failed');
+    });
+    return () => { disposed = true; };
+  }, [enabled, attempt]);
+
+  return {
+    games: !enabled || catalog === null ? [] : [...communityGames, ...(catalog === 'failed' ? [] : catalog)],
+    pending: enabled && catalog === null,
+    retry: enabled && catalog === 'failed' ? () => setAttempt(n => n + 1) : undefined,
+  };
+}
+
 function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: GalleryProps,
   enabled: boolean, filter: Filter, query: string, limit: number) {
   const { t, locale } = useI18n();
@@ -362,8 +389,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
   const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
-  const [localGames, setLocalGames] = useState<GameCard[]>(bundledGames);
-  const bundledFeaturedById = useMemo(() => buildBundledFeaturedMap(bundledGames), []);
+  const local = useLocalGameCatalog(enabled && gamesEnabled && !cloud && browseGames);
   const [cloudFeaturedCards, setCloudFeaturedCards] = useState<ReadonlyMap<string, GameCard>>(
     () => new Map(cloudFeaturedCardCache),
   );
@@ -371,7 +397,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const attemptedFeaturedIdsRef = useRef<Set<string>>(new Set());
   const missingFeaturedIds = useMemo(
     () => featuredGameIds.filter(id => !bundledFeaturedById.has(id) && !cloudFeaturedCards.has(id)),
-    [bundledFeaturedById, cloudFeaturedCards],
+    [cloudFeaturedCards],
   );
   const motion = useCoveredTemplates(locale, enabled, {
     showFirstPage: true, covered: false, firstPageSize: batch,
@@ -416,15 +442,6 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   }, [enabled, gamesEnabled, cloud, browseGames, missingFeaturedIds]);
 
   useEffect(() => {
-    if (!enabled || !gamesEnabled || cloud || !browseGames) return;
-    let disposed = false;
-    void gameApi.catalog().then(result => {
-      if (!disposed && (result.games.length || result.templateSource === 'prism')) setLocalGames(result.games.filter(isMarketGame));
-    }).catch(() => { /* Offline Studio has its bundled templates. */ });
-    return () => { disposed = true; };
-  }, [enabled, gamesEnabled, cloud, browseGames]);
-
-  useEffect(() => {
     if (!enabled || !designEnabled || designs) return;
     let disposed = false;
     setDesignError(false);
@@ -451,17 +468,16 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const featured = resolveFeaturedGames(cloudFeaturedCards, bundledFeaturedById);
+      const featured = resolveFeaturedGames(cloudFeaturedCards);
       const loadingFeatured = !browseGames && cloudFeaturedPending && featured.length < featuredGameIds.length;
-      const local = [...communityGames, ...localGames];
       const list = loadingFeatured ? [] : !browseGames ? featured : cloud ? games.page.games
-        : (needle ? local : applyGameGalleryDisplayPolicy(local, locale)).filter(game =>
+        : (needle ? local.games : applyGameGalleryDisplayPolicy(local.games, locale)).filter(game =>
             matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
-        count: list.length, pending: browseGames ? games.pending : loadingFeatured,
-        retry: browseGames && games.error ? games.fetchPage : undefined,
+        count: list.length, pending: !browseGames ? loadingFeatured : cloud ? games.pending : local.pending,
+        retry: !browseGames ? undefined : cloud ? (games.error ? games.fetchPage : undefined) : local.retry,
         loadMore: cloud && browseGames && games.page.nextOffset != null ? games.fetchPage : undefined,
-        grid: <div className="om-home-template-grid">
+        grid: <div ref={prioritizeVisibleCovers} className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
               trackGalleryTemplateClick('game', game.id, index + 1);
@@ -476,7 +492,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
         : id === 'video' && filter === 'recommended' ? media.featuredVideo : media[id];
       return {
         count: list.length,
-        grid: <div className="om-home-template-grid">
+        grid: <div ref={prioritizeVisibleCovers} className="om-home-template-grid">
           {list.slice(0, size).map((item, index) => <PromptCard key={item.id} active={active} item={item} kind={id} position={index + 1} onNavigate={onNavigate} />)}
         </div>,
       };

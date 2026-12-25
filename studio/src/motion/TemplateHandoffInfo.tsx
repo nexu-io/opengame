@@ -3,7 +3,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { PreparedTemplateProject } from './templateHandoff';
 import type { GalleryTemplate } from '../../../shared/catalog';
-import { cloudInstallGuideUrl } from '../../../shared/integration';
+import { cloudInstallGuideUrl } from '../../../shared/integration-info';
 import { newCampaignEntryId } from './campaignAttribution';
 import { MotionIcon } from './icons';
 import { useI18n } from '../i18n/I18n';
