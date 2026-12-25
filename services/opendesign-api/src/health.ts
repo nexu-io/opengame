@@ -1,70 +1,186 @@
 import { HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import { createS3Client, s3Options } from './storage/s3.js';
+import type { Queryable } from './db/types.js';
 import { Redis } from 'ioredis';
-import { Client } from 'pg';
+import { Pool } from 'pg';
 import { readFileSync } from 'node:fs';
 
 export const { version }: { version: string } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const timeout = 3000;
 type Probe = (signal: AbortSignal) => Promise<void>;
 export type Probes = Record<'postgres' | 'redis' | 'storage', Probe | undefined>;
+export type ManagedProbes = Probes & { close(): Promise<void> };
+export interface ProbeOptions {
+  postgres?: Queryable;
+}
 
-export function createProbes(env: NodeJS.ProcessEnv): Probes {
-  const { DATABASE_URL, REDIS_URL, REDIS_HOST, REDIS_PASSWORD, S3_BUCKET, S3_REGION } = env;
+function createPostgresProbe(env: NodeJS.ProcessEnv, shared?: Queryable): { probe?: Probe; close(): Promise<void> } {
+  if (shared) {
+    return {
+      probe: async () => {
+        await shared.query('SELECT 1');
+      },
+      close: async () => {},
+    };
+  }
+  const { DATABASE_URL } = env;
+  if (!DATABASE_URL) return { close: async () => {} };
+  let pool: Pool | undefined;
+  let closed = false;
+  const getPool = () => {
+    if (!pool) {
+      pool = new Pool({
+        connectionString: DATABASE_URL,
+        max: 1,
+        idleTimeoutMillis: 60_000,
+        connectionTimeoutMillis: timeout,
+        query_timeout: timeout,
+      });
+      // A dropped idle socket can also emit an error outside an active query.
+      pool.on('error', () => console.error('PostgreSQL probe connection lost'));
+    }
+    return pool;
+  };
+  return {
+    probe: async () => {
+      if (closed) throw new Error('PostgreSQL probe closed');
+      await getPool().query('SELECT 1');
+    },
+    async close() {
+      closed = true;
+      const current = pool;
+      pool = undefined;
+      await current?.end();
+    },
+  };
+}
+
+function createRedisProbe(env: NodeJS.ProcessEnv): { probe?: Probe; close(): void } {
+  const { REDIS_URL, REDIS_HOST, REDIS_PASSWORD } = env;
+  if (!REDIS_URL && !REDIS_HOST) return { close() {} };
+  let client: Redis | undefined;
+  let connecting: Promise<void> | undefined;
+  let closed = false;
+
+  const reset = (target: Redis) => {
+    if (client === target) {
+      client = undefined;
+      connecting = undefined;
+    }
+    target.disconnect();
+  };
+
+  const getClient = () => {
+    if (client && client.status !== 'end' && client.status !== 'close') return client;
+    if (client) reset(client);
+    const options = {
+      lazyConnect: true,
+      connectTimeout: timeout,
+      commandTimeout: timeout,
+      keepAlive: 10_000,
+      maxRetriesPerRequest: 0,
+      enableOfflineQueue: false,
+      autoResendUnfulfilledCommands: false,
+      retryStrategy: () => null,
+      enableReadyCheck: false,
+      ...(REDIS_PASSWORD && { password: REDIS_PASSWORD }),
+    };
+    const next = REDIS_URL
+      ? new Redis(REDIS_URL, options)
+      : new Redis({ ...options, host: REDIS_HOST });
+    // ioredis otherwise prints the raw connection error in addition to rejecting.
+    next.on('error', () => console.error('Redis probe connection failed'));
+    client = next;
+    return next;
+  };
+
+  const ping = async (target: Redis, signal: AbortSignal) => {
+    if (signal.aborted) throw signal.reason;
+    const onAbort = () => reset(target);
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      if (target.status !== 'ready') {
+        const pending = client === target
+          ? (connecting ??= target.connect().finally(() => {
+              if (client === target) connecting = undefined;
+            }))
+          : target.connect();
+        await pending;
+      }
+      if (signal.aborted) throw signal.reason;
+      if (await target.ping() !== 'PONG') throw new Error('Unexpected PING response');
+    } catch (error) {
+      reset(target);
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  };
+
+  return {
+    probe: async (signal) => {
+      if (closed) throw new Error('Redis probe closed');
+      const target = getClient();
+      const reused = target.status === 'ready';
+      try {
+        await ping(target, signal);
+      } catch (error) {
+        // A pooled TCP socket can go stale across idle windows or a Redis restart.
+        // Retry once on a fresh connection within the same probe timeout budget.
+        if (!reused || closed || signal.aborted) throw error;
+        await ping(getClient(), signal);
+      }
+    },
+    close() {
+      closed = true;
+      const current = client;
+      client = undefined;
+      connecting = undefined;
+      current?.disconnect();
+    },
+  };
+}
+
+export function createProbes(env: NodeJS.ProcessEnv, options: ProbeOptions = {}): ManagedProbes {
+  const { S3_BUCKET, S3_REGION } = env;
   const configured = env.S3_ENDPOINT || (S3_BUCKET && (env.S3_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID || env.AWS_ROLE_ARN));
   const custom = configured ? createS3Client(s3Options(env)) : undefined;
   const s3 = !custom && S3_BUCKET && S3_REGION ? new S3Client({ region: S3_REGION, maxAttempts: 1 }) : undefined;
+  const postgres = createPostgresProbe(env, options.postgres);
+  const redis = createRedisProbe(env);
   return {
-    postgres: DATABASE_URL ? async () => {
-      const client = new Client({
-        connectionString: DATABASE_URL, connectionTimeoutMillis: timeout, query_timeout: timeout,
-      });
-      // A dropped socket can also emit an error outside the query promise.
-      client.on('error', () => console.error('PostgreSQL probe connection lost'));
-      try {
-        await client.connect();
-        await client.query('SELECT 1');
-      } finally {
-        await client.end();
-      }
-    } : undefined,
-    redis: REDIS_URL || REDIS_HOST ? async () => {
-      const options = {
-        lazyConnect: true, connectTimeout: timeout, commandTimeout: timeout,
-        retryStrategy: () => null, enableReadyCheck: false,
-      };
-      const redis = REDIS_URL ? new Redis(REDIS_URL, options)
-        : new Redis({ ...options, host: REDIS_HOST, password: REDIS_PASSWORD });
-      // ioredis otherwise prints the raw connection error in addition to rejecting.
-      redis.on('error', () => console.error('Redis probe connection failed'));
-      try {
-        await redis.connect();
-        if (await redis.ping() !== 'PONG') throw new Error('Unexpected PING response');
-      } finally {
-        redis.disconnect();
-      }
-    } : undefined,
+    postgres: postgres.probe,
+    redis: redis.probe,
     storage: custom ? async signal => {
       if (!await custom.headBucket(signal)) throw new Error('Missing storage bucket');
     } : s3 && S3_BUCKET ? async (signal) => {
       await s3.send(new HeadBucketCommand({ Bucket: S3_BUCKET }), { abortSignal: signal });
     } : undefined,
+    async close() {
+      redis.close();
+      s3?.destroy();
+      await postgres.close();
+    },
   };
 }
 
 async function check(probe: Probe | undefined, timeoutMs: number) {
   if (!probe) return 'unconfigured';
-  const signal = AbortSignal.timeout(timeoutMs);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), timeoutMs);
+  timer.unref?.();
   // Credential resolution can outlive the S3 request timeout. Bound the entire probe.
   try {
     await Promise.race([
-      probe(signal),
-      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+      probe(controller.signal),
+      new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true })),
     ]);
     return null;
   } catch {
     // Driver messages may include hostnames, credentials or other private configuration.
-    return signal.aborted ? 'timeout' : 'failed';
+    return controller.signal.aborted ? 'timeout' : 'failed';
+  } finally {
+    clearTimeout(timer);
   }
 }
 

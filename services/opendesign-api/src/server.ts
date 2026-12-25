@@ -15,15 +15,18 @@ const observability = createCloudObservability(process.env, {
 });
 const metrics = observability.createMetricsServer(process.env);
 const runtime = createRuntimeFromEnv(process.env, observability);
+const probes = createProbes(process.env, {
+  ...(runtime.design && { postgres: runtime.design.sessionDb ?? runtime.design.db }),
+});
 const platform = configuredPlatform(process.env, runtime.design);
-const mounted = platform && createApp(process.env.PREVIEW_PUBLIC_ORIGIN, createProbes(process.env),
+const mounted = platform && createApp(process.env.PREVIEW_PUBLIC_ORIGIN, probes,
   runtime.design, undefined, observability, undefined, platform.boundary);
 if (platform) mounted?.listen(platform.port, platform.host, () => {
   observability.lens.log('info', 'cloud_api_platform_listening', { host: platform.host, port: platform.port });
 });
 const server = createApp(
   process.env.PREVIEW_PUBLIC_ORIGIN,
-  createProbes(process.env),
+  probes,
   runtime.design,
   undefined,
   observability,
@@ -58,7 +61,7 @@ function shutdown(signal: NodeJS.Signals) {
   });
 
   void Promise.all([closeServer(server), closeServer(metrics?.server), closeServer(mounted)])
-    .then(() => Promise.all([platform?.close(), runtime.close()]))
+    .then(() => Promise.all([probes.close(), platform?.close(), runtime.close()]))
     .catch(error => {
       observability.captureError(error, { area: 'shutdown' });
       process.exitCode = 1;
