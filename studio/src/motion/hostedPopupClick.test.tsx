@@ -24,8 +24,12 @@ vi.mock('./hostedPopupLogin', () => ({
     };
   },
 }));
+const password = vi.hoisted(() => vi.fn(async (): Promise<void> => { throw { code: 'INVALID_EMAIL_OR_PASSWORD' }; }));
 vi.mock('../api/directEmail', () => ({
-  directEmail: () => ({ transport: { start: async () => ({ kind: 'password' }) } }),
+  directEmail: () => ({ finish: vi.fn(), transport: {
+    start: async () => ({ kind: 'password' }),
+    password,
+  } }),
 }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
 
@@ -119,7 +123,7 @@ it.each(['email', 'provider', 'cancel', 'change address', 'provider retry', 'sta
       const result = email && method !== 'change address'
         ? { method: 'email' as const, ownerEpoch: getPrivateStorageEpoch() + Number(method === 'stale account') }
         : { method: 'provider' as const };
-      await act(async () => { await exchange.complete(result); await exchange.complete(result); });
+      await act(async () => { await exchange.complete(result, { state: 'signed-in' }); await exchange.complete(result, { state: 'signed-in' }); });
       expect(offer).toHaveBeenCalledTimes(method === 'email' || method === 'provider' ? 1 : 0);
       expect(readAuthPendingDraft()).toBeNull();
     } finally {
@@ -128,3 +132,71 @@ it.each(['email', 'provider', 'cancel', 'change address', 'provider retry', 'sta
     }
   },
 );
+
+it.each(['email', 'failed email', 'retry email', 'provider', 'retry', 'blocked', 'mismatch', 'cancel'])(
+  'hands generation to the original confirmed login or blocked popup only (%s)', async method => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    const resume = vi.fn();
+    try {
+      await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate"
+        onGenerationLogin={resume} onClose={() => {}} />));
+      const email = method.includes('email');
+      if (email) {
+        const submit = () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await act(async () => { submit(); });
+        if (method === 'failed email' || method === 'retry email') await act(async () => { submit(); });
+        if (method === 'retry email') {
+          password.mockResolvedValueOnce(undefined);
+          await act(async () => { submit(); });
+          expect(password).toHaveBeenCalledTimes(2);
+        }
+      } else {
+        const provider = host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!;
+        await act(async () => provider.click());
+        if (method === 'retry') await act(async () => provider.click());
+      }
+      if (method === 'cancel') await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+      expect(resume).not.toHaveBeenCalled();
+      if (method === 'blocked' || method === 'mismatch') {
+        await act(async () => exchange.beforeRedirect(method === 'blocked'));
+      } else {
+        const result = email ? { method: 'email' as const, ownerEpoch: getPrivateStorageEpoch() } : { method: 'provider' as const };
+        await act(async () => { await exchange.complete(result, { state: 'signed-in' }); await exchange.complete(result, { state: 'signed-in' }); });
+      }
+      expect(resume.mock.calls).toEqual(method === 'blocked' ? [['redirect']] :
+        method === 'mismatch' ? [['interrupted']] :
+        method === 'email' || method === 'retry email' || method === 'provider' ? [['popup', { state: 'signed-in' }]] : []);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  },
+);
+
+it('dismisses only a primary click that starts and ends outside the dialog', async () => {
+  const onClose = vi.fn();
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate" onClose={onClose} />));
+  const dialog = host.querySelector('dialog')!;
+  vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 50, 400, 400));
+  const point = (target: Element, type: string, x: number) =>
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: 80, pointerId: 1, button: 0 }));
+  await act(async () => {
+    point(dialog.querySelector('input')!, 'pointerdown', 120);
+    point(dialog, 'click', 5);
+    point(dialog, 'pointerdown', 55);
+    point(dialog, 'click', 55);
+    point(dialog, 'pointerdown', 5);
+    point(dialog, 'click', 100);
+  });
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => {
+    point(dialog, 'pointerdown', 5);
+    point(dialog, 'click', 5);
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+  act(() => root.unmount());
+  host.remove();
+});

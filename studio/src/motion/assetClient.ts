@@ -88,7 +88,7 @@ export function prefetchAssetHistory(): void {
   });
 }
 
-export async function assetRequest<T>(args: Record<string, unknown>): Promise<T> {
+export async function assetRequest<T>(args: Record<string, unknown>, owner?: import('../utils/loginResume').SendOwner): Promise<T> {
   const action = typeof args.action === 'string' ? args.action : '';
   const isRead = action === 'list' || action === 'get' || action === 'jobs';
   if (!isRead) {
@@ -96,7 +96,7 @@ export async function assetRequest<T>(args: Record<string, unknown>): Promise<T>
     invalidateAssetHistoryCache();
   }
   const epoch = getPrivateCacheEpoch();
-  const result = await gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' }, isRead ? { suppressAuthRecovery: true } : undefined);
+  const result = await gatewayRequest<T>('phase1/call', 'POST', { name: 'openmotion_assets_use', arguments: args, channel: 'gui' }, isRead ? { suppressAuthRecovery: true } : owner ? { owner, rejectRedirects: true } : undefined);
   if (epoch !== getPrivateCacheEpoch()) throw new DOMException('The active workspace changed.', 'AbortError');
   return result;
 }

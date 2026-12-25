@@ -1,6 +1,7 @@
 import type { ExploreCampaign } from '../motion/campaignAttribution';
 import { Suspense, useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
+import { GenerationSurface } from './GenerationSurface';
 import { usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { ShortDramaPreview } from './ShortDramaPreview';
 import type { GameCard } from '../../../shared/game-contract';
@@ -510,7 +511,7 @@ export function RouteViewport({
 
       {page.studio && (openAdsEnabled || page.studio.studio.id !== 'ads') && (gameStudioEnabled || page.studio.studio.id !== 'game') && (
         <div className="om-workspace-layer" hidden={templatesPage} aria-hidden={templatesPage} inert={templatesPage}>
-          <RouteSurface>
+          <GenerationSurface>
             <LazyCreativeWorkspace
               onOpenBrandKit={hostChrome && brandKitEnabled ? () => openSettings('brand-kit') : undefined}
               soundTab={page.soundTab ?? null}
@@ -562,7 +563,7 @@ export function RouteViewport({
                 )
               }
             />
-          </RouteSurface>
+          </GenerationSurface>
         </div>
       )}
 
@@ -612,7 +613,7 @@ export function RouteViewport({
         visited={keepAliveVisited}
         className="om-assets-host"
       >
-        <RouteSurface>
+        <GenerationSurface>
           <LazyAssetsPage
             hasProject={Boolean(projectId)}
             active={assetsOpen && !settings && !templatesPage}
@@ -624,7 +625,7 @@ export function RouteViewport({
             backLabel={fromSuperAgent ? t('Back to {studio}', { studio: 'Super Agent' }) : undefined}
             onBackToSource={fromSuperAgent ? returnToSuperAgent : undefined}
           />
-        </RouteSurface>
+        </GenerationSurface>
       </KeepAliveSlot>
 
       <KeepAliveSlot

@@ -17,8 +17,8 @@ interface Options {
   onEmailExpired?: () => void;
   onExchanging?: () => void;
   disconnect: (providerFailed: boolean) => void;
-  beforeRedirect: () => void;
-  complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }) => void;
+  beforeRedirect: (blocked: boolean) => void | false | string;
+  complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }, account: import('./cloudAccountTypes').CloudAccountSummary) => void;
   cancel: () => void;
 }
 
@@ -39,16 +39,20 @@ export function beginStudioLogin(options: Options) {
   };
   let current = () => !signal.aborted;
   let emailSelected = false;
-  const fallback = () => {
+  const redirect = (blocked: boolean) => {
     if (!current()) return;
     abort();
     cancelAuthPendingIntent();
-    options.beforeRedirect();
+    // Stay on this page when a redirect would discard local attachments.
+    const resume = options.beforeRedirect(blocked);
+    if (resume === false) return options.cancel();
     const login = new URL(buildLoginUrl(options.returnTo, attribution), location.origin);
+    if (resume) login.searchParams.set('studio_resume', resume);
     // An interrupted email exchange must never silently adopt a different browser account.
     if (emailSelected) login.searchParams.set('prompt', 'login');
     window.location.assign(login.href);
   };
+  const fallback = () => redirect(false);
   try {
     if (!api) throw new Error('Login unavailable');
     current = claimHostedPopup(cancel, signal);
@@ -118,7 +122,7 @@ export function beginStudioLogin(options: Options) {
       abort();
       cancelAuthPendingIntent();
       dispatchPrivateAccountChanged(false);
-      options.complete(expectedEmail === undefined ? { method: 'provider' } : { method: 'email', ownerEpoch: emailOwnerEpoch });
+      options.complete(expectedEmail === undefined ? { method: 'provider' } : { method: 'email', ownerEpoch: emailOwnerEpoch }, confirmed);
     } catch {
       fallback();
     } finally {
@@ -159,7 +163,7 @@ export function beginStudioLogin(options: Options) {
         unlock();
         return;
       }
-      if (outcome.kind !== 'success') return fallback();
+      if (outcome.kind !== 'success') return redirect(outcome.kind === 'blocked');
       const confirmed = outcome.verifiedViaSession || await ready();
       if (!owns()) return;
       if (!confirmed) return fallback();

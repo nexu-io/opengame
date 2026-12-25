@@ -1,4 +1,6 @@
 import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { guestDraftOwner, guestOwnerKey } from './studioDraftOwner';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
@@ -34,10 +36,36 @@ export function revokeStudioIntent(storage: Storage) {
   removeStoredValue(storage, GUEST_STUDIO_AUTOSUBMIT_KEY);
 }
 
+function readStudioIntent(storage: Storage) {
+  const raw = storage.getItem(GUEST_STUDIO_AUTOSUBMIT_KEY);
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw) as { ticket?: string; reviewOnly?: boolean; revision?: string | null } | null;
+  } catch {
+    // A damaged intent cannot authorize a send. Keep the separately stored draft.
+    revokeStudioIntent(storage);
+    return null;
+  }
+}
+
 function discardSession(storage: Storage) {
   revokeStudioIntent(storage);
+  removeStoredValue(storage, guestOwnerKey);
   removeStoredValue(storage, STUDIO_DRAFTS_STORAGE_KEY);
   removeStoredValue(storage, ownerKey);
+}
+
+/** Inspect the intent without binding a guest session to a cached account. */
+export function needsStudioDraftAccount(): boolean {
+  try {
+    const storage = safeSessionStorage();
+    if (!storage) return false;
+    const pending = readStudioIntent(storage);
+    return Boolean(pending?.ticket || (hostedPopupApi && storage.getItem(STUDIO_DRAFTS_STORAGE_KEY)));
+  } catch {
+    // fail-open: Without a readable intent there is no ticket to resume.
+    return false;
+  }
 }
 
 /** Also check ownership on cold loads, when the previous document missed storage events. */
@@ -58,8 +86,22 @@ export function bindStudioStorage(storage: Storage, shared: Storage | null, scop
   const guest = JSON.stringify([null, null, revision]);
   const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
   const owner = storage.getItem(ownerKey);
-  if (owner === binding) return;
-  if (owner !== guest) discardSession(storage);
+  if (owner === guest) {
+    // Capture the receipt even if the summary currently says guest. The composer
+    // may revoke auto-submit immediately, long before the next sign-in.
+    const pending = readStudioIntent(storage);
+    const expected = guestDraftOwner(storage, pending?.ticket);
+    if (!scope) return;
+    const abandoned = pending?.ticket && (pending.reviewOnly || pending.revision !== revision || !expected);
+    if (abandoned || (expected && expected !== scope)) {
+      discardSession(storage);
+      // The guest may already be editing after a 401. Retire in-memory copies too.
+      for (const listener of listeners) listener();
+    } else {
+      removeStoredValue(storage, guestOwnerKey);
+    }
+  } else if (owner === binding) return;
+  else discardSession(storage);
   storage.setItem(ownerKey, binding);
 }
 

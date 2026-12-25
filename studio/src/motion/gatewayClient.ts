@@ -1,3 +1,4 @@
+import { draftOwnerHeaders, type SendOwner } from '../utils/loginResume';
 import { trackingContextForRequest } from '../utils/trackingContextFetch';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -63,14 +64,14 @@ export async function gatewayRequest<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  options?: { rejectRedirects?: boolean; suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
+  options?: { owner?: SendOwner; rejectRedirects?: boolean; suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
   const upperMethod = method.toUpperCase();
   const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
   if (!isRead) invalidateGatewayCache();
   const endpoint = apiUrl(path);
   const trackingContext = trackingContextForRequest(endpoint);
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = draftOwnerHeaders(options?.owner);
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
   const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);

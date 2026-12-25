@@ -1,6 +1,6 @@
-import { startAccountLogin } from './accountLogin';
+import { canSendStudioDraft, consumeGenerationResume, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
+import { useGenerationLogin } from './useGenerationLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { isDesktopApp } from '../utils/platformHost';
 import { CloudEmptyModelsNotice, isCloudEmptyCatalog, isUnifiedCloudGateway } from './ProviderSetupNotice';
 import { upgradePlan, useAccountSummary } from './AccountSettings';
 import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
@@ -8,7 +8,6 @@ import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
@@ -16,7 +15,7 @@ import { needsUnifiedCloudMediaUpgrade } from './imageMenuModels';
 import { getStudioRandomInspirations, pickNextRandomInspiration, resolvePromptStarterStudio } from '../super-agent/studioPromptStarters';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import {
   buildCapabilityParameters,
   buildCapabilityPrompt,
@@ -271,8 +270,18 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const claim = useGenerationClaim();
+  const submitRef = useRef<(autoRetry?: boolean, resumed?: GenerationClaim) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, resumed?: GenerationClaim) => {
+    if (!resumed && (claim.waiting.current || (cloudWeb && !canSendStudioDraft(account)))) return;
+    if (resumed) {
+      if (!active || selected?.id !== resumed.model || cloudGuestSubmit || cloudFreeUpgradeSubmit ||
+          soundDraftKey !== resumed.draftKey || snapshot(draft) !== resumed.input) return;
+      if (account?.hasBalance === false || accountBalanceLow) {
+        openBalanceGate({ reason: 'insufficient_balance', pageName: 'creative_studio', studioId, modality: 'audio' });
+        return;
+      }
+    }
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
@@ -297,7 +306,7 @@ export function SoundComposer({
         : draft.prompt;
       const result = await assetRequest<{ job: GenerationJob }>({
         action: 'generate',
-        requestId: crypto.randomUUID(),
+        requestId: resumed?.requestIds[0] ?? crypto.randomUUID(),
         modality: 'audio',
         prompt: submittedPrompt,
         model: selected.id,
@@ -306,7 +315,7 @@ export function SoundComposer({
         ...(activeCapability ? { capabilityId: activeCapability.id } : {}),
         ...(Object.keys(effectiveCapabilityOptions).length ? { capabilityOptions: effectiveCapabilityOptions } : {}),
         references: draft.references.map(item => item.reference),
-      });
+      }, ...(resumed ? [resumed.owner] as const : []));
       if (mounted.current) {
         setDraft(current => current === draft ? { ...current, model: selected.id, parameters: submitParams } : current);
         onCreated(result.job);
@@ -322,7 +331,7 @@ export function SoundComposer({
           studioId,
           modality: 'audio',
           provider: selected.provider,
-          onRecovered: () => {
+          onRecovered: resumed ? undefined : () => {
             if (!mounted.current) return;
             return submitRef.current(true);
           },
@@ -337,68 +346,22 @@ export function SoundComposer({
   submitRef.current = submit;
 
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
+  // Only readiness changes can consume an intent. Read the latest draft and claim at that point.
+  const resumeGeneration = useEffectEvent((key: string, model: string, lowBalance: boolean) => {
+    void consumeGenerationResume(key, model, draft,
+      lowBalance,
+      resumed => { if (mounted.current) void submitRef.current(false, resumed); },
+      () => openBalanceGate({ reason: 'insufficient_balance', pageName: 'creative_studio', studioId, modality: 'audio' }), claim);
+  });
   useEffect(() => {
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit || !selected) return;
-    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey, Date.now(), selected.id)) return;
-    clearGuestStudioAutoSubmit(soundDraftKey);
-    void submitRef.current();
-  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey, selected]);
+    resumeGeneration(soundDraftKey, selected.id,
+      account?.hasBalance === false || accountBalanceLow);
+  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey, selected, account?.hasBalance, accountBalanceLow]);
 
-  const signInInFlightRef = useRef(false);
-  const signInUnlockTimerRef = useRef<number | null>(null);
-  const armedSignInRef = useRef<{ draftKey: string; returnTo: string } | null>(null);
-  const cloudGuestSubmitRef = useRef(cloudGuestSubmit);
-  cloudGuestSubmitRef.current = cloudGuestSubmit;
-  const clearSignInUnlockTimer = () => {
-    if (signInUnlockTimerRef.current !== null) {
-      window.clearTimeout(signInUnlockTimerRef.current);
-      signInUnlockTimerRef.current = null;
-    }
-  };
-  useEffect(() => () => {
-    clearSignInUnlockTimer();
-    const armed = armedSignInRef.current;
-    if (armed && cloudGuestSubmitRef.current && currentReturnToPath() !== armed.returnTo) {
-      clearGuestStudioAutoSubmit(armed.draftKey);
-    }
-  }, []);
-  useEffect(() => {
-    const armed = armedSignInRef.current;
-    if (armed && cloudGuestSubmit && (!active || armed.draftKey !== soundDraftKey)) {
-      clearSignInUnlockTimer();
-      clearGuestStudioAutoSubmit(armed.draftKey);
-      armedSignInRef.current = null;
-      signInInFlightRef.current = false;
-      setBusy(false);
-      return;
-    }
-    if (!cloudGuestSubmit || signInInFlightRef.current) return;
-    clearGuestStudioAutoSubmit(soundDraftKey);
-  }, [active, cloudGuestSubmit, soundDraftKey]);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPageHide = () => {
-      clearSignInUnlockTimer();
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      clearSignInUnlockTimer();
-      signInInFlightRef.current = false;
-      if (mounted.current) setBusy(false);
-      if (cloudGuestSubmitRef.current) {
-        const keyToClear = armedSignInRef.current?.draftKey ?? soundDraftKey;
-        clearGuestStudioAutoSubmit(keyToClear);
-        armedSignInRef.current = null;
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-    };
-  }, [soundDraftKey]);
-
+  const { signInInFlightRef, armedSignInRef, login } = useGenerationLogin({
+    active, guest: cloudGuestSubmit, draftKey: soundDraftKey, cloudWeb, mounted, setBusy, onError,
+  });
   const submitOrSignIn = async () => {
     if (!cloudGuestSubmit) {
       if (cloudFreeUpgradeSubmit) {
@@ -407,9 +370,12 @@ export function SoundComposer({
       return;
     }
     if (signInInFlightRef.current || busy) return;
+    let resume: GenerationResume | undefined;
     savePersistedStudioDraft(soundDraftKey, draft);
     if ((modelId || preferred) && draft.prompt.trim() && !promptTooLong && referencesReady) {
-      armGuestStudioAutoSubmit(soundDraftKey, modelId ?? preferred?.id);
+      const model = modelId ?? preferred?.id;
+      if (usesGenerationDialog()) resume = prepareGenerationResume(soundDraftKey, model, draft);
+      else armGuestStudioAutoSubmit(soundDraftKey, model);
       armedSignInRef.current = { draftKey: soundDraftKey, returnTo: currentReturnToPath() };
     } else {
       clearGuestStudioAutoSubmit(soundDraftKey);
@@ -421,34 +387,7 @@ export function SoundComposer({
     const workType = 'none';
     send('ui_click', { page_name: 'creative_studio', area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: studioId, modality });
     trackV2ElementClicked({ page: 'studio', area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: studioId, workType });
-    let keepLocked = false;
-    signInInFlightRef.current = true;
-    setBusy(true);
-    try {
-      await startAccountLogin({ hookId, entryId, studioId, modality, workType });
-      keepLocked = cloudWeb && !isDesktopApp();
-      if (keepLocked && typeof window !== 'undefined') {
-        clearSignInUnlockTimer();
-        // Unlock the CTA if the user aborts a slow navigation (e.g. Esc) while keeping
-        // auto-submit armed for legitimate redirects that simply take >8s.
-        signInUnlockTimerRef.current = window.setTimeout(() => {
-          signInUnlockTimerRef.current = null;
-          signInInFlightRef.current = false;
-          if (mounted.current) setBusy(false);
-        }, 8000);
-      }
-    } catch {
-      clearSignInUnlockTimer();
-      armedSignInRef.current = null;
-      clearGuestStudioAutoSubmit(soundDraftKey);
-      if (mounted.current) onError(t('Could not update account'));
-    } finally {
-      if (!keepLocked) {
-        clearSignInUnlockTimer();
-        signInInFlightRef.current = false;
-        if (mounted.current) setBusy(false);
-      }
-    }
+    await login({ hookId, entryId, studioId, modality, workType }, soundDraftKey, resume);
   };
 
   const lastRandomSoundPromptRef = useRef<string | null>(null);
@@ -984,7 +923,7 @@ export function SoundComposer({
           variant="plain"
           className="om-button om-creation-submit-button"
           data-primary
-          disabled={!canSubmit}
+          disabled={!canSubmit || claim.pending || (cloudWeb && !cloudGuestSubmit && !canSendStudioDraft(account))}
           onClick={() => void submitOrSignIn()}
         >
           <RemixIcon

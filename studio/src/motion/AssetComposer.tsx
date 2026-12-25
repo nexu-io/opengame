@@ -1,3 +1,4 @@
+import { canSendStudioDraft, consumeGenerationResume, generationRequestCount, prepareGenerationResume, snapshot, useGenerationClaim, usesGenerationDialog, type GenerationClaim, type GenerationResume } from './studioGenerationResume';
 import { FormItem } from 'open-design-ui-studio/form';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
@@ -32,12 +33,11 @@ import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   currentReturnToPath,
-  hasPendingGuestStudioAutoSubmit,
   savePersistedStudioDraft,
 } from './authRecoveryStore';
-import { startAccountLogin } from './accountLogin';
+import { useEffectEvent } from 'react';
+import { useGenerationLogin } from './useGenerationLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { isDesktopApp } from '../utils/platformHost';
 import { useAccountSummary } from './AccountSettings';
 import { startSignupGrantLogin } from './accountLogin';
 import { AssetConversation } from './AssetConversation';
@@ -441,8 +441,18 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const claim = useGenerationClaim();
+  const submitRef = useRef<(autoRetry?: boolean, resumed?: GenerationClaim) => Promise<void>>(async () => {});
+  const submit = async (autoRetry = false, resumed?: GenerationClaim) => {
+    if (!resumed && (claim.waiting.current || (cloudWeb && !canSendStudioDraft(account)))) return;
+    if (resumed) {
+      if (!active || selected?.id !== resumed.model || hostedGuest || autoSubmitDraftKey !== resumed.draftKey ||
+          snapshot({ ...draft, batchCount: showStudioBatch ? batchCount : 1 }) !== resumed.input) return;
+      if (account?.hasBalance === false || gateway?.status.providers.find(provider => provider.id === selected.provider)?.hasBalance === false) {
+        openBalanceGate({ reason: 'insufficient_balance', pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+        return;
+      }
+    }
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
@@ -500,10 +510,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences);
       validateGenerationOptions(selected, resolvedSubmitParams, submittedReferences.length > 0);
       assertOpenDesignMediaRequestParameters(selected, resolvedSubmitParams, prompt);
-      const nativeCountField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.presentation === 'count');
-      const runCount = !currentGrantModel && !nb3SingleImage && !nativeCountField && !draft.target && (isDock || isVideoSidebar)
-        ? Math.max(1, Math.min(4, batchCount))
-        : 1;
+      const runCount = generationRequestCount(selected, draft.references.length > 0, showStudioBatch ? batchCount : 1);
       const baseRequest = {
         action: 'generate' as const,
         ...(coveredByGrant ? { requireSignupGrant: true } : {}),
@@ -517,10 +524,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}),
         references: submittedReferences,
       };
-      const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
+      if (resumed && resumed.requestIds.length !== runCount) return;
+      const requestIds = resumed?.requestIds ?? Array.from({ length: runCount }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
       if (!autoRetry && coveredByGrant) trackFreeGenerateClick(selected.modelId);
-      const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
+      const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId }, ...(resumed ? [resumed.owner] as const : []));
       if (runCount <= 1) {
         const result = await createJob(requestIds[0]);
         trackNb3GiftJob(result.job.id, jobScope);
@@ -567,7 +575,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           studioId: effectiveStudioId,
           modality: draft.modality,
           provider: selected.provider,
-          onRecovered: () => {
+          onRecovered: resumed ? undefined : () => {
             if (!mounted.current) return;
             return submitRef.current(true);
           },
@@ -583,62 +591,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   submitRef.current = submit;
   const autoSubmitDraftKey = studio?.draftKey ?? (cloudWeb ? 'assets/create' : undefined);
-  const signInInFlightRef = useRef(false);
-  const signInUnlockTimerRef = useRef<number | null>(null);
-  const armedSignInRef = useRef<{ draftKey: string; returnTo: string } | null>(null);
-  const hostedGuestRef = useRef(hostedGuest);
-  hostedGuestRef.current = hostedGuest;
-  const clearSignInUnlockTimer = () => {
-    if (signInUnlockTimerRef.current !== null) {
-      window.clearTimeout(signInUnlockTimerRef.current);
-      signInUnlockTimerRef.current = null;
-    }
-  };
-  useEffect(() => () => {
-    clearSignInUnlockTimer();
-    const armed = armedSignInRef.current;
-    if (armed && hostedGuestRef.current && currentReturnToPath() !== armed.returnTo) {
-      clearGuestStudioAutoSubmit(armed.draftKey);
-    }
-  }, []);
-  useEffect(() => {
-    const armed = armedSignInRef.current;
-    if (armed && hostedGuest && (!active || armed.draftKey !== autoSubmitDraftKey)) {
-      clearSignInUnlockTimer();
-      clearGuestStudioAutoSubmit(armed.draftKey);
-      armedSignInRef.current = null;
-      signInInFlightRef.current = false;
-      setBusy(false);
-      return;
-    }
-    if (!hostedGuest || !autoSubmitDraftKey || signInInFlightRef.current) return;
-    clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-  }, [active, hostedGuest, autoSubmitDraftKey]);
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPageHide = () => {
-      clearSignInUnlockTimer();
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      clearSignInUnlockTimer();
-      signInInFlightRef.current = false;
-      if (mounted.current) setBusy(false);
-      if (hostedGuestRef.current) {
-        const keyToClear = armedSignInRef.current?.draftKey ?? autoSubmitDraftKey;
-        if (keyToClear) clearGuestStudioAutoSubmit(keyToClear);
-        armedSignInRef.current = null;
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
-    return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
-    };
-  }, [autoSubmitDraftKey]);
+  const { signInInFlightRef, armedSignInRef, login } = useGenerationLogin({
+    active, guest: hostedGuest, draftKey: autoSubmitDraftKey, cloudWeb, mounted, setBusy, onError,
+  });
   const signInToGenerate = async () => {
     if (signInInFlightRef.current || busy) return;
+    let resume: GenerationResume | undefined;
     const draftKey = !draft.target ? autoSubmitDraftKey : undefined;
     if (draftKey) {
       const draftToPersist: AssetDraft = {
@@ -647,7 +605,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       savePersistedStudioDraft(draftKey, draftToPersist);
       if (promptReady && draft.references.length >= minimumReferences) {
-        armGuestStudioAutoSubmit(draftKey, modelId || parameterModel?.id);
+        const model = modelId || parameterModel?.id;
+        if (usesGenerationDialog() && draft.modality === 'image') {
+          const preview = parameterModel?.id === model ? parameterModel : gateway?.models.find(item => item.id === model);
+          resume = prepareGenerationResume(draftKey, model, draftToPersist, preview);
+        } else armGuestStudioAutoSubmit(draftKey, model);
         armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
       } else {
         clearGuestStudioAutoSubmit(draftKey);
@@ -659,35 +621,15 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     const workType = draft.modality === 'video' ? 'motion' : draft.modality === 'image' ? 'design' : 'none';
     send('ui_click', { page_name: trackingPage, area: 'asset_create', element: 'sign_in', hook_id: hookId, entry_id: entryId, studio_id: effectiveStudioId, modality: draft.modality });
     trackV2ElementClicked({ page: v2Page, scene: v2Scene, area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId }, { studio: effectiveStudioId, workType });
-    let keepLocked = false;
-    signInInFlightRef.current = true;
-    setBusy(true);
-    try {
-      await startAccountLogin({ hookId, entryId, studioId: effectiveStudioId, modality: draft.modality, workType });
-      keepLocked = cloudWeb && !isDesktopApp();
-      if (keepLocked && typeof window !== 'undefined') {
-        clearSignInUnlockTimer();
-        // Unlock the CTA if the user aborts a slow navigation (e.g. Esc) while keeping
-        // auto-submit armed for legitimate redirects that simply take >8s.
-        signInUnlockTimerRef.current = window.setTimeout(() => {
-          signInUnlockTimerRef.current = null;
-          signInInFlightRef.current = false;
-          if (mounted.current) setBusy(false);
-        }, 8000);
-      }
-    } catch {
-      clearSignInUnlockTimer();
-      armedSignInRef.current = null;
-      if (draftKey) clearGuestStudioAutoSubmit(draftKey);
-      if (mounted.current) onError(t('Could not update account'));
-    } finally {
-      if (!keepLocked) {
-        clearSignInUnlockTimer();
-        signInInFlightRef.current = false;
-        if (mounted.current) setBusy(false);
-      }
-    }
+    await login({ hookId, entryId, studioId: effectiveStudioId, modality: draft.modality, workType }, draftKey, resume);
   };
+  // Only readiness changes can consume an intent. Read the latest draft and claim at that point.
+  const resumeGeneration = useEffectEvent((key: string, model: string, lowBalance: boolean) => {
+    void consumeGenerationResume(key, model, { ...draft, batchCount: showStudioBatch ? batchCount : 1 },
+      lowBalance,
+      resumed => { if (mounted.current) void submitRef.current(false, resumed); },
+      () => openBalanceGate({ reason: 'insufficient_balance', pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality }), claim);
+  });
   useEffect(() => {
     // A different model or uncertain gift funding requires explicit confirmation.
     const missingModel = !hostedGuest && modelId && gateway && !gateway.models.some(model => model.id === modelId);
@@ -700,10 +642,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     }
     if (!autoSubmitDraftKey || !active || hostedGuest || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked) return;
-    if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey, Date.now(), selected.id)) return;
-    clearGuestStudioAutoSubmit(autoSubmitDraftKey);
-    void submitRef.current();
-  }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
+    resumeGeneration(autoSubmitDraftKey, selected.id,
+      account?.hasBalance === false || gateway?.status.providers.find(provider => provider.id === selected.provider)?.hasBalance === false);
+  }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state, account?.hasBalance]);
   const showReferences = !scene && (maximumReferences > 0 || draft.references.length > 0);
   const referenceButton = (disabled = false) => <Button variant="ghost" size="sm" className="om-creation-reference"
     onClick={() => onReference()} disabled={disabled}><RiAddLine size={16} />{t('Reference asset')}</Button>;
@@ -1100,7 +1041,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : exhaustedGrant ? { disabled: busy, onClick: () => openGrantPricing('quota_exhausted') }
     : hostedGuest
     ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
-    : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
+    : { disabled: claim.pending || (cloudWeb && !canSendStudioDraft(account)) || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
     : !hostedGuest && busy ? 'Submitting your idea…' : (!hostedGuest && currentGrantModel && !draft.references.length) ? 'Free Generate' : featureRule?.actionLabel ?? kind.action);

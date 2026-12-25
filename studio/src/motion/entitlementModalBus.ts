@@ -52,6 +52,8 @@ export interface EntitlementModalRequest {
    */
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
   /** Persist caller-owned state only when a full-page sign-in is unavoidable. */
+  onAgentLogin?: (account: import('./cloudAccountTypes').CloudAccountSummary | 'redirect' | 'interrupted') => void | false | string;
+  onGenerationLogin?: import('./studioGenerationResume').GenerationResume;
   onBeforeAuthRedirect?: () => void;
   /** Called in place after popup sign-in refreshes the session, before closing the modal. */
   onAuthSuccess?: () => void | Promise<void>;

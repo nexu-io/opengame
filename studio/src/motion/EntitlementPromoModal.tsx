@@ -35,6 +35,8 @@ export interface EntitlementPromoModalProps {
   preferPopup?: boolean;
   draftPreserved?: boolean;
   pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
+  onAgentLogin?: (account: import('./cloudAccountTypes').CloudAccountSummary | 'redirect' | 'interrupted') => void | false | string;
+  onGenerationLogin?: import('./studioGenerationResume').GenerationResume;
   onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
   /** Offer an opening action for manual confirmation in the originating page. */

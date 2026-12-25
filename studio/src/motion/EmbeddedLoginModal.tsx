@@ -24,6 +24,7 @@ import { ProviderNetworkError } from '../api/hostedPopup';
 import { directEmail } from '../api/directEmail';
 import { isCurrentPrivateStorageEpoch } from './swrCache';
 import { beginStudioLogin } from './hostedPopupLogin';
+import { prepareVideoDraftRedirect } from './studioDraftOwner';
 import { publicUrl } from '../utils/publicBase';
 
 // Keep every direct sign-in control inside the same private surface.
@@ -69,7 +70,7 @@ function preserveDraft(props: EntitlementPromoModalProps, returnTo: string, save
   clearGuestStudioAutoSubmit();
   const pending = props.pendingRedirectDraft;
   if (pending && savePending) saveAuthPendingDraft({ ...pending, returnTo, autoResume: false });
-  props.onBeforeAuthRedirect?.();
+  if (!props.onAgentLogin) props.onBeforeAuthRedirect?.();
   const draft = readAuthPendingDraft();
   if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
 }
@@ -86,6 +87,13 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const theme = useShownStudioTheme();
   const { account, error: accountError } = useAccountSummary({ enabled: !hostedPopupApi });
   const dialog = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
+  const onBackdrop = (event: React.MouseEvent<HTMLDialogElement>) => {
+    if (event.target !== event.currentTarget || event.button !== 0) return false;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return event.clientX < bounds.left || event.clientX >= bounds.right ||
+      event.clientY < bounds.top || event.clientY >= bounds.bottom;
+  };
   const opener = useRef<HTMLElement | null>(null);
   const recordingBlocked = useRef(false);
   const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
@@ -113,9 +121,12 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const committed = useRef(false);
   // The signal identifies one email attempt in memory. A restart cannot reclaim a consumed click.
   const interactionOwner = useRef<'guest' | AbortSignal | null>('guest');
+  const passwordRefused = useRef(false);
   const openingProviderStarted = useRef(false);
+  const providerBusy = useRef(false);
+  const automatic = Boolean(props.onGenerationLogin || props.onAgentLogin);
   const cancelInteraction = () => {
-    if (!props.onOfferContinue && !isGameInteraction(props.pendingRedirectDraft)) return;
+    if (!automatic && !props.onOfferContinue && !isGameInteraction(props.pendingRedirectDraft)) return;
     interactionOwner.current = null;
     cancelAuthPendingIntent();
   };
@@ -187,8 +198,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     return () => target.removeEventListener('resize', revealField);
   }, [props.open]);
   useEffect(() => {
+    providerBusy.current = false;
     setEmailExpired(false);
     setProviderFailed(false);
+    passwordRefused.current = false;
     if (!props.open) { openingProviderStarted.current = false; interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(recordingBlocked.current);
@@ -204,19 +217,30 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
     if (hostedPopupApi) {
+      const generation = latest.current.onGenerationLogin;
+      const agent = latest.current.onAgentLogin;
       const originalInteraction = latest.current.onAuthSuccess;
       const offer = latest.current.onOfferContinue;
       const attempt = beginStudioLogin({
         returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
         onEmailExpired: () => setEmailExpired(true),
         onExchanging: () => setRedirecting(true),
-        beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
+        beforeRedirect: blocked => {
+          setRedirecting(true);
+          saveForRedirect.current();
+          // A failed or mismatched exchange must not carry consent into a second sign-in.
+          const carry = interactionOwner.current === 'guest' && (blocked || !openingProviderStarted.current);
+          if (generation && generation === latest.current.onGenerationLogin) return generation(carry ? 'redirect' : 'interrupted');
+          if (agent && agent === latest.current.onAgentLogin) return agent(carry ? 'redirect' : 'interrupted');
+          if (props.hookId === 'studio_generate' && props.attribution?.workType === 'motion') return prepareVideoDraftRedirect();
+        },
         cancel: () => latest.current.onClose(),
         disconnect: failed => {
+          providerBusy.current = false;
           setProviderFailed(failed);
           setRedirecting(false);
         },
-        complete: async result => {
+        complete: async (result, account) => {
           if (closed.current || committed.current) return;
           committed.current = true;
           const current = latest.current;
@@ -228,9 +252,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           interactionOwner.current = null;
           const mayResume = result.method === 'provider'
             ? owner === 'guest'
-            : owner === attempt.signal && result.ownerEpoch !== undefined
+            : !passwordRefused.current && owner === attempt.signal && result.ownerEpoch !== undefined
               && current.onAuthSuccess === originalInteraction && isCurrentPrivateStorageEpoch(result.ownerEpoch);
-          if (mayResume && offer && current.onOfferContinue === offer) {
+          if (mayResume && agent && agent === current.onAgentLogin) agent(account);
+          else if (mayResume && generation && generation === current.onGenerationLogin) generation('popup', account);
+          else if (mayResume && offer && current.onOfferContinue === offer) {
             try { await offer(); } catch {
               // fail-open: Navigation failures must not undo a confirmed login.
             }
@@ -277,7 +303,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     else saveInteraction();
   };
   const restart = (address?: string) => {
-    if (direct && (savedEmail || props.onOfferContinue)) cancelInteraction();
+    if (direct && (savedEmail || props.onOfferContinue || automatic)) cancelInteraction();
     setSavedEmail(address ?? '');
     direct?.abort();
     setConfiguration(null);
@@ -344,9 +370,16 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme} data-hosted-login={hostedPopupApi ? true : undefined}
     {...directCaptureAttributes}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
+    onPointerDown={event => { pressedBackdrop.current = Boolean(hostedPopupApi) && onBackdrop(event); }}
+    onPointerCancel={() => { pressedBackdrop.current = false; }}
+    onClick={event => {
+      const dismiss = pressedBackdrop.current && onBackdrop(event);
+      pressedBackdrop.current = false;
+      if (dismiss) close();
+    }}
     onCancel={event => { event.preventDefault(); close(); }}
     {...authCaptureAttributes}>
     <div className="om-embedded-auth-layout">
@@ -375,10 +408,17 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         }} transport={direct?.transport ?? transport}
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
+          onEmailFailure={automatic ? retryPassword => {
+            // Only the same email flow can accept a corrected password. A restart or
+            // account change retires its signal and cannot re-arm the opening click.
+            if (retryPassword) passwordRefused.current = true;
+            else cancelInteraction();
+          } : undefined}
+          onPasswordAccepted={() => { passwordRefused.current = false; }}
           onEmailStart={direct ? address => {
             setProviderFailed(false);
             if (openingProviderStarted.current) cancelInteraction();
-            if (props.onOfferContinue || isGameInteraction(props.pendingRedirectDraft)) {
+            if (automatic || props.onOfferContinue || isGameInteraction(props.pendingRedirectDraft)) {
               if (interactionOwner.current === 'guest') interactionOwner.current = direct.signal;
               else if (savedEmail.toLowerCase() !== address.toLowerCase()) interactionOwner.current = null;
               cancelAuthPendingIntent();
@@ -387,17 +427,21 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             reportPrimaryClick();
           } : undefined}
           onProvider={direct ? provider => {
+            if (providerBusy.current) return;
+            providerBusy.current = true;
             setProviderFailed(false);
             // A provider may sever its opener while the same login is still in progress.
             // Retire the opening click only when the user actually starts another attempt.
             if (openingProviderStarted.current || interactionOwner.current !== 'guest') cancelInteraction();
-            openingProviderStarted.current = Boolean(props.onOfferContinue);
+            openingProviderStarted.current = Boolean(props.onOfferContinue || automatic);
             reportPrimaryClick();
             setRedirecting(true);
             void direct.popup(provider);
           } : hosted}
           onHostedRecovery={direct?.fallback ?? hosted}
-          hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
+          hostedRecoveryNotice={interactionOwner.current && props.onAgentLogin ? t('Message saved. It will be sent automatically after you sign in.')
+            : interactionOwner.current && props.onGenerationLogin ? t('Draft saved. Generation will start automatically after you sign in.')
+            : !configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
           onRestart={restart}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
           hideGoogleFallback={googleReady && !googleError && !emailStarted}

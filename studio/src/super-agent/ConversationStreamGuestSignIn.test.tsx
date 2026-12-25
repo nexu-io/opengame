@@ -68,7 +68,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
+  overrides?: { attachment?: boolean; runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -87,7 +87,7 @@ function render(
           sidebarOpen={false}
           viewerOpen={false}
           counts={null}
-          attachments={[]}
+          attachments={overrides?.attachment ? [{ id: 'asset', kind: 'asset', title: 'Garden', assetId: 'asset' }] : []}
           {...(promptText !== undefined ? { draftSeed: { id, text: promptText } } : {})}
           {...(gameTemplate ? { gameTemplateSeed: { id, game: gameTemplate } } : {})}
           agents={[]}
@@ -537,3 +537,101 @@ it('opens media sign-in in place and preserves the template model if sign-in red
     unsubscribe();
   }
 });
+
+it.each(['confirmed', 'dismissed', 'edited', 'workspace', 'account', 'reload', 'attached', 'lost attachment', 'blocked attachment'])(
+  'resumes the original Agent send only after a confirmed popup (%s)', async outcome => {
+    const popup = await import('../utils/hostedPopup');
+    const api = vi.spyOn(popup, 'hostedPopupApi', 'get').mockReturnValue('https://accounts.example.test');
+    const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+    const requests: EntitlementModalRequest[] = [];
+    const unsubscribe = subscribeEntitlementModal(request => requests.push(request));
+    const account = { state: 'signed-in' as const, userId: 'user', activeWorkspace: { id: 'ws', role: 'owner' as const, slug: 'ws', name: 'Studio' } };
+    try {
+      const attachment = outcome.includes('attach');
+      render('A small garden', undefined, { key: 90, mode: null, attachment });
+      await flush();
+      await act(async () => sendButton()!.click());
+      const request = requests[0];
+      expect(request.onAgentLogin).toBeDefined();
+      if (outcome === 'blocked attachment') {
+        expect(request.onAgentLogin?.('redirect')).toBe(false);
+        expect(container!.textContent).toContain('A small garden');
+        return;
+      }
+      if (outcome === 'dismissed') request.onAuthCancel?.();
+      if (outcome === 'edited') render('Another prompt', undefined, { key: 90, mode: null });
+      await act(async () => {
+        setPrivateSwrIdentity({ userId: 'user', workspaceId: 'ws' });
+        request.onAgentLogin?.(account);
+        request.onAgentLogin?.(account);
+        if (outcome === 'workspace') setPrivateSwrIdentity({ userId: 'user', workspaceId: 'another' });
+        if (outcome === 'account') setPrivateSwrIdentity({ userId: 'other', workspaceId: 'ws' });
+      });
+      cloudState.guest = false;
+      const options = {
+        key: outcome === 'reload' ? 91 : 90, mode: null, attachment: outcome === 'attached',
+        selection: { runtimeId: PILOT_RUNTIME_ID, engine: PILOT_AGENT_ID, model: 'default', reasoning: 'default' },
+        runtimes: [{
+          id: PILOT_RUNTIME_ID, kind: 'remote-service', name: 'Cloud', status: 'online',
+          agents: [{ id: PILOT_AGENT_ID, label: 'Cloud', bin: PILOT_AGENT_ID, icon: 'cloud', website: '', installed: true, auth: 'signed-in', models: [] }],
+          runnableAgentIds: [PILOT_AGENT_ID],
+        }] as AgentRuntimeInfo[],
+      };
+      const { onSend } = render(undefined, undefined, options);
+      await flush();
+      expect(onSend).toHaveBeenCalledTimes(outcome === 'confirmed' || outcome === 'attached' ? 1 : 0);
+      if (outcome === 'attached') expect(onSend).toHaveBeenCalledWith('A small garden', expect.objectContaining({
+        overrideAttachments: [expect.objectContaining({ id: 'asset' })],
+      }));
+      if (outcome === 'confirmed') expect(onSend).toHaveBeenCalledWith('A small garden', expect.objectContaining({ requestId: expect.any(String) }));
+      const next = render(undefined, undefined, options);
+      await flush();
+      expect(next.onSend).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      api.mockRestore();
+      setPrivateSwrIdentity(null);
+    }
+  },
+);
+
+it.each(['unverified', 'expired', 'signed out'])('never shows a previous %s login draft to a different user', async reason => {
+  const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+  setPrivateSwrIdentity({ userId: 'second', workspaceId: 'workspace' });
+  try {
+    cloudState.guest = false;
+    writeStorage('session', DRAFT_KEY, JSON.stringify({
+      text: 'Private message', sendTicket: 'unverified',
+      savedAt: Date.now() - (reason === 'expired' ? 31 * 60_000 : 0),
+      revision: reason === 'signed out' ? 'prior' : null,
+    }));
+    render(undefined, undefined, { key: 101, mode: null });
+    await flush();
+    expect(container!.textContent).not.toContain('Private message');
+  } finally {
+    setPrivateSwrIdentity(null);
+  }
+});
+
+it.each(['cancelled', 'expired', 'logged out', 'unknown return'])(
+  'restores a ticketed draft only to the same guest after explicit cancellation (%s)', async outcome => {
+    const { setPrivateSwrIdentity } = await import('../motion/swrCache');
+    setPrivateSwrIdentity(null);
+    const previous = window.location.href;
+    window.history.replaceState(null, '', outcome === 'unknown return' ? '/agent' : '/agent?auth_cancelled=1');
+    try {
+      writeStorage('session', DRAFT_KEY, JSON.stringify({
+        text: 'Unsent guest message', sendTicket: 'blocked', returnTo: '/agent',
+        savedAt: Date.now() - (outcome === 'expired' ? 31 * 60_000 : 0),
+        revision: outcome === 'logged out' ? 'prior' : readStorage('local', 'om:studio-logout-revision'),
+      }));
+      const { onSend } = render(undefined, undefined, { mode: null });
+      await flush();
+      expect(container!.textContent!.includes('Unsent guest message')).toBe(outcome === 'cancelled');
+      expect(onSend).not.toHaveBeenCalled();
+      expect(readStorage('session', DRAFT_KEY)).toBeNull();
+    } finally {
+      window.history.replaceState(null, '', previous);
+    }
+  },
+);

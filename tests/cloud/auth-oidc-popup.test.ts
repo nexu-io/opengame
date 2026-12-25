@@ -976,3 +976,42 @@ it('closes a confirmed Studio popup without creating a session or reporting a fa
   });
   assert.deepEqual(failures, ['binding_failed']);
 });
+
+it('issues an owner receipt only on the successful full-page Studio transaction', async () => {
+  const site = 'https://studio.example.test';
+  const gateway = { host: 'gateway.example.test', 'x-od-public-origin': site };
+  const { app, startLogin, store } = await createOidcHarness({ gateway, configOverrides: {
+    APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_GATEWAY_HOST: gateway.host, APP_MERGED_SITE_PASSTHROUGH: 'true',
+    STUDIO_CSP_ENFORCE_ORIGIN: site, STUDIO_HOSTED_POPUP_ORIGIN: site, TRUST_PROXY_HOPS: '1',
+    PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', OPENDESIGN_API_URL: 'https://idp.example.test',
+  } });
+  const ticket = crypto.randomUUID();
+  for (const outcome of ['cancel', 'success']) {
+    const { state, txCookie, authorize } = await startLogin('/auth/login?returnTo=%2Fagent&studio_resume=' + ticket);
+    assert.ok(!authorize.href.includes(ticket));
+    const callback = '/auth/callback?' + (outcome === 'cancel' ? 'error=access_denied' : 'code=fixture') +
+      '&studio_resume=untrusted&state=' + encodeURIComponent(state);
+    const headers = { ...gateway, cookie: 'om_oidc_tx=' + txCookie };
+    const response = await app.request(callback, { headers });
+    const html = await response.text();
+    if (outcome === 'cancel') {
+      assert.doesNotMatch(html, /om:studio-login-success/);
+      assert.equal(store.sessions.size, 0);
+      continue;
+    }
+    assert.equal(response.status, 200);
+    const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(html);
+    assert.ok(script);
+    const result = new Map<string, string>();
+    runInNewContext(script[1], {
+      sessionStorage: { setItem: (key: string, value: string) => result.set(key, value) },
+      window: { location: { replace: (url: string) => result.set('location', url) } },
+    });
+    const session = [...store.sessions.values()][0];
+    assert.deepEqual(JSON.parse(result.get('om:studio-login-success')!), {
+      ticket, user: session.userId, workspace: session.workspaceId,
+    });
+    assert.ok(!result.get('location')?.includes(ticket));
+    assert.doesNotMatch(await (await app.request(callback, { headers })).text(), /om:studio-login-success/);
+  }
+});
