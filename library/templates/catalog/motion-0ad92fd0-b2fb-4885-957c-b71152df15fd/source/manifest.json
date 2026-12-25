@@ -173,8 +173,8 @@
     },
     {
       "path": "compositions/catalog-scene.html",
-      "bytes": 5665,
-      "sha256": "a1d8973cebb1c0e896929805140941936b5a1d262438610c2197a47ac7939569"
+      "bytes": 5756,
+      "sha256": "b8f8e75ceea5d25ce186fcd40574ee76fd3e72748c3ef4b3cb3052f917844a3f"
     },
     {
       "path": "demos/bridge.js",

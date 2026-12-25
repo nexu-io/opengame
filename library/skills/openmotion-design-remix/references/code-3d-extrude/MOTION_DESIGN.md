@@ -5,7 +5,7 @@ Version: 0.1.0 · Kind: source-backed remix example · Author: OpenMotion docume
 ## Reference and provenance
 
 - Source: [Hyperframes / code-3d-extrude](https://github.com/heygen-com/hyperframes/tree/070b964d7b8cd844a893f0abbe8e0b7f1ac6d879/registry/blocks/code-3d-extrude); Apache-2.0. Original source revision: `070b964d7b8cd844a893f0abbe8e0b7f1ac6d879`.
-- [Upstream reference video](../../assets/code-3d-extrude/reference.mp4). The README pair is rendered from the bundled source with original versus changed content; it is not a blind reconstruction of the upstream MP4.
+- [Upstream reference video](https://releases.open-design.ai/open-game/media/sha256/1f5441e6fb83c3c51a0bce1362b8dd3dd18c53b630775c63f029fae5d4c8e337.mp4). The README pair is rendered from the bundled source with original versus changed content; it is not a blind reconstruction of the upstream MP4.
 - [Editable source](../../assets/code-3d-extrude/index.html) · [Exact replacement preset](../../presets/code-3d-extrude.json).
 - [Pack instructions](../../SKILL.md) · [Licenses and asset notes](../../NOTICE.md).
 
