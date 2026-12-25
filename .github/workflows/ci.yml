@@ -838,7 +838,7 @@ jobs:
           HYPERFRAMES_FFPROBE_PATH: /usr/bin/ffprobe
         run: |
           node --experimental-strip-types --test --test-concurrency=4 \
-            tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/opendesign-kernel-e2e.test.ts \
+            tests/design-verify-and-export.test.ts tests/design-mcp.test.ts tests/design-edit-concurrency.test.ts tests/opendesign-kernel-e2e.test.ts \
             tests/scenario-runs.test.ts tests/scenario-bundle.test.ts tests/pilot-workflow-loop.test.ts tests/pilot-outputs-reconcile.test.ts \
             tests/scenario-deliverables-loop.test.ts tests/scenario-fact-safety.test.ts tests/scenario-source-persistence.test.ts \
             tests/template-attribution.test.ts tests/tracking.test.ts \
