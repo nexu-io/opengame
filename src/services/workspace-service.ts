@@ -6,7 +6,7 @@ import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError, featureDeferredP2 } from '../contracts/errors.ts';
 import type { BlobMetadata, BlobScope, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
-import type { Database } from '../db/client.ts';
+import type { Database, DbTransaction } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import { workspaces } from '../db/schema/auth.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
@@ -365,7 +365,7 @@ export class WorkspaceService {
   /** Upload the project's workspace blobs to S3 CAS before starting the PostgreSQL transaction. */
   async createProject(
     ctx: AuthContext, input: CreateProjectInput = {},
-    onPhase?: (phase: 'storage' | 'create') => void,
+    archive?: { onPhase?: (phase: 'storage' | 'create') => void; checkpoint(tx: DbTransaction, project: CreatedProjectResult): Promise<void> },
   ): Promise<CreatedProjectResult> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     const title = safeTitle(input.title, 'Untitled Project');
@@ -444,12 +444,12 @@ export class WorkspaceService {
         })
       : null;
 
-    observeArchiveImport(() => onPhase?.('storage'));
+    observeArchiveImport(() => archive?.onPhase?.('storage'));
     for (const upload of toUpload.values()) {
       await this.storage.putBlobIfAbsent(upload.s3Key, upload.buffer, upload.mimeType);
     }
 
-    observeArchiveImport(() => onPhase?.('create'));
+    observeArchiveImport(() => archive?.onPhase?.('create'));
     const result = await this.db.transaction(async (tx) => {
       if (input.requestId && inputHash) {
         const receipts = await tx
@@ -726,9 +726,9 @@ export class WorkspaceService {
           });
       }
 
+      await archive?.checkpoint(tx, payload);
       return payload;
     });
-
     if (!result.replayed && this.hotTextCache) {
       for (const [sha256, upload] of toUpload) {
         if (upload.textContent !== undefined) {

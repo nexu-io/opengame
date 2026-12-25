@@ -706,7 +706,7 @@ function evalWhere(row: Row, rawWhere: string, params: unknown[]): boolean {
   const ltMatch = /^([\s\S]+?)\s*<\s*([\s\S]+)$/.exec(term);
   if (ltMatch) {
     const col = extractColumnName(ltMatch[1]);
-    return Number(row[col]) < Number(evalScalar(ltMatch[2], params));
+    return Number(normalizeSortValue(row[col])) < Number(normalizeSortValue(evalScalar(ltMatch[2], params)));
   }
   const eqMatch = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term);
   if (eqMatch) {
