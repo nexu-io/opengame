@@ -7,11 +7,13 @@ import type { LocalPreviewFile } from '../../../shared/platform-host';
 import { getDesktopBridge } from '../utils/platformHost';
 import { openWorkspaceLink, resolveWorkspaceLink } from '../utils/workspaceLink';
 import { useI18n } from '../i18n/I18n';
+import { buildTvProjectAssetFileUrl, parseBareTvAssetPath } from './tvCanvasCompanion';
 
 export const PreviewLinkContext = createContext<{
   chatId?: string | null;
   rootId?: string;
   rootKey?: string;
+  tvProjectId?: string;
   resolvePath?: (path: string) => string;
   onNotify?: (message: string, tone: 'error') => void;
 }>({});
@@ -41,7 +43,7 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
   label?: string;
   current?: boolean;
 }) {
-  const { chatId, rootId, rootKey, resolvePath, onNotify } = useContext(PreviewLinkContext);
+  const { chatId, rootId, rootKey, tvProjectId, resolvePath, onNotify } = useContext(PreviewLinkContext);
   const { t } = useI18n();
   let target: Target | undefined;
   const resolved = artifact?.filePath ?? (filePath && (resolvePath ? resolvePath(filePath) : filePath));
@@ -56,15 +58,20 @@ export function PreviewLink({ children, href, filePath, artifact, onOpen, classN
   } else if (libraryRef) {
     target = { href: assetMediaUrl(libraryRef.assetId, libraryRef.versionId), file: { kind: 'library-asset', assetId: libraryRef.assetId, versionId: libraryRef.versionId } };
   } else if (isLocalPath && (chatId || rootId)) {
-    const params = new URLSearchParams({ path, raw: '1' });
     const key = path.startsWith('/') || windowsDrive ? undefined : artifact?.rootKey || rootKey;
-    const useRegisteredRoot = Boolean(rootId && key?.startsWith('registered:'));
-    if (useRegisteredRoot && rootId) params.set('rootId', rootId);
-    else if (chatId) params.set('chatId', chatId);
-    else if (rootId) params.set('rootId', rootId);
-    if (key) params.set('rootKey', key);
-    target = { href: `${SUPER_AGENT_API}/file-content?${params}`,
-      file: chatId && !useRegisteredRoot ? { kind: 'workspace-file', conversationId: chatId, path, ...(key ? { rootKey: key } : {}) } : undefined };
+    const bareTvRef = !key && tvProjectId ? parseBareTvAssetPath(path) : null;
+    if (bareTvRef && tvProjectId) {
+      target = { href: buildTvProjectAssetFileUrl(tvProjectId, bareTvRef.assetKey) };
+    } else {
+      const params = new URLSearchParams({ path, raw: '1' });
+      const useRegisteredRoot = Boolean(rootId && key?.startsWith('registered:'));
+      if (useRegisteredRoot && rootId) params.set('rootId', rootId);
+      else if (chatId) params.set('chatId', chatId);
+      else if (rootId) params.set('rootId', rootId);
+      if (key) params.set('rootKey', key);
+      target = { href: `${SUPER_AGENT_API}/file-content?${params}`,
+        file: chatId && !useRegisteredRoot ? { kind: 'workspace-file', conversationId: chatId, path, ...(key ? { rootKey: key } : {}) } : undefined };
+    }
   } else if (href) {
     target = { href, file: linkedFile(href, chatId) };
   }

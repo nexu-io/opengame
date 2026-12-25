@@ -358,3 +358,47 @@ it('falls back to chatId files when codingWorkdir registration fails with 404 wi
     clearCachedSuperAgentFileRoots();
   }
 });
+
+it('resolves explicit OpenTV asset URLs and upgrades bare UUID media chips in TV chats instead of file-content 404', async () => {
+  const stitchedMp4 = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
+  const origin = 'https://open-design.ai';
+
+  expect(resolveInternalArtifactRoute(`/api/opentv/assets/tv-proj-1/${stitchedMp4}/file`, [], origin)).toEqual({
+    kind: 'tv-asset',
+    projectId: 'tv-proj-1',
+    assetKey: stitchedMp4,
+    inferredKind: 'asset-video',
+  });
+  expect(resolveInternalArtifactRoute(
+    `https://open-design.ai/studio/api/opentv/projects/tv-proj-1/assets/file?path=${stitchedMp4}&workspaceId=ws-1`,
+    [],
+    origin,
+  )).toEqual({
+    kind: 'tv-asset',
+    projectId: 'tv-proj-1',
+    assetKey: stitchedMp4,
+    workspaceId: 'ws-1',
+    inferredKind: 'asset-video',
+  });
+  expect(resolveInternalArtifactRoute(`https://evil.example/api/opentv/assets/tv-proj-1/${stitchedMp4}/file`, [], origin)).toBeNull();
+
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <PreviewLinkContext.Provider value={{ chatId: 'tv-chat-1', tvProjectId: 'tv-proj-1' }}>
+        <SimpleMarkdown
+          content={`| EP2 | \`${stitchedMp4}\` | \`notes.md\` |`}
+          onOpenFilePath={vi.fn()}
+        />
+      </PreviewLinkContext.Provider>,
+    ));
+    const links = Array.from(host.querySelectorAll('a'));
+    expect(links.map(a => a.getAttribute('href'))).toEqual([
+      `/api/opentv/assets/tv-proj-1/${stitchedMp4}/file`,
+      '/motion-api/super-agent/file-content?path=notes.md&raw=1&chatId=tv-chat-1',
+    ]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

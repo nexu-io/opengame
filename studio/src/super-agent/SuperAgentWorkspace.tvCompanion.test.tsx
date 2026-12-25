@@ -1062,4 +1062,138 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     });
     expect(overviewCalls).toBe(1);
   });
+
+  it('opens stitched TV MP4 UUID chips from assistant Markdown in the video lightbox instead of file:// FILE_NOT_FOUND', async () => {
+    const now = Date.now();
+    const stitchedMp4 = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
+    const missingMp4 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.mp4';
+    const signHeaders: Array<string | null> = [];
+    const fileContentPaths: string[] = [];
+
+    const conversation = {
+      id: 'sa-tv-stitched-1',
+      title: '力士脱靴·李白（2集竖屏短剧）',
+      intent: 'tv',
+      state: 'idle',
+      createdAt: now,
+      updatedAt: now,
+      approvals: [],
+      activeArtifactId: 'tv:tv-proj-libai:canvas-main',
+      artifacts: [
+        {
+          id: 'tv:tv-proj-libai:canvas-main',
+          kind: 'web',
+          title: '力士脱靴·李白（2集竖屏短剧）',
+          url: '/opentv-app/projects/tv-proj-libai/canvas/canvas-main?cloud=1&embed=studio&workspaceId=ws-drama-1',
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      messages: [
+        {
+          id: 'm-user-1',
+          role: 'user',
+          text: '最终成片呢？',
+          createdAt: now,
+        },
+        {
+          id: 'm-assistant-1',
+          role: 'assistant',
+          text: `已生成成片：\`${stitchedMp4}\` 和本地兜底文件 \`${missingMp4}\``,
+          createdAt: now + 1,
+        },
+      ],
+    };
+
+    const { container, root } = mountTvCompanionTest(async (url, init) => {
+      if (url.pathname === '/api/opentv/projects/tv-proj-libai') {
+        return Response.json({
+          project: { id: 'tv-proj-libai', name: '力士脱靴·李白', activeCanvasId: 'canvas-main' },
+        });
+      }
+      if (url.pathname === '/api/opentv/assets/sign' && init?.method === 'POST') {
+        signHeaders.push(new Headers(init.headers).get(OPENTV_WORKSPACE_HEADER));
+        const body = JSON.parse(String(init.body ?? '{}')) as { projectId?: string; assetIds?: string[] };
+        if (body.projectId === 'tv-proj-libai' && body.assetIds?.includes(stitchedMp4)) {
+          return Response.json({
+            urls: {
+              [stitchedMp4]: { url: 'https://s3.example.test/libai-ep2-inline.mp4?X-Amz-Signature=abc' },
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }
+      if (url.pathname === '/api/opentv/projects/tv-proj-libai/assets/download-url') {
+        if (url.searchParams.get('path') === stitchedMp4) {
+          return Response.json({
+            url: 'https://s3.example.test/libai-ep2-dl.mp4?X-Amz-Signature=def',
+            filename: stitchedMp4,
+            attachmentReady: true,
+          });
+        }
+        return new Response(null, { status: 404 });
+      }
+      if (url.pathname.endsWith('/super-agent/file-content')) {
+        fileContentPaths.push(url.searchParams.get('path') ?? '');
+        return Response.json({ error: 'FILE_NOT_FOUND' }, { status: 404 });
+      }
+      if (url.pathname.endsWith('/super-agent/chats/sa-tv-stitched-1')) {
+        return Response.json({ conversation });
+      }
+      return Response.json({});
+    });
+
+    await act(async () => {
+      await preloadArtifactBrowserPane();
+      root.render(
+        <I18nProvider initialLocale="en">
+          <SuperAgentWorkspace
+            active
+            chatId="sa-tv-stitched-1"
+            onChatIdChange={vi.fn()}
+            onOpenDesignProject={vi.fn()}
+            onOpenMotionProject={vi.fn()}
+            onOpenAsset={vi.fn()}
+            onOpenBrandKit={vi.fn()}
+            onOpenAgentSettings={vi.fn()}
+            onOpenMcp={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const stitchedChip = await vi.waitFor(() => {
+      const link = Array.from(container.querySelectorAll<HTMLAnchorElement>('a.om-sa-file-chip'))
+        .find(el => el.textContent?.includes(stitchedMp4));
+      expect(link).toBeTruthy();
+      return link!;
+    });
+
+    expect(stitchedChip.getAttribute('href')).toBe(`/api/opentv/assets/tv-proj-libai/${stitchedMp4}/file`);
+
+    await act(async () => {
+      stitchedChip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+
+    await vi.waitFor(() => {
+      const video = document.querySelector<HTMLVideoElement>('video.om-sa-lightbox-video');
+      expect(video?.getAttribute('src')).toBe('https://s3.example.test/libai-ep2-inline.mp4?X-Amz-Signature=abc');
+    });
+    expect(signHeaders).toEqual(['ws-drama-1']);
+    expect(fileContentPaths).toEqual([]);
+    expect(container.textContent).not.toContain('FILE_NOT_FOUND');
+
+    // Clicking a UUID MP4 that does NOT exist in the TV project falls back cleanly to workspace-file lookup.
+    const missingChip = Array.from(container.querySelectorAll<HTMLAnchorElement>('a.om-sa-file-chip'))
+      .find(el => el.textContent?.includes(missingMp4));
+    expect(missingChip).toBeTruthy();
+
+    await act(async () => {
+      missingChip!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+
+    await vi.waitFor(() => {
+      expect(fileContentPaths).toContain(missingMp4);
+    });
+  });
 });

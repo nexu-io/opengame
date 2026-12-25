@@ -98,10 +98,17 @@ import {
 } from '../../../shared/tv-studio-host';
 import {
   applyResolvedTvCanvasUrls,
+  collectTvAssetProjectCandidates,
+  inferTvMediaArtifactKind,
+  parseBareTvAssetPath,
+  parseExplicitTvAssetUrl,
   parseSingleTvCanvasTargetsKey,
+  resolveTvProjectAssetMedia,
   serializeSingleTvCanvasTargetsKey,
   tvCanvasSyncKey,
   tvTargetKey,
+  type TvAssetProjectCandidate,
+  type TvMediaArtifactKind,
 } from './tvCanvasCompanion';
 import { useAccountSummary } from '../motion/AccountSettings';
 import type { PendingTvCanvasFocus } from './TvCanvasArtifactView';
@@ -199,6 +206,7 @@ import './superAgentMotionDeliverables.css';
 type InternalArtifactRoute =
   | { kind: 'artifact'; artifactId: string }
   | { kind: 'library-asset'; assetId: string; versionId: string; canonicalUrl: string }
+  | { kind: 'tv-asset'; projectId: string; assetKey: string; workspaceId?: string; inferredKind?: TvMediaArtifactKind }
   | { kind: 'workspace-file'; path: string; rootKey?: string };
 
 function isLoopbackHost(hostname: string): boolean {
@@ -317,6 +325,17 @@ export function resolveInternalArtifactRoute(
   const assetRef = parseLibraryAssetPath(pathname);
   if (assetRef) {
     return matchLibraryAssetRoute(assetRef, artifacts, currentOrigin);
+  }
+
+  const tvAssetRef = parseExplicitTvAssetUrl(pathname, parsed.searchParams);
+  if (tvAssetRef) {
+    return {
+      kind: 'tv-asset',
+      projectId: tvAssetRef.projectId,
+      assetKey: tvAssetRef.assetKey,
+      ...(tvAssetRef.workspaceId ? { workspaceId: tvAssetRef.workspaceId } : {}),
+      ...(tvAssetRef.inferredKind ? { inferredKind: tvAssetRef.inferredKind } : {}),
+    };
   }
 
   const fileContentMatch = pathname.match(/^\/(?:motion-api|api)\/super-agent\/file-content\/?$/i);
@@ -3284,6 +3303,75 @@ export function SuperAgentWorkspace({
     showToast(t('Could not preview resource'), 'error', 'feedback');
   }, [openMediaArtifactInLightbox, registerLocalPreviewArtifact, resourcesCatalog?.items, showToast, t]);
 
+  const openTvProjectAssetByRef = useCallback(async (options: {
+    candidates: readonly TvAssetProjectCandidate[];
+    assetKey: string;
+    filename: string;
+    inferredKind?: TvMediaArtifactKind;
+    label?: string;
+    explicit: boolean;
+    onFallback?: () => void;
+  }) => {
+    const seq = ++previewNavigationSeqRef.current;
+    const baseName = options.filename.split(/[\\/]/).filter(Boolean).pop() || options.filename;
+    const displayTitle = options.label?.trim() || baseName;
+
+    for (const candidate of options.candidates) {
+      const resolved = await resolveTvProjectAssetMedia({
+        projectId: candidate.projectId,
+        assetKey: options.assetKey,
+        filename: baseName,
+        workspaceId: candidate.workspaceId ?? activeTvWorkspaceIdRef.current,
+      });
+      if (previewNavigationSeqRef.current !== seq) return;
+      if (!resolved) continue;
+
+      let kind: TvMediaArtifactKind | null =
+        options.inferredKind
+        ?? (resolved.filename ? inferTvMediaArtifactKind(resolved.filename) : null)
+        ?? inferTvMediaArtifactKind(baseName);
+      if (!kind) {
+        try {
+          const head = await gameFetch(resolved.url, { method: 'HEAD' });
+          if (previewNavigationSeqRef.current !== seq) return;
+          const headKind = head.ok ? artifactKindFromContentType(head.headers.get('content-type')) : null;
+          if (headKind === 'asset-video' || headKind === 'asset-image' || headKind === 'asset-audio') {
+            kind = headKind;
+          }
+        } catch {
+          // fail-open: fall back to video preview when HEAD is blocked by CORS
+        }
+      }
+      if (previewNavigationSeqRef.current !== seq) return;
+      const now = Date.now();
+      const artifact: SuperAgentArtifact = {
+        id: `tv-asset:${candidate.projectId}:${options.assetKey}`,
+        kind: kind ?? 'asset-video',
+        title: displayTitle,
+        subtitle: resolved.filename || baseName,
+        projectId: candidate.projectId,
+        url: resolved.url,
+        downloadUrl: resolved.downloadUrl,
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      };
+      registerLocalPreviewArtifact(artifact);
+      openMediaArtifactInLightbox(
+        artifact,
+        [...viewerArtifactsRef.current.filter(item => item.id !== artifact.id), artifact],
+      );
+      return;
+    }
+
+    if (previewNavigationSeqRef.current !== seq) return;
+    if (!options.explicit && options.onFallback) {
+      options.onFallback();
+      return;
+    }
+    showToast(t('Could not preview resource'), 'error', 'feedback');
+  }, [openMediaArtifactInLightbox, registerLocalPreviewArtifact, showToast, t]);
+
   const handleOpenFilePath = useCallback((rawPath: string, label?: string, rootKey?: string) => {
     const trimmed = rawPath.trim().replace(/^file:\/\//i, '');
     const hashIdx = trimmed.indexOf('#');
@@ -3306,38 +3394,82 @@ export function SuperAgentWorkspace({
       void openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
       return;
     }
+    if (routed?.kind === 'tv-asset') {
+      const knownCandidate = collectTvAssetProjectCandidates(
+        viewerArtifacts,
+        activeTabId,
+        activeTvWorkspaceIdRef.current,
+      ).find(item => item.projectId === routed.projectId);
+      const workspaceId = routed.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
+      void openTvProjectAssetByRef({
+        candidates: [{ projectId: routed.projectId, ...(workspaceId ? { workspaceId } : {}) }],
+        assetKey: routed.assetKey,
+        filename: routed.assetKey,
+        inferredKind: routed.inferredKind,
+        label,
+        explicit: true,
+      });
+      return;
+    }
     if (routed?.kind === 'workspace-file') {
       rawPath = routed.path;
       rootKey = routed.rootKey ?? rootKey;
     }
     const targetPath = routed?.kind === 'workspace-file' ? routed.path : cleanPath;
 
-    const id = rootKey ? `file:ref:${rootKey}:${targetPath}` : `file:ref:${targetPath}`;
-    const existing = viewerArtifacts.find(item =>
-      item.kind === 'workspace-file' && !item.animation && (!rootKey || rootKey === item.rootKey) && (item.filePath === targetPath || item.id === id),
-    );
-    if (existing) {
-      void handleOpenArtifactId(existing.id);
-      return;
+    const openWorkspaceFileTab = () => {
+      const id = rootKey ? `file:ref:${rootKey}:${targetPath}` : `file:ref:${targetPath}`;
+      const existing = viewerArtifacts.find(item =>
+        item.kind === 'workspace-file' && !item.animation && (!rootKey || rootKey === item.rootKey) && (item.filePath === targetPath || item.id === id),
+      );
+      if (existing) {
+        void handleOpenArtifactId(existing.id);
+        return;
+      }
+
+      const baseName = targetPath.split(/[\\/]/).filter(Boolean).pop() || targetPath;
+      const displayTitle = label?.trim() || baseName;
+      const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(targetPath);
+      const now = Date.now();
+      openLocalPreviewArtifact({
+        id,
+        kind: 'workspace-file',
+        title: displayTitle,
+        subtitle: targetPath,
+        filePath: targetPath,
+        rootKey,
+        ...(isMarkdown ? { mimeType: 'text/markdown' } : {}),
+        createdAt: now,
+        updatedAt: now,
+        presentedAt: now,
+      });
+    };
+
+    if (!routed && !rootKey && isCloudFeatureEnabled('opentvCloud')) {
+      const bareTvRef = parseBareTvAssetPath(targetPath);
+      if (bareTvRef) {
+        const tvCandidates = collectTvAssetProjectCandidates(
+          viewerArtifacts,
+          activeTabId,
+          activeTvWorkspaceIdRef.current,
+        );
+        if (tvCandidates.length > 0) {
+          void openTvProjectAssetByRef({
+            candidates: tvCandidates,
+            assetKey: bareTvRef.assetKey,
+            filename: bareTvRef.filename,
+            inferredKind: bareTvRef.kind,
+            label,
+            explicit: false,
+            onFallback: openWorkspaceFileTab,
+          });
+          return;
+        }
+      }
     }
 
-    const baseName = targetPath.split(/[\\/]/).filter(Boolean).pop() || targetPath;
-    const displayTitle = label?.trim() || baseName;
-    const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(targetPath);
-    const now = Date.now();
-    openLocalPreviewArtifact({
-      id,
-      kind: 'workspace-file',
-      title: displayTitle,
-      subtitle: targetPath,
-      filePath: targetPath,
-      rootKey,
-      ...(isMarkdown ? { mimeType: 'text/markdown' } : {}),
-      createdAt: now,
-      updatedAt: now,
-      presentedAt: now,
-    });
-  }, [chatArtifacts.replaced, viewerArtifacts, openLocalPreviewArtifact, openLibraryAssetByRef, openMediaArtifactInLightbox]);
+    openWorkspaceFileTab();
+  }, [activeTabId, chatArtifacts.replaced, viewerArtifacts, openLocalPreviewArtifact, openLibraryAssetByRef, openMediaArtifactInLightbox, openTvProjectAssetByRef]);
 
   const handleOpenChangedFile = (file: SuperAgentFileOperation) => {
     if (detectGameAssetPreview(file.path)) {
@@ -3379,6 +3511,22 @@ export function SuperAgentWorkspace({
     }
     if (routed?.kind === 'library-asset') {
       await openLibraryAssetByRef(routed.assetId, routed.versionId, routed.canonicalUrl);
+      return;
+    }
+    if (routed?.kind === 'tv-asset') {
+      const knownCandidate = collectTvAssetProjectCandidates(
+        viewerArtifacts,
+        activeTabId,
+        activeTvWorkspaceIdRef.current,
+      ).find(item => item.projectId === routed.projectId);
+      const workspaceId = routed.workspaceId ?? knownCandidate?.workspaceId ?? activeTvWorkspaceIdRef.current;
+      await openTvProjectAssetByRef({
+        candidates: [{ projectId: routed.projectId, ...(workspaceId ? { workspaceId } : {}) }],
+        assetKey: routed.assetKey,
+        filename: routed.assetKey,
+        inferredKind: routed.inferredKind,
+        explicit: true,
+      });
       return;
     }
     const trimmed = url.trim();

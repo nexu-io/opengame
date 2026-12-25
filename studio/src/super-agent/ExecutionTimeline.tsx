@@ -72,6 +72,7 @@ import { InlineMentionChip } from './MentionNode';
 import { ResourceThumbImage, resourceIcon, resourceImagePreviewUrl, resourceKey } from './ResourcePickerDialog';
 import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
+import { collectTvAssetProjectCandidates } from './tvCanvasCompanion';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
 import { TvAdaptationCard } from './TvAdaptationCard';
@@ -2684,8 +2685,10 @@ export function ExecutionTimeline({
         : '',
   ].filter(Boolean).join(' · ');
 
+  const primaryTvProjectId = collectTvAssetProjectCandidates(chat.artifacts, chat.activeArtifactId)[0]?.projectId;
+
   return (
-    <PreviewLinkContext.Provider value={{ chatId: chat.id, onNotify }}>
+    <PreviewLinkContext.Provider value={{ chatId: chat.id, onNotify, ...(primaryTvProjectId ? { tvProjectId: primaryTvProjectId } : {}) }}>
     <div className="om-sa-message-list">
       {turns.map((turn, idx) => {
         const isLastTurn = idx === turns.length - 1;
