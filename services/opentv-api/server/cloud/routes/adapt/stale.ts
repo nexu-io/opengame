@@ -26,7 +26,7 @@ function limits(env: NodeJS.ProcessEnv = {}) {
   return [
     ms('OPENTV_ADAPT_STALE_RUNNING_MS', 90_000),
     ms('OPENTV_ADAPT_STALE_LEGACY_RUNNING_MS', 600_000),
-    ms('OPENTV_ADAPT_STALE_QUEUED_MS', 600_000),
+    ms('OPENTV_ADAPT_STALE_QUEUED_MS', 1_200_000),
   ];
 }
 
@@ -86,7 +86,7 @@ export async function recoverJob(db: Pool, workspaceId: string, jobId: string, r
 // Dedup must hold the original source/advisory lock through replacement.
 // Publish only after that transaction commits, so SSE reads the terminal row.
 export async function withRecovery<T>(db: Pool, workspaceId: string, options: RecoveryOptions,
-  action: (tx: PoolClient, current: (id: string) => Promise<AdaptState | undefined>) => Promise<T>) {
+  action: (tx: PoolClient, current: (id: string) => Promise<(AdaptState & { recovered?: true }) | undefined>) => Promise<T>) {
   const reaped: string[] = [];
   const result = await transaction(db, tx => action(tx, async id => {
     const read = async () => (await tx.query<AdaptState>(lookup, [workspaceId, id])).rows[0];
@@ -95,7 +95,7 @@ export async function withRecovery<T>(db: Pool, workspaceId: string, options: Re
     const job = await reap(tx, workspaceId, id, options);
     if (!job) return read();
     reaped.push(id);
-    return job;
+    return { ...job, recovered: true as const };
   }));
   if (options.publish) {
     for (const jobId of reaped) await tryHint(() => options.publish!({ workspaceId, jobId }));

@@ -334,7 +334,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
             (!input.runId || entry.runId === input.runId));
           if (prior) {
             const job = await currentJob(prior.jobId);
-            const interrupted = job?.status === 'failed' && job.error_code === 'ADAPT_ANALYSIS_FAILED';
+            const interrupted = job?.recovered === true && job.status === 'failed';
             interruptedRun = interrupted && prior.runId === runId && (!pending || pending.jobId === prior.jobId);
             if (job && (['queued','running','cancelling'].includes(job.status) ||
               (prior.turnHash === signature.turnHash && !interrupted))) {

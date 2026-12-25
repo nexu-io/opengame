@@ -76,6 +76,8 @@ export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detai
   const diagnostic = safeCode && detail && ticket.kind === 'adapt_analyze'
     ? parseMediaFailure(safeCode + '|' + detail).detail : undefined;
   const committed = await transaction(db, async tx => {
+    // Match advance/reap lock order: lock tv_dag_runs before tv_jobs.
+    await tx.query('SELECT 1 FROM tv_dag_runs WHERE workspace_id=$1 AND run_id=$2 FOR UPDATE', [ws, jobId]);
     const { rows: [row] } = await tx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
       THEN 'cancelled' ELSE 'failed' END, error_code=COALESCE($3, error_code),
       error_message=CASE WHEN status='cancelling' THEN NULL ELSE $4 END

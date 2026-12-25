@@ -628,7 +628,7 @@ it('keeps the ordinary browser writer independent of a failed Pilot request on t
   assert.equal(saved.draft.shots.length, 3);
 });
 
-const old = new Date(Date.now() - 20 * 60_000);
+const old = new Date(Date.now() - 25 * 60_000);
 const missed = new Date(Date.now() - 100_000);
 for (const zombie of [
   { status: 'running', heartbeat_at: missed, created_at: missed },
@@ -693,6 +693,25 @@ it('resumes long-running jobs with fresh heartbeats and cancels abandoned cancel
   assert.equal(tickets.length, 1);
   Object.assign(job, { status: 'cancelling', heartbeat_at: missed });
   assert.equal((await (await post('status', first)).json()).status, 'cancelled');
+});
+
+it('deduplicates ordinary same-turn ADAPT_ANALYSIS_FAILED without double-billing while allowing new-turn retry', async () => {
+  const { db, post, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'The lighthouse' })).json();
+  await complete(tickets[0], { suggestions: [] });
+  const input = { analysisId, runId, targetDurationSec: 30 };
+  const first = await (await post('draft_script', input)).json();
+  await failed(db, tickets[1], 'ADAPT_ANALYSIS_FAILED');
+  const sameTurn = await post('draft_script', input);
+  assert.equal(sameTurn.status, 200);
+  const sameTurnBody = await sameTurn.json();
+  assert.equal(sameTurnBody.jobId, first.jobId);
+  assert.equal(sameTurnBody.status, 'failed');
+  assert.equal(tickets.length, 2);
+  const nextTurn = await post('draft_script', input, onRetry);
+  assert.equal(nextTurn.status, 202);
+  assert.notEqual((await nextTurn.json()).jobId, first.jobId);
+  assert.equal(tickets.length, 3);
 });
 
 for (const timeout of [false, true]) {
