@@ -5096,7 +5096,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   app.route('/', createProjectsRouter({ workspace, files, history, assetNames, workRounds, archives, catalog, exports: exportsService, resolveActiveAgentTurn, authStore, cloudTracking, workUsableMilestones }));
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
-  app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
+  app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones, logger, lens }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
   const workflowAppsRuntime = mountWorkflowAppsApi(app, { config, authenticate: authWithWelcome, db, assets, mediaJobs, listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)), storage, logger, startBackgroundLoop: Boolean(deps.startWorkflowAppRunner) });

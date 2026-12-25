@@ -1,5 +1,6 @@
 import { IconButton } from "open-design-ui/icon-button";
 import { Button } from "open-design-ui/button";
+import { compositionErrorMessage } from "../i18n/importMessages";
 import { useI18n } from "../i18n/I18n";
 import { useRef, useState } from "react";
 import { XIcon, WarningIcon, CheckCircleIcon, CaretRightIcon } from "../icons/RemixIcons";
@@ -139,6 +140,7 @@ export function LintModal({
 }
 
 function LintFindingRow({ finding, tone }: { finding: LintFinding; tone: "error" | "warning" }) {
+  const { t } = useI18n();
   return (
     <div className="py-3 border-b border-border last:border-0">
       <div className="flex items-start gap-2">
@@ -149,7 +151,7 @@ function LintFindingRow({ finding, tone }: { finding: LintFinding; tone: "error"
         />
         <div className="min-w-0">
           <p className={`text-sm ${tone === "error" ? "text-text-0" : "text-text-2"}`}>
-            {finding.message}
+            {compositionErrorMessage(finding.message, t)}
           </p>
           {finding.file && (
             <p className="text-xs text-text-muted font-mono mt-0.5">{finding.file}</p>
