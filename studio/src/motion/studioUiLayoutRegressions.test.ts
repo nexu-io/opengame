@@ -179,4 +179,23 @@ describe('Studio UI layout regressions', () => {
     );
     expect(innerResetRule?.[1]).toContain('padding-block-start: 0;');
   });
+
+  it('keeps the full-width stage top bar transparent at y=0 and restores frosted glass on scroll across studios', () => {
+    const cornerCss = readStudioCss('./AppsCornerEntries.module.css');
+    const barBlock = cornerCss.match(/^\.stageTopRightBar\s*\{([\s\S]*?)\}/m);
+    expect(barBlock?.[1]).toContain('position: absolute;');
+    expect(barBlock?.[1]).toContain('inset-inline: 0;');
+    expect(barBlock?.[1]).toContain('width: 100%;');
+    expect(barBlock?.[1]).toContain('background: transparent;');
+    expect(barBlock?.[1]).not.toContain('width: auto;');
+
+    const sidebarCss = readStudioCss('./appSidebar.css');
+    expect(sidebarCss).toContain('.om-app-stage-body > :is(.om-stage-top-right-bar, .om-app-collapsed-bar[data-variant=\'bar\']:not([data-under-top-nav=\'true\'])) {');
+    expect(sidebarCss).not.toContain('.om-stage-top-right-bar:has(> [data-media-tabs]:not(:empty))');
+    const scrollTimelineBlock = sidebarCss.match(
+      /@supports \(timeline-scope: --stage-scroll\) and \(animation-timeline: scroll\(\)\)\s*\{([\s\S]*?)animation: stage-header-glass/,
+    );
+    expect(scrollTimelineBlock?.[1]).toContain('.om-explore,');
+    expect(scrollTimelineBlock?.[1]).not.toContain('.om-explore:not(.om-ads-framer-hub');
+  });
 });
