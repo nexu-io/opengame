@@ -4177,7 +4177,7 @@ export function ConversationStream({
                     const studioKey = sanitizeSnakeEnum(starterStudio ?? activeMode?.id ?? 'agent') ?? 'agent';
                     const optionValue = isHomeComposer
                       ? HOME_PLACEHOLDER_IDS[placeholderIdx] ?? `home_placeholder_${placeholderIdx + 1}`
-                      : `${defaultMotionPrompt ? 'motion_default' : studioKey}_${placeholderIdx + 1}`;
+                      : showGameLandingTabs && modeOptions.gameGenre ? `game_${sanitizeSnakeEnum(modeOptions.gameGenre) ?? 'other'}` : `${defaultMotionPrompt ? 'motion_default' : studioKey}_${placeholderIdx + 1}`;
                     trackV2ElementClicked(
                       {
                         page: isHomeComposer ? 'home' : routeCtx.page,
