@@ -180,25 +180,25 @@
 @media (max-width: 1320px) {
   .om-home-topnav,
   .om-home-topnav-placeholder {
-    gap: 4px;
-    padding: 0 8px;
+    gap: var(--od-space-4);
+    padding: 0 var(--od-space-8);
   }
   [data-motion-studio] .om-nav-item.om-home-topnav-brand {
-    padding: 0 4px;
+    padding: 0 var(--od-space-4);
     margin-inline-end: 0;
   }
   .om-home-topnav-links {
-    gap: 1px;
+    gap: var(--od-space-2);
   }
   .om-home-topnav-link {
-    padding: 0 5px;
-    font-size: 12px;
+    padding: 0 var(--od-space-5);
+    font-size: var(--od-text-sm);
   }
   .om-home-topnav-divider {
-    margin: 0 2px;
+    margin: 0 var(--od-space-2);
   }
   .om-home-topnav-actions {
-    gap: 4px;
+    gap: var(--od-space-4);
   }
 }
 
