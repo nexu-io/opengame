@@ -8,6 +8,7 @@ import { RiArrowDownSLine, RiArrowRightUpLine, RiArrowUpLine, RiCheckLine, RiChe
 import { ModelAvatar } from './ModelArtwork';
 import { AssetGenerationCard, CreationEmblem, WorkingIndicator, creationKinds, creationIcons } from './AssetCreationVisuals';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import type { AssetReference } from '../../../shared/asset-library';
 import { gatewayRequest } from './gatewayClient';
 import { useLocalAgents, openAgentSettings } from './useLocalAgents';
@@ -73,6 +74,7 @@ export function AssetConversation({ conversationId, onChanged, onStarted, onSend
         : <div className="om-asset-chat-message om-creation-message" data-role={message.role} key={message.id}>{message.role === 'assistant' && <span className="om-creation-message-avatar"><RiSparklingFill size={17} /></span>}<div><span className="om-asset-caption">{t(message.role === 'user' ? 'You' : 'Creative Agent')}</span><p>{message.text}</p></div></div>)}
       {conversationJobs.length > 0 && <ConcurrencyQueueUpgradeBar jobs={conversationJobs} pageName="assets" />}
       {conversationJobs.map(job => <AssetGenerationCard key={job.id} job={job} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} />)}
+      {active && conversationJobs.length > 0 && <GenerationWaitUpsellBar jobs={conversationJobs} pageName="assets" />}
       {busy && !chat?.approvals.length && <div className="om-creation-thinking" role="status"><WorkingIndicator /><span>{t('Agent is working…')}</span><span className="om-asset-caption">{t('Exploring the possibilities')}</span></div>}
       {chat?.error && <div className="rounded-(--od-radius-lg) bg-(--od-inset) om-asset-chat-message" role="status"><RiErrorWarningLine size={20} /><p>{chat.error}</p><span className="text-(--od-muted)">{t('Send a new message to continue. Generation jobs keep their own status.')}</span></div>}
       {chat?.approvals.map(approval => <section className="om-creation-approval" key={approval.id}><div className="om-creation-row"><span className="inline-flex shrink-0"><RiShieldCheckLine size={20} /></span><div><h3 className="text-[length:var(--od-text-heading)] font-medium text-(--od-strong)">{t(approval.title)}</h3><p className="text-(--od-muted)">{t('Review the plan before it runs.')}</p></div></div><ApprovalDetail detail={approval.detail} generation={approval.kind === 'generation'} /><div className="om-asset-actions"><Button variant="outline" disabled={sending} onClick={() => void action('approve', { approvalId: approval.id, accepted: false })}>{t('Decline')}</Button><Button variant="primary" data-primary disabled={sending} onClick={() => void action('approve', { approvalId: approval.id, accepted: true })}><RiCheckLine size={16} />{t('Approve')}</Button></div></section>)}

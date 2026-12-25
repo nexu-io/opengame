@@ -33,6 +33,7 @@ import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
@@ -1128,13 +1129,8 @@ export function MediaGenerationHistory({
           </div>
         ) : (
           <div className="om-gen-stream">
-            {visibleJobs.length > 0 && (
-              <ConcurrencyQueueUpgradeBar
-                jobs={visibleJobs}
-                pageName="creative_studio"
-                studioId={modality === 'video' ? 'motion' : 'design'}
-              />
-            )}
+            {visibleJobs.length > 0 && <ConcurrencyQueueUpgradeBar jobs={visibleJobs} pageName="creative_studio" studioId={modality === 'video' ? 'motion' : 'design'} />}
+            {visibleJobs.length > 0 && <GenerationWaitUpsellBar jobs={visibleJobs} pageName="creative_studio" studioId={modality === 'video' ? 'motion' : 'design'} />}
             {virtualRows.virtualized ? (
               <div
                 ref={virtualMetrics.containerRef}

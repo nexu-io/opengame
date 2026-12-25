@@ -3,6 +3,16 @@ import type { GameHost, Off } from '../types.ts';
 import { planMediaEntitlement } from '../../../../../shared/account-plan.ts';
 
 export type BillingHost = Pick<GameHost, 'billing' | 'signal'> & { billingEnabled?: boolean };
+export type GameUpgradeAttribution = UpgradeAttribution & {
+  requiredPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
+};
+export type GameUpgradeRequest = Omit<UpgradeRequest, 'attribution'> & {
+  requiredPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
+  attribution?: GameUpgradeAttribution;
+};
+export type GameCheckoutRequest = Omit<CheckoutRequest, 'attribution'> & {
+  attribution?: GameUpgradeAttribution;
+};
 
 export function createBilling(host: BillingHost, changed: () => void) {
   const { billing, signal } = host;
@@ -82,7 +92,7 @@ export function createBilling(host: BillingHost, changed: () => void) {
     return result;
   }
 
-  async function open(request: UpgradeRequest | CheckoutRequest, onRecovered?: () => unknown) {
+  async function open(request: GameUpgradeRequest | GameCheckoutRequest, onRecovered?: () => unknown) {
     const opening = ++dialog;
     recover = undefined;
     signal.throwIfAborted();
@@ -95,9 +105,20 @@ export function createBilling(host: BillingHost, changed: () => void) {
     if (attribution?.gateReason && attribution.userPlan === undefined) {
       request = { ...request, attribution: { ...attribution, userPlan: before.plan } };
     }
-    const result = await forAccount('mode' in request
-      ? billing.openUpgrade(request)
-      : billing.openCheckout(request));
+    let result = await forAccount('mode' in request
+      ? billing.openUpgrade(request as UpgradeRequest)
+      : billing.openCheckout(request as CheckoutRequest));
+    if (!result.ok && result.error?.code === 'INVALID_PARAMS' && 'mode' in request
+      && (request.requiredPlan !== undefined || request.attribution?.requiredPlan !== undefined)) {
+      const { requiredPlan: _droppedPlan, attribution: attr, ...baseRequest } = request;
+      const baseAttribution: UpgradeAttribution | undefined = attr
+        ? (({ requiredPlan: _droppedAttrPlan, ...rest }) => rest)(attr)
+        : undefined;
+      result = await forAccount(billing.openUpgrade({
+        ...baseRequest,
+        ...(baseAttribution ? { attribution: baseAttribution } : {}),
+      }));
+    }
     if (!result.ok || !result.data.opened) throw new Error('Could not open billing');
     if (opening === dialog && onRecovered) watchRecovery(before, attribution?.gateReason, onRecovered);
   }

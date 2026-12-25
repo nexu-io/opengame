@@ -144,7 +144,7 @@ export function buildCloudSubscriptionUrl(
     loginForGuest?: boolean;
     persistAuthContext?: boolean;
     billing?: 'plan' | 'recharge';
-    recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+    recommendedPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
     billingCycle?: 'monthly' | 'yearly';
     placementId?: string;
   },

@@ -6,6 +6,8 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { CoverPlaceholder } from '../components/ui/CoverPlaceholder';
 import { MotionIcon } from './icons';
 import { BrandArtworkImage } from './BrandArtworkImage';
+import { TemplateUsageBadge } from './TemplateUsageBadge';
+import { recordTemplateUsage } from './templateUsageCount';
 import { templateAspect } from './templateDiscovery';
 import figmaLogo from './template-brands/figma.png';
 import lovableLogo from './template-brands/lovable.svg';
@@ -114,7 +116,10 @@ export const TemplateGalleryCard = memo(function TemplateGalleryCard({
   const clearPriority = onPriority ? () => onPriority(null) : undefined;
   return <article className="om-gallery-card" data-template-id={template.id} data-playback-id={template.previewUrl ? playbackId : undefined} data-has-video={Boolean(template.previewUrl || animatedPreview)} data-website-cover={Boolean(coverUrl)}>
     <div className="om-gallery-card-media">
-    <Button variant="plain" className="motion-gallery-card-cover om-gallery-cover" style={{ aspectRatio: templateAspect(template) }} onClick={event => onSelect(template, event.currentTarget)}
+    <Button variant="plain" className="motion-gallery-card-cover om-gallery-cover" style={{ aspectRatio: templateAspect(template) }} onClick={event => {
+      if (resourceKind === 'template') recordTemplateUsage(template.id);
+      onSelect(template, event.currentTarget);
+    }}
       onMouseEnter={prioritize} onMouseLeave={clearPriority} onFocus={prioritize} onBlur={clearPriority}
       aria-label={t(resourceKind === 'brand-kit' ? 'Preview Brand Kit {title}' : 'Preview template {title}', { title: template.title })}>
       <TemplatePoster key={template.posterUrl} template={template} coverUrl={coverUrl} brandedFallback={brandedFallback} />
@@ -133,6 +138,12 @@ export const TemplateGalleryCard = memo(function TemplateGalleryCard({
       </span>}
     </Button>
     </div>
+    {resourceKind === 'template' && !footer && (
+      <div className="om-template-card-meta">
+        <span className="om-template-card-meta-title" title={brandName || template.title}>{brandName || template.title}</span>
+        <TemplateUsageBadge templateId={template.id} />
+      </div>
+    )}
     {linkedSource && <TemplateSourceLink template={template} className="om-gallery-card-source" />}
     {footer}
   </article>;

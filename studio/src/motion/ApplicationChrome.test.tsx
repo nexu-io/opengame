@@ -795,10 +795,10 @@ it('renders the Year-End campaign row in the account menu during campaign, upgra
     await click(document.querySelector('[aria-label="Account menu"]'));
     const lowMenu = document.querySelector('[role="menu"]')!;
     const lowRow = lowMenu.querySelector<HTMLAnchorElement>('[data-testid="account-yearend-offer"]');
-    expect(lowRow).not.toBeNull();
-    expect(lowRow!.getAttribute('data-low-quota')).toBe('true');
-    expect(lowRow!.textContent).toContain('Quota running low · Up to 60% off');
-    expect(lowMenu.querySelector('[data-low="true"]')).not.toBeNull();
+    expect([lowRow?.getAttribute('data-low-quota'), lowRow?.getAttribute('data-target-plan')]).toEqual(['true', 'pro']);
+    expect([lowRow?.textContent?.includes('Quota running low · Upgrade to Pro'), lowRow?.textContent?.includes('Up to 60% off'), Boolean(lowMenu.querySelector('[data-low="true"]'))]).toEqual([true, true, true]);
+    const lowParams = new URL(lowRow!.href).searchParams;
+    expect([lowParams.get('plan'), lowParams.get('plan_id'), lowParams.get('od_placement_id')]).toEqual(['pro', 'pro', 'cloud_web__account_menu__all__all__e26_low_quota_pro']);
 
     cleanupMounted();
     accountHook.account = { state: 'signed-in', plan: 'ultra', balance: '500.00', quota: { remainingPercent: 100 }, user: { name: 'hui' } };

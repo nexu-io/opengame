@@ -278,6 +278,14 @@ const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   balance_gate: 'super_agent',
 };
 
+export type CampaignPricingPlan = 'go' | 'plus' | 'pro' | 'max' | 'ultra';
+export type CampaignBillingIntervalInput = 'month' | 'year' | 'monthly' | 'yearly';
+
+function normalizeCampaignBillingInterval(interval?: CampaignBillingIntervalInput): 'monthly' | 'yearly' | undefined {
+  if (!interval) return undefined;
+  return interval === 'year' || interval === 'yearly' ? 'yearly' : 'monthly';
+}
+
 export type CampaignPricingContext = {
   hookId?: EntitlementHookId;
   studioId?: string;
@@ -285,10 +293,11 @@ export type CampaignPricingContext = {
   placementId?: string;
   gameId?: string;
   templateId?: string;
+  recommendedPlan?: CampaignPricingPlan;
+  billingInterval?: CampaignBillingIntervalInput;
   hubId?: string;
   skillId?: string;
   subGate?: string;
-  recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
   billingCycle?: 'monthly' | 'yearly';
   utmContent?: string;
   at?: Date;
@@ -383,6 +392,7 @@ function publicCampaignPricingUrl(
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId, hubId, skillId } = resolveTemplateAttribution(context) ?? {};
+  const normalizedInterval = normalizeCampaignBillingInterval(context?.billingInterval ?? context?.billingCycle);
   const effectiveHookId = context?.hookId ?? entrySourceHookId[source];
   const customPlacementId = context?.placementId?.trim();
   const placementId =
@@ -404,7 +414,13 @@ function publicCampaignPricingUrl(
     od_placement_id: placementId,
     ...(campaign ? { od_campaign_id: campaignId } : {}),
     ...(context?.recommendedPlan ? { plan: context.recommendedPlan, plan_id: context.recommendedPlan } : {}),
-    ...(context?.billingCycle ? { interval: context.billingCycle, billing_interval: context.billingCycle, billing_cycle: context.billingCycle } : {}),
+    ...(normalizedInterval
+      ? {
+          interval: normalizedInterval,
+          billing_interval: normalizedInterval,
+          billing_cycle: normalizedInterval,
+        }
+      : {}),
     ...(gameId ? { game_id: gameId } : {}),
     ...(templateId ? { template_id: templateId } : {}),
     ...(hubId ? { hub_id: hubId } : {}),
@@ -495,22 +511,28 @@ export function campaignPricingHref(
   signedInBinding?: PricingHandoffBinding & {
     persistAuthContext?: boolean;
     studioId?: string;
+    modality?: MonetizationModality;
     placementId?: string;
-    recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+    recommendedPlan?: CampaignPricingPlan;
+    billingInterval?: CampaignBillingIntervalInput;
     billingCycle?: 'monthly' | 'yearly';
   },
 ): string {
   const directContext: CampaignPricingContext | undefined =
     signedInBinding?.persistAuthContext
     || signedInBinding?.studioId
+    || signedInBinding?.modality
     || signedInBinding?.placementId
     || signedInBinding?.recommendedPlan
+    || signedInBinding?.billingInterval
     || signedInBinding?.billingCycle
       ? {
           ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
           ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
+          ...(signedInBinding.modality ? { modality: signedInBinding.modality } : {}),
           ...(signedInBinding.placementId ? { placementId: signedInBinding.placementId } : {}),
           ...(signedInBinding.recommendedPlan ? { recommendedPlan: signedInBinding.recommendedPlan } : {}),
+          ...(signedInBinding.billingInterval ? { billingInterval: signedInBinding.billingInterval } : {}),
           ...(signedInBinding.billingCycle ? { billingCycle: signedInBinding.billingCycle } : {}),
         }
       : undefined;

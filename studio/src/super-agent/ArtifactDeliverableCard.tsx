@@ -18,6 +18,8 @@ import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { modelDisplayLabel } from '../motion/generationLabels';
+import { deliverableUpsellStudioId, FirstExportUpsellBar } from '../motion/monetization/FirstExportUpsellBar';
+import { MonthlyToAnnualNudgeBar } from '../motion/monetization/MonthlyToAnnualNudgeBar';
 import { isMediaArtifact, mediaDownloadExtension } from './assetPresentation';
 import { DeliverableExportUpsell } from './DeliverableExportUpsell';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
@@ -885,19 +887,14 @@ export function ArtifactDeliverableCard({
     </div>
   );
 
+  const upsellStudioId = !unfinishedGame ? deliverableUpsellStudioId(artifact.kind) : null;
+
   return (
     <>
-      <div
-        className="om-sa-deliverable-card"
-        data-kind={artifact.kind}
-        data-unfinished={unfinishedGame || undefined}
-        data-layout={isHero ? 'hero' : undefined}
-        data-has-stage={hasVisualStage || undefined}
-        data-wide-cover={isWideThumb || undefined}
-        data-portrait-cover={isPortraitCover || undefined}
-        data-viewer-active={showViewerActiveState || undefined}
-        data-playing={inlineAudio && audio.playing ? 'true' : undefined}
-      >
+      <div className="om-sa-deliverable-card" data-kind={artifact.kind} data-unfinished={unfinishedGame || undefined}
+        data-layout={isHero ? 'hero' : undefined} data-has-stage={hasVisualStage || undefined}
+        data-wide-cover={isWideThumb || undefined} data-portrait-cover={isPortraitCover || undefined}
+        data-viewer-active={showViewerActiveState || undefined} data-playing={inlineAudio && audio.playing ? 'true' : undefined}>
         {inlineAudio && audioUrl && (
           <audio
             ref={audio.ref}
@@ -1022,6 +1019,8 @@ export function ArtifactDeliverableCard({
             {actionsBar}
           </>
         )}
+        {upsellStudioId && <FirstExportUpsellBar studioId={upsellStudioId} pageName="creative_studio" placementId={`cloud_web__artifact_ready__${upsellStudioId}__all__e15_deliverable`} className="om-sa-deliverable-upsell" />}
+        {!unfinishedGame && <MonthlyToAnnualNudgeBar artifactId={artifact.id} artifactKind={artifact.kind} pageName="creative_studio" />}
       </div>
 
       {exported && <DeliverableExportUpsell artifact={artifact} />}

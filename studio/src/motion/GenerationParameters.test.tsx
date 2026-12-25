@@ -559,6 +559,69 @@ it('passes the Year-End resolution hint entry from its exposure through its clic
   }
 });
 
+it('derives the ye_08 targetTier from the highest locked resolution (Max when 4K is locked)', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  sentEvents.length = 0;
+  v2.viewed.mockClear();
+  v2.clicked.mockClear();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onLocked = vi.fn();
+  const model4k: Model = {
+    id: 'opendesign:nano-banana-3',
+    provider: 'opendesign',
+    modelId: 'nano-banana-3',
+    label: 'Nano Banana 3',
+    modality: 'image',
+    mode: 'text-to-image',
+    source: 'live',
+    generationOptions: {
+      delivery: 'native',
+      fields: [{
+        key: 'resolution',
+        label: 'Resolution',
+        kind: 'choice',
+        default: '1K',
+        choices: [
+          { value: '4K', label: '4K' },
+          { value: '1K', label: '1K' },
+          { value: '2K', label: '2K' },
+        ],
+      }],
+    },
+  };
+  try {
+    await act(async () => root.render(
+      <GenerationParameters
+        model={model4k}
+        draft={emptyParameters}
+        appearance="boxed"
+        isLockedResolution={value => value === '2K' || value === '4K'}
+        lockedResolutionTier={value => (value === '4K' ? 'Max' : value === '2K' ? 'Pro' : undefined)}
+        onLockedResolutionClick={onLocked}
+        onChange={vi.fn()}
+      />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    const hint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint');
+    expect(hint).not.toBeNull();
+    await vi.waitFor(() => expect(sentEvents.some(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')).toBe(true));
+    const view = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')![1];
+    expect(view).toMatchObject({ plan_tier_target: 'max', hook_id: 'studio_res_gate', entry_id: expect.any(String) });
+    await act(async () => hint!.click());
+    await vi.waitFor(() => expect(sentEvents.some(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')).toBe(true));
+    const click = sentEvents.find(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')![1];
+    expect(click).toMatchObject({ plan_tier_target: 'max', entry_id: view.entry_id });
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('4K', '4K', view.entry_id);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  }
+});
+
 it('submits displayed default video parameters for happywan, Seedance 2.6, and Magi-2 while preserving overrides and auto duration', () => {
   const happywanBase: Model = {
     id: 'opendesign:happywan',

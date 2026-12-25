@@ -27,7 +27,7 @@ import { Tabs, TabsList, TabsIndicator, Tab } from 'open-design-ui-studio/tabs';
 import { IconButton } from 'open-design-ui-studio/icon-button';
 import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
-import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { useCloudWebMode } from './entitlementModalBus';
 import {
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
@@ -43,6 +43,7 @@ import { startSignupGrantLogin } from './accountLogin';
 import { AssetConversation } from './AssetConversation';
 import { AssetGenerationCard, creationKinds, creationIcons } from './AssetCreationVisuals';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import { GenerationParameters, emptyParameters, parameterDraftFromParams, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters, type ParameterDraft } from './GenerationParameters';
 import {
   assertOpenDesignMediaRequestParameters,
@@ -62,14 +63,13 @@ import { imageFeaturePrompt, imageFeatures, relightControls, type RelightChoices
 import { videoFeatureParameters, videoFeaturePrompt, videoFeatures } from '../../../shared/video-features';
 import { AssetChoice } from './AssetChoice';
 import { attachableReferenceLimit } from './creationModels';
-import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, openDesignImageModelTier, providerDisplayName } from './imageMenuModels';
+import { isOpenDesignProvider, isUnifiedCloudGateway, modelFamilyLabel, needsUnifiedCloudMediaUpgrade, providerDisplayName } from './imageMenuModels';
 import { hubIdForModelSpec, isModelHubId, matchesModelHubText, modelHubLatestModel } from './modelHubMeta';
 import { registeredProvider } from '../../../shared/provider-registry';
 import { ProviderSetupNotice } from './ProviderSetupNotice';
 import { setPendingAttribution } from './entitlementAttribution';
-import { detectMonetizationGateFromError, handleMonetizationGateError, openBalanceGate, openResolutionGate } from './monetization/monetizationGateBus';
-import { newCampaignEntryId } from './campaignAttribution';
-import { saveUpgradeIntent } from './upgradeIntent';
+import { detectMonetizationGateFromError, handleMonetizationGateError, openResolutionGate } from './monetization/monetizationGateBus';
+import { getImageResolutionLock, handleLockedModelGateClick, handleLockedResolutionGateClick } from './monetization/composerModelGates';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
@@ -263,11 +263,23 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       : !available.length && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
   const accountPlan = selected?.provider === 'account' ? preferredProvider?.plan?.trim().toLowerCase() : undefined;
-  const highResLockedForPlan = Boolean(
+  const legacyVideoHighResLocked = Boolean(
     selected?.provider === 'account'
+      && selected.modality !== 'image'
       && (accountNotIncluded || (accountPlan && !['pro', 'max', 'ultra', 'team', 'enterprise'].includes(accountPlan))),
   );
-  const isLockedHighRes = (value: string) => highResLockedForPlan && /^(2k|4k|2160p|1440p)$/i.test(value.trim());
+  const resolutionTargetModel = selected ?? preferred;
+  const imageResLock = (value: string) => getImageResolutionLock({
+    model: resolutionTargetModel,
+    value,
+    account,
+    providerPlan: preferredProvider?.plan ?? accountProvider?.plan,
+    isGuest: hostedGuest,
+    accountNotIncluded: accountNotIncluded || cloudMediaLocked,
+  });
+  const isLockedHighRes = (value: string) => Boolean(imageResLock(value))
+    || (legacyVideoHighResLocked && /^(2k|4k|2160p|1440p)$/i.test(value.trim()));
+  const lockedHighResTier = (value: string) => imageResLock(value)?.tierLabel;
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
   const referenceModel = selected ?? lockedPreview;
   const referenceLimit = Math.min(referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
@@ -327,7 +339,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       modelLimit: currentModelLimit,
     };
   }, [draft.references.length, featureMode, onInfo, scene?.id, selected, t]);
-  const parameterModel = selected ?? lockedPreview ?? (nb3Blocked || studio?.guestPreview || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
+  const parameterModel = selected ?? lockedPreview ?? (nb3Blocked || studio?.guestPreview || (draft.modality === 'image' && !cloudFeatureUnavailable) || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
   const videoSupportsEndFrame = Boolean(
     isVideoSidebar && parameterModel?.modality === 'video' && modelCapabilities(parameterModel).video.lastFrame,
   );
@@ -466,13 +478,20 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : undefined;
       const effectiveResolution = typeof parsed.resolution === 'string'
         ? parsed.resolution
-        : typeof outputRecord?.resolution === 'string'
-          ? outputRecord.resolution
-          : undefined;
+        : typeof parsed.size === 'string'
+          ? parsed.size
+          : typeof outputRecord?.resolution === 'string'
+            ? outputRecord.resolution
+            : undefined;
       if (effectiveResolution && isLockedHighRes(effectiveResolution)) {
-        const resField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.key === 'resolution');
+        const resField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.key === 'resolution' || field.key === 'size');
         const resLabel = formatResolutionLabel(resField?.choices?.find(choice => choice.value === effectiveResolution)?.label ?? effectiveResolution);
-        openResolutionGate({ resolutionLabel: resLabel, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+        const lock = imageResLock(effectiveResolution);
+        if (lock) {
+          handleLockedResolutionGateClick({ lock, labelText: resLabel, isGuest: hostedGuest, studioId: effectiveStudioId, modality: draft.modality, pageName: trackingPage, v2Page, v2Scene });
+        } else {
+          openResolutionGate({ resolutionLabel: resLabel, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality });
+        }
         return;
       }
       const prompt = activeCapability
@@ -991,60 +1010,27 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="text-(--od-muted)" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
-  const openLockedModel = (lockedModel: Model) => {
+  const showPicker = Boolean(gateway && !failed && (!cloudFeatureUnavailable || previewCatalog || studio?.guestPreview) && (studio || accountNotIncluded ? compatible.length > 0 : choices.length > 0));
+  const openLockedModel = (lockedModel: Model, entryId?: string) => {
     if (activeGrant) { openGrantPricing('plan_locked'); return; }
-    const entryId = newCampaignEntryId();
-    trackV2ElementClicked(
-      {
-        page: v2Page,
-        scene: v2Scene,
-        area: 'entitlement_gate',
-        element: hostedGuest ? 'sign_in' : 'upgrade',
-        hook_id: 'model_switcher_gate',
-        entry_id: entryId,
-      },
-      { studio: effectiveStudioId },
-    );
-    if (hostedGuest) {
-      const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
-      if (savedDraft && autoSubmitDraftKey) {
-        savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id });
-      }
-      saveUpgradeIntent(
-        { hookId: 'model_picker_upgrade', entryId, studioId: effectiveStudioId, modality: draft.modality },
-        'upgrade_sign_in_retry',
-      );
-      openEntitlementModal({
-        mode: 'guest',
-        hookId: 'model_picker_upgrade',
-        entryId,
-        preferPopup: true,
-        draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
-        returnTo: currentReturnToPath(),
-        attribution: { studioId: effectiveStudioId, modality: draft.modality },
-      }, { signInClickReported: true });
-      return;
-    }
-    openBalanceGate({
-      reason: 'plan_not_included',
-      requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
-      pageName: trackingPage,
-      studioId: effectiveStudioId,
-      modality: draft.modality,
-      entryId,
-      hookId: 'model_picker_upgrade',
+    const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
+    handleLockedModelGateClick({
+      lockedModel, entryId, isGuest: hostedGuest, studioId: effectiveStudioId, modality: draft.modality,
+      pageName: trackingPage, v2Page, v2Scene, draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
+      onSaveDraft: savedDraft && autoSubmitDraftKey ? () => savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id }) : undefined,
     });
   };
   const renderModelPicker = (imageDock?: ComponentProps<typeof CreationModelPicker>['imageDock']) => studio?.guestPreview && !imageDock
     ? <GenerationModelPickers signupOffer={guestOffer} models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
-    : hostedGuest && cloudMediaLocked && !studio?.guestPreview ? null
-    : gateway && !failed && (!cloudModelsUnavailable || previewCatalog || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
-    ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
-      hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
-      accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
-      runnableModels={previewCatalog ? available : undefined}
-      onLockedModelClick={openLockedModel}
-      popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
+    : showPicker ? (studio || accountNotIncluded ? <>
+      <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway!.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
+        hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace && !isDock}
+        accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
+        runnableModels={previewCatalog ? available : undefined}
+        onLockedModelClick={openLockedModel}
+        popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
+      {cloudUpgradeNeeded && !nb3Notice && !isDock && !previewCatalog && subscriptionNotice}
+    </>
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
     {failed
@@ -1056,7 +1042,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         : nb3Notice ? null : cloudUpgradeNeeded ? subscriptionNotice
           : cloudFeatureUnavailable ? cloudFeatureNotice
             : openDesignMissing ? openDesignSetup
-              : accountNotIncluded ? null : manageProvidersNotice}
+              : accountNotIncluded ? (showInlineSubscriptionNotice ? null : <ProviderSetupNotice message={t('Upgrade to Plus to unlock cloud multimodal models.')} />) : manageProvidersNotice}
   </>;
   const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="text-(--od-muted)" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="outline" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="text-(--od-muted)">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const modelPicker = renderModelPicker();
@@ -1070,14 +1056,25 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     isLockedParameter={isLockedGrantParameter}
     onLockedParameterClick={() => lockedPreview ? openLockedModel(lockedPreview) : openGrantPricing('plan_locked')}
     isLockedResolution={isLockedHighRes}
-    suppressCampaign={mediaWorkspace}
+    lockedResolutionTier={lockedHighResTier}
+    suppressCampaign={mediaWorkspace && !isDock}
     renderImagePicker={isDock && studio ? settings => renderModelPicker({
       ...settings,
       automatic: resolvedModels.automatic,
       autoSelected: !modelId,
       preview: studio.guestPreview,
     }) : undefined}
-    onLockedResolutionClick={(_val, labelText, entryId) => {
+    onLockedResolutionClick={(val, labelText, entryId) => {
+      const lock = imageResLock(val);
+      if (lock) {
+        const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
+        handleLockedResolutionGateClick({
+          lock, labelText, entryId, isGuest: hostedGuest, studioId: effectiveStudioId, modality: draft.modality,
+          pageName: trackingPage, v2Page, v2Scene, draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
+          onSaveDraft: savedDraft && autoSubmitDraftKey ? () => savePersistedStudioDraft(autoSubmitDraftKey, draft) : undefined,
+        });
+        return;
+      }
       openResolutionGate({ resolutionLabel: labelText, pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, ...(entryId ? { entryId } : {}) });
     }}
     onChange={value => {
@@ -1631,7 +1628,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {isVideoSidebar ? (
         <>
           <div className="om-asset-direct-scroll">
-            {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+            {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /><GenerationWaitUpsellBar jobs={jobs} job={latest} pageName={trackingPage} studioId={effectiveStudioId} /></div>}
             <div className="om-asset-direct om-video-sidebar-stack">
               <div className="om-creation-model">{modelPicker}</div>
               {renderReferenceSection()}
@@ -1647,7 +1644,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         </>
       ) : (
         <div ref={directScrollRef} className="om-asset-direct-scroll">
-          {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+          {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /><GenerationWaitUpsellBar jobs={jobs} job={latest} pageName={trackingPage} studioId={effectiveStudioId} /></div>}
           {submitErrorNotice}
           <div className="om-asset-direct">
             {draft.target && <div className="rounded-(--od-radius-lg) bg-(--od-inset) om-asset-edit-target"><span><RiHistoryLine size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="ghost" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}

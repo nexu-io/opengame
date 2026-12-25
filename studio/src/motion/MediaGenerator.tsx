@@ -18,6 +18,7 @@ import { TimelineMediaActionError, timelineMediaActionOutcome } from '../utils/t
 import { handleMonetizationGateError } from './monetization/monetizationGateBus';
 import { FailureCardGateButton } from './monetization/FailureCardGateButton';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
+import { GenerationWaitUpsellBar } from './monetization/GenerationWaitUpsellBar';
 import { StudioFreeGateCard } from './monetization/StudioFreeGateCard';
 import { send } from './reporting';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -359,6 +360,13 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
           concurrencyLimit: job.concurrencyLimit,
           provider: job.model.provider,
         }))}
+        pageName="studio"
+        studioId="motion"
+      />
+    )}
+    {visibleJobs.length > 0 && (
+      <GenerationWaitUpsellBar
+        jobs={visibleJobs}
         pageName="studio"
         studioId="motion"
       />

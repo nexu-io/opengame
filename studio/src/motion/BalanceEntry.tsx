@@ -15,6 +15,7 @@ import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
 import { isUltraPlanTier } from './yearEndFlagships';
+import { accountMenuLowQuotaPlacementId, LOW_QUOTA_THRESHOLD, resolveTierUpgradeOffer } from './monetization/highArpuUpsell';
 import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './BalanceEntry.module.css';
 import { formatBalance } from './balanceFormat';
@@ -115,13 +116,20 @@ export function YearEndAccountMenuItem({
   const cloudWeb = useCloudWebMode();
   const { account } = useAccountSummary();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const shown = campaign && !isUltraPlanTier(plan);
-  const lowQuota = share !== null && share <= 0.25;
+  const lowQuota = share !== null && share <= LOW_QUOTA_THRESHOLD;
+  const tierOffer = lowQuota ? resolveTierUpgradeOffer({ state: 'signed-in', plan: plan ?? undefined }) : null;
+  const shown = !isUltraPlanTier(plan) && (campaign || Boolean(tierOffer));
+  const placementId = tierOffer ? accountMenuLowQuotaPlacementId(tierOffer.targetPlan) : undefined;
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   // Touchpoint 06: the row is rendered only while the account menu is open, so each opening is one exposure.
-  const yearEnd = yearEndFields('ye_06', { account: { state: 'signed-in', plan: plan ?? undefined, billingInterval }, campaign });
+  const yearEnd = yearEndFields('ye_06', {
+    account: { state: 'signed-in', plan: plan ?? undefined, billingInterval },
+    campaign,
+    ...(tierOffer ? { targetTier: tierOffer.targetPlan, targetInterval: 'year' as const } : {}),
+  });
   const offerVariant = lowQuota ? { offer_variant: 'low_quota' as const } : {};
-  useYearEndExposure(shown && !routeCtx.suppressed && Boolean(trackingPage), yearEndExposureKey(yearEnd, lowQuota ? 'low_quota' : 'promo'), () => {
+  const exposureVariant = tierOffer ? `low_quota_${tierOffer.targetPlan}` : (lowQuota ? 'low_quota' : 'promo');
+  useYearEndExposure(shown && !routeCtx.suppressed && Boolean(trackingPage), yearEndExposureKey(yearEnd, exposureVariant), () => {
     if (!trackingPage) return;
     reportYearEndView(trackingPage, 'account_menu', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId, ...offerVariant });
     reportYearEndViewV2('account_menu', routeCtx.page, entryId, {}, templateTrackingIds());
@@ -130,9 +138,16 @@ export function YearEndAccountMenuItem({
   const source = productCampaignSource('header_pricing');
   const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
   const binding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
+  const tierPricingExtra = tierOffer
+    ? {
+        placementId,
+        recommendedPlan: tierOffer.targetPlan,
+        billingInterval: 'yearly' as const,
+      }
+    : undefined;
   const href = handoff
-    ? campaignPricingHref(locale, source, entryId, true, binding)
-    : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all', account });
+    ? campaignPricingHref(locale, source, entryId, true, { ...binding, ...tierPricingExtra })
+    : campaignPricingUrl(locale, source, entryId, { studioId: 'account_menu', modality: 'all', account, ...tierPricingExtra });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     const method = interactionMethod(event);
@@ -152,8 +167,8 @@ export function YearEndAccountMenuItem({
       });
     }
     event.currentTarget.href = handoff
-      ? campaignPricingHref(locale, source, clickedId, true, { ...binding, persistAuthContext: true })
-      : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true, account });
+      ? campaignPricingHref(locale, source, clickedId, true, { ...binding, persistAuthContext: true, ...tierPricingExtra })
+      : campaignPricingUrl(locale, source, clickedId, { studioId: 'account_menu', modality: 'all', persistAuthContext: true, account, ...tierPricingExtra });
     const report = (destination: UpgradeDestination) => {
       if (trackingPage) {
         reportYearEndClick(trackingPage, 'account_menu', 'open_pricing', {
@@ -167,13 +182,15 @@ export function YearEndAccountMenuItem({
       }
     };
     if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, source, clickedId, { context: { studioId: 'account_menu', modality: 'all' }, report });
+    else routeUpgradeClick(event, source, clickedId, { context: { studioId: 'account_menu', modality: 'all', ...(placementId ? { placementId } : {}) }, report });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
   };
   return (
     <MenuItem
       className={styles.yearEndItem}
       data-low-quota={lowQuota || undefined}
+      data-target-plan={tierOffer?.targetPlan}
+      data-placement-id={placementId}
       data-testid="account-yearend-offer"
       render={
         <a
@@ -188,11 +205,25 @@ export function YearEndAccountMenuItem({
         <span className={styles.yearEndMain}>
           <RemixIcon name="flashlight-fill" size={16} className={styles.yearEndIcon} />
           <span className={styles.yearEndCopy}>
-            <strong>{lowQuota ? t('Quota running low · Up to 60% off') : t('Year-End · Up to 60% Off')}</strong>
-            <span>{t('10 flagships up to 365 days unlimited')}</span>
+            <strong>
+              {tierOffer
+                ? t(tierOffer.lowQuotaTitleKey)
+                : lowQuota
+                  ? t('Quota running low · Up to 60% off')
+                  : t('Year-End · Up to 60% Off')}
+            </strong>
+            <span>{tierOffer ? t(tierOffer.lowQuotaSubtitleKey) : t('10 flagships up to 365 days unlimited')}</span>
           </span>
         </span>
-        <span className={styles.yearEndBadge} lang="en">-60%</span>
+        {tierOffer ? (
+          campaign ? (
+            <span className={`${styles.yearEndBadge} ${styles.tierBadge}`}>{t('Up to 60% off')}</span>
+          ) : (
+            <RemixIcon name="arrow-right-s-line" size={14} className={styles.yearEndChevron} />
+          )
+        ) : (
+          <span className={styles.yearEndBadge} lang="en">-60%</span>
+        )}
       </span>
     </MenuItem>
   );

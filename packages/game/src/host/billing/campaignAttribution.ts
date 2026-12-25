@@ -19,7 +19,7 @@ function hookFor(source: Source) {
 }
 
 type Template = { gameId?: string; templateId?: string; hubId?: string; skillId?: string; hookOrigin?: string };
-type Context = Template & { hookId?: string; studioId?: string; modality?: 'image' | 'video' | 'audio' | 'all'; subGate?: string };
+type Context = Template & { hookId?: string; studioId?: string; modality?: 'image' | 'video' | 'audio' | 'all'; placementId?: string; subGate?: string };
 const TEMPLATE_TTL_MS = 24 * 60 * 60 * 1000;
 const templates = new WeakMap<GameAccount, Template & { epoch: number; expires: number }>();
 const validId = (id?: string | null) => (id && /^[A-Za-z0-9_.-]{1,128}$/.test(id) ? id : undefined);
@@ -88,7 +88,7 @@ export function campaignPlansAttribution(source: Source, entryId: string, contex
     ...(context.hubId ?? resolved?.hubId ? { hubId: context.hubId ?? resolved?.hubId } : {}),
     ...(context.skillId ?? resolved?.skillId ? { skillId: context.skillId ?? resolved?.skillId } : {}),
     ...(context.subGate ? { subGate: context.subGate } : {}),
-    placement: source,
+    placement: context.placementId ?? source,
   };
 }
 

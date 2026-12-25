@@ -75,7 +75,7 @@ describe('CreationModelPicker locked account model gating', () => {
     expect(lockedOption).not.toBeNull();
     await act(async () => { lockedOption!.click(); });
 
-    expect(onLockedModelClick).toHaveBeenCalledWith(lockedVideoModel);
+    expect(onLockedModelClick).toHaveBeenCalledWith(lockedVideoModel, expect.any(String));
     expect(onChoose).not.toHaveBeenCalled();
   });
 
@@ -120,7 +120,7 @@ describe('CreationModelPicker locked account model gating', () => {
     expect(flagshipOption.getAttribute('data-locked')).toBe(plan === 'free' ? 'true' : null);
     await act(async () => flagshipOption.click());
     if (plan === 'free') {
-      expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flagship);
+      expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flagship, expect.any(String));
       expect(onChoose).not.toHaveBeenCalled();
     } else {
       expect(onChoose).toHaveBeenCalledExactlyOnceWith(flagship.id);
@@ -195,7 +195,7 @@ describe('CreationModelPicker locked account model gating', () => {
         expect(option.querySelector('[data-testid="picker-option-lock-plus"]')?.textContent).toBe('Plus');
       }
       await act(async () => { options[0]!.click(); });
-      expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flare);
+      expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flare, expect.any(String));
       expect(onChoose).not.toHaveBeenCalled();
     },
   );
@@ -373,7 +373,7 @@ describe('CreationModelPicker locked account model gating', () => {
     expect(proOption.querySelector('[data-testid="picker-option-lock-plus"]')?.textContent).toBe('Plus');
 
     await act(async () => proOption.click());
-    expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flagshipVideo);
+    expect(onLockedModelClick).toHaveBeenCalledExactlyOnceWith(flagshipVideo, expect.any(String));
     expect(onChoose).not.toHaveBeenCalled();
   });
 });

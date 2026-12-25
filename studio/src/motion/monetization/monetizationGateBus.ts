@@ -33,6 +33,8 @@ export interface MonetizationGateRequest {
   hubId?: string;
   skillId?: string;
   subGate?: string;
+  /** Optional strict `od_placement_id` override carried to checkout/pricing links. */
+  placementId?: string;
   /** Optional contextual detail from a failed generation or publish call (never raw stack traces). */
   reason?: MonetizationGateReason;
   /** Uses media-job recovery actions for balance and plan quota errors. */
@@ -41,7 +43,7 @@ export interface MonetizationGateRequest {
   limitCount?: number;
   /** Requested high resolution label such as "2K" or "4K" when `kind === 'resolution'`. */
   resolutionLabel?: string;
-  /** Minimum plan tier required when `kind === 'plan'` or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
+  /** Minimum plan tier required when `kind === 'plan'`, `kind === 'resolution'`, or `reason === 'plan_not_included'`. Defaults to `'plus'`. */
   requiredPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
   /** Optional explicit plan tier recommendation carried to Pricing/checkout links (e.g. `'plus'`, `'pro'`, `'max'`, `'ultra'`). */
   recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
@@ -53,7 +55,7 @@ export interface MonetizationGateRequest {
 
 export type MonetizationGateContext = Pick<
   MonetizationGateRequest,
-  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'activeCount' | 'limitCount' | 'onRecovered'
+  'pageName' | 'studioId' | 'modality' | 'entryId' | 'hookId' | 'gameId' | 'templateId' | 'hubId' | 'skillId' | 'subGate' | 'placementId' | 'activeCount' | 'limitCount' | 'onRecovered'
 > & {
   /** Route provider ID (e.g. `account`, `opendesign`, `fal`). Non-OpenDesign BYOK providers never open an OpenDesign paywall. */
   provider?: string | null;
@@ -172,6 +174,7 @@ export function detectMonetizationGateFromError(
     ...(context.hubId !== undefined ? { hubId: context.hubId } : {}),
     ...(context.skillId !== undefined ? { skillId: context.skillId } : {}),
     ...(context.subGate !== undefined ? { subGate: context.subGate } : {}),
+    ...(context.placementId !== undefined ? { placementId: context.placementId } : {}),
     ...(context.activeCount !== undefined ? { activeCount: context.activeCount } : {}),
     ...(context.limitCount !== undefined ? { limitCount: context.limitCount } : {}),
     ...(context.onRecovered !== undefined ? { onRecovered: context.onRecovered } : {}),

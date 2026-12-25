@@ -22,6 +22,8 @@ import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { openPlansDialogWith, routeUpgradeClick } from './upgradeRouting';
 import { normalizePlanTier } from './yearEndFlagships';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
+import { trackV2ElementViewedWithEntryId } from './trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { ModelAvatar, ProviderAvatar } from './ModelArtwork';
 import { imageModelBadge, isOpenDesignProvider, modelFamilyKey, modelFamilyLabel, openDesignImageModelTier, providerDisplayName, providerRank, providerReady } from './imageMenuModels';
 import videoVfxBullet from './scene-art/video-vfx-bullet.webp';
@@ -151,7 +153,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     preview?: boolean;
   };
   models: Model[]; providers: ProviderState[]; selected?: Model; providerHeading?: ReactNode; providerNotice?: ReactNode; modelHeading: ReactNode; disabled: boolean;
-  accountPrompt?: 'sign-in' | 'upgrade'; signupOffer?: SignupGrantOffer; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
+  accountPrompt?: 'sign-in' | 'upgrade'; signupOffer?: SignupGrantOffer; account?: AccountSummary | null; hideProvider?: boolean; suppressCampaign?: boolean; onChoose: (id: string) => void; onLockedModelClick?: (model: Model, entryId?: string) => void; onManageProviders?: () => void; onConfigureProvider?: (providerId: string) => void; appearance?: 'standard' | 'boxed'; layout?: 'default' | 'video-hero' | 'dock'; active?: boolean; popupClassName?: string;
 }) {
   const { locale, t } = useI18n();
   const campaign = useBlackFridayActive() && !suppressCampaign;
@@ -228,6 +230,9 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     const isCloudHostedModel = model.provider === 'opendesign' && isUnifiedCloudGateway(providers);
     if (signedInAccount && isFreePlanUser && isCloudHostedModel && !isModelRunnableOnProvider(model, providers)) {
       return { kind: 'plus', label: 'Plus', locked: true };
+    }
+    if (!signedInAccount && isCloudHostedModel && !isModelRunnableOnProvider(model, providers)) {
+      return imageTier === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'plus', label: 'Plus', locked: true };
     }
     if (model.provider === 'opendesign' && model.modelId === NB3_FLAGSHIP_MODEL
       && providers.some(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment' && provider.mediaEntitlement === 'not-included')) {
@@ -360,9 +365,11 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
   const cloudAccount = account as typeof liveAccount;
   const yearEndHandoff = cloudWeb && !isDesktopApp() && cloudAccount?.authMode !== 'dev';
   const yearEndBinding = account?.state === 'signed-in' ? { requireAuth: true, expectedAppUserId: cloudAccount?.appUserId, expectedExternalWorkspaceId: cloudAccount?.activeWorkspace?.externalWorkspaceId } : undefined;
+  const yearEndPlacementId = `cloud_web__studio__model_picker__${pickerModality}__ye_picker_footer`;
+  const yearEndContext = { studioId: 'model_picker', modality: pickerModality, placementId: yearEndPlacementId } as const;
   const yearEndPricingHref = yearEndHandoff
-    ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, yearEndBinding)
-    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { studioId: 'model_picker', modality: pickerModality, account: cloudAccount });
+    ? campaignPricingHref(locale, yearEndSource, campaignEntryId, true, { ...yearEndBinding, ...yearEndContext })
+    : campaignPricingUrl(locale, yearEndSource, campaignEntryId, { ...yearEndContext, account: cloudAccount });
   // Touchpoint 05 (media pickers): the Year-End footer and the locked Plus / Pro tier badges.
   // Before the account summary loads, fall back to the provider plan the picker already uses for its tier badges.
   const yearEnd = yearEndFields('ye_05', { account, fallbackPlan: accountProviderPlan, campaign });
@@ -370,7 +377,9 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
   const markYearEndCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { modality: pickerModality }, { enabled: campaign && !cloudWeb });
   const pickerAttribution = { studioId: 'model_picker', ...(pickerModality !== 'all' ? { modality: pickerModality } : {}) };
   // Locked Plus / Pro rows: one entry per picker opening, shared by the badge exposure, the click and its checkout return.
-  const [tierEntryId, setTierEntryId] = useState(newCampaignEntryId);
+  const [tierEntryId, setTierEntryId] = useState<string>(newCampaignEntryId);
+  const lockedPickerRouteCtx = useV2RouteContext({ page: 'studio' });
+  const lockedPickerSeenRef = useRef<string | null>(null);
   const markTierCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'studio_generate', { modality: pickerModality }, { enabled: campaign && !cloudWeb });
   // Each picker opening is one exposure: closing it retires both Year-End entries, so reopening reports fresh ones.
   const pickerWasOpen = useRef(false);
@@ -379,15 +388,41 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     if (modelMenuOpen) { pickerWasOpen.current = true; return; }
     if (!pickerWasOpen.current) return;
     pickerWasOpen.current = false;
+    lockedPickerSeenRef.current = null;
     setCampaignEntryId(newCampaignEntryId());
     setTierEntryId(newCampaignEntryId());
   }, [modelMenuOpen]);
+  const hasLockedVisibleModel = useMemo(
+    () => providerModels.some(model => modelTierState(model).locked),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [providerModels, providers, account, signupOffer, accountPrompt],
+  );
+  useEffect(() => {
+    if (!modelMenuOpen || !onLockedModelClick || !hasLockedVisibleModel || lockedPickerRouteCtx.suppressed) return;
+    const dedupKey = `${pickerModality}:${tierEntryId}`;
+    if (lockedPickerSeenRef.current === dedupKey) return;
+    lockedPickerSeenRef.current = dedupKey;
+    const result = trackV2ElementViewedWithEntryId(
+      {
+        page: lockedPickerRouteCtx.page,
+        ...(lockedPickerRouteCtx.scene ? { scene: lockedPickerRouteCtx.scene } : {}),
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'model_switcher_gate',
+        entry_id: tierEntryId,
+      },
+      { studio: lockedPickerRouteCtx.studio, viewKey: `model_picker_locked:${pickerModality}` },
+    );
+    if (result?.status === 'duplicate' && result.entryId && result.entryId !== tierEntryId) {
+      setTierEntryId(result.entryId);
+    }
+  }, [hasLockedVisibleModel, lockedPickerRouteCtx.page, lockedPickerRouteCtx.scene, lockedPickerRouteCtx.studio, lockedPickerRouteCtx.suppressed, modelMenuOpen, onLockedModelClick, pickerModality, tierEntryId]);
   const openYearEndPricing = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = campaignEntryId;
     const method = interactionMethod(event);
     event.currentTarget.href = yearEndHandoff
-      ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, persistAuthContext: true })
-      : campaignPricingUrl(locale, yearEndSource, clickedId, { studioId: 'model_picker', modality: pickerModality, account: cloudAccount, ...(cloudWeb ? { persistAuthContext: true } : {}) });
+      ? campaignPricingHref(locale, yearEndSource, clickedId, true, { ...yearEndBinding, ...yearEndContext, persistAuthContext: true })
+      : campaignPricingUrl(locale, yearEndSource, clickedId, { ...yearEndContext, account: cloudAccount, ...(cloudWeb ? { persistAuthContext: true } : {}) });
     if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, pickerAttribution);
     else markYearEndCheckoutReturn(clickedId);
     reportYearEndClickV2('media_picker_footer', 'studio', clickedId);
@@ -396,7 +431,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
     });
     // Cloud Web opens Pricing in a new tab from the link itself.
     if (cloudWeb) report('landing_pricing');
-    else routeUpgradeClick(event, yearEndSource, clickedId, { context: { studioId: 'model_picker', modality: pickerModality }, report });
+    else routeUpgradeClick(event, yearEndSource, clickedId, { context: yearEndContext, report });
     close();
     window.setTimeout(() => setCampaignEntryId(newCampaignEntryId()), 0);
   };
@@ -428,15 +463,15 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
       <div className="om-picker-list" role="listbox" aria-label={t('Generation model')}>
         {visibleModels.length === 0 && <p className="text-(--od-muted) om-picker-empty">{t('No matching models')}</p>}
         {visibleModels.map(model => {
-          const chosen = model.id === selected?.id;
-          const badge = openDesignImageModelTier(model) && signedInAccount ? undefined : imageModelBadge(model);
           const tierState = modelTierState(model);
+          const chosen = model.id === selected?.id && !tierState.locked;
+          const badge = openDesignImageModelTier(model) && signedInAccount ? undefined : imageModelBadge(model);
           const rowBadge = renderTierBadge(tierState, 'picker-option');
           return <Button key={model.id} variant={chosen ? 'secondary' : 'ghost'} role="option" aria-selected={chosen} className="om-picker-option" data-ready={currentReady || undefined} data-locked={tierState.locked || undefined}
             onClick={() => {
               close();
               if (tierState.locked && onLockedModelClick) {
-                onLockedModelClick(model);
+                onLockedModelClick(model, tierEntryId);
                 return;
               }
               if (tierState.locked && (tierState.kind === 'plus' || tierState.kind === 'pro')) {
@@ -612,6 +647,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
           search: providerModels.length > 6 && search(t('Search models…'), t('Search models')),
           badge: (!imageDock.preview || grantBadgeLabel(selected, signupOffer)) && accountBadge,
           description: imageDock.preview ? undefined : accountLabel,
+          footer: yearEndFooter,
           tier: model => {
             const tier = tierFor(model);
             return { locked: Boolean(tier?.locked), badge: grantBadgeLabel(model, signupOffer) ? <GrantBadge /> : tier && renderTierBadge(tier, 'picker-option') };
@@ -620,7 +656,7 @@ export function CreationModelPicker({ runnableModels, signupOffer, models, provi
         onSelect={(id, model) => {
           if (model && tierFor(model)?.locked && onLockedModelClick) {
             setMenuOpen(false);
-            onLockedModelClick(model);
+            onLockedModelClick(model, tierEntryId);
             return;
           }
           setQuery('');

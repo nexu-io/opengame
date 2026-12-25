@@ -274,32 +274,22 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
   it('invokes onRecovered once when balance increases after checkout check', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    mockGateway
+    vi.mocked(gatewayRequest)
       .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '0.00', billingUnavailable: false })
+      .mockResolvedValueOnce({ url: 'https://open-design.ai/dashboard', opened: true })
       .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '10.00', billingUnavailable: false });
 
     const onRecovered = vi.fn();
-    await act(async () => {
-      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-    });
-    await act(async () => {
-      openBalanceGate({ reason: 'insufficient_balance', onRecovered });
-      await Promise.resolve();
-    });
+    await act(async () => { root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>); });
+    await act(async () => { openBalanceGate({ reason: 'insufficient_balance', onRecovered }); await Promise.resolve(); });
 
     const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
     cta.addEventListener('click', event => event.preventDefault());
-    await act(async () => {
-      cta.click();
-    });
+    await act(async () => { cta.click(); });
 
     const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
     expect(checkBtn).not.toBeNull();
-    await act(async () => {
-      checkBtn.click();
-      await Promise.resolve();
-    });
+    await act(async () => { checkBtn.click(); await Promise.resolve(); });
 
     expect(onRecovered).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
@@ -349,35 +339,24 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
   it('surfaces a failed onRecovered auto-resume with an alert and Retry action instead of silently closing', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    mockGateway
+    vi.mocked(gatewayRequest)
       .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '0.00', billingUnavailable: false })
+      .mockResolvedValueOnce({ url: 'https://open-design.ai/dashboard', opened: true })
       .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '10.00', billingUnavailable: false });
 
     const onRecovered = vi.fn()
       .mockRejectedValueOnce(new Error('Could not continue the conversation. Try again.'))
       .mockResolvedValueOnce(undefined);
 
-    await act(async () => {
-      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-    });
-    await act(async () => {
-      openBalanceGate({ reason: 'insufficient_balance', onRecovered });
-      await Promise.resolve();
-    });
+    await act(async () => { root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>); });
+    await act(async () => { openBalanceGate({ reason: 'insufficient_balance', onRecovered }); await Promise.resolve(); });
 
     const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
     cta.addEventListener('click', event => event.preventDefault());
-    await act(async () => {
-      cta.click();
-    });
+    await act(async () => { cta.click(); });
 
     const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
-    await act(async () => {
-      checkBtn.click();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await act(async () => { checkBtn.click(); await Promise.resolve(); await Promise.resolve(); });
 
     expect(onRecovered).toHaveBeenCalledTimes(1);
     const errorBanner = document.querySelector('[data-testid="monetization-gate-resume-error"]');
@@ -387,10 +366,7 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
     // Clicking Try again retries onRecovered and clears the error banner
     const retryBtn = errorBanner!.querySelector<HTMLButtonElement>('button')!;
-    await act(async () => {
-      retryBtn.click();
-      await Promise.resolve();
-    });
+    await act(async () => { retryBtn.click(); await Promise.resolve(); });
     expect(onRecovered).toHaveBeenCalledTimes(2);
     expect(document.querySelector('[data-testid="monetization-gate-resume-error"]')).toBeNull();
     expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
@@ -677,29 +653,21 @@ describe('OpenGame monetization attribution & gate hooks', () => {
 
   it('recovers automatically when weekly quota increases even if plan and balance stay unchanged', async () => {
     const { gatewayRequest } = await import('../gatewayClient');
-    const mockGateway = vi.mocked(gatewayRequest);
-    mockGateway
+    vi.mocked(gatewayRequest)
       .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '2.00', quota: { remainingPercent: 0 }, billingUnavailable: false })
+      .mockResolvedValueOnce({ url: 'https://open-design.ai/dashboard', opened: true })
       .mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', balance: '2.00', quota: { remainingPercent: 100 }, billingUnavailable: false });
 
     const onRecovered = vi.fn();
-    await act(async () => {
-      root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>);
-    });
-    await act(async () => {
-      openBalanceGate({ reason: 'quota_exceeded', onRecovered });
-      await Promise.resolve();
-    });
+    await act(async () => { root.render(<I18nProvider initialLocale="en"><MonetizationGateModal /></I18nProvider>); });
+    await act(async () => { openBalanceGate({ reason: 'quota_exceeded', onRecovered }); await Promise.resolve(); });
 
     const cta = document.querySelector<HTMLAnchorElement>('[data-testid="monetization-gate-cta"]')!;
     cta.addEventListener('click', event => event.preventDefault());
     await act(async () => { cta.click(); });
 
     const checkBtn = document.querySelector<HTMLButtonElement>('.om-mg-inline-btn')!;
-    await act(async () => {
-      checkBtn.click();
-      await Promise.resolve();
-    });
+    await act(async () => { checkBtn.click(); await Promise.resolve(); });
     expect(onRecovered).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-testid="monetization-gate-recovered"]')).not.toBeNull();
   });
