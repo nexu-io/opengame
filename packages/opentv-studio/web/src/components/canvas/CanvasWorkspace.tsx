@@ -271,6 +271,7 @@ function isEditableTarget(target: EventTarget | null) {
 }
 
 const CanvasInner: React.FC = () => {
+  const t = useI18n();
   const locale = useAppStore((s) => s.locale);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
   const activeProjectId = useAppStore((s) => s.activeProjectId);

@@ -97,12 +97,29 @@ export function detectMediaMimeType(bytes: Uint8Array, fallback?: string): strin
     bytes.byteLength >= 12
     && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
   ) {
-    // ISO Base Media File Format (`ftyp`): distinguish QuickTime (`qt  `) and M4A/M4B audio from MP4 video.
+    // ISO Base Media File Format (`ftyp`): distinguish QuickTime, audio M4A/M4B, and AVIF/HEIC images from MP4 video.
     const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
     if (brand === 'qt  ') {
       return 'video/quicktime';
     }
     if (brand === 'M4A ' || brand === 'M4B ') {
+      return 'audio/mp4';
+    }
+    if (brand === 'avif' || brand === 'avis') {
+      return 'image/avif';
+    }
+    if (
+      brand === 'heic'
+      || brand === 'heix'
+      || brand === 'hevc'
+      || brand === 'hevx'
+      || brand === 'mif1'
+      || brand === 'msf1'
+    ) {
+      return 'image/heic';
+    }
+    const normalizedFallback = fallback?.split(';')[0]?.trim().toLowerCase();
+    if (normalizedFallback === 'audio/mp4' || normalizedFallback === 'audio/x-m4a') {
       return 'audio/mp4';
     }
     return 'video/mp4';

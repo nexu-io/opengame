@@ -450,3 +450,105 @@ test('OPEND-9146: listAssets recovers legacy misclassified MP4 via 64-byte Range
   assert.equal(seenInitBodies[0]?.filename, 'OTVC70-500MB.mp4');
   assert.equal(seenInitBodies[0]?.mimeType, 'video/mp4');
 });
+
+test('OPEND-9146: reconcileLegacyCanvasNodes repairs persisted broken image nodes into video nodes while preserving IDs and edges, and signed() neutralizes active SVG/HTML MIME', async () => {
+  const { reconcileLegacyCanvasNodes, signed, stores } = await import('./media.ts');
+  type Pool = import('pg').Pool;
+  type Storage = import('../../storage/index.ts').Storage;
+
+  const legacyUuid = '47474747-4747-4747-4747-474747474747';
+  const mp4Sha = 'e'.repeat(64);
+  const mp4Header = Uint8Array.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+  const persistedGraphs: Array<{ canvasId: string; graph: Record<string, unknown>; expectedRev: string }> = [];
+
+  const fakeDb = {
+    async query(sql: string, params: unknown[] = []) {
+      if (sql.includes('FROM tv_project_assets')) {
+        return {
+          rows: [
+            {
+              assetId: legacyUuid,
+              blobSha256: mp4Sha,
+              filename: null,
+              assetMimeType: null,
+              blobMimeType: null,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes('UPDATE tv_workspace_blobs')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('UPDATE tv_canvases')) {
+        persistedGraphs.push({
+          canvasId: String(params[2]),
+          graph: params[3] as Record<string, unknown>,
+          expectedRev: String(params[4]),
+        });
+        return { rows: [{ revision: '4' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  const signOptsSeen: Array<Record<string, unknown> | undefined> = [];
+  const fakeStore = {
+    async readHead() {
+      return mp4Header;
+    },
+    async signGet(key: string, options?: Record<string, unknown>) {
+      signOptsSeen.push(options);
+      return `https://s3.example.test/${key}?X-Amz-Date=20261225T073000Z&X-Amz-Expires=900`;
+    },
+  } as unknown as Storage;
+  stores.set(fakeDb, fakeStore);
+
+  const originalEdges = [{ id: 'e-1', source: 'n-mp4', target: 'n-next' }];
+  const [repaired] = await reconcileLegacyCanvasNodes(fakeDb, 'ws-1', 'proj-47', [
+    {
+      id: 'canvas-1',
+      revision: '3',
+      graph: {
+        nodes: [
+          {
+            id: 'n-mp4',
+            type: 'image',
+            position: { x: 120, y: 240 },
+            data: {
+              label: `${legacyUuid}.png`,
+              status: 'completed',
+              outputAssets: [
+                { id: legacyUuid, relativePath: legacyUuid, name: `${legacyUuid}.png`, kind: 'other' },
+              ],
+            },
+          },
+        ],
+        edges: originalEdges,
+      },
+    },
+  ]);
+
+  assert.equal(repaired.revision, '4');
+  assert.equal(persistedGraphs.length, 1);
+  assert.equal(persistedGraphs[0]?.expectedRev, '3');
+  const repairedGraph = repaired.graph as { nodes: Array<Record<string, unknown>>; edges: unknown[] };
+  assert.deepEqual(repairedGraph.edges, originalEdges);
+  const repairedNode = repairedGraph.nodes[0]!;
+  assert.equal(repairedNode.id, 'n-mp4');
+  assert.equal(repairedNode.type, 'video');
+  assert.deepEqual(repairedNode.position, { x: 120, y: 240 });
+  const repairedData = repairedNode.data as { label: string; outputAssets: Array<Record<string, unknown>> };
+  assert.equal(repairedData.label, `${legacyUuid}.mp4`);
+  assert.equal(repairedData.outputAssets[0]?.kind, 'video');
+  assert.equal(repairedData.outputAssets[0]?.mimeType, 'video/mp4');
+  assert.equal(repairedData.outputAssets[0]?.relativePath, `${legacyUuid}.mp4`);
+
+  // Verify signed() neutralizes active SVG/HTML MIME types to octet-stream + attachment
+  await signed(fakeStore, 'ws-1', { blob_sha256: mp4Sha, mime_type: 'image/svg+xml' });
+  await signed(fakeStore, 'ws-1', { blob_sha256: mp4Sha, mime_type: 'text/html' });
+  assert.equal(signOptsSeen[0]?.responseContentType, 'application/octet-stream');
+  assert.ok(String(signOptsSeen[0]?.responseContentDisposition).startsWith('attachment;'));
+  assert.equal(signOptsSeen[1]?.responseContentType, 'application/octet-stream');
+  assert.ok(String(signOptsSeen[1]?.responseContentDisposition).startsWith('attachment;'));
+});

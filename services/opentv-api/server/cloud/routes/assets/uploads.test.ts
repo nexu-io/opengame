@@ -468,3 +468,88 @@ test('OPEND-9146: unknown binary upload without media magic bytes stays untyped 
   assert.equal(projectAssets[0]?.mime_type, null);
   assert.equal(copyInputs[0]?.ContentType, 'application/octet-stream');
 });
+
+test('OPEND-9146 security: SVG and HTML uploads are neutralized to application/octet-stream instead of active inline MIME', async () => {
+  for (const sample of [
+    { filename: 'vector.svg', mimeType: 'image/svg+xml', bytes: new TextEncoder().encode('<svg onload=alert(1)></svg>') },
+    { filename: 'index.html', mimeType: 'text/html', bytes: new TextEncoder().encode('<!doctype html><script>alert(1)</script>') },
+  ]) {
+    const { db, blobs, projectAssets } = createMemoryDb();
+    const { store, sizeByKey, copyInputs, beginContentTypes } = createFakeStore(sample.bytes);
+    const app = makeApp(db, store, { partSizeBytes: 10 * MIB });
+    const initRes = await app.request('/init', {
+      method: 'POST',
+      body: JSON.stringify({
+        projectId: 'proj-sec',
+        sizeBytes: sample.bytes.byteLength,
+        filename: sample.filename,
+        mimeType: sample.mimeType,
+      }),
+    });
+    assert.equal(initRes.status, 201);
+    assert.equal(beginContentTypes[0], undefined);
+    const { uploadId } = await initRes.json() as { uploadId: string };
+    sizeByKey.set(`ws/ws1/uploads/${uploadId}`, sample.bytes.byteLength);
+    const commitRes = await app.request(`/${uploadId}/commit`, {
+      method: 'POST',
+      body: JSON.stringify({ parts: makeParts(1) }),
+    });
+    assert.equal(commitRes.status, 200);
+    assert.equal(copyInputs[0]?.ContentType, 'application/octet-stream');
+    assert.equal(blobs.get(`ws1:${VALID_SHA}`)?.mime_type, null);
+    assert.equal(projectAssets[0]?.mime_type, null);
+  }
+});
+
+test('OPEND-9146: ISO-BMFF AVIF, HEIC, and M4A audio in isom container are not misclassified as video/mp4', async () => {
+  const cases = [
+    {
+      filename: 'photo.avif',
+      mimeType: 'application/octet-stream',
+      header: Uint8Array.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66]),
+      expectedMime: 'image/avif',
+      expectedKind: 'image',
+    },
+    {
+      filename: 'shot.heic',
+      mimeType: 'application/octet-stream',
+      header: Uint8Array.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]),
+      expectedMime: 'image/heic',
+      expectedKind: 'image',
+    },
+    {
+      filename: 'voice.m4a',
+      mimeType: 'audio/mp4',
+      header: Uint8Array.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
+      expectedMime: 'audio/mp4',
+      expectedKind: 'audio',
+    },
+  ];
+
+  for (const tc of cases) {
+    const { db } = createMemoryDb();
+    const { store, sizeByKey, copyInputs } = createFakeStore(tc.header);
+    const app = makeApp(db, store, { partSizeBytes: 10 * MIB });
+    const initRes = await app.request('/init', {
+      method: 'POST',
+      body: JSON.stringify({
+        projectId: 'proj-isobmff',
+        sizeBytes: 256,
+        filename: tc.filename,
+        mimeType: tc.mimeType,
+      }),
+    });
+    assert.equal(initRes.status, 201);
+    const { uploadId } = await initRes.json() as { uploadId: string };
+    sizeByKey.set(`ws/ws1/uploads/${uploadId}`, 256);
+    const commitRes = await app.request(`/${uploadId}/commit`, {
+      method: 'POST',
+      body: JSON.stringify({ parts: makeParts(1) }),
+    });
+    assert.equal(commitRes.status, 200);
+    const body = await commitRes.json() as { asset: { mimeType?: string; kind?: string } };
+    assert.equal(body.asset.mimeType, tc.expectedMime);
+    assert.equal(body.asset.kind, tc.expectedKind);
+    assert.equal(copyInputs[0]?.ContentType, tc.expectedMime);
+  }
+});

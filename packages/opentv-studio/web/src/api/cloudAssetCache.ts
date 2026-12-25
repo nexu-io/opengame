@@ -60,14 +60,20 @@ export function notifySignedCacheListeners(): void {
   }
 }
 
-const GENERATED_UUID_EXT_RE = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\.(?:mp4|mov|webm|png|jpe?g|webp|mp3|wav|m4a|aac|ogg))?$/i;
+const ASSET_EXT_ALTERNATION =
+  'mp4|m4v|webm|mov|png|jpe?g|webp|gif|avif|heic|heif|mp3|wav|m4a|aac|ogg|flac|srt|vtt|txt|md|json|glb|gltf';
+const GENERATED_UUID_EXT_RE = new RegExp(
+  `^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?:\\.(?:${ASSET_EXT_ALTERNATION}))?$`,
+  'i',
+);
+const CLOUD_ASSET_ID_STRIP_RE = new RegExp(
+  `^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\\.(?:${ASSET_EXT_ALTERNATION})$`,
+  'i',
+);
 
 // Generated media (video/image/audio) have a job UUID as the asset key and an extension display path.
 export function cloudAssetId(path: string) {
-  return path.replace(
-    /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(?:mp4|m4v|webm|mov|png|jpe?g|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac|srt|vtt|txt|md|json|glb|gltf)$/i,
-    '$1',
-  );
+  return path.replace(CLOUD_ASSET_ID_STRIP_RE, '$1');
 }
 
 function isFreshSignedEntry(entry: SignedAssetEntry | undefined, nowMs = Date.now()): entry is SignedAssetEntry {

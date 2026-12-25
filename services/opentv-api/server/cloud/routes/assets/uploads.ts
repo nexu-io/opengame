@@ -15,8 +15,8 @@ import { body, digest, name, router, transaction, tvProjectReadableSql } from '.
 import {
   inferFromPath,
   mimeToAssetKind,
-  normalizeMimeType,
   resolveDeclaredUploadMime,
+  safeInlineContentType,
   sanitizeUploadFilename,
 } from './media.ts';
 import { bucketOf, metadata, removeObject } from './objects.ts';
@@ -50,7 +50,7 @@ async function bind(
   if (!project) return { blobSha256: sha };
   const assetId = randomUUID();
   const filename = sanitizeUploadFilename(meta?.filename);
-  const mimeType = normalizeMimeType(meta?.mimeType) ?? inferFromPath(filename)?.mimeType;
+  const mimeType = safeInlineContentType(meta?.mimeType) ?? safeInlineContentType(inferFromPath(filename)?.mimeType);
   const kind = mimeToAssetKind(mimeType) ?? inferFromPath(filename)?.kind;
   await client.query(
     `INSERT INTO tv_project_assets(workspace_id, project_id, asset_id, blob_sha256, filename, mime_type)
@@ -118,7 +118,7 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
           [workspaceId, sha256, sizeBytes, declaredMime ?? null],
         );
         if (!rowCount || !await store.exists(blobKey(workspaceId, sha256))) return;
-        const effectiveMime = normalizeMimeType(rows?.[0]?.mime_type) ?? declaredMime;
+        const effectiveMime = safeInlineContentType(rows?.[0]?.mime_type) ?? declaredMime;
         return bind(client, workspaceId, projectId, sha256, { filename, mimeType: effectiveMime });
       });
       if (hit) return c.json({ deduplicated: true, ...hit });
@@ -209,11 +209,13 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
           [workspaceId, uploadId]);
         return c.json({ error: 'upload_mismatch' }, 422);
       }
-      const sniffedMime = inspected?.header.byteLength
-        ? normalizeMimeType(detectMediaMimeType(inspected.header))
-        : undefined;
       const sessionFilename = sanitizeUploadFilename(session.filename);
-      const resolvedMime = sniffedMime ?? resolveDeclaredUploadMime(sessionFilename, session.mime_type);
+      const declaredSessionMime = resolveDeclaredUploadMime(sessionFilename, session.mime_type);
+      const sniffedMime = inspected?.header.byteLength
+        ? safeInlineContentType(detectMediaMimeType(inspected.header, declaredSessionMime))
+        : undefined;
+      const resolvedMime = sniffedMime ?? declaredSessionMime;
+      const storageContentType = safeInlineContentType(resolvedMime) ?? 'application/octet-stream';
       const dest = blobKey(workspaceId, sha);
       // Acquire the digest row before publication to serialize against GC.
       await client.query(
@@ -232,7 +234,7 @@ export function uploads(db: Pool, store: Storage, options: UploadsOptions = {}) 
         Key: dest,
         CopySource: Bucket + '/' + Key,
         MetadataDirective: 'REPLACE',
-        ContentType: resolvedMime ?? 'application/octet-stream',
+        ContentType: storageContentType,
         CacheControl: IMMUTABLE_BLOB_CACHE_CONTROL,
       }));
       // Keep the temporary object retryable until COMMIT. The expired row is
