@@ -4,7 +4,7 @@ A fixed-scene study of text roles and repeated technical typography, authored on
 
 ![Original left, final right at 12 seconds](comparison-12s.png)
 
-- [Synchronized 24-second comparison](synchronized-comparison.mp4): original left, final synthesis right. The labels in the historical media read “original” and “final” in Chinese.
+- [Synchronized 24-second comparison](https://releases.open-design.ai/open-game/media/sha256/d5005998f085ae9c6657aac4a31667294d59652b5e898717173fb533501641f9.mp4): original left, final synthesis right. The labels in the historical media read “original” and “final” in Chinese.
 - [Original composition](before.html) and [final composition](after.html): exact historical native composition source, supplied for source inspection. They are Hyperframes template fragments, not standalone HTML pages or complete playable projects; project-local font references require the original assets.
 - [Typography-only source delta](typography.patch): the body and original timeline are unchanged. All changes are within the style block.
 - [Evidence identities](evidence.json): source/media hashes, export checks, audio equality and evaluation conditions. No account data, workstation paths, runtime credentials or private logs are included.
