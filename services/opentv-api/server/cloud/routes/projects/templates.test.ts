@@ -817,6 +817,36 @@ test('GET /templates?view=summary trims unused i18n locales and bundled nodes wh
   assert.equal(nonBundledTemplate.nodeCount, 1);
   assert.equal(nonBundledTemplate.creationPrompt, 'Keep remix prompt for non-bundle templates');
 
+  const nonBundleLocalized = summarizeTemplateForList(
+    {
+      id: 'tpl-remix-en',
+      name: '中文默认标题',
+      description: '中文默认简介',
+      category: 'short-drama',
+      aspectRatio: '9:16',
+      tags: [],
+      builtin: true,
+      source: 'prism',
+      creationPrompt: '中文默认提示词',
+      i18n: {
+        'zh-CN': { name: '中文默认标题', description: '中文默认简介', creationPrompt: '中文默认提示词' },
+        en: {
+          name: 'English Title',
+          description: 'English Summary',
+          creationPrompt: 'English remix prompt',
+          beats: [{ title: 'Hook', description: 'Opening beat' }],
+        },
+      },
+      nodes: [],
+      edges: [],
+      createdAt: '2026-12-24T00:00:00.000Z',
+    },
+    'en-US',
+  );
+  assert.deepEqual(Object.keys(nonBundleLocalized.i18n ?? {}), ['en']);
+  assert.equal(nonBundleLocalized.i18n?.en?.creationPrompt, 'English remix prompt');
+  assert.equal(nonBundleLocalized.i18n?.en?.beats?.[0]?.title, 'Hook');
+
   const db = {
     async query() {
       return { rows: [], rowCount: 0 };
