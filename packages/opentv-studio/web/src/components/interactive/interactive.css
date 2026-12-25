@@ -638,6 +638,13 @@
   min-width: 0;
 }
 
+.otv-ig-script-hint {
+  margin: 0;
+  font-size: var(--od-text-xs);
+  color: var(--otv-text-3);
+  line-height: 1.45;
+}
+
 .otv-ig-player {
   display: flex;
   flex-direction: column;

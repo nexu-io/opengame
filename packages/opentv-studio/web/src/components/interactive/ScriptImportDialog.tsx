@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Modal } from 'open-design-ui/modal';
 import RiGitBranchLine from 'open-design-ui/icons/git-branch-line';
@@ -20,14 +20,19 @@ export function RatioPicker({ value, onChange, label, disabled }: {
   </div>;
 }
 
+export const SCRIPT_FILE_ACCEPT = '.txt,.md,.markdown,text/plain,text/markdown,text/x-markdown';
+export const MAX_SCRIPT_FILE_BYTES = 2 * 1024 * 1024;
+
 export function useScriptInput() {
   const fileInput = useRef<HTMLInputElement>(null);
+  const hintId = useId();
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<'fileError' | 'scriptFileType' | 'scriptFileSize'>();
   const picker = (
-    <input ref={fileInput} data-testid="interactive-script-file" type="file" hidden accept=".txt,.md,.markdown,text/plain,text/markdown"
+    <input ref={fileInput} data-testid="interactive-script-file" type="file" hidden accept={SCRIPT_FILE_ACCEPT}
+      aria-describedby={hintId}
       onChange={async event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
@@ -36,7 +41,7 @@ export function useScriptInput() {
           setError('scriptFileType');
           return;
         }
-        if (file.size > 2 * 1024 * 1024) {
+        if (file.size > MAX_SCRIPT_FILE_BYTES) {
           setError('scriptFileSize');
           return;
         }
@@ -60,7 +65,7 @@ export function useScriptInput() {
     if (!value.trim()) setTitle('');
     setError(undefined);
   }
-  return { text, title, reading, error, picker, update, pick: () => fileInput.current?.click() };
+  return { text, title, reading, error, hintId, picker, update, pick: () => fileInput.current?.click() };
 }
 
 export function ScriptImportDialog({ zh, busy, onClose, onImport }: {
@@ -69,7 +74,7 @@ export function ScriptImportDialog({ zh, busy, onClose, onImport }: {
 }) {
   const { hub } = getInteractiveStudioCopy(zh);
   const t = useI18n();
-  const { text, title, reading, error, picker, update, pick } = useScriptInput();
+  const { text, title, reading, error, hintId, picker, update, pick } = useScriptInput();
   const defaultRatio = useAppStore(state => state.defaultAspectRatio);
   const [ratio, setRatio] = useState<StoryAspectRatio>(defaultRatio === '16:9' ? '16:9' : '9:16');
   const body = text.trim();
@@ -95,8 +100,9 @@ export function ScriptImportDialog({ zh, busy, onClose, onImport }: {
         <RatioPicker value={ratio} onChange={setRatio} label={hub.ratio} disabled={disabled} />
         <textarea data-testid="interactive-script-text" rows={8} aria-label={hub.script} disabled={disabled}
           placeholder={hub.scriptExample} value={text} onChange={event => update(event.target.value)} />
+        <Button variant="secondary" icon={<RiUploadLine />} aria-describedby={hintId} disabled={disabled} onClick={pick}>{hub.chooseFile}</Button>
+        <p id={hintId} className="otv-ig-script-hint" data-testid="interactive-script-hint">{hub.scriptFileHint}</p>
         {error && <span role="alert">{hub[error]}</span>}
-        <Button variant="secondary" icon={<RiUploadLine />} disabled={disabled} onClick={pick}>{hub.chooseFile}</Button>
         <div className="otv-ig-script-summary">
           <span aria-live="polite">{hub.scriptSummary(nodes.length, nodes.filter(n => n.choices.length).length,
             nodes.filter(n => n.role === 'ending').length)}</span>

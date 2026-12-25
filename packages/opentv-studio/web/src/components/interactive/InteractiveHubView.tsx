@@ -49,7 +49,7 @@ export function ScriptImport({ zh, busy, onImport }: {
   onImport: (scriptText: string, title?: string, aspectRatio?: '16:9' | '9:16') => void;
 }) {
   const { hub } = getInteractiveStudioCopy(zh);
-  const { text, title, reading, error, picker, update, pick } = useScriptInput();
+  const { text, title, reading, error, hintId, picker, update, pick } = useScriptInput();
   return (
     <div className="otv-ig-script" style={{ display: 'grid', gap: 'var(--od-space-12)' }}>
       <h3>{hub.importScript}</h3>
@@ -58,14 +58,15 @@ export function ScriptImport({ zh, busy, onImport }: {
         aria-label={hub.script} disabled={reading || busy} value={text}
         onChange={event => update(event.target.value)}
         placeholder={hub.scriptExample} />
-      {error && <span role="alert">{hub[error]}</span>}
       <div style={row}>
-        <Button variant="secondary" icon={<RiUploadLine />} disabled={busy || reading} onClick={pick}>
+        <Button variant="secondary" icon={<RiUploadLine />} aria-describedby={hintId} disabled={busy || reading} onClick={pick}>
           {hub.chooseFile}
         </Button>
         <Button data-testid="interactive-import-script" icon={<RiGitBranchLine />} disabled={busy || reading || !text.trim()}
           onClick={() => onImport(text.trim(), title || undefined)}>{hub.buildTree}</Button>
       </div>
+      <p id={hintId} className="otv-ig-script-hint" data-testid="interactive-script-hint">{hub.scriptFileHint}</p>
+      {error && <span role="alert">{hub[error]}</span>}
     </div>
   );
 }

@@ -8,6 +8,10 @@ import { switchWorkspace } from '../../web/src/api/cloud';
 import { initializeStore, useAppStore } from '../../web/src/store/useAppStore';
 import { InteractiveHubComposer } from '../../web/src/components/interactive/InteractiveHubComposer';
 import { InteractiveHubView, ScriptImport } from '../../web/src/components/interactive/InteractiveHubView';
+import {
+  MAX_SCRIPT_FILE_BYTES,
+  ScriptImportDialog,
+} from '../../web/src/components/interactive/ScriptImportDialog';
 import { launchCloudPrompt } from '../../web/src/components/home/cloudLaunch';
 
 vi.mock('../../web/src/components/home/cloudLaunch', () => ({ launchCloudPrompt: vi.fn() }));
@@ -36,8 +40,8 @@ function mount(workspace: string) {
     zh: false, busy: false, setCreating() {}, onImport() {},
   }))));
 }
-function select(file: File) {
-  const input = container.querySelector('input[type=file]')!;
+function select(file: File, scope: ParentNode = container) {
+  const input = scope.querySelector<HTMLInputElement>('input[type=file]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [file] });
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -80,18 +84,54 @@ it('marks composer settings as active only while open', () => {
   expect(trigger.classList.contains('is-open')).toBe(false);
 });
 
-it.each([true, false])('rejects invalid scripts before reading their contents (zh=%s)', async zh => {
+const EXPECTED_SCRIPT_ACCEPT = '.txt,.md,.markdown,text/plain,text/markdown,text/x-markdown';
+
+it.each([true, false])('shows script format/size hints and rejects invalid scripts before reading (zh=%s)', async zh => {
   act(() => root.render(createElement(ScriptImport, { zh, busy: false, onImport() {} })));
-  for (const [name, size, type] of [['scene.pdf', 10, 'application/pdf'], ['scene.md', 50 * 1024 * 1024 + 1, ''],
-    ['scene.txt', 20, 'image/png']] as const) {
+  const hint = container.querySelector('[data-testid="interactive-script-hint"]');
+  expect(hint?.textContent).toMatch(/\.txt.*\.md.*\.markdown/);
+  expect(hint?.textContent).toContain('2 MB');
+  expect(hint?.textContent).toContain(zh ? '支持' : 'Supports');
+  const input = container.querySelector<HTMLInputElement>('[data-testid="interactive-script-file"]')!;
+  expect(input.accept).toBe(EXPECTED_SCRIPT_ACCEPT);
+  expect(input.getAttribute('aria-describedby')).toBe(hint?.id);
+  const typeAlertPattern = zh ? /请选择.*\.txt.*\.md/ : /Choose a plain-text.*\.txt.*\.md/i;
+  const sizeAlertPattern = zh ? /剧本文件不能超过 2 MB/ : /must be 2 MB or smaller/i;
+  for (const [name, size, type, pattern] of [
+    ['scene.pdf', 10, 'application/pdf', typeAlertPattern],
+    ['scene.md', MAX_SCRIPT_FILE_BYTES + 1, '', sizeAlertPattern],
+    ['scene.txt', 20, 'image/png', typeAlertPattern],
+  ] as const) {
     const text = vi.fn(async () => 'not a script');
     await act(async () => select({ name, size, type, text } as File));
     expect(text).not.toHaveBeenCalled();
-    expect(container.querySelector('[role=alert]')?.textContent).toMatch(zh ? /文件|剧本/ : /script|file/i);
+    expect(container.querySelector('[role=alert]')?.textContent).toMatch(pattern);
   }
-  await act(async () => select({ name: 'scene.MD', size: 2 * 1024 * 1024, type: 'text/markdown', text: async () => 'Scene' } as File));
+  await act(async () => select({ name: 'scene.MD', size: MAX_SCRIPT_FILE_BYTES, type: 'text/markdown', text: async () => 'Scene' } as File));
   expect(container.querySelector('textarea')!.value).toBe('Scene');
   expect(container.querySelector('[role=alert]')).toBeNull();
+});
+
+it.each([true, false])('exposes accept filter and upfront format/size hint in ScriptImportDialog (zh=%s)', async zh => {
+  act(() => root.render(createElement(ScriptImportDialog, { zh, busy: false, onClose() {}, onImport() {} })));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const hint = dialog.querySelector('[data-testid="interactive-script-hint"]');
+  expect(hint?.textContent).toMatch(/\.txt.*\.md.*\.markdown/);
+  expect(hint?.textContent).toContain('2 MB');
+  expect(hint?.textContent).toContain(zh ? '支持' : 'Supports');
+  const input = dialog.querySelector<HTMLInputElement>('[data-testid="interactive-script-file"]')!;
+  expect(input.accept).toBe(EXPECTED_SCRIPT_ACCEPT);
+  expect(input.getAttribute('aria-describedby')).toBe(hint?.id);
+  const trigger = dialog.querySelector<HTMLButtonElement>('button[aria-describedby]')!;
+  expect(trigger.getAttribute('aria-describedby')).toBe(hint?.id);
+  const oversizedText = vi.fn(async () => 'too big');
+  await act(async () => select({ name: 'huge.txt', size: MAX_SCRIPT_FILE_BYTES + 1, type: 'text/plain', text: oversizedText } as File, dialog));
+  expect(oversizedText).not.toHaveBeenCalled();
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(zh ? /剧本文件不能超过 2 MB/ : /must be 2 MB or smaller/i);
+  const badExtText = vi.fn(async () => 'bad');
+  await act(async () => select({ name: 'script.docx', size: 128, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', text: badExtText } as File, dialog));
+  expect(badExtText).not.toHaveBeenCalled();
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(zh ? /请选择.*\.txt.*\.md/ : /Choose a plain-text.*\.txt.*\.md/i);
 });
 
 it('disables creation in read-only workspaces while keeping template browsing available', async () => {
