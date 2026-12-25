@@ -166,7 +166,7 @@ export function FeedbackPopover({
             {view === 'form' ? (
               <>
                 <div className={styles.header}>
-                  <h2 id={titleId} className={styles.title}>{copy.title}</h2>
+                  <h2 id={titleId} className={`om-title ${styles.title}`}>{copy.title}</h2>
                   <IconButton
                     variant="ghost"
                     type="button"
@@ -266,14 +266,15 @@ export function FeedbackPopover({
                 </form>
 
                 <div className={styles.footer}>
-                  <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={closeDialog}>
+                  <Button variant="ghost" type="button" className={`om-button ${styles.footerBtn}`} onClick={closeDialog}>
                     {copy.cancelLabel}
                   </Button>
                   <Button
                     variant="plain"
                     type="submit"
                     form={`${titleId}-form`}
-                    className={styles.primaryBtn}
+                    className={`om-button ${styles.footerBtn}`}
+                    data-primary=""
                     disabled={!canSubmit}
                   >
                     {submitting ? copy.submittingLabel : verify ? copy.verifyLabel : copy.submitLabel}
@@ -285,13 +286,13 @@ export function FeedbackPopover({
                 <div className={styles.successIcon} aria-hidden="true">
                   <RemixIcon name="checkbox-circle-fill" size={24} />
                 </div>
-                <h2 id={titleId} className={styles.successTitle}>{copy.successTitle}</h2>
-                <p className={styles.successText}>{copy.successBody}</p>
+                <h2 id={titleId} className={`om-title ${styles.successTitle}`}>{copy.successTitle}</h2>
+                <p className={`om-muted ${styles.successText}`} data-quiet="">{copy.successBody}</p>
                 <div className={styles.successActions}>
-                  <Button variant="ghost" type="button" className={styles.cancelBtn} onClick={resetForm}>
+                  <Button variant="ghost" type="button" className={`om-button ${styles.footerBtn}`} onClick={resetForm}>
                     {copy.anotherLabel}
                   </Button>
-                  <Button variant="plain" type="button" className={styles.primaryBtn} onClick={closeDialog}>
+                  <Button variant="plain" type="button" className={`om-button ${styles.footerBtn}`} data-primary="" onClick={closeDialog}>
                     {copy.doneLabel}
                   </Button>
                 </div>

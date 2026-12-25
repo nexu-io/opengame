@@ -1,4 +1,9 @@
 export const CLOUD_ERROR_CODES = [
+  'CHANNEL_ENCRYPTION_UNAVAILABLE',
+  'KEY_VERSION_UNAVAILABLE',
+  'PAIRING_REQUIRED',
+  'PAIRING_EXPIRED',
+  'DAILY_QUOTA_EXCEEDED',
   'FEATURE_DEFERRED_P2',
   'REVISION_CONFLICT',
   'VERSION_CONFLICT',
@@ -96,6 +101,16 @@ export class CloudError extends Error {
 
 export function defaultStatusForErrorCode(code: CloudErrorCode): number {
   switch (code) {
+    case 'CHANNEL_ENCRYPTION_UNAVAILABLE':
+    case 'KEY_VERSION_UNAVAILABLE':
+    case 'SERVICE_UNAVAILABLE':
+      return 503;
+    case 'PAIRING_REQUIRED':
+      return 428;
+    case 'PAIRING_EXPIRED':
+      return 410;
+    case 'DAILY_QUOTA_EXCEEDED':
+      return 429;
     case 'FEATURE_DEFERRED_P2':
       return 501;
     case 'REVISION_CONFLICT':
@@ -128,7 +143,6 @@ export function defaultStatusForErrorCode(code: CloudErrorCode): number {
     case 'QUOTA_EXCEEDED':
     case 'RATE_LIMITED':
       return 429;
-    case 'SERVICE_UNAVAILABLE':
     case 'AUTH_UNAVAILABLE':
     case 'AGENT_TURN_CHECK_UNAVAILABLE':
       return 503;

@@ -202,21 +202,23 @@ export function AuthRecoveryNotice({
         data-kind={recovery.kind}
         data-auth-state={isUnavailable ? 'unavailable' : isSessionExpired ? 'expired' : 'guest'}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <RemixIcon name={isUnavailable ? 'wifi-off-line' : 'lock-line'} size={16} />
-          <span>{noticeMessage}</span>
+        <div className="om-auth-recovery-lead">
+          <span className="om-auth-recovery-badge" aria-hidden="true">
+            <RemixIcon name={isUnavailable ? 'wifi-off-line' : 'lock-line'} size={12} />
+          </span>
+          <span className="om-auth-recovery-message">{noticeMessage}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        <div className="om-auth-recovery-actions">
           {isUnavailable ? (
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleRetry}>
+            <Button variant="ghost" className="om-button om-auth-recovery-primary h-auto" data-primary onClick={handleRetry}>
               {t('Retry')}
             </Button>
           ) : (
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
+            <Button variant="ghost" className="om-button om-auth-recovery-primary h-auto" data-primary onClick={handleSignIn}>
               {signInLabel}
             </Button>
           )}
-          <Button variant="ghost" className="om-button h-auto" onClick={handleDismiss}>
+          <Button variant="ghost" className="om-button om-auth-recovery-dismiss h-auto" onClick={handleDismiss}>
             {t('Cancel')}
           </Button>
         </div>
@@ -238,15 +240,17 @@ export function AuthRecoveryNotice({
         role="status"
         data-kind="pending_draft"
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-          <RemixIcon name="history-line" size={16} />
-          <span>{t('Your saved input is ready to resume after signing in.')}</span>
+        <div className="om-auth-recovery-lead">
+          <span className="om-auth-recovery-badge" aria-hidden="true">
+            <RemixIcon name="history-line" size={12} />
+          </span>
+          <span className="om-auth-recovery-message">{t('Your saved input is ready to resume after signing in.')}</span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={resuming} onClick={() => void handleResumeDraft()}>
+        <div className="om-auth-recovery-actions">
+          <Button variant="ghost" className="om-button om-auth-recovery-primary h-auto" data-primary disabled={resuming} onClick={() => void handleResumeDraft()}>
             {t(resuming ? 'Resuming…' : 'Continue')}
           </Button>
-          <Button variant="ghost" className="om-button h-auto" disabled={resuming} onClick={handleDiscardDraft}>
+          <Button variant="ghost" className="om-button om-auth-recovery-dismiss h-auto" disabled={resuming} onClick={handleDiscardDraft}>
             {t('Dismiss')}
           </Button>
         </div>

@@ -28,26 +28,17 @@ import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { FableAgentSelectionMatch } from '../motion/model-hubs/fableCollection';
 import { restoreWorkspaceSource, type WorkspaceSource } from '../utils/workspaceHistory';
 import {
-  LazyAssetsPage,
-  LazyCinemaStudioPage,
-  LazyCreativeWorkspace,
-  LazyDesignProjectEditor, LazyDesignScenePage,
-  LazyExploreStudios,
-  LazySuperAgentWorkspace,
-  LazyMcpConnectionPage,
-  LazyModelHub, LazyModelOverview,
-  LazyMotionStudioPage,
-  LazyNotFoundPage,
-  LazyPluginsPage,
-  LazyScenarioHub, LazyScenarioWorkspace,
-  LazySkillsPage,
-  LazyWorkflowAppPage,
+  LazyAssetsPage, LazyCinemaStudioPage, LazyCreativeWorkspace, LazyDesignProjectEditor,
+  LazyDesignScenePage, LazyExploreStudios, LazySuperAgentWorkspace, LazyMcpConnectionPage, LazyModelHub,
+  LazyModelOverview, LazyMotionStudioPage, LazyNotFoundPage, LazyPluginsPage, LazyScenarioHub,
+  LazyScenarioWorkspace, LazySkillsPage, LazyWorkflowAppPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteLoadingFallback, RouteSurface, RouteViewportSettings } from './RouteViewportSettings';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
+import { OdiRouteSurface } from './OdiRouteSurface';
 
 export type RouteViewportProps = {
   page: WorkspacePage;
@@ -180,16 +171,6 @@ export function RouteViewport({
       );
     }
   };
-  const returnFromGameStudio = () => {
-    if (source) {
-      try {
-        if (new URL(source.href).pathname.startsWith('/model-hub/') && restoreWorkspaceSource(source)) return;
-      } catch {
-        // Ignore malformed source href and fall back to Explore.
-      }
-    }
-    returnToExplore();
-  };
   const { settings, assets: assetsOpen, skills: skillsOpen } = page;
   const [libraryTabRequest, setLibraryTabRequest] = useState<{ kind: LibraryAssetTab; epoch: number } | null>(null);
   const openLibraryBrandKit = useCallback((kitId?: string | null) => {
@@ -206,7 +187,7 @@ export function RouteViewport({
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') ? (['agent'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
-  const superAgentActive = page.superAgent && !templatesPage && !settings;
+  const superAgentActive = page.superAgent && !templatesPage && !settings && !page.odi;
   const gameStudioActive = gameStudioEnabled && page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
   const adsStudioActive = openAdsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   // Retain the brief and the last template form without keeping the media-heavy hub mounted.
@@ -756,6 +737,7 @@ export function RouteViewport({
       )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
+      {page.odi && !templatesPage && !visibleSettings && <OdiRouteSurface openSettings={openSettings} navigatePage={navigatePage} />}
 
       <RouteViewportSettings
         visibleSettings={visibleSettings}

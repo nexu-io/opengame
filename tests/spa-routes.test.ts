@@ -74,6 +74,8 @@ test('whitelisted SPA routes match while backend, missing asset, and source path
     '/templates',
     '/editor/project',
     '/editor/project.v2',
+    '/odi',
+    '/channels',
     '/404',
   ];
   for (const route of allowed) {
@@ -136,6 +138,9 @@ test('standalone SPA paths skip native Studio pre-launch while editor paths extr
   assert.equal(isStandaloneSpaPath('/', '?project=project'), false);
   assert.equal(isStandaloneSpaPath('/editor/project'), false);
   assert.equal(isStandaloneSpaPath('/models'), false);
+  assert.equal(isStandaloneSpaPath('/templates'), true);
+  assert.equal(isStandaloneSpaPath('/odi'), true);
+  assert.equal(isStandaloneSpaPath('/channels'), true);
   assert.equal(isStandaloneSpaPath('/404'), true);
   assert.equal(editorProjectIdFromPath('/editor/my%20proj'), 'my proj');
   assert.equal(editorProjectIdFromPath('/explore'), null);
@@ -180,7 +185,7 @@ test('unknown and incomplete routes are classified as 404 rather than editor rou
   }
 
   assert.equal(isNotFoundSpaPath('/', '?page=model-hub'), false);
-  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/apps', '/apps/drama-ad', '/studios/game', '/settings/local', '/templates', '/']) {
+  for (const route of ['/model-hub', '/explore', '/brand-kit', '/design/deck', '/scenarios', '/studios/game', '/settings/local', '/templates', '/odi', '/channels', '/apps', '/apps/drama-ad', '/']) {
     assert.equal(isNotFoundSpaPath(route), false, `valid route must not be 404: ${route}`);
   }
 });
@@ -211,6 +216,8 @@ test('spaPathnameToSearch maps semantic SPA pathnames to workspace query paramet
   assert.equal(spaPathnameToSearch('/apps/en/models/nano-banana-3'), '');
   assert.equal(spaPathnameToSearch('/templates'), '?templates=1');
   assert.equal(spaPathnameToSearch('/editor/proj-1'), '?page=editor&project=proj-1');
+  assert.equal(spaPathnameToSearch('/odi'), '?page=odi');
+  assert.equal(spaPathnameToSearch('/channels'), '?page=settings&section=channels');
   assert.equal(spaPathnameToSearch('/', '?page=assets'), '?page=assets');
   assert.equal(isStandaloneSpaPath('/account'), true);
   assert.equal(isStandaloneSpaPath('/account/subscription'), true);

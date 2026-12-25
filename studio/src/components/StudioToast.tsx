@@ -26,12 +26,14 @@ export function StudioToast({ message, tone, presentation, leaving, onDismiss, s
     {onDismiss && <IconButton variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-label={t('Dismiss notification')} onClick={onDismiss} icon={<RemixIcon name="close-line" size={14} />} />}
   </>;
   const icon = (
-    <RemixIcon
-      name={isError ? "error-warning-line" : "checkbox-circle-fill"}
-      size={15}
-      className="hf-toast-icon"
-      aria-hidden="true"
-    />
+    <span className="hf-toast-badge" aria-hidden="true">
+      <RemixIcon
+        name={isError ? "error-warning-line" : "check-line"}
+        size={12}
+        className="hf-toast-icon"
+        aria-hidden="true"
+      />
+    </span>
   );
   return (
     <div

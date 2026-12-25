@@ -105,6 +105,9 @@ it('keeps entry_from while switching settings sections and clears it when leavin
   const subscription = new URL(workspacePageHref(account.href, { settings: 'subscription' }), source);
   expect(subscription.pathname).toBe('/settings/subscription');
   expect(subscription.searchParams.get('entry_from')).toBe('agent_media_upgrade_go');
+  // Legacy /settings/billing deep links resolve to Settings -> Subscription (OPEND-9125).
+  expect(readWorkspacePage('', '', '/settings/billing')).toMatchObject({ notFound: false, settings: 'subscription' });
+  expect(workspacePageHref('http://localhost/settings/billing', {})).toBe('/settings/subscription');
   const brandKit = new URL(workspacePageHref(subscription.href, { settings: 'brand-kit' }), source);
   expect(brandKit.searchParams.has('entry_from')).toBe(false);
   expect(new URL(workspacePageHref(brandKit.href, { settings: 'account' }), source).searchParams.has('entry_from')).toBe(false);
@@ -646,13 +649,26 @@ it.each(['/cinema/text-to-video', '/create/text-to-video'])('opens Seedance 2.6 
   });
 });
 
+it('round-trips /odi and /channels without disturbing existing workspace routes', () => {
+  expect(readWorkspacePage('', '', '/odi')).toMatchObject({ odi: true, settings: null, notFound: false });
+  expect(readWorkspacePage('?page=odi', '', '/')).toMatchObject({ odi: true, settings: null, notFound: false });
+  expect(readWorkspacePage('', '', '/channels')).toMatchObject({ settings: 'channels', notFound: false });
+  expect(Boolean(readWorkspacePage('', '', '/channels').odi)).toBe(false);
+  expect(readWorkspacePage('?page=channels', '', '/')).toMatchObject({ settings: 'channels', notFound: false });
+  expect(Boolean(readWorkspacePage('?page=channels', '', '/').odi)).toBe(false);
+  expect(readWorkspacePage('', '', '/settings/channels')).toMatchObject({ settings: 'channels', notFound: false });
+  const odiHref = workspacePageHref('http://localhost/explore', { odi: true });
+  expect(odiHref).toBe('/odi');
+  const channelsHref = workspacePageHref('http://localhost/odi', { settings: 'channels' });
+  expect(channelsHref).toBe('/settings/channels');
+  expect(workspacePageHref('http://localhost/odi', { explore: true })).toBe('/explore');
+});
+
 it('opens the short drama preview from Create and clears it on studio navigation', () => {
   const source = 'http://localhost/agent?mode=motion';
   const preview = new URL(workspacePageHref(source, { shortDrama: true, templates: false }), source);
   expect(preview.pathname).toBe('/short-drama');
-  expect(readWorkspacePage(preview.search, '', preview.pathname)).toMatchObject({
-    shortDrama: true, superAgent: false, templates: false, notFound: false,
-  });
+  expect(readWorkspacePage(preview.search, '', preview.pathname)).toMatchObject({ shortDrama: true, superAgent: false, templates: false, notFound: false });
   expect(workspacePageHref(preview.href, { motion: true })).toBe('/motion');
 });
 

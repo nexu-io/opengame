@@ -72,6 +72,7 @@
     "test:cloud": "node --experimental-strip-types --test tests/cloud/*.test.ts gateway/cloud/pilot/observation.test.ts",
     "worker:media": "WORKER_ROLE=media node --experimental-strip-types src/entrypoints/worker.ts",
     "worker:render": "WORKER_ROLE=render node --experimental-strip-types src/entrypoints/worker.ts",
+    "worker:channels": "WORKER_ROLE=channels node --experimental-strip-types src/entrypoints/worker.ts",
     "typecheck:cloud": "tsc -p tsconfig.cloud.json",
     "catalog:sync": "node --experimental-strip-types scripts/sync-catalog-cas.ts",
     "games:sync-s3": "node --experimental-strip-types scripts/sync-prism-game-templates-s3.ts",
