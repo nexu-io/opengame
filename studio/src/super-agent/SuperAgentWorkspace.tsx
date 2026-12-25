@@ -3445,7 +3445,8 @@ export function SuperAgentWorkspace({
       });
     };
 
-    if (!routed && !rootKey && isCloudFeatureEnabled('opentvCloud')) {
+    const allowBareTvLookup = !rootKey || rootKey.startsWith('workspace:');
+    if (!routed && allowBareTvLookup && isCloudFeatureEnabled('opentvCloud')) {
       const bareTvRef = parseBareTvAssetPath(targetPath);
       if (bareTvRef) {
         const tvCandidates = collectTvAssetProjectCandidates(

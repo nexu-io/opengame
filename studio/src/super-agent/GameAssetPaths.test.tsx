@@ -12,7 +12,7 @@ import {
 } from './superAgentClient';
 import { resolveInternalArtifactRoute } from './SuperAgentWorkspace';
 import type { DesktopBridgeApi } from '../../../shared/platform-host';
-import type { SuperAgentArtifact } from '../../../shared/super-agent';
+import { SUPER_AGENT_API, type SuperAgentArtifact } from '../../../shared/super-agent';
 
 it('opens local game asset references through the file viewer and preserves web links and other text', async () => {
   const host = document.createElement('div');
@@ -396,7 +396,7 @@ it('resolves explicit OpenTV asset URLs and upgrades bare UUID media chips in TV
     const links = Array.from(host.querySelectorAll('a'));
     expect(links.map(a => a.getAttribute('href'))).toEqual([
       `/api/opentv/assets/tv-proj-1/${stitchedMp4}/file`,
-      '/motion-api/super-agent/file-content?path=notes.md&raw=1&chatId=tv-chat-1',
+      `${SUPER_AGENT_API}/file-content?path=notes.md&raw=1&chatId=tv-chat-1`,
     ]);
   } finally {
     await act(async () => root.unmount());

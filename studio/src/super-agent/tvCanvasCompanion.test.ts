@@ -41,9 +41,14 @@ describe('tvCanvasCompanion OpenTV asset routing helpers', () => {
       filename: `${mp4Uuid}.mp4`,
       kind: 'asset-video',
     });
+    expect(parseBareTvAssetPath(`file:///${mp4Uuid}.mp4`)).toEqual({
+      assetKey: `${mp4Uuid}.mp4`,
+      filename: `${mp4Uuid}.mp4`,
+      kind: 'asset-video',
+    });
 
     expect(parseBareTvAssetPath('trailer.mp4')).toBeNull();
-    expect(parseBareTvAssetPath(`/${mp4Uuid}.mp4`)).toBeNull();
+    expect(parseBareTvAssetPath(`/tmp/${mp4Uuid}.mp4`)).toBeNull();
     expect(parseBareTvAssetPath(`../${mp4Uuid}.mp4`)).toBeNull();
     expect(parseBareTvAssetPath(`C:\\tmp\\${mp4Uuid}.mp4`)).toBeNull();
     expect(parseBareTvAssetPath(`${mp4Uuid}.md`)).toBeNull();

@@ -129,7 +129,7 @@ export type ParsedExplicitTvAssetUrl = {
 };
 
 const TV_BARE_UUID_MEDIA_PATH_RE =
-  /^(?:(?:assets|uploads|outputs)\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:mp4|m4v|webm|mov|ogv|png|jpe?g|webp|gif|bmp|avif|mp3|wav|m4a|aac|ogg|oga|opus|flac))$/i;
+  /^(?:\/|(?:assets|uploads|outputs)\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:mp4|m4v|webm|mov|ogv|png|jpe?g|webp|gif|bmp|avif|mp3|wav|m4a|aac|ogg|oga|opus|flac))$/i;
 const TV_PROJECT_ID_SEGMENT_RE = /^[\w-]{1,128}$/;
 
 function safeDecodeSegment(raw: string): string {
@@ -162,7 +162,7 @@ export function buildTvProjectAssetFileUrl(projectId: string, assetKey: string):
 export function parseBareTvAssetPath(rawPath: string): ParsedBareTvAssetPath | null {
   const trimmed = rawPath.trim().replace(/^file:\/\//i, '').split('#', 1)[0]?.trim() ?? '';
   if (!trimmed || trimmed.includes('\0') || trimmed.includes('..')) return null;
-  if (trimmed.startsWith('/') || trimmed.startsWith('\\') || /^[a-z]:[\\/]/i.test(trimmed)) return null;
+  if (trimmed.startsWith('//') || trimmed.startsWith('\\') || /^[a-z]:[\\/]/i.test(trimmed)) return null;
   const normalized = trimmed.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
   const match = TV_BARE_UUID_MEDIA_PATH_RE.exec(normalized);
   if (!match) return null;
