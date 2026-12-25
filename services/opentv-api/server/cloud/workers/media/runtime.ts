@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { runCommand } from './child-processes.ts';
+import { parseUploadPartBytes } from '../../upload-config.ts';
 
 const VALID_X264_PRESETS = new Set([
   'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow',
@@ -15,8 +16,7 @@ export function mediaConfig(env: NodeJS.ProcessEnv) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > max) throw new Error('Invalid ' + key);
     return value;
   }
-  const partBytes = limit('UPLOAD_PART_BYTES', 10485760, 512 * 1024 ** 2);
-  if (partBytes < 5 * 1024 ** 2) throw new Error('S3 parts must be at least 5 MiB');
+  const partBytes = parseUploadPartBytes(env);
   const stitchPreset = (env.OPENTV_FFMPEG_PRESET ?? 'fast').trim().toLowerCase();
   if (!VALID_X264_PRESETS.has(stitchPreset)) throw new Error('Invalid FFMPEG_PRESET');
   return {
