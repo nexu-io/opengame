@@ -4972,7 +4972,7 @@ server.listen(port, '127.0.0.1', () => {
     const { dir, source } = located;
     const projectId = source === 'mine' ? await this.getShelfBinding(id) : undefined;
     const maxBytes = options.maxBytes ?? maxGameExportBytes;
-    const entries = projectId
+    const entries: Array<{ name: string; data: Buffer; mode?: number }> = projectId
       ? await this.shelfArchiveEntries(projectId, maxBytes, options.bundle, undefined, options.revision)
       : (source === 'template' && located.templatePublicationId && this.prismEnvironment && isPrismGameObjectStoreEnabled())
         ? await (async () => {
@@ -4996,7 +4996,7 @@ server.listen(port, '127.0.0.1', () => {
       ['Start-Windows.bat', offlineWinLauncher],
       ['PLAY-README.txt', offlinePlayReadme],
     ] as const) {
-      if (!existing.has(name.toLowerCase())) entries.push({ name, data: Buffer.from(content, 'utf8') });
+      if (!existing.has(name.toLowerCase())) entries.push({ name, data: Buffer.from(content, 'utf8'), mode: name === 'Start-Mac.command' ? 0o100755 : undefined });
     }
     const slug = (game.title || game.id)
       .toLowerCase()
