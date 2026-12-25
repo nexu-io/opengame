@@ -514,6 +514,10 @@ Special thanks to the creators whose publicly shared AI browser games are featur
 
 > **Notice:** Community games link directly to their creators' original pages and remain the sole property of their respective authors — no third-party source code is copied. If you are a creator and would like your work updated, credited differently, or removed, please [open an issue](https://github.com/nexu-io/opengame/issues) and we will address it promptly.
 
+### Community Resources
+
+> **External discovery (not endorsed by OpenGame or OpenDesign):** [AI Coding 福利站导航](https://ai.6659993.xyz/) ([MIT source](https://github.com/panxunying/ai-coding-welfare)) is a Chinese-language community tracker listing third-party coding-API relay trial credits, rate snapshots, mirrors, and helper guides. It is unrelated to OpenGame's Model Gateway or OpenDesign Cloud; offers change frequently, some outbound registration links include invitation parameters, and third-party relays are not tested or endorsed by the project — review each provider's terms and keep local API keys separate from game source.
+
 ## Contributors
 
 Thanks to everyone who has taken part — code, game templates, skills, docs, feedback, and issues.
