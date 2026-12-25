@@ -1110,6 +1110,38 @@ export function CloudDocument(props: Props) {
       } as CSSProperties
     : undefined;
   const penReadOnlyLabel = isZh ? '只读模式：无法进行涂鸦标注' : 'Read-only: drawing is disabled';
+  const renderSlideNavControls = (testId: string, onStep: (delta: number) => void) => (
+    <div
+      className={styles.slideNavGroup}
+      role="group"
+      data-testid={testId}
+      aria-label={t('fileViewer.slideNav')}
+    >
+      <Button
+        size="xs"
+        variant="ghost"
+        type="button"
+        icon={<ChevronLeft size={14} />}
+        aria-label={t('fileViewer.previousSlide')}
+        data-testid="cloud-slide-prev"
+        disabled={activeSlideIndex <= 0}
+        onClick={() => onStep(-1)}
+      />
+      <span className={styles.slideNavCounter} data-testid="cloud-slide-counter">
+        {activeSlideIndex + 1} / {slideCount}
+      </span>
+      <Button
+        size="xs"
+        variant="ghost"
+        type="button"
+        icon={<ChevronRight size={14} />}
+        aria-label={t('fileViewer.nextSlide')}
+        data-testid="cloud-slide-next"
+        disabled={activeSlideIndex >= slideCount - 1}
+        onClick={() => onStep(1)}
+      />
+    </div>
+  );
 
   return (
     <>
@@ -1189,38 +1221,7 @@ export function CloudDocument(props: Props) {
                   {showAnnotateControls && showStaticSlideNav && (
                     <span className={styles.annotateDivider} aria-hidden="true" />
                   )}
-                  {showStaticSlideNav && (
-                    <div
-                      className={styles.slideNavGroup}
-                      role="group"
-                      data-testid="cloud-static-slide-nav-controls"
-                      aria-label={locale.startsWith('zh') ? '幻灯片翻页' : 'Slide navigation'}
-                    >
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        type="button"
-                        icon={<ChevronLeft size={14} />}
-                        aria-label={locale.startsWith('zh') ? '上一页' : 'Previous slide'}
-                        data-testid="cloud-slide-prev"
-                        disabled={activeSlideIndex <= 0}
-                        onClick={() => stepStaticSlide(-1)}
-                      />
-                      <span className={styles.slideNavCounter} data-testid="cloud-slide-counter">
-                        {activeSlideIndex + 1} / {slideCount}
-                      </span>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        type="button"
-                        icon={<ChevronRight size={14} />}
-                        aria-label={locale.startsWith('zh') ? '下一页' : 'Next slide'}
-                        data-testid="cloud-slide-next"
-                        disabled={activeSlideIndex >= slideCount - 1}
-                        onClick={() => stepStaticSlide(1)}
-                      />
-                    </div>
-                  )}
+                  {showStaticSlideNav && renderSlideNavControls('cloud-static-slide-nav-controls', stepStaticSlide)}
                 </div>
               </div>
             )}
@@ -1230,36 +1231,7 @@ export function CloudDocument(props: Props) {
                 data-testid="cloud-interactive-slide-nav"
               >
                 <div className={styles.row}>
-                  <div
-                    className={styles.slideNavGroup}
-                    role="group"
-                    data-testid="cloud-interactive-slide-nav-controls"
-                    aria-label={locale.startsWith('zh') ? '幻灯片翻页' : 'Slide navigation'}
-                  >
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      type="button"
-                      icon={<ChevronLeft size={14} />}
-                      aria-label={locale.startsWith('zh') ? '上一页' : 'Previous slide'}
-                      data-testid="cloud-slide-prev"
-                      disabled={activeSlideIndex <= 0}
-                      onClick={() => stepInteractiveSlide(-1)}
-                    />
-                    <span className={styles.slideNavCounter} data-testid="cloud-slide-counter">
-                      {activeSlideIndex + 1} / {slideCount}
-                    </span>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      type="button"
-                      icon={<ChevronRight size={14} />}
-                      aria-label={locale.startsWith('zh') ? '下一页' : 'Next slide'}
-                      data-testid="cloud-slide-next"
-                      disabled={activeSlideIndex >= slideCount - 1}
-                      onClick={() => stepInteractiveSlide(1)}
-                    />
-                  </div>
+                  {renderSlideNavControls('cloud-interactive-slide-nav-controls', stepInteractiveSlide)}
                 </div>
               </div>
             )}

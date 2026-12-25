@@ -1442,11 +1442,11 @@ describe('OPEND-8341 Embedded CloudStudio responsive toolbar compaction', () => 
       await flushUi();
       expect(document.querySelector('[data-testid="cloud-export-html"]')).not.toBeNull();
 
-      // ODC-66/174: at 1280px split pane widths (~640px), mode tabs collapse to icon-only so Share stays unclipped with text;
-      // below 540px, Share also compacts to icon-only while preserving its accessible label.
+      // ODC-66/174: at 1280px split pane widths (~640px), mode tabs collapse to icon-only with Studio tooltips (no native title)
+      // so Share stays unclipped with text; below 540px, Share also compacts to icon-only while preserving its accessible label.
       const previewTab = header.querySelector<HTMLButtonElement>('[role="tab"][aria-label="预览"]')!;
       expect(previewTab.textContent).toBe('');
-      expect(previewTab.getAttribute('title')).toBe('预览');
+      expect(previewTab.getAttribute('title')).toBeNull();
       const shareAt640 = header.querySelector<HTMLButtonElement>('button[aria-label="分享"]')!;
       expect(shareAt640.textContent).toBe('分享');
 

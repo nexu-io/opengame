@@ -843,10 +843,12 @@ const SLIDE_REPORTER = `<script data-od-preview-slides>(function () {
     const base = cur >= 0 ? cur : (last >= 0 ? last : 0);
     const target = Math.max(0, Math.min(slides.length - 1, base + delta));
     if (target === base) return;
+    // Bubble-phase listener runs after synchronous author keydown handlers. Prevent the
+    // browser's default PageUp/PageDown or body scroll from racing didNativeNavigate().
+    ev.preventDefault();
     const beforeIdx = findVisibleIndex();
     const beforePos = scrollState();
     setTimeout(() => {
-      if (ev.defaultPrevented) { scheduleInteraction(); return; }
       if (Date.now() >= navGuardUntil && didNativeNavigate(beforeIdx, beforePos)) { scheduleInteraction(); return; }
       navGuardTarget = target;
       navGuardUntil = Date.now() + 450;

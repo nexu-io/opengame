@@ -9,7 +9,7 @@ import {
   RiSidebarFoldLine, RiSidebarUnfoldLine, RiSmartphoneLine, RiTabletLine,
 } from 'open-design-ui/icons';
 import { Tabs, TabsList, TabsTrigger } from 'open-design-ui/tabs';
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type Ref } from 'react';
 import { PresenceBar } from '../../collab/PresenceBar';
 import { CloudProjectActions } from '../../collab/CloudProjectActions';
 import { cloudProjectAccess, type CloudProjectContext } from '../../collab/cloud-project';
@@ -197,6 +197,7 @@ export function CloudStudio({
   const { t, locale } = useI18n();
   const controls = useCloudToolbar();
   const MenuItem = controls?.MenuItem;
+  const Tooltip = controls?.Tooltip;
   const isZh = locale === 'zh-CN' || locale === 'zh-TW';
   const { project, client, onForkSuccess } = cloud;
   const access = cloudProjectAccess(project);
@@ -264,6 +265,14 @@ export function CloudStudio({
   const tightHeader = embedded && headerWidth > 0 && headerWidth < 740;
   const ultraTightHeader = embedded && headerWidth > 0 && headerWidth < 700;
   const shareIconOnly = embedded && headerWidth > 0 && headerWidth < 540;
+  const renderModeTab = (value: string, icon: ReactElement, label: string, testId?: string) => {
+    const trigger = (
+      <TabsTrigger value={value} icon={icon} data-testid={testId} aria-label={label}>
+        {ultraTightHeader ? null : label}
+      </TabsTrigger>
+    );
+    return Tooltip ? <Tooltip label={label} side="bottom" disabled={!ultraTightHeader}>{trigger}</Tooltip> : trigger;
+  };
   return <section ref={editorRef} className={styles.editor} data-embedded={embedded} data-theme={theme}>
     <header
       ref={headerRef}
@@ -296,17 +305,9 @@ export function CloudStudio({
           onSourceChange(value === 'source');
         }}>
         <TabsList aria-label={project.title}>
-          <TabsTrigger value="preview" icon={<RiEyeLine />} aria-label={t('common.preview')} title={ultraTightHeader ? t('common.preview') : undefined}>
-            {ultraTightHeader ? null : t('common.preview')}
-          </TabsTrigger>
-          <TabsTrigger value="source" icon={<RiCodeLine />} aria-label={t('fileViewer.source')} title={ultraTightHeader ? t('fileViewer.source') : undefined}>
-            {ultraTightHeader ? null : t('fileViewer.source')}
-          </TabsTrigger>
-          {onFilesViewChange && (
-            <TabsTrigger value="files" icon={<RiLayoutGridLine />} data-testid="cloud-mode-files" aria-label={designFilesTabLabel} title={ultraTightHeader ? designFilesTabLabel : undefined}>
-              {ultraTightHeader ? null : designFilesTabLabel}
-            </TabsTrigger>
-          )}
+          {renderModeTab('preview', <RiEyeLine />, t('common.preview'))}
+          {renderModeTab('source', <RiCodeLine />, t('fileViewer.source'))}
+          {onFilesViewChange && renderModeTab('files', <RiLayoutGridLine />, designFilesTabLabel, 'cloud-mode-files')}
         </TabsList>
       </Tabs>
       <div className={styles.tools} onClick={closeDrawer}>
@@ -417,7 +418,8 @@ export function CloudStudio({
               {tightHeader ? null : exportLabel}
             </Button>
           } />
-          {!archived && <CloudSharePanel key={project.projectId} cloud={cloud} revoked={revoked} trigger={
+          {!archived && <CloudSharePanel key={project.projectId} cloud={cloud} revoked={revoked}
+            tooltip={shareIconOnly ? share : undefined} trigger={
             <Button size="sm" variant={access.viewerOnly && access.canFork ? 'secondary' : 'primary'}
               icon={<RiShareForwardLine />} disabled={revoked} aria-label={share}>
               {shareIconOnly ? null : share}

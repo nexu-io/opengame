@@ -858,7 +858,6 @@
 .stage[data-viewport="tablet"],
 .stage[data-viewport="mobile"],
 .stage[data-viewport="desktop"][data-zoomed="true"] {
-  margin-top: var(--od-space-12);
   flex: none;
   border-radius: var(--od-radius-lg);
   overflow: hidden;
@@ -879,6 +878,7 @@
   max-width: 100%;
 }
 .stage[data-zoomed="true"] {
+  margin-top: var(--od-space-12);
   max-width: none;
   min-height: 0;
   margin-inline: 0;
