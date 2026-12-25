@@ -290,13 +290,15 @@ export function SoundParameters({
   const renderDurationField = (field: GenerationOption) => {
     const current = valueOf(field);
     const unit = durationUnitsPerSecond(field);
+    const min = (field.min ?? unit) / unit;
+    const max = field.max === undefined ? undefined : field.max / unit;
     const currentNum = typeof current === 'number' ? current / unit : undefined;
     const presets = tabId === 'sfx' || field.key === 'duration_seconds' ? SFX_DURATION_PRESETS : DURATION_PRESETS;
     return (
       <div className="om-sound-param-field" key={field.key}>
         <div className="om-sound-param-head">
           <label className="om-sound-field-label" htmlFor={`${idPrefix}-${field.key}`}>
-            {t('Duration')}
+            {tabId === 'music' && max !== undefined ? t('Duration ({min}–{max} seconds)', { min, max }) : t('Duration')}
           </label>
           {currentNum !== undefined && <span className="om-sound-mono-readout">{currentNum}s</span>}
         </div>
@@ -331,8 +333,8 @@ export function SoundParameters({
               id={`${idPrefix}-${field.key}`}
               aria-label={t('Custom duration (seconds)')}
               type="number"
-              min={(field.min ?? unit) / unit}
-              max={field.max === undefined ? undefined : field.max / unit}
+              min={min}
+              max={max}
               step={(field.step ?? unit) / unit}
               disabled={disabled}
               placeholder="--"

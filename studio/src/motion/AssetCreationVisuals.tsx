@@ -2,7 +2,7 @@ import { RiArrowRightUpLine, RiCheckLine, RiCheckboxCircleLine, RiErrorWarningLi
 import { Button } from "open-design-ui-studio/button";
 import { Tooltip, TooltipTrigger, TooltipContent } from 'open-design-ui-studio/tooltip';
 import { useRef, useState } from 'react';
-import { resumableJob, type GenerationJob, type Modality } from '../../../shared/gateway';
+import { SETTLED_AUDIO_MESSAGE, resumableJob, settledCloudAudio, type GenerationJob, type Modality } from '../../../shared/gateway';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { useI18n } from '../i18n/I18n';
 import { isInsufficientBalanceError } from './AccountSettings';
@@ -41,7 +41,7 @@ export function AssetGenerationCard({ job, pageName = 'assets', studioId, onCanc
   const result = job.libraryAssets?.[0];
   const [failedPreview, setFailedPreview] = useState<string>();
   const preview = result && assetMediaUrl(result.assetId, result.versionId);
-  const error = formatGenerationJobError(job.error, t);
+  const error = formatGenerationJobError(settledCloudAudio(job) ? SETTLED_AUDIO_MESSAGE : job.error, t);
   const errorCode = jobErrorCode(job);
   const legacyBalanceFailure = job.state === 'failed' && !errorCode
     && (job.model.provider === 'account' || job.model.provider === 'opendesign' || isCloudWebMode())
