@@ -1212,7 +1212,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navStandaloneMcp = navPage.settings === 'mcp' && !navPage.mcpInSettings;
   const navSettings = navTemplatesPage || navStandaloneMcp ? null : navPage.settings;
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
-  const helpInSidebar = navPage.workflowApps || (narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat)));
+  const helpInSidebar = navPage.workflowApps || (narrow && (navSuperAgentActive || (!navSettings && !navTemplatesPage && navPage.specialty?.id === 'game')));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
   const navEditorRoute = !navStandaloneMcp && !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;

@@ -166,6 +166,23 @@ describe('Studio UI layout regressions', () => {
     expect(bannerCss).toMatch(/\.offer\s*\{[^}]*text-wrap:\s*balance;/);
   });
 
+  it('prevents MCP manual configuration preview blocks from clipping URLs', () => {
+    const css = readStudioCss('./McpConnectionPage.css');
+    const rule = css.match(/^\.om-mcp-manual-code\[data-preview\]\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(rule).toContain('overflow-x: auto;');
+    expect(rule).toContain('white-space: pre-wrap;');
+    expect(rule).toContain('overflow-wrap: anywhere;');
+    expect(rule).not.toMatch(/overflow:\s*hidden/);
+  });
+
+  it('balances promo modal headlines inside both default and Shadow DOM CMS bodies', () => {
+    const css = readStudioCss('./Magi2LaunchModal.module.css');
+    const headline = css.match(/^\.headline\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(headline).toContain('text-wrap: balance;');
+    const tsx = readStudioCss('./Magi2LaunchModal.tsx');
+    expect(tsx).toMatch(/extraCss="[^"]*h2[^"]*\{text-wrap:balance;\}"/);
+  });
+
   it('keeps outer stage clearance for non-empty video and image-dock studio bars without double-padding the library', () => {
     const assetsCss = readStudioCss('./assets.css');
     const outerRule = assetsCss.match(

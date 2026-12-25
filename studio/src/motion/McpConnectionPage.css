@@ -93,7 +93,7 @@
 .om-mcp-manual-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .om-mcp-manual-copy { flex: none; display: inline-flex; align-items: center; gap: 6px; padding-inline: 14px; min-height: var(--motion-control-sm); }
 .om-mcp-manual-code { margin: 12px 0 0; padding: 11px 13px; max-height: min(40vh, 280px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.om-mcp-manual-code[data-preview] { white-space: pre; overflow: hidden; }
+.om-mcp-manual-code[data-preview] { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; overflow-y: hidden; }
 .om-mcp-manual-code > code { display: block; font: inherit; }
 .om-mcp-manual-footer-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin-top: 10px; }
 .om-mcp-manual-resources { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
