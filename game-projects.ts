@@ -2093,6 +2093,20 @@ export function trailerTransition(previous:GameTrailerStatus,next:GameTrailerSta
   return next==='failed'&&trailerRunning(previous)||({recording:'composing',composing:'rendering',rendering:'ready'} as Record<string,string>)[previous]===next;
 }
 
+async function withGameHookDeadline<T>(operation: Promise<T>, name: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`window.__omGame.${name} timed out after 10000ms`)), 10000);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Wait for async loading screens (phase==="loading" or disabled #start) before starting play. */
 async function waitForGameReady(page: Pick<Page, 'evaluate' | 'waitForFunction'>, waitForReadyMs = 10000) {
   if (waitForReadyMs <= 0) return;
@@ -2294,7 +2308,7 @@ export async function startGameBrowserPage(
     }
   }
   if (!clicked) {
-    const started = await page.evaluate(async () => {
+    const started = await withGameHookDeadline(page.evaluate(async () => {
       const hook = (window as any).__omGame;
       if (typeof hook?.start === 'function') {
         hook.start();
@@ -2313,7 +2327,7 @@ export async function startGameBrowserPage(
         }
       }
       return false;
-    });
+    }), 'sendAction(start)');
     if (!started && recording) {
       await page.keyboard.press('Enter');
       await page.keyboard.press('Space');
@@ -6747,31 +6761,23 @@ server.listen(port, '127.0.0.1', () => {
         ).catch(() => {});
       }));
       phaseDone('game_start',{style:game.style??'unknown'});const readHook=async(page:Page)=>{
-        try{return await page.evaluate(async()=>{const hook=(window as any).__omGame;const readState=typeof hook?.getState==='function'?()=>hook.getState():typeof hook?.state==='function'?()=>hook.state():null;if(!readState)return null;const value={state:await readState(),stats:typeof hook.getStats==='function'?await hook.getStats():null};const json=JSON.stringify(value);if(json.length>65536)throw Error('Test hook state exceeds 64 KiB');return JSON.parse(json);});}
+        try{return await withGameHookDeadline(page.evaluate(async()=>{const hook=(window as any).__omGame;const readState=typeof hook?.getState==='function'?()=>hook.getState():typeof hook?.state==='function'?()=>hook.state():null;if(!readState)return null;const value={state:await readState(),stats:typeof hook.getStats==='function'?await hook.getStats():null};const json=JSON.stringify(value);if(json.length>65536)throw Error('Test hook state exceeds 64 KiB');return JSON.parse(json);}), 'getState()/getStats()');}
         catch(error){return {state:null,error:String(error)};}
       };
       const runSelfTests = async (page: Page) => {
-        let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
-          return await Promise.race([
-            page.evaluate(async (required) => {
-              const hook = (window as any).__omGame;
-              const fn = typeof hook?.runSelfTests === 'function' ? hook.runSelfTests : !required && typeof hook?.runSelfTest === 'function' ? hook.runSelfTest : null;
-              if (!fn) return null;
-              const raw = await fn.call(hook);
-              const json = JSON.stringify(raw);
-              if (!json || json.length > 65536) throw Error('Return a serializable self-test result under 64 KiB');
-              if (required && json === 'null') throw Error('Return named self-test checks instead of null');
-              return JSON.parse(json);
-            }, expectations.requireSelfTests === true),
-            new Promise((_, reject) => {
-              timeout = setTimeout(() => reject(new Error('window.__omGame.runSelfTests() timed out after 10000ms')), 10000);
-            }),
-          ]);
+          return await withGameHookDeadline(page.evaluate(async (required) => {
+            const hook = (window as any).__omGame;
+            const fn = typeof hook?.runSelfTests === 'function' ? hook.runSelfTests : !required && typeof hook?.runSelfTest === 'function' ? hook.runSelfTest : null;
+            if (!fn) return null;
+            const raw = await fn.call(hook);
+            const json = JSON.stringify(raw);
+            if (!json || json.length > 65536) throw Error('Return a serializable self-test result under 64 KiB');
+            if (required && json === 'null') throw Error('Return named self-test checks instead of null');
+            return JSON.parse(json);
+          }, expectations.requireSelfTests === true), 'runSelfTests()');
         } catch (error) {
           return { __error: String(error) };
-        } finally {
-          clearTimeout(timeout);
         }
       };
       await Promise.all(pages.map(page=>page.waitForFunction(()=>{const hook=(window as any).__omGame;if(!hook)return true;const state=typeof hook.getState==='function'?hook.getState():typeof hook.state==='function'?hook.state():undefined;return state!==null;},{timeout:timeouts.hookStateTimeoutMs}).catch(()=>{})));
@@ -6790,12 +6796,12 @@ server.listen(port, '127.0.0.1', () => {
         for(const a of actions){
           if(a.type==='wait')await new Promise(resolve=>setTimeout(resolve,a.ms));
           else if(a.type==='action'){
-            const dispatched = await page.evaluate(async (payload) => {
+            const dispatched = await withGameHookDeadline(page.evaluate(async (payload) => {
               const hook = (window as any).__omGame;
               if (typeof hook?.sendAction !== 'function') return { ok: false, reason: 'window.__omGame.sendAction is not defined' };
               await hook.sendAction(payload);
               return { ok: true };
-            }, a.action);
+            }, a.action), 'sendAction()');
             if (!dispatched.ok) throw new Error(dispatched.reason);
             await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
           }
