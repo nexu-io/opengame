@@ -118,15 +118,15 @@
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.dismissBtn:hover:not(:disabled) {
-  color: var(--motion-strong) !important;
+.dismissBtn.dismissBtn:hover:not(:disabled) {
+  color: var(--motion-strong);
   background: light-dark(
     color-mix(in srgb, var(--motion-text) 8%, transparent),
     var(--motion-hover)
-  ) !important;
+  );
 }
 
 .dismissBtn:focus-visible {
-  outline: var(--motion-campaign-focus-ring);
+  outline: 2px solid var(--motion-focus);
   outline-offset: 2px;
 }

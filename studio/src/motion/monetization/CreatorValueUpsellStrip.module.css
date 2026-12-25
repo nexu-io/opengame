@@ -8,7 +8,7 @@
   border: 1px solid light-dark(var(--motion-border), var(--motion-border-subtle));
   border-radius: var(--motion-radius-lg);
   background: light-dark(
-    color-mix(in srgb, var(--motion-inset) 45%, var(--motion-bg)),
+    var(--od-inset),
     var(--motion-inset)
   );
   color: var(--motion-text);
@@ -45,12 +45,12 @@
     color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.dismissBtn:hover:not(:disabled) {
+.dismissBtn.dismissBtn:hover:not(:disabled) {
   background: light-dark(
     color-mix(in srgb, var(--motion-text) 8%, transparent),
     var(--motion-hover)
-  ) !important;
-  color: var(--motion-strong) !important;
+  );
+  color: var(--motion-strong);
 }
 
 .dismissBtn:focus-visible {
