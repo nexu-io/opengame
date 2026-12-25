@@ -22,6 +22,14 @@ const revision = z.string().regex(/^[1-9]\d{0,18}$/).refine(s => s.length < 19 |
 const graph = z.record(z.string(), z.unknown());
 export const canvasFields = 'canvas_id AS id, graph, node_positions AS "nodePositions", revision::text';
 
+const STITCH_META_TTL_SECONDS = 86400;
+const stitchMetaKey = (workspaceId: string, jobId: string) => `tv:stitch:meta:${workspaceId}:${jobId}`;
+
+interface PersistedStitchMeta {
+  exportOptions?: Record<string, unknown>;
+  downloadName?: string;
+}
+
 export interface StitchQueueLike {
   add(name: string, data: MediaJob, opts?: Record<string, unknown>): Promise<unknown>;
   close?(): Promise<unknown>;
@@ -528,13 +536,25 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       throw error;
     }
 
+    const downloadName = input.downloadName || input.outputName;
+    const redisClient = getBus()?.client as {
+      set?: (key: string, value: string, exFlag?: string, ttlSec?: number) => Promise<unknown>;
+    } | undefined;
+    if (redisClient?.set) {
+      const meta: PersistedStitchMeta = {
+        exportOptions: input as Record<string, unknown>,
+        ...(downloadName ? { downloadName } : {}),
+      };
+      await redisClient.set(stitchMetaKey(actor.workspaceId, jobId), JSON.stringify(meta), 'EX', STITCH_META_TTL_SECONDS).catch(() => {});
+    }
+
     return c.json(
       {
         jobId,
         status: 'queued',
         nodeId: input.nodeId,
         startedAt,
-        downloadName: input.downloadName || input.outputName,
+        downloadName,
       },
       202,
     );
@@ -569,6 +589,22 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         ? row.createdAt
         : nowIso;
     const nodeId = row.nodeId === '__stitch__' ? undefined : row.nodeId;
+    let persistedMeta: PersistedStitchMeta | undefined;
+    try {
+      const rawMeta = await getBus()?.client?.get(stitchMetaKey(actor.workspaceId, jobId));
+      if (typeof rawMeta === 'string' && rawMeta.trim()) {
+        const parsed = JSON.parse(rawMeta) as PersistedStitchMeta;
+        if (parsed && typeof parsed === 'object') {
+          persistedMeta = parsed;
+        }
+      }
+    } catch {
+      // fail-open: fall back to nodeId-derived options when Redis metadata is unavailable
+    }
+    const resolvedExportOptions = persistedMeta?.exportOptions ?? (nodeId ? { nodeId } : undefined);
+    const resolvedDownloadName = typeof persistedMeta?.downloadName === 'string' && persistedMeta.downloadName.trim()
+      ? persistedMeta.downloadName.trim()
+      : undefined;
 
     if (row.status === 'succeeded') {
       const assetRes = await db.query<{ asset_id: string; blob_sha256: string | null; remote_cdn_url: string | null; size_bytes: string | null }>(
@@ -615,6 +651,11 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
           finishedAt: nowIso,
         },
         asset,
+        result: {
+          asset,
+          ...(resolvedDownloadName ? { downloadName: resolvedDownloadName } : {}),
+          ...(resolvedExportOptions ? { exportOptions: resolvedExportOptions } : {}),
+        },
       });
     }
 
@@ -633,6 +674,14 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
           finishedAt: nowIso,
           ...(row.status === 'cancelled' ? { error: 'Export cancelled' } : { errorCode: 'MEDIA_STITCH_FAILED' }),
         },
+        ...(resolvedExportOptions || resolvedDownloadName
+          ? {
+              result: {
+                ...(resolvedDownloadName ? { downloadName: resolvedDownloadName } : {}),
+                ...(resolvedExportOptions ? { exportOptions: resolvedExportOptions } : {}),
+              },
+            }
+          : {}),
       });
     }
 

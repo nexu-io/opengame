@@ -18,6 +18,7 @@ import {
   type CloudModelCapabilities,
 } from '../../pilot/model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
+import { compareStitchSourceNodes } from '../../routes/projects/stitch-plan.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
 export type StepMediaRole = 'first_frame' | 'last_frame' | 'reference' | 'video_ref';
@@ -381,15 +382,11 @@ function sortEditorSources(sources: string[], nodes: Map<string, CanvasNode>): s
   return [...sources].sort((a, b) => {
     const na = nodes.get(a);
     const nb = nodes.get(b);
-    const da = (na?.data ?? {}) as Record<string, unknown>;
-    const db = (nb?.data ?? {}) as Record<string, unknown>;
-    const oa = Number(da.shotIndex ?? da.order ?? da.index ?? Number.NaN);
-    const ob = Number(db.shotIndex ?? db.order ?? db.index ?? Number.NaN);
-    if (Number.isFinite(oa) && Number.isFinite(ob) && oa !== ob) return oa - ob;
-    const xa = Number(na?.position?.x ?? Number.NaN);
-    const xb = Number(nb?.position?.x ?? Number.NaN);
-    if (Number.isFinite(xa) && Number.isFinite(xb) && xa !== xb) return xa - xb;
-    return 0;
+    if (!na || !nb) return 0;
+    return compareStitchSourceNodes(
+      { id: a, type: na.type, position: na.position, data: na.data as Record<string, unknown> | undefined },
+      { id: b, type: nb.type, position: nb.position, data: nb.data as Record<string, unknown> | undefined },
+    );
   });
 }
 

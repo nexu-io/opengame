@@ -977,7 +977,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
         if (sql.includes('SELECT auth_user_id,app_user_id FROM tv_auth_sessions')) {
           return { rows: [{ auth_user_id: 'auth-u1', app_user_id: 'u-1' }], rowCount: 1 };
         }
-        if (sql.includes('SELECT graph FROM tv_canvases')) {
+        if (sql.includes('SELECT graph') && sql.includes('FROM tv_canvases')) {
           return { rows: [{ graph: liveGraph }], rowCount: 1 };
         }
         return mockClient.query(sql, params);
@@ -1334,7 +1334,7 @@ describe('OPEND-8361 generation recovery', () => {
       step.body = JSON.stringify({ model: 'fixed', ratio: '9:16', prompt: 'Move' });
       f.order.request_body_sha256 = digest(step.body);
       const db = { ...f.db, query: async (sql: string, params: unknown[]) => {
-        if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: { nodes: [] } }] };
+        if (sql.includes('SELECT graph') && sql.includes('FROM tv_canvases')) return { rows: [{ graph: { nodes: [] } }] };
         return f.db.query(sql, params);
       } } as unknown as Pool;
       const submitted: unknown[] = [];
@@ -1949,7 +1949,7 @@ describe('OPEND-8361 generation recovery', () => {
           return { rows: [{ ...fReceipt.order, prior_error_code: fReceipt.job.errorCode }], rowCount: 1 };
         }
         if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
-        if (sql.includes('SELECT graph FROM tv_canvases')) {
+        if (sql.includes('SELECT graph') && sql.includes('FROM tv_canvases')) {
           return { rows: [{ graph: { nodes: [{ id: 'img-1', data: { outputAssets: [{ id: 'a-img-1', kind: 'image' }] } }] } }], rowCount: 1 };
         }
         if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) {
@@ -2093,7 +2093,7 @@ describe('OPEND-8361 generation recovery', () => {
           if (sql.includes('SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
           if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
           if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
-          if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: liveCanvasAfterLlm }], rowCount: 1 };
+          if (sql.includes('SELECT graph') && sql.includes('FROM tv_canvases')) return { rows: [{ graph: liveCanvasAfterLlm }], rowCount: 1 };
           if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fDyn.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
           if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { fDyn.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
           if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fDyn.job }], rowCount: 1 };
@@ -2265,7 +2265,7 @@ describe('OPEND-8361 generation recovery', () => {
         if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...fVis.order }], rowCount: 1 };
         if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
         if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
-        if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: comboGraph }], rowCount: 1 };
+        if (sql.includes('SELECT graph') && sql.includes('FROM tv_canvases')) return { rows: [{ graph: comboGraph }], rowCount: 1 };
         if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'submitting' }], rowCount: 1 };
         if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) return { rows: [{ project_id: 'p1', canvas_id: 'c1', node_id: 'txt-vision' }], rowCount: 1 };
         if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fVis.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
@@ -2421,6 +2421,108 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(permDelay, undefined);
     assert.equal(permanent.job.status, 'failed');
     assert.equal(permanent.job.errorCode, 'quota_exceeded');
+
+    // 3. OPEND-9131: Valid Retry-After windows (7s / 45s / 120s) are respected without truncating to 30s,
+    //    while extreme values are capped at MAX_PRE_BILLING_429_WINDOW_MS (300s).
+    for (const [label, headerSec, expectedMs] of [
+      ['7s', '7', 7_000],
+      ['45s', '45', 45_000],
+      ['120s', '120', 120_000],
+      ['cap600s', '600', 300_000],
+    ] as const) {
+      const envCase = makeEnv(`ra-${label}`, () => new Response(
+        JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Upstream rate limit.' } }),
+        { status: 429, headers: { 'content-type': 'application/json', 'retry-after': headerSec } },
+      ));
+      let released = false;
+      envCase.services.bus.release = async () => { released = true; return 1; };
+      const delay = await dispatch(envCase.db, envCase.api, envCase.services, { workspaceId: 'ws-429', jobId: `job-ra-${label}` });
+      assert.equal(delay, expectedMs, `Retry-After=${headerSec}s must return ${expectedMs}ms`);
+      assert.equal(released, true, `Retry-After=${headerSec}s must release slot while waiting`);
+      assert.equal(envCase.job.status, 'queued');
+    }
+  });
+
+  it('OPEND-9139: auto-stitch dispatch preserves 5-shot vertical column order from graph/node_positions with scrambled node IDs', async () => {
+    const f = fixture('editor');
+    const enqueuedMedia: Array<{ clips: string[]; clipConfigs?: Array<{ assetId: string }>; subtitles?: unknown[] }> = [];
+    const graphNodes = [
+      { id: 'v-zeta', type: 'video', position: { x: 960, y: 0 }, data: { label: 'S1 办公室甩锅', outputAssets: [{ id: 'shot-1.mp4', relativePath: 'shot-1.mp4', kind: 'video' }] } },
+      { id: 'v-echo', type: 'video', position: { x: 960, y: 300 }, data: { label: 'S2 被逼进电梯', outputAssets: [{ id: 'shot-2.mp4', relativePath: 'shot-2.mp4', kind: 'video' }] } },
+      { id: 'v-alpha', type: 'video', position: { x: 960, y: 600 }, data: { label: 'S3 停电拍门求救', outputAssets: [{ id: 'shot-3.mp4', relativePath: 'shot-3.mp4', kind: 'video' }] } },
+      { id: 'v-delta', type: 'video', position: { x: 960, y: 900 }, data: { label: 'S4 掏录音笔', outputAssets: [{ id: 'shot-4.mp4', relativePath: 'shot-4.mp4', kind: 'video' }] } },
+      { id: 'v-beta', type: 'video', position: { x: 960, y: 1200 }, data: { label: 'S5 反转定格', outputAssets: [{ id: 'shot-5.mp4', relativePath: 'shot-5.mp4', kind: 'video' }] } },
+      { id: 'ed-final', type: 'editor', position: { x: 1400, y: 600 }, data: { label: '终剪' } },
+    ];
+    const planned = planSteps({
+      nodes: graphNodes as never,
+      edges: [
+        { id: 'e5', source: 'v-beta', target: 'ed-final' },
+        { id: 'e3', source: 'v-alpha', target: 'ed-final' },
+        { id: 'e1', source: 'v-zeta', target: 'ed-final' },
+        { id: 'e4', source: 'v-delta', target: 'ed-final' },
+        { id: 'e2', source: 'v-echo', target: 'ed-final' },
+      ] as never,
+    }, 'ed-final');
+    const editorStep = planned.find(s => s.nodeId === 'ed-final')!;
+    assert.deepEqual(editorStep.editorInputs?.videoNodeIds, ['v-zeta', 'v-echo', 'v-alpha', 'v-delta', 'v-beta']);
+
+    f.order.node_id = 'ed-final';
+    f.order.request_body_sha256 = digest(editorStep.body);
+    f.order.status = 'queued';
+    f.order.task_id = null;
+    f.job.status = 'queued';
+
+    // Simulate node_positions overriding shot positions (e.g. after user rearranged on canvas)
+    const nodePositions = {
+      'v-zeta': { x: 960, y: 0 },
+      'v-echo': { x: 962, y: 300 },
+      'v-alpha': { x: 958, y: 600 },
+      'v-delta': { x: 961, y: 900 },
+      'v-beta': { x: 959, y: 1200 },
+    };
+    const db = {
+      query: async (sql: string) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...f.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { f.job.status = 'submitting'; return { rows: [{ job_id: f.order.job_id }], rowCount: 1 }; }
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { f.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
+        if (sql.includes('SELECT graph') && sql.includes('FROM tv_canvases')) {
+          return {
+            rows: [{
+              graph: {
+                nodes: graphNodes.map(n => ({ id: n.id, type: n.type, data: n.data })),
+              },
+              node_positions: nodePositions,
+            }],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string) => db.query(sql), release: () => {} }),
+    } as unknown as Pool;
+    const services: Services = {
+      bus: {
+        ...f.bus,
+        load: async () => ({ sessionHash: 'hash', steps: [editorStep] }),
+        enqueueMedia: async (job: unknown) => {
+          enqueuedMedia.push(job as { clips: string[]; clipConfigs?: Array<{ assetId: string }> });
+        },
+      },
+      media: { cancel: async () => {}, save: async () => ({ sha: 'a'.repeat(64), size: 1 }) },
+    };
+    const api = {
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    } as unknown as Amr;
+    await dispatch(db, api, services, { workspaceId: 'ws', jobId: 'job' });
+    assert.equal(enqueuedMedia.length, 1);
+    assert.deepEqual(enqueuedMedia[0].clips, ['shot-1.mp4', 'shot-2.mp4', 'shot-3.mp4', 'shot-4.mp4', 'shot-5.mp4']);
+    assert.deepEqual(
+      enqueuedMedia[0].clipConfigs?.map(c => c.assetId),
+      ['shot-1.mp4', 'shot-2.mp4', 'shot-3.mp4', 'shot-4.mp4', 'shot-5.mp4'],
+    );
   });
 
   it('times out stuck upstream async video tasks past the watchdog limit and uses video/mp4 fallback MIME on saveUrl (OPEND-8354)', async () => {

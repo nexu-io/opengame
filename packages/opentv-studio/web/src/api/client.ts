@@ -7,7 +7,25 @@ import { cloudStitchBody, type StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
-import { cloudEnabled, cloudScope, cloudSignal, isCloud } from './cloud';
+import { cloudEnabled, cloudScope, cloudSignal, isCloud, subscribeWorkspace } from './cloud';
+
+const CLOUD_STITCH_META_LIMIT = 64;
+const cloudStitchMetaCache = new Map<string, { exportOptions?: StitchOptions; downloadName?: string }>();
+subscribeWorkspace(() => {
+  cloudStitchMetaCache.clear();
+});
+
+function rememberCloudStitchMeta(jobId: string, opts?: StitchOptions) {
+  if (!jobId || !opts) return;
+  if (cloudStitchMetaCache.size >= CLOUD_STITCH_META_LIMIT) {
+    const oldest = cloudStitchMetaCache.keys().next().value;
+    if (oldest) cloudStitchMetaCache.delete(oldest);
+  }
+  cloudStitchMetaCache.set(jobId, {
+    exportOptions: opts,
+    ...(opts.downloadName || opts.outputName ? { downloadName: opts.downloadName || opts.outputName } : {}),
+  });
+}
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, refreshExpiringTimelineAssets, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, signTimelineAssets, upload, type AssetRow } from './cloudAssets';
@@ -812,6 +830,7 @@ export const api = {
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
         { method: 'POST', headers, body: JSON.stringify(cloudStitchBody(opts)) },
       );
+      rememberCloudStitchMeta(submitted.jobId, opts);
       const startedAt = typeof submitted.startedAt === 'string' && submitted.startedAt.trim()
         ? submitted.startedAt
         : new Date().toISOString();
@@ -846,7 +865,40 @@ export const api = {
     }, onSubmitted);
   },
 
-  exportJobResult<T>(job: Pick<WorkflowJob, 'id' | 'projectId'>) {
+  async exportJobResult<T>(job: Pick<WorkflowJob, 'id' | 'projectId'> & Partial<Pick<WorkflowJob, 'canvasId' | 'kind' | 'nodeId'>>): Promise<{ result?: T }> {
+    if (isCloud()) {
+      if (job.kind === 'export') {
+        return { result: undefined };
+      }
+      const cached = cloudStitchMetaCache.get(job.id);
+      if (!job.canvasId) {
+        if (cached) return { result: { ...cached } as T };
+        if (job.nodeId) return { result: { exportOptions: { nodeId: job.nodeId } } as T };
+        return { result: undefined };
+      }
+      const statusPath = `/projects/${encodeURIComponent(job.projectId)}/canvases/${encodeURIComponent(job.canvasId)}/stitch/${encodeURIComponent(job.id)}`;
+      const res = await request<{
+        job?: { nodeId?: string };
+        asset?: AssetItem;
+        result?: { asset?: AssetItem; downloadName?: string; exportOptions?: StitchOptions };
+      }>(statusPath, { cache: 'no-store' });
+      const asset = res.result?.asset ?? res.asset;
+      const downloadName = res.result?.downloadName ?? cached?.downloadName;
+      const fallbackNodeId = res.job?.nodeId ?? job.nodeId;
+      const exportOptions = res.result?.exportOptions
+        ?? cached?.exportOptions
+        ?? (fallbackNodeId ? { nodeId: fallbackNodeId } : undefined);
+      if (!asset && !downloadName && !exportOptions) {
+        return { result: undefined };
+      }
+      return {
+        result: {
+          ...(asset ? { asset } : {}),
+          ...(downloadName ? { downloadName } : {}),
+          ...(exportOptions ? { exportOptions } : {}),
+        } as T,
+      };
+    }
     return request<{ result?: T }>(`/jobs/${encodeURIComponent(job.id)}?projectId=${encodeURIComponent(job.projectId)}`, { cache: 'no-store' });
   },
 

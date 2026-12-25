@@ -104,18 +104,18 @@ export function ExportJobActions({ job }: { job: WorkflowJob }) {
   const retryStitch = retry && job.kind === 'stitch';
   const canvas = useAppStore(s => retryStitch ? s.canvases[canvasKey(job.projectId, job.canvasId)] : undefined);
   const [original, setOriginal] = useState<{ id: string; options?: StitchOptions }>();
-  const { id, projectId } = job;
+  const { id, projectId, canvasId, kind, nodeId } = job;
   useEffect(() => {
     if (!retryStitch) return;
     let current = true;
-    void api.exportJobResult<VideoResult>({ id, projectId }).then(({ result }) => {
+    void api.exportJobResult<VideoResult>({ id, projectId, canvasId, kind, nodeId }).then(({ result }) => {
       if (current) setOriginal({ id, options: result?.exportOptions });
     }, () => {
       // fail-open: allow a manual retry of a failed lookup
       if (current) setOriginal({ id });
     });
     return () => { current = false; };
-  }, [id, projectId, retryStitch]);
+  }, [id, projectId, canvasId, kind, nodeId, retryStitch]);
   if (!retry && job.status !== 'completed') return null;
   const saved = original?.id === job.id ? original.options : undefined;
   const plan = canvas && saved ? stitchSources(canvas, saved) : undefined;

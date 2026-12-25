@@ -8,6 +8,8 @@ import { switchWorkspace } from '../../web/src/api/cloud';
 import { initializeStore, useAppStore } from '../../web/src/store/useAppStore';
 import { InteractiveHubComposer } from '../../web/src/components/interactive/InteractiveHubComposer';
 import { InteractiveHubView, ScriptImport } from '../../web/src/components/interactive/InteractiveHubView';
+import { ScriptImportDialog } from '../../web/src/components/interactive/ScriptImportDialog';
+import { ExportJobActions } from '../../web/src/components/common/ExportJobActions';
 import { launchCloudPrompt } from '../../web/src/components/home/cloudLaunch';
 
 vi.mock('../../web/src/components/home/cloudLaunch', () => ({ launchCloudPrompt: vi.fn() }));
@@ -152,4 +154,46 @@ it('resumes only the failed file from the composer after dismissing provider set
   expect(start).toHaveBeenCalledTimes(1);
   expect(start.mock.calls[0][2].attachments).toEqual(files.map(file => ({ name: file.name })));
   expect(container.textContent).not.toContain(files[0].name);
+});
+
+it.each([true, false])('OPEND-9054: ScriptImportDialog displays format and 2 MB limits with non-empty file accept (zh=%s)', zh => {
+  act(() => root.render(createElement(ScriptImportDialog, { zh, busy: false, onClose() {}, onImport() {} })));
+  const fileInput = document.querySelector<HTMLInputElement>('[data-testid="interactive-script-file"]');
+  expect(fileInput).not.toBeNull();
+  expect(fileInput?.getAttribute('accept')).toBe('.txt,.md,.markdown,text/plain,text/markdown');
+  const hint = document.querySelector('[data-testid="interactive-script-file-hint"]')?.textContent ?? '';
+  expect(hint).toContain('.txt');
+  expect(hint).toContain('.md');
+  expect(hint).toContain('2 MB');
+});
+
+it('OPEND-9126: ExportJobActions queries cloud stitch status route instead of unmounted /jobs/:id', async () => {
+  switchWorkspace('ws-cloud-1');
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    return new Response(JSON.stringify({
+      job: { id: 'otvc85-fixture', projectId: 'fixture', canvasId: 'c1', nodeId: 'ed-1', kind: 'stitch', status: 'error', progress: 0 },
+      result: { downloadName: 'retry-cut.mp4', exportOptions: { nodeId: 'ed-1', downloadName: 'retry-cut.mp4' } },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+  await act(async () => {
+    root.render(createElement(ExportJobActions, {
+      job: {
+        id: 'otvc85-fixture',
+        projectId: 'fixture',
+        canvasId: 'c1',
+        nodeId: 'ed-1',
+        kind: 'stitch',
+        status: 'error',
+        progress: 0,
+        startedAt: '2026-12-25T04:00:00.000Z',
+        finishedAt: '2026-12-25T04:01:00.000Z',
+      },
+    }));
+  });
+  expect(urls.length).toBeGreaterThan(0);
+  expect(urls.every(u => !/\/jobs\/otvc85-fixture/.test(u))).toBe(true);
+  expect(urls.some(u => u.includes('/projects/fixture/canvases/c1/stitch/otvc85-fixture'))).toBe(true);
 });

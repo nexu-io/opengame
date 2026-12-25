@@ -97,6 +97,7 @@ export function ScriptImportDialog({ zh, busy, onClose, onImport }: {
           placeholder={hub.scriptExample} value={text} onChange={event => update(event.target.value)} />
         {error && <span role="alert">{hub[error]}</span>}
         <Button variant="secondary" icon={<RiUploadLine />} disabled={disabled} onClick={pick}>{hub.chooseFile}</Button>
+        <span className="otv-muted" data-testid="interactive-script-file-hint">{hub.scriptFileHint}</span>
         <div className="otv-ig-script-summary">
           <span aria-live="polite">{hub.scriptSummary(nodes.length, nodes.filter(n => n.choices.length).length,
             nodes.filter(n => n.role === 'ending').length)}</span>

@@ -59,6 +59,7 @@ export function ScriptImport({ zh, busy, onImport }: {
         onChange={event => update(event.target.value)}
         placeholder={hub.scriptExample} />
       {error && <span role="alert">{hub[error]}</span>}
+      <span className="otv-muted" data-testid="interactive-script-file-hint">{hub.scriptFileHint}</span>
       <div style={row}>
         <Button variant="secondary" icon={<RiUploadLine />} disabled={busy || reading} onClick={pick}>
           {hub.chooseFile}

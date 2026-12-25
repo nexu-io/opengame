@@ -582,6 +582,123 @@ test('OPEND-8763: stitch preserves remote/ template prefixes and reads staged Re
   assert.equal(uploadBody.job.message, 'uploading');
 });
 
+test('OPEND-9126: POST/GET /stitch persists and returns exportOptions + downloadName in result for failed retry and completed download', async () => {
+  const redisStore = new Map<string, string>();
+  let createdJobId = '';
+  let pollStatus: 'failed' | 'succeeded' = 'failed';
+  let pollNodeId = 'editor-1';
+
+  const mockClient = {
+    async query(sql: string, params: unknown[] = []) {
+      const text = sql.replace(/\s+/g, ' ').trim();
+      if (text.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects p')) {
+        return { rows: [{ owner_member_id: 'mem_test', visibility: 'team' }], rowCount: 1 };
+      }
+      if (text.includes('SELECT graph, node_positions AS "nodePositions", revision::text FROM tv_canvases')) {
+        return {
+          rows: [{
+            graph: {
+              nodes: [
+                { id: 'v1', type: 'video', data: { outputAssets: [{ id: 'clip-1', relativePath: 'clip-1.mp4', kind: 'video' }] } },
+                { id: 'editor-1', type: 'editor', data: {} },
+              ],
+              edges: [{ source: 'v1', target: 'editor-1' }],
+            },
+            nodePositions: {},
+            revision: '2',
+          }],
+          rowCount: 1,
+        };
+      }
+      if (text.includes('SELECT asset_id FROM tv_project_assets')) {
+        return { rows: [{ asset_id: 'clip-1.mp4' }, { asset_id: 'clip-1' }], rowCount: 2 };
+      }
+      if (text.includes('INSERT INTO tv_dag_runs')) {
+        return { rows: [{ createdAt: '2026-12-25T04:00:00.000Z' }], rowCount: 1 };
+      }
+      if (text.includes('INSERT INTO tv_jobs')) {
+        createdJobId = String(params[1] ?? '');
+        return { rows: [], rowCount: 1 };
+      }
+      if (text.includes('FROM tv_jobs j JOIN tv_dag_runs r')) {
+        return { rows: [{ status: pollStatus, nodeId: pollNodeId, createdAt: '2026-12-25T04:00:00.000Z' }], rowCount: 1 };
+      }
+      if (text.includes('FROM tv_project_assets a LEFT JOIN tv_workspace_blobs b')) {
+        return { rows: [{ asset_id: createdJobId, blob_sha256: null, remote_cdn_url: 'https://cdn.example.test/final.mp4', size_bytes: '4096' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  };
+  const db = {
+    async connect() { return mockClient; },
+    query: mockClient.query.bind(mockClient),
+  } as unknown as Pool;
+  const mockBus = {
+    client: {
+      async get(key: string) { return redisStore.get(key) ?? null; },
+      async set(key: string, value: string) { redisStore.set(key, value); return 'OK'; },
+    },
+  } as unknown as Transport;
+
+  const app = createActorApp();
+  app.route(
+    '/projects',
+    canvases(db, {
+      stitchQueue: { async add() { return {}; } },
+      bus: mockBus,
+    }),
+  );
+
+  const submitRes = await app.request('/projects/p1/canvases/c1/stitch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nodeId: 'editor-1',
+      downloadName: 'elevator-cut.mp4',
+      burnSubtitles: true,
+      fps: 24,
+    }),
+  });
+  assert.equal(submitRes.status, 202);
+  assert.ok(createdJobId);
+
+  // 1. Failed stitch returns persisted exportOptions + downloadName for ExportJobActions retry
+  pollStatus = 'failed';
+  const failedRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(createdJobId)}`);
+  assert.equal(failedRes.status, 200);
+  const failedBody = (await failedRes.json()) as {
+    job: { status: string };
+    result?: { downloadName?: string; exportOptions?: { nodeId?: string; fps?: number; burnSubtitles?: boolean; downloadName?: string } };
+  };
+  assert.equal(failedBody.job.status, 'error');
+  assert.equal(failedBody.result?.downloadName, 'elevator-cut.mp4');
+  assert.equal(failedBody.result?.exportOptions?.nodeId, 'editor-1');
+  assert.equal(failedBody.result?.exportOptions?.fps, 24);
+  assert.equal(failedBody.result?.exportOptions?.burnSubtitles, true);
+
+  // 2. Completed stitch returns signed asset + downloadName + exportOptions in result
+  pollStatus = 'succeeded';
+  const doneRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(createdJobId)}`);
+  assert.equal(doneRes.status, 200);
+  const doneBody = (await doneRes.json()) as {
+    asset?: { id: string; url?: string };
+    result?: { asset?: { id: string; url?: string }; downloadName?: string; exportOptions?: { nodeId?: string } };
+  };
+  assert.equal(doneBody.result?.asset?.id, createdJobId);
+  assert.equal(doneBody.result?.downloadName, 'elevator-cut.mp4');
+  assert.equal(doneBody.result?.exportOptions?.nodeId, 'editor-1');
+
+  // 3. Even after Redis metadata expires, an editor-targeted failed stitch still exposes { nodeId } fallback
+  redisStore.clear();
+  pollStatus = 'failed';
+  pollNodeId = 'editor-1';
+  const expiredRes = await app.request(`/projects/p1/canvases/c1/stitch/${encodeURIComponent(createdJobId)}`);
+  assert.equal(expiredRes.status, 200);
+  const expiredBody = (await expiredRes.json()) as { result?: { exportOptions?: { nodeId?: string } } };
+  assert.deepEqual(expiredBody.result?.exportOptions, { nodeId: 'editor-1' });
+});
+
 test('OPEND-8388: DELETE /projects/:id cleans up non-cascading FK children before deleting project', async () => {
   const executedSql: string[] = [];
   const client = {

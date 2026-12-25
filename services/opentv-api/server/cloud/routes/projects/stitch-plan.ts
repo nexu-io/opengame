@@ -123,6 +123,68 @@ function finiteNum(raw: unknown): number | undefined {
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
 }
 
+function numericOrder(raw: unknown): number | undefined {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : Number.NaN;
+  return Number.isFinite(n) ? n : undefined;
+}
+
+const SHOT_LABEL_ORDER_RE = /(?:^|[\s_\-[（(])(?:S|Shot\s*|镜\s*|第\s*)(\d{1,3})(?:$|[\s_\-\]）)：:·.镜幕])/i;
+
+function extractShotLabelOrder(data: Record<string, unknown> | undefined): number | undefined {
+  if (!data) return undefined;
+  const raw = typeof data.label === 'string' ? data.label : typeof data.title === 'string' ? data.title : '';
+  if (!raw.trim()) return undefined;
+  const match = SHOT_LABEL_ORDER_RE.exec(raw.trim());
+  if (!match?.[1]) return undefined;
+  const n = Number(match[1]);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function resolveNodePosition(
+  node: StitchPlanNodeLike,
+  nodePositions?: Record<string, { x?: number; y?: number }>,
+): { x: number; y: number } | undefined {
+  const pos = nodePositions?.[node.id] ?? node.position;
+  if (!pos || typeof pos !== 'object') return undefined;
+  const hasX = typeof pos.x === 'number' && Number.isFinite(pos.x);
+  const hasY = typeof pos.y === 'number' && Number.isFinite(pos.y);
+  if (!hasX && !hasY) return undefined;
+  return { x: hasX ? pos.x! : 0, y: hasY ? pos.y! : 0 };
+}
+
+/**
+ * Deterministic SSOT comparator for upstream editor clip/audio source nodes when no explicit
+ * timeline exists. Priority:
+ * 1. Explicit numeric order (`shotIndex`, `shotNumber`, `order`, `index`)
+ * 2. Canvas coordinates (`nodePositions[id] ?? node.position`) using canonical row-major order
+ *    (`|dy| > 20 ? dy : dx`, matching `compareCanvasPosition` / `getOrderedIncomingEntries`)
+ * 3. Leading shot number in node label (`S1`, `Shot 1`, `镜1`, `第1镜`)
+ * 4. Preserve original input/edge order (return `0`) rather than scrambling by arbitrary node IDs
+ */
+export function compareStitchSourceNodes(
+  a: StitchPlanNodeLike,
+  b: StitchPlanNodeLike,
+  nodePositions?: Record<string, { x?: number; y?: number }>,
+): number {
+  const da = a.data ?? {};
+  const db = b.data ?? {};
+  const oa = numericOrder(da.shotIndex ?? da.shotNumber ?? da.order ?? da.index);
+  const ob = numericOrder(db.shotIndex ?? db.shotNumber ?? db.order ?? db.index);
+  if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
+  const pa = resolveNodePosition(a, nodePositions);
+  const pb = resolveNodePosition(b, nodePositions);
+  if (pa && pb) {
+    const dy = pa.y - pb.y;
+    if (Math.abs(dy) > 20) return dy;
+    const dx = pa.x - pb.x;
+    if (dx !== 0) return dx;
+  }
+  const la = extractShotLabelOrder(da);
+  const lb = extractShotLabelOrder(db);
+  if (la !== undefined && lb !== undefined && la !== lb) return la - lb;
+  return 0;
+}
+
 function parseSrtTimestamp(raw: string): number | null {
   const m = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/.exec(raw.trim());
   if (!m) return null;
@@ -338,16 +400,8 @@ export function buildResolvedStitchPlan(input: {
       if (assetId) audioTracks.push({ assetId, startSec: 0, role: 'audio' });
     }
   } else {
-    const posSort = (a: StitchPlanNodeLike, b: StitchPlanNodeLike) => {
-      const da = a.data ?? {};
-      const db = b.data ?? {};
-      const oa = Number(da.shotIndex ?? da.order ?? da.index ?? Number.NaN);
-      const ob = Number(db.shotIndex ?? db.order ?? db.index ?? Number.NaN);
-      if (Number.isFinite(oa) && Number.isFinite(ob) && oa !== ob) return oa - ob;
-      const pa = input.nodePositions?.[a.id] ?? a.position ?? {};
-      const pb = input.nodePositions?.[b.id] ?? b.position ?? {};
-      return (pa.x ?? 0) - (pb.x ?? 0) || (pa.y ?? 0) - (pb.y ?? 0) || a.id.localeCompare(b.id);
-    };
+    const posSort = (a: StitchPlanNodeLike, b: StitchPlanNodeLike) =>
+      compareStitchSourceNodes(a, b, input.nodePositions);
     const upstreamNodes = input.nodeId
       ? input.edges
           .filter(e => e.target === input.nodeId && typeof e.source === 'string')

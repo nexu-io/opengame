@@ -178,4 +178,70 @@ describe('OPEND-8740 & OPEND-8745 cloud FFmpeg stitcher filtergraph & captions',
     assert.equal(plan.subtitles[0].start, 1200);
     assert.equal(plan.subtitles[0].speaker, 'narrator');
   });
+
+  it('OPEND-9139: preserves 5-shot vertical column, label, and edge order when node IDs are scrambled', () => {
+    // 1. Vertical column layout (S1..S5 stacked top-to-bottom with slight horizontal jitter and scrambled IDs)
+    const verticalPlan = buildResolvedStitchPlan({
+      nodes: [
+        { id: 'v-zeta', type: 'video', position: { x: 960, y: 0 }, data: { label: 'S1 办公室甩锅', outputAssets: [{ id: 's1.mp4', relativePath: 's1.mp4' }] } },
+        { id: 'v-echo', type: 'video', position: { x: 956, y: 300 }, data: { label: 'S2 被逼进电梯', outputAssets: [{ id: 's2.mp4', relativePath: 's2.mp4' }] } },
+        { id: 'v-alpha', type: 'video', position: { x: 964, y: 600 }, data: { label: 'S3 停电拍门求救', outputAssets: [{ id: 's3.mp4', relativePath: 's3.mp4' }] } },
+        { id: 'v-delta', type: 'video', position: { x: 958, y: 900 }, data: { label: 'S4 掏录音笔', outputAssets: [{ id: 's4.mp4', relativePath: 's4.mp4' }] } },
+        { id: 'v-beta', type: 'video', position: { x: 962, y: 1200 }, data: { label: 'S5 反转定格', outputAssets: [{ id: 's5.mp4', relativePath: 's5.mp4' }] } },
+        { id: 'ed1', type: 'editor', position: { x: 1400, y: 600 }, data: {} },
+      ],
+      edges: [
+        { source: 'v-beta', target: 'ed1' },
+        { source: 'v-alpha', target: 'ed1' },
+        { source: 'v-zeta', target: 'ed1' },
+        { source: 'v-delta', target: 'ed1' },
+        { source: 'v-echo', target: 'ed1' },
+      ],
+      nodeId: 'ed1',
+    });
+    assert.deepEqual(verticalPlan.clips, ['s1.mp4', 's2.mp4', 's3.mp4', 's4.mp4', 's5.mp4']);
+    assert.deepEqual(verticalPlan.clipConfigs.map(c => c.assetId), ['s1.mp4', 's2.mp4', 's3.mp4', 's4.mp4', 's5.mp4']);
+
+    // 2. Missing coordinates: falls back to leading shot labels (S1..S5) rather than alphabetical ID sort
+    const labelPlan = buildResolvedStitchPlan({
+      nodes: [
+        { id: 'v-zeta', type: 'video', data: { label: 'S1 办公室甩锅', outputAssets: [{ id: 's1.mp4', relativePath: 's1.mp4' }] } },
+        { id: 'v-echo', type: 'video', data: { label: 'S2 被逼进电梯', outputAssets: [{ id: 's2.mp4', relativePath: 's2.mp4' }] } },
+        { id: 'v-alpha', type: 'video', data: { label: 'S3 停电拍门求救', outputAssets: [{ id: 's3.mp4', relativePath: 's3.mp4' }] } },
+        { id: 'v-delta', type: 'video', data: { label: 'S4 掏录音笔', outputAssets: [{ id: 's4.mp4', relativePath: 's4.mp4' }] } },
+        { id: 'v-beta', type: 'video', data: { label: 'S5 反转定格', outputAssets: [{ id: 's5.mp4', relativePath: 's5.mp4' }] } },
+        { id: 'ed1', type: 'editor', data: {} },
+      ],
+      edges: [
+        { source: 'v-alpha', target: 'ed1' },
+        { source: 'v-beta', target: 'ed1' },
+        { source: 'v-zeta', target: 'ed1' },
+        { source: 'v-delta', target: 'ed1' },
+        { source: 'v-echo', target: 'ed1' },
+      ],
+      nodeId: 'ed1',
+    });
+    assert.deepEqual(labelPlan.clips, ['s1.mp4', 's2.mp4', 's3.mp4', 's4.mp4', 's5.mp4']);
+
+    // 3. Missing coordinates & labels: preserves original upstream edge order instead of scrambling by node ID
+    const edgeOrderPlan = buildResolvedStitchPlan({
+      nodes: [
+        { id: 'v-zeta', type: 'video', data: { outputAssets: [{ id: 's1.mp4', relativePath: 's1.mp4' }] } },
+        { id: 'v-echo', type: 'video', data: { outputAssets: [{ id: 's2.mp4', relativePath: 's2.mp4' }] } },
+        { id: 'v-alpha', type: 'video', data: { outputAssets: [{ id: 's3.mp4', relativePath: 's3.mp4' }] } },
+        { id: 'v-delta', type: 'video', data: { outputAssets: [{ id: 's4.mp4', relativePath: 's4.mp4' }] } },
+        { id: 'v-beta', type: 'video', data: { outputAssets: [{ id: 's5.mp4', relativePath: 's5.mp4' }] } },
+        { id: 'ed1', type: 'editor', data: {} },
+      ],
+      edges: [
+        { source: 'v-zeta', target: 'ed1' },
+        { source: 'v-echo', target: 'ed1' },
+        { source: 'v-alpha', target: 'ed1' },
+        { source: 'v-delta', target: 'ed1' },
+        { source: 'v-beta', target: 'ed1' },
+      ],
+      nodeId: 'ed1',
+    });
+    assert.deepEqual(edgeOrderPlan.clips, ['s1.mp4', 's2.mp4', 's3.mp4', 's4.mp4', 's5.mp4']);
+  });
 });
