@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
+import { withArchiveBudget } from '../services/archive-budget.ts';
+import { readExportMetadata, spoolUpload, withArchiveDirectory } from '../services/archive-spool.ts';
 import {
   resolveAuthClientAppRaw,
   type AuthContext,
@@ -18,8 +19,7 @@ import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contra
 import type { V2Caller } from '../../tracking/v2/enums.ts';
 import { assertAuthAccess } from '../studio/context.ts';
 import { PRESIGNED_REDIRECT_HEADERS, buildContentDisposition } from '../studio/etag.ts';
-import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
-import type { ProductRouteVariables } from './projects.ts';
+import { handleProjectRouteError, type ProductRouteVariables } from './projects.ts';
 
 export interface ArchivesRouterDeps {
   readonly archives: ProjectArchiveService;
@@ -115,20 +115,12 @@ async function requireAuth(
 export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables: ProductRouteVariables }> {
   const app = new Hono<{ Variables: ProductRouteVariables }>();
 
-  app.onError((err, c) => {
-    if (isCloudError(err)) {
-      return c.json(err.toJSON(), err.status as 400);
-    }
-    return c.json(
-      { code: 'INTERNAL_ERROR', error: err instanceof Error ? err.message : 'Internal server error' },
-      500,
-    );
-  });
+  app.onError(handleProjectRouteError);
 
   // POST /motion-api/project-archives/export — Export workspace projects to S3 ZIP archive.
-  app.post('/motion-api/project-archives/export', async (c) => {
+  app.post('/motion-api/project-archives/export', (c, next) => withArchiveBudget(next, c.req.raw.signal), async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
-    const body = (await c.req.json().catch(() => ({}))) as {
+    const body = (await readExportMetadata(c.req.raw)) as {
       requestId?: string;
       projectIds?: string[];
       all?: boolean;
@@ -167,46 +159,36 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
     }
   });
 
+  // A retry identified before body parsing must not queue behind its own pending receipt.
+  const activeImports = new Set<string>();
   // POST /motion-api/project-archives/import — Import a ZIP archive (multipart form or raw ZIP body).
   app.post(
     '/motion-api/project-archives/import',
-    bodyLimit({
-      maxSize: PROJECT_ARCHIVE_LIMITS.bytes,
-      onError: (c) => c.json({ code: 'INVALID_ARGUMENT', error: 'Project archive exceeds 500 MB limit.' }, 413),
-    }),
     async (c) => {
       const auth = await requireAuth(c, deps, WRITE_REQ);
-      const contentType = c.req.header('content-type') ?? '';
-      let zipBytes: Buffer;
-      let requestId: string;
-      let filename: string | undefined;
-
-      if (contentType.includes('multipart/form-data')) {
-        const form = await c.req.formData();
-        const file = form.get('file');
-        if (!(file instanceof File)) {
+      const earlyId = /^multipart\/form-data\b/i.test(c.req.header('content-type') ?? '')
+        ? undefined : c.req.query('requestId') ?? c.req.header('x-request-id');
+      const key = earlyId && JSON.stringify([auth.workspaceId, auth.userId, earlyId]);
+      if (key && activeImports.has(key)) {
+        throw new CloudError('REQUEST_ID_CONFLICT', 'Import is already in progress. Retry shortly with the same requestId.', {
+          status: 409, applied: 'unknown',
+        });
+      }
+      if (key) activeImports.add(key);
+      const { requestId, result } = await withArchiveBudget(() => withArchiveDirectory(async dir => {
+        const { files, fields, multipart } = await spoolUpload(c.req.raw, dir);
+        const zipBytes = files[0];
+        if (!zipBytes) {
           throw new CloudError('INVALID_ARGUMENT', 'Multipart upload must include a "file" field.', {
-            status: 400,
-            applied: false,
+            status: 400, applied: false,
           });
         }
-        zipBytes = Buffer.from(await file.arrayBuffer());
-        filename = file.name || undefined;
-        const formReqId = form.get('requestId');
-        requestId =
-          typeof formReqId === 'string' && formReqId.trim()
-            ? formReqId.trim()
-            : c.req.header('x-request-id') ?? randomUUID();
-      } else {
-        zipBytes = Buffer.from(await c.req.arrayBuffer());
-        requestId = c.req.query('requestId') ?? c.req.header('x-request-id') ?? randomUUID();
-        filename = c.req.query('filename') ?? undefined;
-      }
-
-      const result = await deps.archives.importProjects(auth, {
-        requestId,
-        zipBytes,
-        filename,
+        const requestId = (multipart ? fields.get('requestId')?.trim() || undefined : c.req.query('requestId'))
+          ?? c.req.header('x-request-id') ?? randomUUID();
+        const filename = multipart ? zipBytes.name || undefined : c.req.query('filename');
+        return { requestId, result: await deps.archives.importProjects(auth, { requestId, zipBytes, filename }) };
+      }), c.req.raw.signal).finally(() => {
+        if (key) activeImports.delete(key);
       });
       if (!result.replayed) {
         const caller: V2Caller =
