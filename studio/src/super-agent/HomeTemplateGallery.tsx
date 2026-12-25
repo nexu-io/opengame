@@ -507,7 +507,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
                 matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
         count: list.length, pending: browseGames ? (games.pending && list.length === 0) : (loadingFeatured || (games.pending && list.length === 0)),
-        retry: browseGames && games.error && list.length === 0 ? games.fetchPage : undefined,
+        retry: games.error && list.length === 0 ? games.fetchPage : undefined,
         loadMore: cloud && browseGames && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (

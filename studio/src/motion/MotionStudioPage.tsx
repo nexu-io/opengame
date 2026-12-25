@@ -14,7 +14,7 @@ import { StudioPromptBox } from './HomePromptBox';
 import { queueSuperAgentHandoff } from './superAgentHandoff';
 import { releaseMediaElement } from '../utils/releaseMediaElement';
 import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import './homeLanding.css';
@@ -142,6 +142,11 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
                   instruction: scenePrompt,
                   returnTo,
                 });
+                const continueScene = () => {
+                  clearAuthPendingDraft();
+                  queueSuperAgentHandoff({ prompt: scenePrompt, mode: 'motion', newChat: true, autoSend: true });
+                  onOpenAgent();
+                };
                 if (!hasEntitlementModalListeners() && chrome?.startGuestSignIn) {
                   chrome.startGuestSignIn({ action: 'create_brief', instruction: scenePrompt, hookId: 'studio_generate' });
                   return;
@@ -153,7 +158,10 @@ export function MotionStudioPage({ active, editorDisabled, onOpenEditor, onBackT
                   returnTo,
                   preferPopup: true,
                   attribution: { studioId: 'motion' },
+                  pendingRedirectDraft: { action: 'create_brief', instruction: scenePrompt },
                   onBeforeAuthRedirect: persistDraft,
+                  onAuthSuccess: continueScene,
+                  onOfferContinue: continueScene,
                 });
                 return;
               }

@@ -2,8 +2,9 @@ import { Button } from 'open-design-ui/button';
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { useI18n } from '../i18n/I18n';
-import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { isKnownCloudGuest, useCloudAccountEpoch, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import {
+  AUTH_PENDING_DRAFT_CHANGED_EVENT,
   clearAuthPendingDraft,
   currentReturnToPath,
   matchesAuthReturnPath,
@@ -43,6 +44,7 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const cloudGuest = useIsKnownCloudGuest();
+  const accountEpoch = useCloudAccountEpoch();
   const [draft, setDraft] = useState(() => {
     const pending = readAuthPendingDraft();
     if (pending?.action === 'create_brief' && pending.instruction && matchesAuthReturnPath(pending.returnTo)) {
@@ -50,6 +52,20 @@ export function StudioPromptBox({ hints, mode, onOpenAgent, label }: {
     }
     return '';
   });
+  useEffect(() => {
+    const syncPendingDraft = () => {
+      if (cloudGuest || chrome?.guestMode || isKnownCloudGuest()) return;
+      const pending = readAuthPendingDraft();
+      if (pending?.action === 'create_brief' && pending.instruction && matchesAuthReturnPath(pending.returnTo)) {
+        const restored = pending.instruction;
+        setDraft(prev => (prev.trim() ? prev : restored));
+        clearAuthPendingDraft();
+      }
+    };
+    syncPendingDraft();
+    window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, syncPendingDraft);
+    return () => window.removeEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, syncPendingDraft);
+  }, [cloudGuest, chrome?.guestMode, accountEpoch]);
   const hint = hints[useRotatingIndex(hints.length)];
   const submit = (event?: FormEvent) => {
     event?.preventDefault();

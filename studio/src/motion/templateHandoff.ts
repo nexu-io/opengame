@@ -2,7 +2,7 @@ import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../utils/cloudRun
 import { motionApi, type ProjectCatalog, type WorkspaceStatus } from './useWorkspace';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { formatLocalizedTemplateHandoff } from '../../../shared/template-prompts';
-import { currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, currentReturnToPath, saveAuthPendingDraft } from './authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import type { GuestSignInIntent } from './WorkspaceChromeContext';
 
@@ -19,12 +19,25 @@ export function requestTemplateSuperAgent(options: {
   if (options.guestMode || options.chrome?.guestMode || isKnownCloudGuest()) {
     const returnTo = currentReturnToPath();
     const persistDraft = () => saveAuthPendingDraft({ action: 'use_template', templateId: options.templateId, returnTo });
+    const continueOpen = () => {
+      clearAuthPendingDraft();
+      options.onOpen();
+    };
     if (!hasEntitlementModalListeners() && options.chrome?.startGuestSignIn) {
       options.chrome.startGuestSignIn({ action: 'use_template', templateId: options.templateId, hookId: 'template_use' });
       return;
     }
-    persistDraft();
-    openEntitlementModal({ mode: 'guest', hookId: 'template_use', returnTo, preferPopup: true, attribution: { studioId: 'motion' }, onBeforeAuthRedirect: persistDraft });
+    openEntitlementModal({
+      mode: 'guest',
+      hookId: 'template_use',
+      returnTo,
+      preferPopup: true,
+      attribution: { studioId: 'motion', templateId: options.templateId },
+      pendingRedirectDraft: { action: 'use_template', templateId: options.templateId },
+      onBeforeAuthRedirect: persistDraft,
+      onAuthSuccess: continueOpen,
+      onOfferContinue: continueOpen,
+    });
     return;
   }
   options.onOpen();
