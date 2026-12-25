@@ -8,6 +8,7 @@ import type {
   V2GenerationFailureStage,
   V2Outcome,
 } from '../../../tracking/v2/enums.ts';
+import { mediaSubmissionFailure } from '../../../tracking/v2/media-failure.ts';
 import { policyRejectionFailure, type PolicyRejectionPhase } from '../../../tracking/v2/policy-rejection.ts';
 
 const AMR_MEDIA_ERROR_RE = /\[media_error:([a-z0-9_]+)\]/i;
@@ -43,26 +44,36 @@ function readHttpStatus(obj: Record<string, unknown> | null): number | undefined
     : undefined;
 }
 
-export function extractPilotUpstreamErrorCode(
-  record: Record<string, unknown> | null,
-  httpStatus?: number,
-): string | undefined {
-  const rawCode = readPilotRecordString(record, 'errorCode') ?? readPilotRecordString(record, 'code');
-  const sanitized = sanitizeV2UpstreamErrorCode(rawCode);
-  if (sanitized && !PILOT_INTERNAL_ERROR_CODES.has(sanitized)) {
-    return sanitized;
+function readStructuredCode(record: Record<string, unknown> | null): string | undefined {
+  for (const key of ['errorCode', 'code', 'error_code']) {
+    const code = sanitizeV2UpstreamErrorCode(readPilotRecordString(record, key));
+    if (code) return code;
   }
-  const status = httpStatus ?? readHttpStatus(record);
-  if (status !== undefined) {
-    return sanitizeV2UpstreamErrorCode(`http_${status}`);
-  }
-  return undefined;
+}
+
+export function readPilotMediaError(record: Record<string, unknown> | null) {
+  const error = record?.error;
+  const nested = error && typeof error === 'object' && !Array.isArray(error)
+    ? error as Record<string, unknown>
+    : null;
+  const code = readStructuredCode(record);
+  const nestedCode = readStructuredCode(nested);
+  const httpStatus = readHttpStatus(record) ?? readHttpStatus(nested);
+  // A generic tool failure can wrap a more specific AMR submission code.
+  const submission = mediaSubmissionFailure(code, nestedCode);
+  const explicitCode = code ?? nestedCode ?? '';
+  const upstreamCode = submission?.failureCode ?? explicitCode;
+  const upstreamErrorCode = upstreamCode && !PILOT_INTERNAL_ERROR_CODES.has(upstreamCode)
+    ? upstreamCode
+    : (httpStatus !== undefined ? `http_${httpStatus}` : undefined);
+  return { explicitCode, httpStatus, submission, upstreamErrorCode };
 }
 
 export function classifyPilotMediaFailure(
   outputObj: Record<string, unknown> | null,
   rawErrorText: string,
   policyPhase: PolicyRejectionPhase = 'result',
+  error = readPilotMediaError(outputObj),
 ): {
   outcome: V2Outcome;
   failureStage?: V2GenerationFailureStage;
@@ -70,19 +81,13 @@ export function classifyPilotMediaFailure(
   failureCategory?: V2FailureCategory;
 } {
   const lower = rawErrorText.toLowerCase();
-  const httpStatus = readHttpStatus(outputObj);
+  const { explicitCode, httpStatus, submission } = error;
   const explicitCategory = (
     readPilotRecordString(outputObj, 'errorCategory') ??
     readPilotRecordString(outputObj, 'category') ??
     AMR_MEDIA_ERROR_RE.exec(rawErrorText)?.[1] ??
     ''
   ).toLowerCase();
-  const explicitCode = (
-    readPilotRecordString(outputObj, 'errorCode') ??
-    readPilotRecordString(outputObj, 'code') ??
-    ''
-  ).toLowerCase();
-
   if (
     explicitCategory === 'aborted' ||
     explicitCategory === 'cancelled' ||
@@ -93,6 +98,8 @@ export function classifyPilotMediaFailure(
   ) {
     return { outcome: 'cancelled' };
   }
+
+  if (submission) return { outcome: 'failure', failureStage: 'upstream', ...submission };
 
   // Storage / sandbox filesystem save failures (e.g., EACCES / EXDEV / cross-mount rename).
   if (
@@ -278,7 +285,6 @@ export function classifyPilotMediaFailure(
     explicitCode === 'workspace_task_lease_unavailable' ||
     explicitCode === 'paid_media_quote_unavailable' ||
     explicitCode === 'media_submit_unconfirmed' ||
-    explicitCode === 'request_state_unknown' ||
     explicitCode === 'media_execution_unknown' ||
     explicitCode === 'audio_outcome_unknown' ||
     lower.includes('workspace_task_lease_unavailable') ||

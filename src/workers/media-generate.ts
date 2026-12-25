@@ -12,6 +12,7 @@ import { DEFAULT_GALLERY_THUMBNAIL_SPEC, type AssetReference } from '../../share
 import type { Model } from '../../shared/gateway.ts';
 import { normalizeClientApp, normalizeStudio, normalizeWorkType, normalizeWorkspaceType, sanitizeV2EntityId, sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
 import type { V2FailureCategory, V2GenerationFailureCode, V2GenerationFailureStage, V2Modality } from '../../tracking/v2/enums.ts';
+import { mediaSubmissionFailure } from '../../tracking/v2/media-failure.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { clearMediaBalanceCircuit, tripMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { extractInvalidInputTrackingFields } from '../services/media-preflight-guidance.ts';
@@ -1020,7 +1021,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorCode,
             errorMessage,
             stage: 'upstream',
-            upstreamErrorCode: pollResult.error?.upstreamCode,
+            upstreamErrorCode: pollResult.error?.upstreamCode ?? mediaSubmissionFailure(errorCode)?.failureCode,
           });
         }
         await settleGenerationReservation(deps.db, 'released').catch(() => { /* fail-open: terminal cleanup is best effort. */ });
@@ -1433,9 +1434,10 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorMessage,
             remoteTerminal: false,
           });
+          // Only use the gateway code as an upstream signal when a response was received.
           const rawUpstreamCode =
             error instanceof GatewayError
-              ? error.upstreamCode
+              ? error.upstreamCode ?? (error.status !== undefined ? mediaSubmissionFailure(error.code)?.failureCode : undefined)
               : error instanceof ProviderError
                 ? (error.upstreamCode ?? (typeof error.status === 'number' ? `http_${error.status}` : undefined))
                 : undefined;
