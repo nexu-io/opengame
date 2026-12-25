@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { Context } from 'hono';
@@ -72,7 +73,7 @@ async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = fals
     access: state.access, revision: row.revision as string, hash: digest(row.graph) };
 }
 
-export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Transport) {
+export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Transport, registry?: CloudShutdownRegistry) {
   const app = router();
   const call = mediaRequest(env);
   let queue: Queue<MediaJob> | undefined;
@@ -198,7 +199,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     const authUserId = await requireWriter(c, hash);
     if (!bus) {
       bus = transport(env);
-      process.once('SIGTERM', () => bus?.close());
+      registry?.register('resources', () => bus?.close());
     }
     const connection = bus;
     await transaction(db, async tx => {
@@ -260,7 +261,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     if (job) {
       if (!queue) {
         queue = new Queue<MediaJob>('tv-worker-media', { connection: redis(env) });
-        process.once('SIGTERM', () => queue?.close());
+        registry?.register('resources', () => queue?.close());
       }
       try {
         await queue.add('stitch', job, { jobId: job.jobId, removeOnComplete: { age: 86400 }, removeOnFail: 100 });

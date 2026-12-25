@@ -8,9 +8,11 @@ import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { ingestVerifiedWorkspaceBlob, MAX_INTERNAL_ASSET_INGEST_BYTES } from '../projects/bind-asset.ts';
 import type { adapt } from './index.ts';
+import { recoverJob, type AdaptState, type RecoveryOptions } from './stale.ts';
 import { session } from './store.ts';
 
 export interface PilotAdaptOptions {
+  recovery?: RecoveryOptions;
   routes: ReturnType<typeof adapt>;
   directorAvailable?: boolean;
   membership: Amr['membership'];
@@ -62,7 +64,8 @@ function activeStatus(status: string) {
 
 // A history read has no job ID. Resolve it only from this visible run's
 // Pilot bindings, never from the request or another member's workspace jobs.
-export async function pendingPilotWrite(db: Pool, actor: WorkspaceActor, state: NonNullable<Awaited<ReturnType<typeof session>>>) {
+export async function pendingPilotWrite(db: Pool, actor: WorkspaceActor, state: NonNullable<Awaited<ReturnType<typeof session>>>,
+  recovery?: RecoveryOptions) {
   const { doc, detail } = state;
   const runId = detail.activeRunId;
   const pending = doc.runs[runId]?.pendingScript;
@@ -71,12 +74,14 @@ export async function pendingPilotWrite(db: Pool, actor: WorkspaceActor, state: 
   if (!entries?.length) return;
   // Check status after selecting the latest writer. A failed replacement
   // must not revive a superseded job or hide the last approved draft.
-  const { rows: [job] } = await db.query<{ job_id: string; status: string; node_id: string }>(
-    `SELECT j.job_id,j.status,j.node_id ${memberJobs} AND j.job_id=ANY($2::text[])
+  const { rows: [job] } = await db.query<AdaptState & { job_id: string; node_id: string }>(
+    `SELECT j.job_id,j.status,j.node_id,j.heartbeat_at,r.created_at ${memberJobs} AND j.job_id=ANY($2::text[])
       AND j.node_id IN ('adapt_draft_script','adapt_replan')
       ORDER BY array_position($2::text[],j.job_id) DESC LIMIT 1`,
     [actor.workspaceId, entries.map(entry => entry.jobId), actor.memberId]);
-  const status = job && activeStatus(job.status);
+  if (!job) return;
+  const recovered = await recoverJob(db, actor.workspaceId, job.job_id, job, recovery);
+  const status = activeStatus(recovered?.status ?? job.status);
   if (!status) return;
   const entry = entries.find(e => e.jobId === job.job_id);
   if (entry) return { jobId: entry.jobId, analysisId: doc.analysis.id, runId, kind: job.node_id, status,
@@ -84,12 +89,12 @@ export async function pendingPilotWrite(db: Pool, actor: WorkspaceActor, state: 
 }
 
 async function status(c: Context, db: Pool, actor: WorkspaceActor, { jobId, analysisId, runId }: Params,
-  directorAvailable = false) {
+  directorAvailable = false, recovery?: RecoveryOptions) {
   if (!identifier(jobId) || !identifier(analysisId) || !identifier(runId)) {
     return c.json({ error: 'ADAPT_JOB_BINDING_REQUIRED' }, 400);
   }
-  const { rows: [job] } = await db.query<{ status: string; node_id: string; error_code: string | null; error_message: string | null }>(
-    `SELECT j.status,j.node_id,j.error_code,j.error_message ${memberJobs} AND j.job_id=$2 AND j.node_id IN
+  const { rows: [job] } = await db.query<AdaptState & { node_id: string; error_code: string | null; error_message: string | null }>(
+    `SELECT j.status,j.node_id,j.error_code,j.error_message,j.heartbeat_at,r.created_at ${memberJobs} AND j.job_id=$2 AND j.node_id IN
       ('adapt_analyze','adapt_draft_script','adapt_regenerate_suggestions','adapt_replan')`,
     [actor.workspaceId, jobId, actor.memberId]);
   const state = job && await session(db, actor.workspaceId, analysisId, runId, false, actor);
@@ -97,6 +102,8 @@ async function status(c: Context, db: Pool, actor: WorkspaceActor, { jobId, anal
     : state.doc.pilotJobs?.some(entry => entry.jobId === jobId && entry.runId === runId))) {
     return c.json({ error: 'ADAPT_JOB_NOT_FOUND' }, 404);
   }
+  const recovered = await recoverJob(db, actor.workspaceId, jobId, job, recovery);
+  if (recovered) Object.assign(job, recovered);
   const pendingTarget = state.doc.pilotJobs?.find(entry => entry.jobId === jobId)?.targetDurationSec;
   const result = { jobId, analysisId, runId, kind: job.node_id, targetDurationSec: pendingTarget ?? state.detail.targetDurationSec };
   const active = activeStatus(job.status);
@@ -129,7 +136,7 @@ export function pilotAdapt(db: Pool, options: PilotAdaptOptions, storage?: Stora
   async function invoke(c: Context, scope: Scope, action: string, params: Params) {
     const verified = await verify(c, options, !['status', 'list', 'get'].includes(action), scope);
     if (verified instanceof Response) return verified;
-    if (action === 'status') return status(c, db, verified.actor, params, options.directorAvailable);
+    if (action === 'status') return status(c, db, verified.actor, params, options.directorAvailable, options.recovery);
     if (['cookie', 'sessionHash', 'sessionSecret', 'sessionId', 'authUserId', 'appUserId', 'memberId',
       'workspaceId', 'pilotTurnId', 'role', 'writable'].some(key => Object.hasOwn(params, key))) {
       return c.json({ error: 'INVALID_ADAPT_PARAMETERS' }, 400);
@@ -177,7 +184,7 @@ export function pilotAdapt(db: Pool, options: PilotAdaptOptions, storage?: Stora
     if (response.status === 200 && ['draft_script', 'regenerate_suggestions', 'replan'].includes(action)) {
       // The source lock found an identical Pilot request. Read its actual
       // status instead of submitting another paid request.
-      return status(c, db, verified.actor, await response.json(), options.directorAvailable);
+      return status(c, db, verified.actor, await response.json(), options.directorAvailable, options.recovery);
     }
     if (response.ok && action === 'build_workflow') {
       const { workflow } = await response.json();

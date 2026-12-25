@@ -94,6 +94,7 @@ export type Transport = Omit<ReturnType<typeof transport>, 'enqueueMedia'> & {
 
 export interface JobView {
   runCreatedAt?: Date;
+  heartbeatAt?: Date | null;
   id: string;
   runId: string;
   projectId: string;
@@ -130,7 +131,7 @@ export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.
     ELSE NULL
   END AS kind,
   j.status, j.error_code AS "errorCode", j.error_message AS "errorMessage",
-  r.created_at AS "createdAt", r.created_at AS "runCreatedAt",
+  j.heartbeat_at AS "heartbeatAt", r.created_at AS "createdAt", r.created_at AS "runCreatedAt",
   lo.task_id AS "upstreamTaskId", lo.status AS "upstreamStatus"
   FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
   LEFT JOIN LATERAL (
@@ -142,6 +143,10 @@ export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.
 
 // Legacy failures can have neither field. Use the same fallback on every read and event.
 export function jobResponse(job: JobView): JobView {
+  if ('heartbeatAt' in job) {
+    const { heartbeatAt: _internal, ...rest } = job;
+    job = rest;
+  }
   const inferredKind = job.kind === 'stitch' || job.nodeId === '__stitch__' || job.upstreamTaskId?.startsWith('media:')
     ? 'stitch'
     : undefined;

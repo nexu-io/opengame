@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Pool } from 'pg';
@@ -72,7 +73,7 @@ function createStoryAction(db: Pool) {
   };
 }
 
-function buildStoryItemsRouter(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia) {
+function buildStoryItemsRouter(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia, registry?: CloudShutdownRegistry) {
   const items = new Hono<CloudEnv>();
   items.get(item, async c => c.json(await view(db, workspace(c), await read(db, c))));
   items.put(item, async c => {
@@ -121,7 +122,7 @@ function buildStoryItemsRouter(db: Pool, origin: string, cloudMedia?: DeferredQu
     simulation: simulateInteractiveStory(await read(db, c), await input(c, simulationSchema.strict())),
   }));
   releases(items, db, origin);
-  jobs(items, db, undefined, undefined, cloudMedia);
+  jobs(items, db, undefined, undefined, cloudMedia, registry);
   return items;
 }
 
@@ -130,7 +131,7 @@ function buildStoryItemsRouter(db: Pool, origin: string, cloudMedia?: DeferredQu
  * Excludes global `/templates`, `/stories`, and top-level story wildcards so project routes
  * such as `GET/DELETE /projects/:project` and `/projects/templates` are never hijacked.
  */
-export function projectInteractive(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia) {
+export function projectInteractive(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia, registry?: CloudShutdownRegistry) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
   app.use('*', async (c, next) => {
@@ -141,11 +142,11 @@ export function projectInteractive(db: Pool, origin: string, cloudMedia?: Deferr
   app.post('/', c => createStory(c, 'create'));
   app.post('/import-canvas', c => createStory(c, 'canvas'));
   app.post('/import-manifest', c => createStory(c, 'manifest'));
-  app.route('/', buildStoryItemsRouter(db, origin, cloudMedia));
+  app.route('/', buildStoryItemsRouter(db, origin, cloudMedia, registry));
   return app;
 }
 
-export function interactive(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia) {
+export function interactive(db: Pool, origin: string, cloudMedia?: DeferredQuoteMedia, registry?: CloudShutdownRegistry) {
   const app = createInteractiveBaseApp();
   const createStory = createStoryAction(db);
   app.get('/templates', c => c.json({ templates: getLocalizedInteractiveTemplates(c.req.query('locale')) }));
@@ -154,7 +155,7 @@ export function interactive(db: Pool, origin: string, cloudMedia?: DeferredQuote
   app.on('POST', ['/stories/import-canvas', collection + '/import-canvas'], c => createStory(c, 'canvas'));
   app.on('POST', ['/stories/import-manifest', collection + '/import-manifest'], c => createStory(c, 'manifest'));
 
-  const items = buildStoryItemsRouter(db, origin, cloudMedia);
+  const items = buildStoryItemsRouter(db, origin, cloudMedia, registry);
   // The registry mounts this module at /interactive. Keep the original
   // /:story/releases route alongside the collection and scoped project URLs.
   app.route(collection, items);

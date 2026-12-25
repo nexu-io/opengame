@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../shutdown.ts';
 import { publicSite } from '../public-site.ts';
 import { production } from './adapt/production.ts';
 import { directorAvailable } from './adapt/worker.ts';
@@ -71,6 +72,7 @@ export function cloudApp(
   monitor?: CloudMonitor,
   upstreamFetch?: typeof fetch,
   shutdownSignal?: AbortSignal,
+  registry?: CloudShutdownRegistry,
 ) {
   const app = new Hono<CloudEnv>();
   const activeMonitor =
@@ -198,11 +200,12 @@ export function cloudApp(
   };
 
   const hasAdaptDirector = directorAvailable(env);
-  const adaptRoutes = adapt(db, undefined, production(db, amr, env), hasAdaptDirector,
-    'uploads', async ticket => {
-      const bus = getGenBus();
-      if (bus) await publishJobSnapshots(db, bus.client, ticket.workspaceId, [ticket.jobId]);
-    });
+  const recovery = { env, publish: async ({ workspaceId, jobId }: { workspaceId: string; jobId: string }) => {
+    const bus = getGenBus();
+    if (bus) await publishJobSnapshots(db, bus.client, workspaceId, [jobId]);
+  } };
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env, undefined, registry), hasAdaptDirector,
+    'uploads', recovery.publish, registry, { env });
 
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
@@ -227,9 +230,10 @@ export function cloudApp(
     app.route(
       OPENTV_INTERNAL_PREFIX,
       internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
+        registry,
         quoteSecret: env.SESSION_SECRET,
         adaptation: {
-          routes: adaptRoutes, directorAvailable: hasAdaptDirector,
+          routes: adaptRoutes, recovery, directorAvailable: hasAdaptDirector,
           membership: (auth, workspace) => amr.membership(auth, workspace),
         },
         storage,
@@ -316,9 +320,7 @@ export function cloudApp(
     try {
       sharedGenBus = transport(env, 'bull', () => activeMonitor.exportContext());
       const opened = sharedGenBus;
-      process.once('SIGTERM', () => {
-        void opened.close();
-      });
+      registry?.register('resources', () => opened.close());
       return sharedGenBus;
     } catch {
       return null;
@@ -370,11 +372,11 @@ export function cloudApp(
   });
 
   const presence = createOpenTvPresenceStore(env);
-  process.once('SIGTERM', () => presence.close());
-  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin, cloudMedia));
-  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
+  registry?.register('resources', () => presence.close());
+  app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin, cloudMedia, registry));
+  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence, registry }));
   app.route(cloudPrefix + '/assets', assets(db, storage, { env }));
-  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal }));
+  app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia, shutdownSignal, registry, recovery }));
   app.route(cloudPrefix + '/materials', materials(db));
   app.route(cloudPrefix + '/adapt', adaptRoutes);
   app.route(cloudPrefix + '/remake', adaptRoutes);
@@ -382,7 +384,7 @@ export function cloudApp(
   app.route(cloudPrefix + '/templates', customTemplates(db));
   app.route(cloudPrefix + '/prompt', promptRoutes(amr, env));
   app.route(cloudPrefix + '/quotes', quoteStatus(db));
-  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia));
+  app.route(cloudPrefix + '/interactive', interactive(db, previewUrl.origin, cloudMedia, registry));
   app.route(cloudPrefix, mcp(db, env, activeMonitor, tracedFetch));
   app.route(cloudPrefix, pilot(db, amr, env, getGenBus, activeMonitor, tracedFetch, cloudMedia));
   return app;

@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { Context } from 'hono';
@@ -36,6 +37,7 @@ export interface StitchQueueLike {
 }
 
 export interface CanvasRouteOptions {
+  registry?: CloudShutdownRegistry;
   env?: NodeJS.ProcessEnv;
   stitchQueue?: StitchQueueLike;
   bus?: Transport;
@@ -228,6 +230,8 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     if (!env.REDIS_URL) return null;
     try {
       sharedBus = transport(env);
+      const opened = sharedBus;
+      opts.registry?.register('resources', () => opened.close());
       return sharedBus;
     } catch {
       return null;
@@ -240,9 +244,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
     if (!env.REDIS_URL) return null;
     try {
       const q = new Queue<MediaJob>('tv-worker-media', { connection: redis(env) });
-      process.once('SIGTERM', () => {
-        void q.close();
-      });
+      opts.registry?.register('resources', () => q.close());
       sharedStitchQueue = q;
       return q;
     } catch {

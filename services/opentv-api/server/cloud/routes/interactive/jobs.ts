@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import type { Hono } from 'hono';
@@ -181,18 +182,19 @@ export function jobs(
   gen?: Transport,
   media?: Queue<MediaJob>,
   cloudMedia?: DeferredQuoteMedia,
+  registry?: CloudShutdownRegistry,
 ) {
   function bus() {
     if (!gen) {
       gen = transport(runtime(process).env);
-      process.once('SIGTERM', () => gen?.close());
+      registry?.register('resources', () => gen?.close());
     }
     return gen;
   }
   function queue() {
     if (!media) {
       media = new Queue<MediaJob>('tv-worker-media', { connection: redis(runtime(process).env) });
-      process.once('SIGTERM', () => media?.close());
+      registry?.register('resources', () => media?.close());
     }
     return media;
   }

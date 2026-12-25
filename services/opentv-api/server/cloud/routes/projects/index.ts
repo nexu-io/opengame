@@ -1,3 +1,4 @@
+import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
@@ -50,6 +51,7 @@ const visibilityBody = z.object({
 });
 
 export interface ProjectRouteOptions {
+  registry?: CloudShutdownRegistry;
   storage?: Storage;
   env?: NodeJS.ProcessEnv;
   stitchQueue?: StitchQueueLike;
@@ -78,7 +80,7 @@ export function projects(
 ) {
   const app = router();
   app.route('/', templates(db, fetchTemplates, cloudMedia));
-  app.route('/', canvases(db, { env: opts.env, stitchQueue: opts.stitchQueue, cloudMedia }));
+  app.route('/', canvases(db, { registry: opts.registry, env: opts.env, stitchQueue: opts.stitchQueue, cloudMedia }));
   app.route('/', mediaDiagnostics(db, { storage: opts.storage }));
   app.route('/', projectAssets(db));
 

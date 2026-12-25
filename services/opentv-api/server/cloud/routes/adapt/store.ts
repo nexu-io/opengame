@@ -322,3 +322,22 @@ export async function validDraft(tx: PoolClient, ws: string, doc: Document, run:
   }
   return true;
 }
+
+// A DAG run ID is the job ID, not the Adapt run ID. Resolve only bindings
+// written by Adapt, including legacy documents that predate pendingScript.
+// Use FOR UPDATE OF r SKIP LOCKED so background/read reaping never deadlocks
+// with concurrent draft-dedup transactions that lock tv_adapt_runs first
+// (while an enclosing transaction that already holds the lock still updates it).
+export async function failQueuedRuns(tx: PoolClient, ws: string, jobId: string, status: 'failed' | 'cancelled') {
+  const { rows } = await tx.query<Row>(
+    `SELECT ${fields} AND r.status='queued' AND strpos(s.source_text,$2)>0 FOR UPDATE OF r SKIP LOCKED`,
+    [ws, jobId],
+  );
+  for (const row of rows) {
+    const doc = read(row);
+    if (doc.analysisJobId !== jobId && doc.runs[row.run_id]?.pendingScript?.jobId !== jobId &&
+      !doc.pilotJobs?.some(entry => entry.jobId === jobId && entry.runId === row.run_id)) continue;
+    await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND source_id=$2 AND run_id=$3
+      AND status='queued'`, [ws, row.source_id, row.run_id, status]);
+  }
+}
