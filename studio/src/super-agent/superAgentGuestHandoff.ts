@@ -1,6 +1,6 @@
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { SuperAgentArtifact, SuperAgentChat, SuperAgentIntent, SuperAgentResourceAttachment } from '../../../shared/super-agent';
-import { currentReturnToPath, saveAuthPendingDraft, type AuthPendingDraft } from '../motion/authRecoveryStore';
+import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { openEntitlementModal, type EntitlementHookId } from '../motion/entitlementModalBus';
 import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { buildHandoffDraftSeed, type SuperAgentDraftSeed } from './optimisticHandoff';
@@ -18,22 +18,13 @@ function isCloudGuest(cloud: boolean, guest: boolean): boolean {
   return cloud && (guest || isKnownCloudGuest());
 }
 
-function openGuestModal(
-  hookId: EntitlementHookId,
-  studioId?: string,
-  options?: {
-    pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
-    onBeforeAuthRedirect?: () => void;
-  },
-): void {
+function openGuestModal(hookId: EntitlementHookId, studioId?: string): void {
   openEntitlementModal({
     mode: 'guest',
     hookId,
     returnTo: currentReturnToPath(),
     preferPopup: true,
     ...(studioId ? { attribution: { studioId } } : {}),
-    ...(options?.pendingRedirectDraft ? { pendingRedirectDraft: options.pendingRedirectDraft } : {}),
-    ...(options?.onBeforeAuthRedirect ? { onBeforeAuthRedirect: options.onBeforeAuthRedirect } : {}),
   });
 }
 
@@ -72,18 +63,7 @@ export function applySuperAgentHandoffFallback(options: {
   options.setDraftSeed(buildHandoffDraftSeed(id, payload));
   if (guestBlocked) {
     const mode = payload.mode;
-    const prompt = payload.prompt.trim();
-    const returnTo = currentReturnToPath();
-    openGuestModal(
-      'studio_generate',
-      mode === 'motion' || mode === 'game' || mode === 'design' ? mode : undefined,
-      prompt
-        ? {
-            pendingRedirectDraft: { action: 'create_brief', instruction: prompt },
-            onBeforeAuthRedirect: () => saveAuthPendingDraft({ action: 'create_brief', instruction: prompt, returnTo }),
-          }
-        : undefined,
-    );
+    openGuestModal('studio_generate', mode === 'motion' || mode === 'game' || mode === 'design' ? mode : undefined);
     return true;
   }
   if (payload.initialArtifact) {
