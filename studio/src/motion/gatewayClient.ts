@@ -91,10 +91,18 @@ export async function gatewayRequest<T>(
       }
     }
     let data: Record<string, unknown> = {};
+    const summary = response.ok && path.split('?')[0] === 'account/summary';
+    const html = summary && response.headers?.get?.('Content-Type')?.split(';')[0]?.trim().toLowerCase() === 'text/html';
+    // Only static hosts serve the app shell for missing API routes. An empty
+    // cloud summary would signal sign-out and discard the account's drafts.
+    if (html) {
+      if (getCachedCloudDisklessMode()) throw new SyntaxError('Expected a JSON account summary');
+      return { response, data };
+    }
     try {
-      data = (await response.json()) as Record<string, unknown>;
-    } catch {
-      // Non-JSON response body.
+      data = await response.json();
+    } catch (error) {
+      if (summary) throw error;
     }
     return { response, data };
   };

@@ -152,3 +152,58 @@ describe('gatewayRequest timeouts and recovery (OPEND-6700)', () => {
     expect(stalledAttempts).toBe(3);
   });
 });
+
+it('preserves a sign-out response even if the account error body is unreadable', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: false, status: 401, json: async () => { throw new SyntaxError(); },
+  })));
+  await expect(gatewayRequest('account/summary')).rejects.toMatchObject({ status: 401 });
+});
+
+describe.each(['account/summary', 'account/summary?refresh=true'])('%s', path => {
+  const htmlBodies = [
+    '<!doctype html><html></html>',
+    '<html></html><!-- footer -->',
+    '<!-- header --><!doctype html><html></html>',
+    '<html><script>const closing = "</html>',
+    '<html><!-- unfinished </html>',
+    '<!doctype html><html><body',
+    '<html><body>Loading</body>',
+    'broken</html>',
+    '',
+  ];
+
+  describe.each([false, true])('cloud mode %s', cloud => {
+    it.each(htmlBodies)('allows the HTML guest fallback only on static hosts (%s)', async body => {
+      setCachedCloudDisklessMode(cloud);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      })));
+      if (cloud) await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+      else await expect(gatewayRequest(path)).resolves.toEqual({});
+    });
+
+    it('rejects an empty response with no content type', async () => {
+      setCachedCloudDisklessMode(cloud);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(null)));
+      await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+    });
+
+    it.each(['', '{"authenticated":'])('rejects an invalid JSON summary (%s)', async body => {
+      setCachedCloudDisklessMode(cloud);
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body, {
+        headers: { 'Content-Type': 'application/json' },
+      })));
+      await expect(gatewayRequest(path)).rejects.toThrow(SyntaxError);
+    });
+
+    it('propagates an interrupted body read instead of reporting an empty account', async () => {
+      setCachedCloudDisklessMode(cloud);
+      const interrupted = new TypeError('Failed to fetch');
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: true, status: 200, json: async () => { throw interrupted; },
+      })));
+      await expect(gatewayRequest(path)).rejects.toBe(interrupted);
+    });
+  });
+});

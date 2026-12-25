@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../../shared/api-paths';
 import type { GameCard, GameCreated } from '../../../../shared/game-contract';
@@ -179,6 +179,10 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
       if (customFetchHandler) {
         const override = await customFetchHandler(url, method, init);
         if (override) return override;
+      }
+      // Only static hosts fall through to the HTML shell for a guest summary.
+      if (method === 'GET' && url.split('?')[0] === apiUrl('account/summary') && getCachedCloudDisklessMode()) {
+        return jsonResponse({ authenticated: false }, 401);
       }
       if (url === '/motion-api/settings/account' && method === 'GET') {
         return jsonResponse(currentAccount);
