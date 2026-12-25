@@ -961,4 +961,49 @@ describe('Unconfirmed cloud results in the task queue', () => {
     assert.equal(projection.unresolvedFailures[0].jobId, failedTake.id);
     assert.deepEqual(collectRetryableFailedNodeIds(projection, canvas).allIds, ['a']);
   });
+
+  it('OPEND-9130: preserves SETTLED_MEDIA_PERSIST_FAILED across mergeJobUpdate and mergeJobSnapshot until completion', async () => {
+    const { isSettledTransferPendingJob, SETTLED_MEDIA_PERSIST_FAILED } = await import('../web/src/api/cloudJobs.ts');
+    const initial = workflowJob({
+      id: 'job-settled-merge',
+      runId: 'run-1',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      nodeId: 'vid-1',
+      status: 'running',
+      createdAt: '2026-12-25T04:00:00.000Z',
+    });
+    const settledUpdate = workflowJob({
+      id: 'job-settled-merge',
+      runId: 'run-1',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      nodeId: 'vid-1',
+      status: 'running',
+      errorCode: SETTLED_MEDIA_PERSIST_FAILED,
+      createdAt: '2026-12-25T04:00:00.000Z',
+    });
+
+    const afterUpdate = mergeJobUpdate([initial], settledUpdate);
+    assert.equal(afterUpdate[0]?.errorCode, SETTLED_MEDIA_PERSIST_FAILED);
+    assert.equal(isSettledTransferPendingJob(afterUpdate[0]), true);
+
+    const afterSnapshot = mergeJobSnapshot(afterUpdate, 'p-1', [settledUpdate]);
+    assert.equal(afterSnapshot[0]?.errorCode, SETTLED_MEDIA_PERSIST_FAILED);
+    assert.equal(isSettledTransferPendingJob(afterSnapshot[0]), true);
+
+    const completed = workflowJob({
+      id: 'job-settled-merge',
+      runId: 'run-1',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      nodeId: 'vid-1',
+      status: 'succeeded',
+      createdAt: '2026-12-25T04:00:00.000Z',
+    });
+    const afterDone = mergeJobUpdate(afterSnapshot, completed);
+    assert.equal(afterDone[0]?.status, 'completed');
+    assert.equal(afterDone[0]?.errorCode, undefined);
+    assert.equal(isSettledTransferPendingJob(afterDone[0]), false);
+  });
 });

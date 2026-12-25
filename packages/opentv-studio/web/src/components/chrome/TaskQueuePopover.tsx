@@ -657,13 +657,13 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
                         {isCompletedRow && <RiCheckLine size={10} aria-hidden="true" />}
                         <span>{statusLabel}</span>
                       </span>
-                      {isSettledTransferRow && !workspaceReadOnly && (
+                      {isSettledTransferRow && !workspaceReadOnly && !recoverableJobIds.has(job.id) && (
                         <Button
                           type="button"
                           size="xs"
                           variant="plain"
                           className="otv-tq-tonal-btn"
-                          data-testid={recoverableJobIds.has(job.id) ? `queue-recover-job-${job.id}` : 'recover-video-order'}
+                          data-testid="recover-video-order"
                           disabled={!!recovering}
                           onClick={async () => {
                             const targetOrderId = matchedRecoverableOrder?.id ?? job.id;

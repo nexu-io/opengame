@@ -20,7 +20,7 @@ import {
   findCurrentModelForNode,
   resolveNodeModeSwitchPatch,
 } from '@/components/canvas/nodeModeSelection';
-import { isSettledTransferPendingJob } from '@/api/cloudJobs';
+import { getJobCloudMeta, isSettledTransferPendingJob } from '@/api/cloudJobs';
 import { pendingOrderNotice, videoOrders } from '@/i18n/video-orders';
 import {
   detectAspectRatioMismatch,
@@ -137,6 +137,7 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     && j.nodeId === id
     && !j.finishedAt
     && j.status === 'running'));
+  const activeNodeJobMeta = activeNodeJob ? getJobCloudMeta(activeNodeJob) : undefined;
   const settledTransferPending = isSettledTransferPendingJob(activeNodeJob);
   const order = useAppStore(s => s.getActiveProject()?.videoOrders?.findLast(o =>
     o.canvasId === s.activeCanvasId && o.nodeId === id &&
@@ -380,8 +381,8 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                 ? pendingOrderNotice(copy, order.waitTimedOut)
                 : copy.ready}
           </div>
-          {(order?.taskId || activeNodeJob?.upstreamTaskId) && (
-            <div className="otv-muted">{order?.taskId || activeNodeJob?.upstreamTaskId}</div>
+          {(order?.taskId || activeNodeJobMeta?.upstreamTaskId) && (
+            <div className="otv-muted">{order?.taskId || activeNodeJobMeta?.upstreamTaskId}</div>
           )}
           {order?.supersededBy && <div className="otv-muted">{copy.superseded}</div>}
           <Button type="button" size="sm" variant="secondary" disabled={checking}

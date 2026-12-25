@@ -194,11 +194,15 @@ function mergeTwoJobVersions(
     errorCode:
       incoming.status === 'error'
         ? (nextMeta.errorCode ?? prevMeta.errorCode)
-        : undefined,
+        : incoming.status === 'running'
+          ? (nextMeta.errorCode !== undefined ? nextMeta.errorCode : (nextMeta.cloudStatus ? undefined : prevMeta.errorCode))
+          : undefined,
     errorMessage:
       incoming.status === 'error'
         ? (nextMeta.errorMessage ?? prevMeta.errorMessage)
-        : undefined,
+        : incoming.status === 'running'
+          ? (nextMeta.errorMessage !== undefined ? nextMeta.errorMessage : (nextMeta.cloudStatus ? undefined : prevMeta.errorMessage))
+          : undefined,
     upstreamTaskId: nextMeta.upstreamTaskId ?? prevMeta.upstreamTaskId,
     upstreamStatus: nextMeta.upstreamStatus ?? prevMeta.upstreamStatus,
     cancellable: isTerminal ? false : incoming.cancellable,

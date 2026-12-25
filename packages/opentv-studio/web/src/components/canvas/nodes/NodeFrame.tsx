@@ -2,6 +2,7 @@ import { cloudErrorCode, failureMessage, nodeActionCode, nodeKey } from '@/store
 import { quoteSpecCode } from '@shared/quote-spec';
 import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
+import { isSettledTransferPendingJob } from '@/api/cloudJobs';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
@@ -181,7 +182,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     [nodeSnapshot, activeProjectId, activeCanvas?.id, jobs, locale, workspaceReadOnly],
   );
 
-  const isActive = nodeTaskState.effectiveStatus === 'running';
+  const isSettledTransferPending = isSettledTransferPendingJob(nodeTaskState.activeJob);
+  const isActive = nodeTaskState.effectiveStatus === 'running' && !isSettledTransferPending;
   const isQueued = nodeTaskState.effectiveStatus === 'queued';
   const isBusy = isActive || isQueued;
   const isUploading = data.uploadState === 'uploading';

@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { Pool } from 'pg';
+import { SETTLED_MEDIA_PERSIST_FAILED } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import type { Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { browserCanvas } from '../../failure-response.ts';
@@ -18,6 +19,7 @@ type VideoOrderRow = {
   modality: string | null;
   orderStatus: string;
   jobStatus: string;
+  jobErrorCode?: string | null;
 };
 
 /**
@@ -56,7 +58,8 @@ export async function recoverCloudVideoOrder(
             o.request_body_sha256 AS "requestBodySha256",
             o.task_id AS "taskId",
             o.modality, o.status AS "orderStatus",
-            j.status AS "jobStatus"
+            j.status AS "jobStatus",
+            j.error_code AS "jobErrorCode"
      FROM tv_video_orders o
      JOIN tv_jobs j USING (workspace_id, job_id)
      JOIN tv_dag_runs r USING (workspace_id, run_id)
@@ -177,8 +180,10 @@ export async function recoverCloudVideoOrder(
     }
   }
 
+  const isSettledTransfer = row.jobErrorCode === SETTLED_MEDIA_PERSIST_FAILED;
   return c.json({
     status: row.orderStatus,
     waitTimedOut: row.orderStatus === 'submitting' ? 'needs_reconciliation' : false,
+    ...(isSettledTransfer ? { recovering: true, settled: true } : {}),
   });
 }

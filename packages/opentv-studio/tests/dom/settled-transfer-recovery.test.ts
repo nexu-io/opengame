@@ -2,7 +2,22 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Popover } from 'open-design-ui/popover';
+
+vi.mock('@xyflow/react', () => ({
+  Handle: () => null,
+  Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
+  useStore: (selector: (s: Record<string, unknown>) => unknown) =>
+    selector({
+      transform: [0, 0, 1],
+      edges: [],
+      connection: { inProgress: false },
+      nodeLookup: new Map(),
+    }),
+  useUpdateNodeInternals: () => () => {},
+}));
+
 import { SETTLED_MEDIA_PERSIST_FAILED, type TaskQueueJob } from '../../web/src/api/cloudJobs';
+import { NodeFrame } from '../../web/src/components/canvas/nodes/NodeFrame';
 import { TaskQueuePopover } from '../../web/src/components/chrome/TaskQueuePopover';
 import { projectCanvasTaskState } from '../../web/src/store/taskQueueEngine';
 import { initializeStore, useAppStore } from '../../web/src/store/useAppStore';
@@ -114,6 +129,7 @@ it('OPEND-9130: TaskQueuePopover distinguishes settled transfer failure from run
 
   const recoverBtn = container.querySelector<HTMLButtonElement>('[data-testid="recover-video-order"]');
   expect(recoverBtn).not.toBeNull();
+  expect(container.querySelectorAll('[data-testid="recover-video-order"]').length).toBe(1);
   expect(recoverBtn?.textContent).toContain('取回原视频');
   await act(async () => { recoverBtn!.click(); });
   expect(recoverSpy).toHaveBeenCalledWith('order-settled-1', 'c1');
@@ -174,4 +190,53 @@ it('OPEND-9130: TaskQueuePopover exposes inline recover action in cloud mode eve
   expect(recoverBtn).not.toBeNull();
   await act(async () => { recoverBtn!.click(); });
   expect(recoverSpy).toHaveBeenCalledWith('job-cloud-settled-2', 'c1');
+});
+
+it('OPEND-9130: NodeFrame suppresses NodeGenerationOverlay when active job is settled transfer pending so recovery UI stays unobstructed', () => {
+  const normalRunningJob: TaskQueueJob = {
+    id: 'job-normal-running-1',
+    projectId: 'p1',
+    canvasId: 'c1',
+    nodeId: 'vid-1',
+    kind: 'node',
+    status: 'running',
+    cloudStatus: 'running',
+    progress: 10,
+    startedAt: '2026-12-25T04:00:00.000Z',
+    cancellable: true,
+  };
+  useAppStore.setState({
+    activeProjectId: 'p1',
+    activeCanvasId: 'c1',
+    canvases: { 'p1:c1': baseCanvas },
+    jobs: [normalRunningJob],
+  });
+  act(() => {
+    root.render(
+      createElement(
+        NodeFrame,
+        {
+          id: 'vid-1',
+          nodeType: 'video',
+          data: baseCanvas.nodes[0].data,
+          selected: false,
+        },
+        createElement('button', { type: 'button', 'data-testid': 'check-video-task' }, '取回原视频'),
+      ),
+    );
+  });
+  expect(container.querySelector('[data-testid="node-gen-overlay-vid-1"]')).not.toBeNull();
+
+  const settledJob: TaskQueueJob = {
+    ...normalRunningJob,
+    id: 'job-settled-node-1',
+    errorCode: SETTLED_MEDIA_PERSIST_FAILED,
+    upstreamTaskId: 'vwt_settled_1',
+    progress: 1,
+  };
+  act(() => {
+    useAppStore.setState({ jobs: [settledJob] });
+  });
+  expect(container.querySelector('[data-testid="node-gen-overlay-vid-1"]')).toBeNull();
+  expect(container.querySelector('[data-testid="check-video-task"]')).not.toBeNull();
 });

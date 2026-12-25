@@ -843,6 +843,7 @@ async function finish(
           [order.idempotency_key, task],
         );
       });
+      await services.bus.release(ws, job);
       if (services.bus?.client && typeof services.bus.client.publish === 'function') {
         await publishJobSnapshots(db, services.bus.client, ws, [job]).catch(() => {});
       }
