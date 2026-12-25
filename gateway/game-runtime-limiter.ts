@@ -214,9 +214,9 @@ export function validateGameLogicInSandbox(logic: string, multiplayer: boolean):
   try {
     const runtime = new GameRuntime(logic, 'validation', { totalBudgetMs: 1000 });
     try {
-      const players = multiplayer
-        ? ['one', 'two']
-        : Array.from({ length: Math.max(1, runtime.meta.minPlayers) }, (_, i) => 'player-' + (i + 1));
+      const count = Math.min(runtime.meta.maxPlayers, Math.max(runtime.meta.minPlayers, multiplayer ? 2 : 1));
+      const players = Array.from({ length: count }, (_, i) =>
+        multiplayer && i < 2 ? ['one', 'two'][i] : 'player-' + (i + 1));
       runtime.setup(players);
       for (let tick = 0; tick < 50; tick++) {
         runtime.tick(tick);
