@@ -1,3 +1,4 @@
+import { generationThumbnails } from './generation-thumbnails.ts';
 import { generationFailureCode, persistedGenerationRejection, type TerminalMediaJobError } from './media-job-failure.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -8,14 +9,14 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { and, eq } from 'drizzle-orm';
 import { MAX_MEDIA_BYTES, ProviderError, mediaType } from '../../gateway/network.ts';
-import { DEFAULT_GALLERY_THUMBNAIL_SPEC, type AssetReference } from '../../shared/asset-library.ts';
+import type { AssetReference } from '../../shared/asset-library.ts';
 import type { Model } from '../../shared/gateway.ts';
 import { normalizeClientApp, normalizeStudio, normalizeWorkType, normalizeWorkspaceType, sanitizeV2EntityId, sanitizeV2UpstreamErrorCode } from '../../tracking/v2/contract.ts';
 import type { V2FailureCategory, V2GenerationFailureCode, V2GenerationFailureStage, V2Modality } from '../../tracking/v2/enums.ts';
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import { clearMediaBalanceCircuit, tripMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { extractInvalidInputTrackingFields } from '../services/media-preflight-guidance.ts';
-import { CloudError, isCloudError } from '../contracts/errors.ts';
+import { CloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import { readRetrySaveRequestId, type MediaGenerateJobName, type MediaGeneratePayloadMap } from '../contracts/jobs.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -28,7 +29,7 @@ import { assets, assetVersions, type AssetModality } from '../db/schema/blobs-as
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { cancelChannel, jobChannel, type RedisEventBus } from '../infra/redis.ts';
-import { thumbnailKey, workspaceBlobKey } from '../infra/storage.ts';
+import { workspaceBlobKey } from '../infra/storage.ts';
 import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
 import { GatewayError } from '../services/model-gateway.ts';
 import {
@@ -193,22 +194,6 @@ export interface MediaGenerateDeps {
 }
 const defaultProcessDownloadSemaphore = createMediaDownloadSemaphore(DEFAULT_MEDIA_DOWNLOAD_CONCURRENCY);
 const MAX_TRANSIENT_POLL_ERRORS = 5;
-async function writeGeneratedThumbnail(
-  storage: StoragePort,
-  key: string,
-  bytes: Buffer,
-  contentType: string,
-): Promise<void> {
-  try {
-    await storage.putObject(key, bytes, contentType, bytes.byteLength);
-  } catch (error) {
-    if (isCloudError(error)) throw error;
-    throw new CloudError('STORAGE_ERROR', 'Could not store the generated media thumbnail', {
-      status: 503,
-      cause: error,
-    });
-  }
-}
 function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileStore {
   if (!deps.library) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'Library files need Shelf, which is not configured for this worker', {
@@ -1084,12 +1069,16 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       });
     }
 
+    // Shelf keys both the path and the write receipt by version. A rejected claim may still
+    // be deleting its files when another claim commits, so only reuse IDs within that claim.
+    const versionSeed = deps.libraryQuotaHardBlockEnabled ? claimToken : jobId;
     const placements = outputs.map((_item, index) => ({
       assetId: index === 0 && spec.assetId ? spec.assetId : deterministicUuid(`${jobId}:asset:${index}`),
-      versionId: deterministicUuid(`${jobId}:version:${index}`),
+      versionId: deterministicUuid(`${versionSeed}:version:${index}`),
     }));
     const preparedOutputs: Array<{ sha256: string; sizeBytes: number; probed: ProbedMediaInfo }> = [];
     const locations: LibraryFileLocation[] = [];
+    const thumbnails = generationThumbnails(deps, workspaceId);
     let resolvedLibrary: LibraryFileStore | null = null;
 
     await downloadSemaphore.run(async () => {
@@ -1117,21 +1106,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         const probed = await probeFn(localPath, spec.modality);
         const normalized = await normalizeSdrPngFileIfApplicable(localPath, probed.mimeType, written.sha256);
         const sha256 = normalized.sha256;
-        const thumbBuf = await thumbFn(localPath, probed, { width: 320 }).catch(() => /* fail-open: optional thumbnail */ null);
-        if (thumbBuf && thumbBuf.byteLength > 0) {
-          await writeGeneratedThumbnail(deps.storage, thumbnailKey(workspaceId, sha256, 'w320'), thumbBuf, 'image/jpeg');
-        }
-        if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
-          const galleryThumbBuf = await thumbFn(localPath, probed, { width: 640, format: 'webp' }).catch(() => /* fail-open: optional thumbnail */ null);
-          if (galleryThumbBuf && galleryThumbBuf.byteLength > 0) {
-            await writeGeneratedThumbnail(
-              deps.storage,
-              thumbnailKey(workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC),
-              galleryThumbBuf,
-              'image/webp',
-            );
-          }
-        }
+        await thumbnails.prepare(localPath, sha256, probed, thumbFn);
         downloadedFiles.push({ localPath, sha256, sizeBytes: normalized.sizeBytes, probed });
       }
 
@@ -1173,6 +1148,13 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       ...(r.role ? { role: r.role } : {}),
     }));
 
+    const removeOutputs = async () => {
+      for (const [index, location] of locations.entries()) {
+        await library.remove(workspaceId, location, placements[index].versionId).catch(() => {
+          if (deps.libraryQuotaHardBlockEnabled) deps.logger.warn('Failed to remove uncommitted generation output', { jobId, index });
+        });
+      }
+    };
     const committedResult: {
       cancelled: boolean;
       libraryAssets: Array<{ assetId: string; versionId: string; sha256: string }>;
@@ -1302,18 +1284,20 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       await settleGenerationReservation(tx, 'committed');
 
       return { cancelled: false, libraryAssets };
+    }).catch(async (error) => {
+      if (deps.libraryQuotaHardBlockEnabled && error instanceof CloudError && error.code === 'LIBRARY_QUOTA_EXCEEDED') await removeOutputs();
+      throw error;
     });
 
     if (committedResult.cancelled) {
       await settleGenerationReservation(deps.db, 'released');
-      for (const [index, location] of locations.entries()) {
-        await library.remove(workspaceId, location, placements[index].versionId).catch(() => {});
-      }
+      await removeOutputs();
       await publishProgress('cancelled', 'cancelled', 0);
       emitMediaResult('cancelled', 0);
       return { jobId, state: 'cancelled' };
     }
 
+    await thumbnails.publish(jobId);
     const finalPayload = { remoteId, libraryAssets: committedResult.libraryAssets };
     await clearMediaBalanceCircuit(workspaceId, { redis: deps.balanceCircuitRedis });
     await publishProgress('completed', 'completed', 100, { resultJson: finalPayload });

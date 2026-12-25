@@ -1239,28 +1239,20 @@ async function promoteFileToLibraryOrProject(
     const library = requireLibrary(deps);
     if (params.enforceLibraryQuotaAtCommit && deps.libraryQuotaHardBlockEnabled) {
       const allowed = await refreshLibraryCopyReservationLocked(
-        deps.db,
-        params.workspaceId,
-        params.jobId,
-        sizeBytes,
-        deps.libraryQuotaReservationTtlSec,
-        params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes,
-        true,
-        deps.libraryQuotaFailOpen,
+        deps.db, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec,
+        params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes, true, deps.libraryQuotaFailOpen,
       );
       if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
     }
     libraryLocation = await commitLocalFileToLibrary({
-      library,
-      workspaceId: params.workspaceId,
-      assetId: libraryAssetId!,
-      versionId: libraryVersionId!,
-      filename: `media.${probed.extension}`,
-      filePath: params.filePath,
-      sha256,
-      sizeBytes,
-      contentType: mimeType,
+      library, workspaceId: params.workspaceId, assetId: libraryAssetId!, versionId: libraryVersionId!,
+      filename: `media.${probed.extension}`, filePath: params.filePath, sha256, sizeBytes, contentType: mimeType,
     });
+    if (deps.libraryQuotaHardBlockEnabled && params.uploadId) {
+      params.enforceLibraryQuotaAtCommit = true;
+      params.commitQuotaLimitBytes = deps.libraryQuotaLimitBytes ?? deps.libraryQuota?.settings.workspaceOverrides[params.workspaceId.toLowerCase()]
+        ?? await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, params.workspaceId);
+    }
   } else {
     await uploadCasBlobs();
   }
@@ -1607,7 +1599,11 @@ async function promoteFileToLibraryOrProject(
           });
         }
 
-        if (params.enforceLibraryQuotaAtCommit === true) await enforceLibraryQuotaAtCommit(tx, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec, params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
+        if (params.enforceLibraryQuotaAtCommit === true) await enforceLibraryQuotaAtCommit(
+          tx, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec,
+          params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen,
+          params.uploadId ? { id: params.uploadId, versionId: libraryVersionId } : undefined,
+        );
 
         let assetId = params.targetAssetId;
         if (assetId) {
@@ -1728,8 +1724,9 @@ async function promoteFileToLibraryOrProject(
       };
     }),
   ).catch(async (error: unknown) => {
-    // fail-open: remove a partially written Shelf object before propagating the database error.
     if (toLibrary && libraryLocation && libraryVersionId && isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+      // A replacement upload worker may have already committed this same deterministic path.
+      if (params.uploadId && params.enforceLibraryQuotaAtCommit) throw error;
       await requireLibrary(deps).remove(params.workspaceId, libraryLocation, libraryVersionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
     }
     throw error;
