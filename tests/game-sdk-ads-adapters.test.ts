@@ -297,6 +297,87 @@ test('MiniGameAdapter completes load().then(show) retry even when non-1004 onErr
   assert.equal(fakeAd.showCalls, 2);
 });
 
+test('MiniGameAdapter keeps awaiting_stale_close when retry show() resolves after timeout', async () => {
+  const fakeAd = createFakeMiniGameRewardedAd();
+  let attempt = 0;
+  let resolveRetryShow: (() => void) | undefined;
+  fakeAd.setShowBehavior(() => {
+    attempt += 1;
+    if (attempt === 1) return Promise.reject({ errCode: 1002, errMsg: 'not ready' });
+    if (attempt === 2) return new Promise<void>((r) => { resolveRetryShow = r; });
+    return Promise.resolve();
+  });
+  const wx: MiniGameHostApi = {
+    createRewardedVideoAd: () => fakeAd.instance,
+  };
+  const adapter = createMiniGameAdAdapter({
+    platform: 'wechat',
+    hostApi: wx,
+    units: { revive: 'adunit-retry-stale-1' },
+  });
+  const bridge = createGameBridge().use(
+    createAdsModule({ adapter, loadTimeoutMs: 20, maxShowTimeoutMs: 80 }),
+  );
+
+  const timedOut = await bridge.ads.showRewarded('revive');
+  assert.deepEqual(timedOut, { ok: false, rewarded: false, status: 'error', provider: 'wechat', code: 'AD_TIMEOUT' });
+
+  // Retry show() finally opens native video after timeout.
+  resolveRetryShow?.();
+  await new Promise((r) => setTimeout(r, 5));
+
+  // Flight 2 must be blocked with AWAITING_CLOSE rather than receiving Flight 1's stale onClose.
+  const blocked = await bridge.ads.showRewarded('revive');
+  assert.deepEqual(blocked, { ok: false, rewarded: false, status: 'busy', provider: 'wechat', code: 'AWAITING_CLOSE' });
+  assert.equal(fakeAd.showCalls, 2);
+
+  // Draining stale onClose allows Flight 3 to succeed normally.
+  fakeAd.emitClose({ isEnded: true });
+  const flight3 = bridge.ads.showRewarded('revive');
+  await new Promise((r) => setTimeout(r, 5));
+  fakeAd.emitClose({ isEnded: true });
+  assert.deepEqual(await flight3, { ok: true, rewarded: true, status: 'rewarded', provider: 'wechat' });
+});
+
+test('MiniGameAdapter does not clobber a new showing flight when a timed-out load() settles late', async () => {
+  const fakeAd = createFakeMiniGameRewardedAd();
+  let showAttempt = 0;
+  let resolveSlowLoad: (() => void) | undefined;
+  fakeAd.setShowBehavior(() => {
+    showAttempt += 1;
+    if (showAttempt === 1) return Promise.reject({ errCode: 1002, errMsg: 'not ready' });
+    return Promise.resolve();
+  });
+  fakeAd.setLoadBehavior(() => new Promise<void>((r) => { resolveSlowLoad = r; }));
+
+  const wx: MiniGameHostApi = {
+    createRewardedVideoAd: () => fakeAd.instance,
+  };
+  const adapter = createMiniGameAdAdapter({
+    platform: 'wechat',
+    hostApi: wx,
+    units: { revive: 'adunit-load-stale-1' },
+  });
+  const bridge = createGameBridge().use(
+    createAdsModule({ adapter, loadTimeoutMs: 20, maxShowTimeoutMs: 80 }),
+  );
+
+  // Flight 1 fails initial show() and times out while load() is still pending.
+  const timedOut = await bridge.ads.showRewarded('revive');
+  assert.deepEqual(timedOut, { ok: false, rewarded: false, status: 'error', provider: 'wechat', code: 'AD_TIMEOUT' });
+
+  // Flight 2 starts cleanly and opens the native ad.
+  const flight2 = bridge.ads.showRewarded('revive');
+  await new Promise((r) => setTimeout(r, 5));
+
+  // Flight 1's stale load() now resolves; it must NOT overwrite Flight 2's showing phase.
+  resolveSlowLoad?.();
+  await new Promise((r) => setTimeout(r, 5));
+
+  fakeAd.emitClose({ isEnded: true });
+  assert.deepEqual(await flight2, { ok: true, rewarded: true, status: 'rewarded', provider: 'wechat' });
+});
+
 test('MiniGameAdapter attaches banner onError and enforces 1004 backoff on showBanner', async () => {
   let clock = 10_000;
   let showCalls = 0;
