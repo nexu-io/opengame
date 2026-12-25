@@ -997,6 +997,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       clearAttemptCookies(headers);
       if (popup && hosted.accepts(popupAttemptId)) {
         const ready = await hosted.record(popupAttemptId, membership.user.id);
+        if (!silentSignIn) {
+          recordAuthLoginAttempt({
+            flow: 'oidc',
+            outcome: ready ? 'ok' : 'error',
+            ...(ready ? {} : { failureCode: attempt.reason || 'session_write_failed', httpStatus: 500 }),
+            synthetic: isTrustedSynthetic(c),
+          });
+        }
         return renderAuthPopupCallbackResponse({
           status: ready ? 'success' : 'error', attemptId: popupAttemptId, switchScript: clearSwitch,
           targetOrigin: canonicalAppOrigin, returnTo, headers,

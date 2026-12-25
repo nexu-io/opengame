@@ -594,10 +594,8 @@ export function syncHostedActiveWorkspace(activeWorkspace: CloudWorkspaceSummary
         }
       : {}),
   };
-  setPrivateSwrIdentity({
-    userId: updated.userId ?? updated.user?.email ?? 'signed-in',
-    workspaceId: activeWorkspace.id,
-  });
+  const identity = privateAccountIdentity(updated);
+  if (identity) setPrivateSwrIdentity(identity);
   publishHostedAccount(updated);
 }
 
