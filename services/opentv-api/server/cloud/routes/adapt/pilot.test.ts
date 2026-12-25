@@ -13,6 +13,7 @@ import { MAX_INTERNAL_ASSET_INGEST_BYTES } from '../projects/bind-asset.ts';
 import { router } from '../projects/common.ts';
 import { stores } from '../assets/media.ts';
 import { generation } from '../generation/index.ts';
+import { ADAPT_WORKER_INTERRUPTED } from '../../adapt-errors.ts';
 import { CloudShutdownRegistry, createCloudShutdown } from '../../shutdown.ts';
 import { recoverJob, sweepStaleJobs } from './stale.ts';
 import { adaptProcessor, services } from './worker.ts';
@@ -67,11 +68,15 @@ function setup(platform = false) {
     if (sql.includes('FROM tv_workspace_blobs')) return { rowCount: blobs.has(id) ? 1 : 0 };
     if (sql.includes('INSERT INTO tv_jobs')) jobs.set(id, { status: 'queued', node_id: args[2], member: args[3] });
     const job = jobs.get(id);
+    if (sql.includes('SELECT j.workspace_id,j.job_id FROM tv_jobs j')) {
+      return { rows: [...jobs].filter(([, value]) => ['running', 'queued', 'cancelling'].includes(value.status))
+        .map(([job_id]) => ({ workspace_id: 'ws', job_id })) };
+    }
     if (sql.includes('UPDATE tv_jobs j SET')) {
       const stale = jobs.get(args[4])!;
       if (!['running', 'queued', 'cancelling'].includes(stale.status)) return { rows: [] };
       if (stale.status === 'cancelling') stale.status = 'cancelled';
-      else Object.assign(stale, { status: 'failed', error_code: 'ADAPT_ANALYSIS_FAILED' });
+      else Object.assign(stale, { status: 'failed', error_code: ADAPT_WORKER_INTERRUPTED });
       return { rows: [{ ...stale, run_id: args[4] }] };
     }
     if (sql.includes('j.heartbeat_at AS "heartbeatAt"')) {
@@ -651,7 +656,7 @@ for (const zombie of [
     const retry = await post('draft_script', input);
     assert.equal(retry.status, 202);
     assert.notEqual((await retry.json()).jobId, draft.jobId);
-    assert.equal(jobs.get(draft.jobId)?.error_code, 'ADAPT_ANALYSIS_FAILED');
+    assert.equal(jobs.get(draft.jobId)?.error_code, ADAPT_WORKER_INTERRUPTED);
     assert.equal(tickets.length, 4);
   });
 
@@ -695,23 +700,46 @@ it('resumes long-running jobs with fresh heartbeats and cancels abandoned cancel
   assert.equal((await (await post('status', first)).json()).status, 'cancelled');
 });
 
-it('deduplicates ordinary same-turn ADAPT_ANALYSIS_FAILED without double-billing while allowing new-turn retry', async () => {
-  const { db, post, tickets, complete } = setup();
+it('deduplicates ordinary same-turn ADAPT_ANALYSIS_FAILED while replacing drain-interrupted and background-swept jobs', async () => {
+  const { db, post, jobs, tickets, complete } = setup();
   const { analysisId, runId } = await (await post('analyze', { storyText: 'The lighthouse' })).json();
   await complete(tickets[0], { suggestions: [] });
   const input = { analysisId, runId, targetDurationSec: 30 };
+
+  // 1. Ordinary model failure (ADAPT_ANALYSIS_FAILED): same-turn resumes without double-billing; new turn retries.
   const first = await (await post('draft_script', input)).json();
   await failed(db, tickets[1], 'ADAPT_ANALYSIS_FAILED');
-  const sameTurn = await post('draft_script', input);
-  assert.equal(sameTurn.status, 200);
-  const sameTurnBody = await sameTurn.json();
+  const sameTurnOrdinary = await post('draft_script', input);
+  assert.equal(sameTurnOrdinary.status, 200);
+  const sameTurnBody = await sameTurnOrdinary.json();
   assert.equal(sameTurnBody.jobId, first.jobId);
   assert.equal(sameTurnBody.status, 'failed');
+  assert.equal(sameTurnBody.errorCode, 'ADAPT_ANALYSIS_FAILED');
   assert.equal(tickets.length, 2);
-  const nextTurn = await post('draft_script', input, onRetry);
-  assert.equal(nextTurn.status, 202);
-  assert.notEqual((await nextTurn.json()).jobId, first.jobId);
-  assert.equal(tickets.length, 3);
+
+  // 2. Shutdown-drain interruption (persists ADAPT_WORKER_INTERRUPTED): same-turn retry reserves a replacement,
+  //    while status API maps the internal code to public ADAPT_ANALYSIS_FAILED.
+  const second = await (await post('draft_script', input, onRetry)).json();
+  assert.notEqual(second.jobId, first.jobId);
+  await failed(db, tickets[2], ADAPT_WORKER_INTERRUPTED);
+  const drainedStatus = await (await post('status', second, onRetry)).json();
+  assert.equal(drainedStatus.status, 'failed');
+  assert.equal(drainedStatus.errorCode, 'ADAPT_ANALYSIS_FAILED');
+  const sameTurnAfterDrain = await post('draft_script', input, onRetry);
+  assert.equal(sameTurnAfterDrain.status, 202);
+  const third = await sameTurnAfterDrain.json();
+  assert.notEqual(third.jobId, second.jobId);
+  assert.equal(tickets.length, 4);
+
+  // 3. Background 30s sweeper already reaped stale job before retry arrives: same-turn retry still reserves a replacement.
+  Object.assign(jobs.get(third.jobId)!, { status: 'running', heartbeat_at: missed, created_at: missed });
+  await sweepStaleJobs(db, {});
+  assert.equal(jobs.get(third.jobId)?.status, 'failed');
+  assert.equal(jobs.get(third.jobId)?.error_code, ADAPT_WORKER_INTERRUPTED);
+  const sameTurnAfterSweep = await post('draft_script', input, onRetry);
+  assert.equal(sameTurnAfterSweep.status, 202);
+  assert.notEqual((await sameTurnAfterSweep.json()).jobId, third.jobId);
+  assert.equal(tickets.length, 5);
 });
 
 for (const timeout of [false, true]) {
@@ -759,7 +787,7 @@ for (const timeout of [false, true]) {
     handlers.generate = (...args) => generation = generate(...args);
     const processor = adaptProcessor(db, handlers);
     const work = processor.run(ticket, 1);
-    const done = timeout ? assert.rejects(work, { message: 'ADAPT_ANALYSIS_FAILED' }) : work;
+    const done = timeout ? assert.rejects(work, { message: ADAPT_WORKER_INTERRUPTED }) : work;
     await started.promise;
     const registry = new CloudShutdownRegistry();
     registry.register('workers', ms => processor.drain({
@@ -782,9 +810,9 @@ for (const timeout of [false, true]) {
     await closing;
     await done;
     if (timeout) {
-      await assert.rejects(generation!, { message: 'ADAPT_ANALYSIS_FAILED' });
+      await assert.rejects(generation!, { message: ADAPT_WORKER_INTERRUPTED });
       assert.equal(calls, 1);
-      assert.equal(job.error_code, 'ADAPT_ANALYSIS_FAILED');
+      assert.equal(job.error_code, ADAPT_WORKER_INTERRUPTED);
       assert.ok(!order.includes('MODEL_TIMEOUT'));
       assert.deepEqual(order.filter(s => s !== 'ADAPT_ANALYSIS_FAILED'),
         ['close', 'abort', 'publish:failed', 'force', 'redis:failed', 'db.end']);
@@ -833,5 +861,5 @@ it('rechecks the heartbeat under the PostgreSQL write lock and publishes a singl
       snapshots.push(...rows);
     } };
     await Promise.all([sweepStaleJobs(db, options), recoverJob(db, 'ws', jobId, stale, options)]);
-    assert.deepEqual(snapshots, [{ status: 'failed', error_code: 'ADAPT_ANALYSIS_FAILED', dag: 'failed', adapt: 'failed' }]);
+    assert.deepEqual(snapshots, [{ status: 'failed', error_code: ADAPT_WORKER_INTERRUPTED, dag: 'failed', adapt: 'failed' }]);
   });

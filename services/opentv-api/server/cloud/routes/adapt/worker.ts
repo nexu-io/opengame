@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { standaloneApiPrefix } from '../../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { READER } from '../../../remake/episode-video.ts';
-import { adaptErrorKey, tryHint } from '../../adapt-errors.ts';
+import { ADAPT_WORKER_INTERRUPTED, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { sweepStaleJobs } from './stale.ts';
 import { amr } from '../../auth/amr.ts';
 import { redis } from '../../runtime.ts';
@@ -228,7 +228,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       }
       return await response.json();
     } catch (error) {
-      if (jobSignal?.aborted) throw new Error('ADAPT_ANALYSIS_FAILED');
+      if (jobSignal?.aborted) throw new Error(ADAPT_WORKER_INTERRUPTED);
       if (link && (timeoutSignal.aborted || (error instanceof Error && error.name === 'TimeoutError'))) {
         throw new Error('MODEL_TIMEOUT');
       }
@@ -477,7 +477,7 @@ export function adaptProcessor(db: Pool, handlers: Services) {
   const active = new Map<string, { ticket: Ticket; abort: AbortController; done: Promise<void> }>();
   let interrupted = false;
   function fail(ticket: Ticket) {
-    return failed(db, ticket, 'ADAPT_ANALYSIS_FAILED', undefined, handlers.publishFailure);
+    return failed(db, ticket, ADAPT_WORKER_INTERRUPTED, undefined, handlers.publishFailure);
   }
   function run(ticket: Ticket, attemptsStarted: number) {
     const abort = new AbortController();
@@ -493,7 +493,7 @@ export function adaptProcessor(db: Pool, handlers: Services) {
     if (await within(worker.close(), ms)) return;
     interrupted = true;
     const entries = [...active.values()];
-    for (const entry of entries) entry.abort.abort(new Error('ADAPT_ANALYSIS_FAILED'));
+    for (const entry of entries) entry.abort.abort(new Error(ADAPT_WORKER_INTERRUPTED));
     let settled = true;
     try {
       let failureResults: PromiseSettledResult<void>[] | undefined;

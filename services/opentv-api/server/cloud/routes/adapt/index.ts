@@ -1,3 +1,4 @@
+import { ADAPT_WORKER_INTERRUPTED } from '../../adapt-errors.ts';
 import type { CloudShutdownRegistry } from '../../shutdown.ts';
 import { projectMediaUrl } from '../../public-site.ts';
 import { randomUUID } from 'node:crypto';
@@ -334,7 +335,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
             (!input.runId || entry.runId === input.runId));
           if (prior) {
             const job = await currentJob(prior.jobId);
-            const interrupted = job?.recovered === true && job.status === 'failed';
+            const interrupted = job?.status === 'failed' && job.error_code === ADAPT_WORKER_INTERRUPTED;
             interruptedRun = interrupted && prior.runId === runId && (!pending || pending.jobId === prior.jobId);
             if (job && (['queued','running','cancelling'].includes(job.status) ||
               (prior.turnHash === signature.turnHash && !interrupted))) {

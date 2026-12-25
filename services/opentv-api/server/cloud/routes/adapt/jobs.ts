@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
+import { ADAPT_WORKER_INTERRUPTED, adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { register, type Output } from '../../workers/media/db.ts';
@@ -72,7 +72,7 @@ async function releasePilotGrant(tx: PoolClient, ticket: Ticket) {
 
 export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string, publish?: Services['publishFailure']) {
   const { workspaceId: ws, jobId, runId, analysisId } = ticket;
-  const safeCode = adaptErrorCode(errorCode) ?? null;
+  const safeCode = errorCode === ADAPT_WORKER_INTERRUPTED ? ADAPT_WORKER_INTERRUPTED : (adaptErrorCode(errorCode) ?? null);
   const diagnostic = safeCode && detail && ticket.kind === 'adapt_analyze'
     ? parseMediaFailure(safeCode + '|' + detail).detail : undefined;
   const committed = await transaction(db, async tx => {
@@ -304,15 +304,18 @@ export async function execute(db: Pool, ticket: Ticket, services: Services, sign
   } catch (error) {
     // Publish before committing 'failed' so even the first terminal poll can read it,
     // and persist the safe code durably in tv_jobs.error_code so it survives Redis misses/TTL (OPEND-8515).
-    const code = signal?.aborted ? 'ADAPT_ANALYSIS_FAILED' : adaptErrorCode(error instanceof Error ? error.message : undefined);
+    const rawMessage = error instanceof Error ? error.message : undefined;
+    const interrupted = Boolean(signal?.aborted || rawMessage === ADAPT_WORKER_INTERRUPTED);
+    const code = interrupted ? ADAPT_WORKER_INTERRUPTED : adaptErrorCode(rawMessage);
+    const publicCode = adaptErrorCode(code);
     console.error('[opentv-adapt-job-failed]', {
       jobId,
       kind,
       errorName: error instanceof Error ? error.name : typeof error,
-      safeCode: code ?? null,
+      safeCode: publicCode ?? null,
     });
     const record = services.recordFailure;
-    if (code && record) await tryHint(() => record(adaptErrorKey(ws, jobId), code));
+    if (publicCode && record) await tryHint(() => record(adaptErrorKey(ws, jobId), publicCode));
     await failed(db, ticket, code, downloadDetail, services.publishFailure);
     throw error;
   } finally {

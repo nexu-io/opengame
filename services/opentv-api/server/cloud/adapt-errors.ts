@@ -62,8 +62,15 @@ const ADAPT_FAILURE_MESSAGES = new Set([
   'Invalid suggestions',
 ]);
 
+// Internal durable marker persisted in tv_jobs.error_code when an adapt job is
+// interrupted by shutdown drain, BullMQ lock loss, or stale-job recovery.
+// Always mapped to public ADAPT_ANALYSIS_FAILED on API/SSE responses so same-turn
+// Pilot dedup can distinguish worker interruptions from ordinary model failures.
+export const ADAPT_WORKER_INTERRUPTED = 'ADAPT_WORKER_INTERRUPTED';
+
 export function adaptErrorCode(value: unknown) {
   if (typeof value !== 'string') return undefined;
+  if (value === ADAPT_WORKER_INTERRUPTED) return 'ADAPT_ANALYSIS_FAILED';
   if (value === 'Adapt output truncated' || value === 'ADAPT_OUTPUT_TRUNCATED') return 'ADAPT_OUTPUT_TRUNCATED';
   if (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || value === 'ADAPT_ANALYSIS_FAILED' ||
       value === 'ADAPT_DIALOGUE_TIMING_CONFLICT' || value === 'ADAPT_TARGET_DURATION_UNSUPPORTED' || value === 'ADAPT_TARGET_DURATION_MISMATCH' ||

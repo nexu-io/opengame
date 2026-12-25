@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { tryHint } from '../../adapt-errors.ts';
+import { ADAPT_WORKER_INTERRUPTED, tryHint } from '../../adapt-errors.ts';
 import { transaction } from '../projects/common.ts';
 import { failQueuedRuns } from './store.ts';
 
@@ -62,7 +62,7 @@ async function reap(tx: PoolClient, ws: string, id: string, options: RecoveryOpt
     WHERE j.workspace_id=$1 AND j.job_id=$2 AND r.project_id='adapt-studio' FOR UPDATE OF r`, [ws, id]);
   const { rows: [job] } = await tx.query<Terminal>(`UPDATE tv_jobs j SET
     status=CASE WHEN j.status='cancelling' THEN 'cancelled' ELSE 'failed' END,
-    error_code=CASE WHEN j.status='cancelling' THEN NULL ELSE COALESCE(j.error_code,'ADAPT_ANALYSIS_FAILED') END,
+    error_code=CASE WHEN j.status='cancelling' THEN NULL ELSE COALESCE(j.error_code,'${ADAPT_WORKER_INTERRUPTED}') END,
     error_message=NULL
     FROM tv_dag_runs r WHERE j.workspace_id=$4 AND j.job_id=$5
     AND r.workspace_id=j.workspace_id AND r.run_id=j.run_id AND ${expired}
@@ -86,7 +86,7 @@ export async function recoverJob(db: Pool, workspaceId: string, jobId: string, r
 // Dedup must hold the original source/advisory lock through replacement.
 // Publish only after that transaction commits, so SSE reads the terminal row.
 export async function withRecovery<T>(db: Pool, workspaceId: string, options: RecoveryOptions,
-  action: (tx: PoolClient, current: (id: string) => Promise<(AdaptState & { recovered?: true }) | undefined>) => Promise<T>) {
+  action: (tx: PoolClient, current: (id: string) => Promise<AdaptState | undefined>) => Promise<T>) {
   const reaped: string[] = [];
   const result = await transaction(db, tx => action(tx, async id => {
     const read = async () => (await tx.query<AdaptState>(lookup, [workspaceId, id])).rows[0];
@@ -95,7 +95,7 @@ export async function withRecovery<T>(db: Pool, workspaceId: string, options: Re
     const job = await reap(tx, workspaceId, id, options);
     if (!job) return read();
     reaped.push(id);
-    return { ...job, recovered: true as const };
+    return job;
   }));
   if (options.publish) {
     for (const jobId of reaped) await tryHint(() => options.publish!({ workspaceId, jobId }));
