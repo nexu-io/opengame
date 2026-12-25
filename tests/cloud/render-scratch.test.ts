@@ -40,14 +40,14 @@ describe('Render worker scratch isolation', () => {
   it('excludes low-space and catalog yields from duration while counting success and failure once', async () => {
     let delayed = false;
     assert.equal(await measureRenderDelivery(() => runWithRenderScratch({
-      name: 'export_render',
+      name: 'export_render', data: {}, async updateData() {},
       async moveToDelayed(time, token) {
         assert.ok(time > Date.now());
         assert.equal(token, 'lease');
         delayed = true;
       },
     }, 'lease', 1, SILENT_LOGGER, async () => assert.fail('unexpected claim'), true,
-    async () => ({ available: 0, used: 123, free: 999, low: true }))), RENDER_DELAYED);
+    { measure: async () => ({ available: 0, used: 123, free: 999, low: true }) })), RENDER_DELAYED);
     assert.equal(delayed, true);
     assert.equal(await measureRenderDelivery(async () => RENDER_DELAYED), RENDER_DELAYED);
     const samples = async () => (await bullMqJobDurationSeconds.get()).values

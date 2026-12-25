@@ -3,7 +3,7 @@ import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
-import { dedicatedRenderTmp, measureRenderDelivery, runWithRenderScratch, RENDER_DELAYED } from './render-scratch.ts';
+import { delayYieldedCatalogBake, handleLowRenderSpace, dedicatedRenderTmp, measureRenderDelivery, runWithRenderScratch, RENDER_DELAYED } from './render-scratch.ts';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
@@ -484,17 +484,6 @@ export interface RenderWorkerDeps {
   readonly shutdown: ShutdownCoordinator;
 }
 
-const CATALOG_BAKE_YIELD_DELAY_MS = 2_000;
-
-function isYieldedCatalogBakeResult(value: unknown): boolean {
-  return Boolean(
-    value &&
-      typeof value === 'object' &&
-      'status' in value &&
-      (value as { status?: unknown }).status === 'yielded',
-  );
-}
-
 export function registerRenderWorkerShutdownHooks(params: {
   shutdown: ShutdownCoordinator;
   heartbeat: RenderHealthHeartbeatHandle;
@@ -580,12 +569,13 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
                 name,
                 validated,
               );
-              if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
-                await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
-                return RENDER_DELAYED;
+              if (name === 'bake_catalog_filmstrips' && token) {
+                return delayYieldedCatalogBake(job, token, result);
               }
               return result;
-            }, Boolean(config.KUBERNETES_SERVICE_HOST));
+            }, Boolean(config.KUBERNETES_SERVICE_HOST), {
+              onLowSpace: (expired, waitedMs) => handleLowRenderSpace(deps, bakeState, job, expired, waitedMs),
+            });
           } finally {
             activeJobs = Math.max(0, activeJobs - 1);
             heartbeat.setActiveJobs(activeJobs);
