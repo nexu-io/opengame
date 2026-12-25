@@ -1,6 +1,6 @@
+import { cleanBrowserEnvelope, excludedSpan, tryCleanRequestUrls } from './browser-urls.ts';
 import type * as SentryTypes from '@sentry/react';
 import { AUTH_REQUEST, authSurfaceMounted, canShowAuthForm, protectAuthFetch } from './auth-privacy.ts';
-import { cleanBrowserEnvelope, cleanRequestUrls, excludedSpan } from './browser-urls.ts';
 import { createPageBundleFilter, PAGE_BUNDLE } from './page-bundles.ts';
 import type { ErrorInfo } from 'react';
 import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
@@ -303,16 +303,20 @@ function initializeSdkInstance(
           ...initOptions,
           dataCollection: { ...initOptions.dataCollection, urlQueryParams: false },
           beforeSendSpan(span) {
-            const accepted = initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
-            if (!accepted) {
-              Object.assign(span, { [excludedSpan]: true });
-              return accepted;
-            }
-            return cleanRequestUrls(accepted);
+            const result = tryCleanRequestUrls(() => initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span);
+            if (result.ok && result.value) return result.value;
+            // Sentry restores the input on null. Return a marked, serializable
+            // placeholder even when the input is frozen or has throwing getters.
+            return {
+              [excludedSpan]: true, name: '', attributes: {}, trace_id: '', span_id: '',
+              start_timestamp: 0, status: 'error', is_segment: false,
+            };
           },
           beforeBreadcrumb(crumb, hint) {
             if (authSurfaceMounted()) return null;
-            return cleanRequestUrls(initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
+            const result = tryCleanRequestUrls(() =>
+              initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
+            return result.ok ? result.value : null;
           },
           beforeSend(event, hint) {
             // Discard duplicates before Lens charges its shared session quota.
