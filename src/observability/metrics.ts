@@ -213,6 +213,12 @@ function normalizeDependencyOp(op: string): string {
 /** Product prefix for metric names exported by this service. */
 export const METRIC_NAME_PREFIX = 'opengame_';
 
+export const cspCloudflareScriptReportsTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}csp_cloudflare_script_reports_total`,
+  help: 'Accepted script-src reports for the Cloudflare Insights script origin.',
+  registers: [metricsRegistry],
+});
+
 export const httpRequestsTotal = new Counter({
   name: `${METRIC_NAME_PREFIX}http_requests_total`,
   help: 'Total HTTP requests served by opengame-api.',
