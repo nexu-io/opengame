@@ -1,12 +1,6 @@
----
-name: voidless-mcp
-description: >-
-  Connect coding and game agents to the Voidless hosted MCP server (`https://mcp.voidless.dev/mcp`) or local stdio package (`voidless-mcp`) to generate pixel-art and painted sprites, 8-way rotations, animation sets, tilesets, SFX, music, and 3D GLB assets, plus 19 free zero-credit sprite-sheet and procedural Monarch tools.
----
-
 # Voidless MCP · Game Assets & Free Sprite Tools
 
-This library Skill documents how to connect an MCP-capable agent to [Voidless](https://voidless.dev) for game asset creation and sprite processing. It adds agent workflow guidance only; it registers no runtime code or built-in gateway adapter in OpenGame.
+This guide documents how to connect an MCP-capable agent to [Voidless](https://voidless.dev) for game asset creation and sprite processing. It adds setup and workflow documentation only; it registers no runtime code, Motion library Skill, or built-in gateway adapter in OpenGame.
 
 ## Connection
 
