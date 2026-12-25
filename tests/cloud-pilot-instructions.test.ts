@@ -107,6 +107,8 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(l2, /opendesign_discover/);
     assert.match(l2, /opendesign_capability_run/);
     assert.match(l2, /opendesign_job_read\(action="wait_all"/);
+    assert.match(l2, /mode="any"/);
+    assert.match(l2, /mode="all"/);
     assert.match(l2, /opendesign_job_write/);
     assert.match(l2, /paidGenerationPolicy="forbid"/);
     assert.match(l2, /dryRun=true/);
@@ -127,7 +129,6 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     );
     assert.match(remixRef, /4 MiB/);
     assert.match(remixRef, /assets\/remix\//);
-    assert.match(remixRef, /wait_all/);
     assert.match(remixRef, /must start with `ai-`.*1–76.*Invalid drawn theme/);
     assert.match(remixRef, /a second time.*shelfRevision/s);
     assert.match(remixRef, /remix\.themeAi\.parts/);
@@ -231,15 +232,14 @@ describe('Pilot generalized System Prompt (L1 + Cloud L2)', () => {
     assert.match(gameFlowV2, /BCP-47 locale objects.*zh-CN.*never include a `"default"` string key/i);
   });
 
-  it('includes pre-flight media checks for reference_images, filename, model, seedream-5.0, and elevenlabs-music-v2 (OPEND-7004)', () => {
+  it('keeps attachment checks and leaves model choices to live discovery', () => {
     const l2 = buildCloudHostEnvironment();
-    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 29);
-    assert.match(l2, /Pre-flight media checks/i);
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 41);
     assert.match(l2, /<opendesign_turn_attachments>/);
     assert.match(l2, /\/workspace\/refs\/_attachments/);
-    assert.match(l2, /never `"unknown"`/i);
-    assert.match(l2, /seedream-5\.0/i);
-    assert.match(l2, /elevenlabs-music-v2/i);
+    const discovery = l2.match(/opendesign_discover\(([^)]*)\)/)?.[1] ?? '';
+    assert.match(discovery, /"models"/);
+    assert.match(discovery, /"describe"/);
   });
 
   it('guides models to submit dryRun=false for native approval cards when paidGenerationPolicy="ask" (OPEND-6604)', () => {

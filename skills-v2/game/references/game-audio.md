@@ -15,7 +15,7 @@ Discover live audio capabilities and models first (filtering by `modality: "audi
 | Voice lines / announcer | `speech` (live-discovered model) | Exact spoken line only in prompt; pick `voice` from live-listed options for the selected model; reuse one voice per speaker and show subtitles |
 | Instant UI/micro-SFX & fallbacks | Web Audio synthesis | Zero-latency procedural SFX (and fallback whenever a live model is unavailable or declined) |
 
-Await submitted audio jobs together in batch (`wait_all`) rather than polling single jobs one-by-one, never auto-retry failed paid jobs with a new request ID, save completed audio under `assets/` (for example `./assets/audio/bgm.mp3`), and load files via project-relative `./assets/...` paths using `fetch` + `ctx.decodeAudioData` (with silent fallback to Web Audio on load failure so audio never blocks gameplay).
+Never auto-retry failed paid jobs with a new request ID. Save completed audio under `assets/` (for example `./assets/audio/bgm.mp3`), and load files via project-relative `./assets/...` paths using `fetch` + `ctx.decodeAudioData` (with silent fallback to Web Audio on load failure so audio never blocks gameplay).
 
 ## 2. Web Audio SFX & BGM Fallback
 

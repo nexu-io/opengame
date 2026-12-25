@@ -27,7 +27,7 @@ Create a new game project with a concise `prompt`, a supported `genre`, an optio
 | `assets-raw/` | Optional 4K raw masters/working files (excluded from publish/export) | Yes |
 | `game.json`, `trailer/` | Service-owned metadata & trailer outputs | Never edit directly (managed via project metadata and trailer studio actions) |
 
-**Media & `.glb` wiring:** Place generated or imported media under `assets/` inside the mounted project directory and reference files via project-relative paths (`./assets/hero.png`, `./assets/theme.mp3`, `./assets/models/boss.glb`). Submit independent reusable assets concurrently while authoring core playable code, await them in batch (`wait_all`), and never treat queued or running jobs as completed files. For 3D `.glb` assets, inspect catalog/generation metadata or parse the GLB header and bounds with Node in the sandbox before wiring.
+**Media & `.glb` wiring:** Place generated or imported media under `assets/` inside the mounted project directory and reference files via project-relative paths (`./assets/hero.png`, `./assets/theme.mp3`, `./assets/models/boss.glb`). Develop core gameplay while assets generate. Only wire saved files. For 3D `.glb` assets, inspect catalog/generation metadata or parse the GLB header and bounds with Node in the sandbox before wiring.
 
 ## 2. Static Validation & Deterministic Logic Verification
 

@@ -112,7 +112,7 @@ Check live capability discovery on `3d-asset` first to inspect each active 3D mo
 | **4** | **Procedural PBR Three.js + 2D textures/skybox** | Arenas, terrain, water, skyboxes, colliders, VFX | Note: `3d-world` (`worldlabs-atlas`) is a multi-step pipeline (`atlasTextToImage` → `atlasGenerate` → `splats2Mesh` `.glb`; no runtime `.spz` renderer) — do not rely on a single `3d-world` call alone |
 | **5** | **Bundled CC0 fallback** (opt in via `runtimeKits: ["characters-cc0"]` or install `game-kit:characters-cc0` via catalog acquisition to copy `characters/Mage.glb`, `characters/Knight.glb`, and `characters/LICENSE-KayKit.txt` server-side) | Stylized fantasy humanoids when live `3d-asset` is unavailable | Keep `LICENSE-KayKit.txt`; retint materials and attach props via `HumanoidRigController.js` |
 
-**Async job recovery & paths:** Await `3d-asset` / `3d-world` jobs in batch (`wait_all`) and inspect or recover long-running jobs with `status` / `resume` / `retry_save` without creating duplicate paid jobs; reuse the exact `requestId` only on an identical retry. Save completed or imported `.glb` files under `assets/` and load them via relative `./assets/...` paths (never base64).
+**Async job recovery & paths:** Inspect or recover long-running jobs with `status` / `resume` / `retry_save` without creating duplicate paid jobs; reuse the exact `requestId` only on an identical retry. Save completed or imported `.glb` files under `assets/` and load them via relative `./assets/...` paths (never base64).
 
 ## 4. Pre-Integration GLB Gate & Payload Discipline
 

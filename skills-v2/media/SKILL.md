@@ -28,9 +28,9 @@ Produce verified, independently saved image, video, audio, and 3D assets with st
 
 1. **Plan concise asset specs:** Lock exact deliverable count, aspect ratio/resolution, duration, format (`PNG`/`WebP`, `MP4`, `MP3`/`WAV`, `GLB`), and visual/audio continuity anchors before calling generation.
 2. **Maintain cross-turn & cross-asset continuity:** When extending a prior turn's style or editing a user attachment, pass the approved image as reference and explicitly lock preserved elements (character face/outfit, transparent glass/bottle geometry, brand text, first-frame vehicle details).
-3. **Execute, await in batch & inspect honestly:**
-   - Submit independent parallel image/audio/video/3D generations concurrently with stable unique request IDs (use dry-run quotes when confirming pricing or inputs before spend).
-   - Await submitted jobs together in batch (`wait_all`), and recover/cancel cleanly via job management without re-billing on uncertain outcomes—never treat queued or running jobs as completed assets.
+3. **Identify dependencies and verify outputs:**
+   - Assets sharing an approved reference can start together. A clip using a generated frame needs that frame verified first. Timing tied to recorded speech needs the actual duration.
+   - As each required input is verified, start the work it enables without waiting for unrelated assets.
    - Visually or structurally verify every generated asset (non-empty file, clean edges/transparency for cutouts, legible preserved text on poster edits, valid watertight `.glb` for 3D props, audible voice/SFX match) before handoff.
    - Report exact saved deliverables concisely in the user's language without naming internal tools or credentials.
 
