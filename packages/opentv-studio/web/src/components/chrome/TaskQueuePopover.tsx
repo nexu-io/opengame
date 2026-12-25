@@ -1,4 +1,5 @@
 import { isUnconfirmedGeneration } from '@shared/generation-outcome';
+import { isSettledTransferPendingJob } from '@/api/cloudJobs';
 import React, { useMemo, useState } from 'react';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCheckLine from 'open-design-ui/icons/check-line';
@@ -135,15 +136,25 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
     () => projectJobs.filter((j) => j.kind === 'workflow' && !j.finishedAt && (j.status === 'running' || j.status === 'queued')),
     [projectJobs],
   );
+  const settledTransferJobIds = useMemo(
+    () => new Set(activeJobs.filter((job) => isSettledTransferPendingJob(job)).map((job) => job.id)),
+    [activeJobs],
+  );
   const recoverable = useMemo(
     () =>
       project.videoOrders?.filter(
-        (o) =>
-          o.canvasId === activeCanvasId &&
-          (o.status === 'pending' || o.status === 'succeeded') &&
-          !activeJobs.some((job) => job.id === (o.jobId ?? o.id)),
+        (o) => {
+          if (o.canvasId !== activeCanvasId || (o.status !== 'pending' && o.status !== 'succeeded')) return false;
+          const matchedActive = activeJobs.find((job) => job.id === (o.jobId ?? o.id));
+          if (!matchedActive) return true;
+          return o.status === 'succeeded' || isSettledTransferPendingJob(matchedActive);
+        },
       ) ?? [],
     [project.videoOrders, activeCanvasId, activeJobs],
+  );
+  const recoverableJobIds = useMemo(
+    () => new Set(recoverable.map((o) => o.jobId ?? o.id)),
+    [recoverable],
   );
 
   const localizeJobKind = (kind: WorkflowJob['kind']): string => qCopy.jobKind[kind] ?? kind;
@@ -225,6 +236,9 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
       case 'queued':
         return { label: qCopy.queued, smoothPct: 0 };
       case 'running': {
+        if (isSettledTransferPendingJob(job)) {
+          return { label: videoCopy.settledTransferBadge, smoothPct: 95 };
+        }
         const smooth = resolveTrackedSmoothProgress(job, mediaType, nowMs);
         if (job.kind === 'stitch' || job.kind === 'export') {
           const stage = exportStage(job, t.exportTask);
@@ -245,6 +259,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
 
   const formatRowMessage = (job: TaskQueueJob): string | undefined => {
     if (isSkippedUpstreamJob(job)) return tqCopy.skippedUpstream;
+    if (isSettledTransferPendingJob(job)) return videoCopy.settledTransferNotice;
     if (job.cloudStatus && isUnconfirmedGeneration(job.errorCode, job.cloudStatus)) return t.cloud.confirmUncertain;
     if ((job.kind === 'stitch' || job.kind === 'export') && job.status !== 'error') return undefined;
     if (job.status === 'queued') return formatQueuedReason(job, isZh);
@@ -399,13 +414,19 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
       )}
 
       <div className="otv-tq-scroll">
-        {recoverable.map((order) => (
+        {recoverable.map((order) => {
+          const isSettledTransfer = order.status === 'succeeded' || settledTransferJobIds.has(order.jobId ?? order.id);
+          return (
           <div key={order.id} className="otv-queue-row otv-tq-recoverable">
             <div className="otv-tq-row-title">
               {order.workspaceId || videoCopy.original} · {order.taskId}
             </div>
             <div className="otv-muted otv-tq-row-sub">
-              {order.status === 'pending' ? pendingOrderNotice(videoCopy, order.waitTimedOut) : videoCopy.ready}
+              {isSettledTransfer
+                ? videoCopy.settledTransferNotice
+                : order.status === 'pending'
+                  ? pendingOrderNotice(videoCopy, order.waitTimedOut)
+                  : videoCopy.ready}
               {order.actualCostUsd !== undefined && ` · $${order.actualCostUsd}`}
               {order.supersededBy && ` · ${videoCopy.superseded}`}
             </div>
@@ -419,16 +440,17 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
               onClick={async () => {
                 setRecovering(order.id);
                 try {
-                  await recoverVideoOrder(order.id);
+                  await recoverVideoOrder(order.id, order.canvasId);
                 } finally {
                   setRecovering(undefined);
                 }
               }}
             >
-              {order.status === 'pending' ? videoCopy.query : videoCopy.recover}
+              {isSettledTransfer || order.status !== 'pending' ? videoCopy.recover : videoCopy.query}
             </Button>
           </div>
-        ))}
+          );
+        })}
 
         {effectiveModel.pinnedFailures.length > 0 && (
           <div className="otv-tq-failed-banner" data-testid="queue-pinned-failures">
@@ -570,11 +592,15 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
               const { job, mediaType, title, canRetry, canFocusNode } = entry;
               const isQueuedRow = job.status === 'queued';
               const isRunningRow = !job.finishedAt && job.status === 'running';
+              const isSettledTransferRow = isRunningRow && isSettledTransferPendingJob(job);
               const isCompletedRow = job.status === 'completed';
               const { label: statusLabel, smoothPct } = formatJobStatus(job, mediaType);
               const jobMessage = formatRowMessage(job);
               const relativeTime = formatRelativeJobTime(job.finishedAt ?? job.startedAt, nowMs, locale);
               const isItemRetrying = Boolean(job.nodeId && (retryingNodeId === job.nodeId || retryingAll));
+              const matchedRecoverableOrder = isSettledTransferRow
+                ? project.videoOrders?.find((o) => (o.jobId ?? o.id) === job.id)
+                : undefined;
 
               return (
                 <div
@@ -616,15 +642,43 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
                         {tqCopy.mediaTypes[mediaType]}
                       </span>
                       <span
-                        className={cn('otv-badge otv-tq-status-pill', jobBadgeClass[job.status])}
+                        className={cn(
+                          'otv-badge otv-tq-status-pill',
+                          isSettledTransferRow ? 'otv-badge-warning' : jobBadgeClass[job.status],
+                        )}
                         data-testid={`queue-job-status-${job.id}`}
                       >
-                        {isRunningRow && <RiLoader4Line size={10} className="otv-spin" aria-hidden="true" />}
+                        {isSettledTransferRow ? (
+                          <RiErrorWarningLine size={10} aria-hidden="true" />
+                        ) : (
+                          isRunningRow && <RiLoader4Line size={10} className="otv-spin" aria-hidden="true" />
+                        )}
                         {isQueuedRow && <RiTimeLine size={10} aria-hidden="true" />}
                         {isCompletedRow && <RiCheckLine size={10} aria-hidden="true" />}
                         <span>{statusLabel}</span>
                       </span>
-                      {job.cancellable !== false && (isRunningRow || isQueuedRow) && (
+                      {isSettledTransferRow && !workspaceReadOnly && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="plain"
+                          className="otv-tq-tonal-btn"
+                          data-testid={recoverableJobIds.has(job.id) ? `queue-recover-job-${job.id}` : 'recover-video-order'}
+                          disabled={!!recovering}
+                          onClick={async () => {
+                            const targetOrderId = matchedRecoverableOrder?.id ?? job.id;
+                            setRecovering(targetOrderId);
+                            try {
+                              await recoverVideoOrder(targetOrderId, job.canvasId);
+                            } finally {
+                              setRecovering(undefined);
+                            }
+                          }}
+                        >
+                          {videoCopy.recover}
+                        </Button>
+                      )}
+                      {job.cancellable !== false && !isSettledTransferRow && (isRunningRow || isQueuedRow) && (
                         <Button
                           type="button"
                           variant="ghost"

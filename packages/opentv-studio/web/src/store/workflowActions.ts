@@ -760,21 +760,27 @@ export async function runWorkflow(
 export async function recoverVideoOrder(
   ctx: WorkflowActionContext,
   orderId: string,
+  fallbackCanvasId?: string,
 ): Promise<void> {
   const { store, applyRemoteCanvas, flushBeforeMutation } = ctx;
   const get = store.getState;
   const project = get().getActiveProject();
-  const order = project?.videoOrders?.find(o => o.id === orderId);
-  if (!project || !order || !await flushBeforeMutation(project.id, order.canvasId)) return;
+  const order = project?.videoOrders?.find(o => o.id === orderId || o.jobId === orderId);
+  const job = get().jobs.find(j => j.id === orderId && j.projectId === project?.id);
+  const canvasId = order?.canvasId ?? job?.canvasId ?? fallbackCanvasId ?? get().activeCanvasId ?? undefined;
+  if (!project || !canvasId || (!order && !job) || !await flushBeforeMutation(project.id, canvasId)) return;
   const copy = (await import('../i18n/video-orders')).videoOrders[get().locale];
   try {
-    const result = await api.recoverVideoOrder(project.id, orderId);
+    const result = await api.recoverVideoOrder(project.id, order?.id ?? orderId);
     if (result.canvas) {
-      applyRemoteCanvas(project.id, order.canvasId, result.canvas);
+      applyRemoteCanvas(project.id, canvasId, result.canvas);
       void get().refreshProjectAssets(project.id);
     }
     if (result.status === 'pending') {
       get().pushToast(result.waitTimedOut === 'needs_reconciliation' ? copy.reconciling : copy.processing, 'info');
+    } else if (result.status === 'running' || result.status === 'queued') {
+      get().pushToast(result.recovering || result.settled ? copy.recoveringTransfer : copy.processing, 'info');
+      void get().refreshProjectJobs(project.id);
     } else if (result.status === 'failed') {
       get().pushToast(copy.failed, 'warning');
     } else {

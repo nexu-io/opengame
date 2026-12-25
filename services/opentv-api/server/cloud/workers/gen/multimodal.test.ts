@@ -2513,6 +2513,134 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(savedMime, 'video/mp4', 'video saveUrl fallback contentType must be video/mp4');
     assert.equal(fMime.job.status, 'succeeded');
   });
+
+  it('OPEND-9130: marks settled video with SETTLED_MEDIA_PERSIST_FAILED after repeated saveUrl failures and saves once upon recovery without re-submitting', async () => {
+    const f = fixture('video');
+    f.order.status = 'running';
+    f.order.task_id = 'vwt_settled_1';
+    f.job.status = 'running';
+    let saveAttempts = 0;
+    let shouldFailSave = true;
+    const publishedEvents: string[] = [];
+    let inspectResetTo30s = 0;
+    let recordedErrorCode: string | null = null;
+    let recordedErrorMessage: string | null = null;
+
+    const db = {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes('WITH due AS')) {
+          return { rows: [{ ...f.order, run_age_ms: 45_000 }], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE tv_video_orders SET task_id=$2,inspect_at=now()+interval '150 seconds'")) {
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE tv_jobs SET error_code=$3, error_message=$4")) {
+          recordedErrorCode = String(params?.[2] ?? '');
+          recordedErrorMessage = String(params?.[3] ?? '');
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes("inspect_at=now()+interval '30 seconds'")) {
+          inspectResetTo30s += 1;
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id') && sql.includes('ANY($2::text[])')) {
+          return {
+            rows: [{
+              id: f.job.id,
+              runId: f.order.run_id,
+              projectId: 'p1',
+              canvasId: 'c1',
+              nodeId: 'vid-1',
+              status: f.job.status,
+              errorCode: recordedErrorCode,
+              errorMessage: recordedErrorMessage,
+            }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: f.job.status }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_video_orders SET status=$2, task_id=$3')) {
+          f.order.status = String(params?.[1] ?? 'succeeded');
+          return { rows: [{ status: f.order.status }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4, error_message=$5')) {
+          f.job.status = String(params?.[2] ?? 'succeeded');
+          recordedErrorCode = (params?.[3] ?? null) as string | null;
+          recordedErrorMessage = (params?.[4] ?? null) as string | null;
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) {
+          return { rows: [{ project_id: 'p1', canvas_id: 'c1', node_id: 'vid-1' }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...f.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string, params?: unknown[]) => db.query(sql, params), release: () => {} }),
+    } as unknown as Pool;
+
+    const services: Services = {
+      bus: {
+        ...f.bus,
+        client: {
+          ...f.bus.client,
+          publish: async (_ch: string, body: string) => {
+            publishedEvents.push(body);
+            return 1;
+          },
+        } as Services['bus']['client'],
+      },
+      media: {
+        cancel: async () => {},
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+        saveUrl: async () => {
+          saveAttempts += 1;
+          if (shouldFailSave) throw new Error('S3 upload timeout');
+          return { sha: 'c'.repeat(64), size: 4096 };
+        },
+      },
+    };
+    let inspectCalls = 0;
+    let submitCalls = 0;
+    const apiSettled = createAmr(
+      { AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' },
+      async (input, init) => {
+        if (init?.method === 'POST') submitCalls += 1;
+        inspectCalls += 1;
+        return Response.json({
+          task_id: 'vwt_settled_1',
+          status: 'succeeded',
+          settled: true,
+          assets: [{ url: 'https://cdn.example/settled.mp4', content_type: 'video/mp4' }],
+        });
+      },
+    );
+
+    // 3 consecutive transfer failures keep original task_id, surface SETTLED_MEDIA_PERSIST_FAILED, and never resubmit
+    for (let round = 1; round <= 3; round++) {
+      await assert.rejects(() => inspectDue(db, apiSettled, services, true), /S3 upload timeout/);
+      assert.equal(f.order.task_id, 'vwt_settled_1');
+      assert.equal(f.order.status, 'running');
+      assert.equal(f.job.status, 'running');
+      assert.equal(recordedErrorCode, 'SETTLED_MEDIA_PERSIST_FAILED');
+    }
+    assert.equal(inspectCalls, 3);
+    assert.equal(saveAttempts, 3);
+    assert.equal(submitCalls, 0);
+    assert.equal(inspectResetTo30s, 3);
+    assert.ok(
+      publishedEvents.some(ev => ev.includes('"SETTLED_MEDIA_PERSIST_FAILED"')),
+      'must publish SSE job:progress with SETTLED_MEDIA_PERSIST_FAILED',
+    );
+
+    // 4th attempt after storage recovers saves once, clears errorCode, and commits succeeded with 0 new submissions
+    shouldFailSave = false;
+    await inspectDue(db, apiSettled, services, true);
+    assert.equal(saveAttempts, 4);
+    assert.equal(submitCalls, 0);
+    assert.equal(f.order.status, 'succeeded');
+    assert.equal(f.job.status, 'succeeded');
+    assert.equal(recordedErrorCode, null);
+  });
 });
 
 it('run:completed exposes exactly the failed job projections from job:progress', async () => {

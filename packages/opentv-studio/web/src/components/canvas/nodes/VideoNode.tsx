@@ -20,6 +20,7 @@ import {
   findCurrentModelForNode,
   resolveNodeModeSwitchPatch,
 } from '@/components/canvas/nodeModeSelection';
+import { isSettledTransferPendingJob } from '@/api/cloudJobs';
 import { pendingOrderNotice, videoOrders } from '@/i18n/video-orders';
 import {
   detectAspectRatioMismatch,
@@ -130,9 +131,16 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const pushToast = useAppStore((s) => s.pushToast);
   const isZh = locale === 'zh-CN';
 
+  const activeNodeJob = useAppStore(s => s.jobs.find(j =>
+    j.projectId === s.activeProjectId
+    && j.canvasId === s.activeCanvasId
+    && j.nodeId === id
+    && !j.finishedAt
+    && j.status === 'running'));
+  const settledTransferPending = isSettledTransferPendingJob(activeNodeJob);
   const order = useAppStore(s => s.getActiveProject()?.videoOrders?.findLast(o =>
-    o.canvasId === s.activeCanvasId && o.nodeId === id && o.waitTimedOut &&
-    (o.status === 'pending' || o.status === 'succeeded')));
+    o.canvasId === s.activeCanvasId && o.nodeId === id &&
+    (o.status === 'succeeded' || ((o.waitTimedOut || settledTransferPending) && o.status === 'pending'))));
   // An unconfirmed order for other settings: nothing was submitted for the current ones.
   const switchedOrder = useAppStore(s => {
     const project = s.getActiveProject();
@@ -362,19 +370,30 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             </Button>
           </div>
         </div>
-      ) : order && nodeData.status !== 'running' && (
-        <div role="status" className="nodrag" style={{ padding: 'var(--od-space-12)', overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
-          <div>{order.status === 'pending' ? pendingOrderNotice(copy, order.waitTimedOut) : copy.ready}</div>
-          <div className="otv-muted">{order.taskId}</div>
-          {order.supersededBy && <div className="otv-muted">{copy.superseded}</div>}
+      ) : (settledTransferPending || (order && (nodeData.status !== 'running' || order.status === 'succeeded'))) && (
+        <div role="status" className="nodrag" data-testid={settledTransferPending ? 'video-settled-transfer-recovery' : undefined}
+          style={{ padding: 'var(--od-space-12)', overflowWrap: 'anywhere', fontSize: 'var(--od-text-sm)' }}>
+          <div>
+            {settledTransferPending
+              ? copy.settledTransferNotice
+              : order?.status === 'pending'
+                ? pendingOrderNotice(copy, order.waitTimedOut)
+                : copy.ready}
+          </div>
+          {(order?.taskId || activeNodeJob?.upstreamTaskId) && (
+            <div className="otv-muted">{order?.taskId || activeNodeJob?.upstreamTaskId}</div>
+          )}
+          {order?.supersededBy && <div className="otv-muted">{copy.superseded}</div>}
           <Button type="button" size="sm" variant="secondary" disabled={checking}
             data-testid="check-video-task"
             onClick={async e => {
               e.stopPropagation();
+              const targetId = order?.id ?? activeNodeJob?.id;
+              if (!targetId) return;
               setChecking(true);
-              try { await recoverVideoOrder(order.id); } finally { setChecking(false); }
+              try { await recoverVideoOrder(targetId, activeCanvas?.id); } finally { setChecking(false); }
             }}>
-            {order.status === 'pending' ? copy.query : copy.recover}
+            {settledTransferPending || order?.status !== 'pending' ? copy.recover : copy.query}
           </Button>
         </div>
       )}

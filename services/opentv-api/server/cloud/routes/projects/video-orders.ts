@@ -168,7 +168,7 @@ export async function recoverCloudVideoOrder(
           return c.json({
             status: nextOrderStatus,
             waitTimedOut: false,
-            ...(rawState === 'succeeded' ? { recovering: true } : {}),
+            ...(rawState === 'succeeded' ? { recovering: true, settled: true } : {}),
           });
         }
       }

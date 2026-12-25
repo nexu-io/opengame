@@ -1,6 +1,8 @@
 import type { AdaptSessionDetail, RemakeLibraryItem } from '../../../../../packages/opentv-shared/remake-types.ts';
 import type { JobStatus } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { isSettledTransferPending, SETTLED_MEDIA_PERSIST_FAILED } from '../../../../../packages/opentv-shared/generation-outcome.ts';
 import type { AssetItem, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
+export { SETTLED_MEDIA_PERSIST_FAILED };
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
 import type { Locale } from '../i18n/locale.ts';
 import { ApiError, JobCancelledError } from './job-poll.ts';
@@ -242,6 +244,13 @@ export function workflowJob(row: JobRow, nowIso?: string): TaskQueueJob {
 
 export function isTerminalWorkflowJobStatus(status: WorkflowJob['status']): boolean {
   return status === 'completed' || status === 'error' || status === 'cancelled' || status === 'waiting';
+}
+
+export function isSettledTransferPendingJob(
+  job: Pick<TaskQueueJob, 'status' | 'errorCode' | 'cloudStatus'> | undefined | null,
+): boolean {
+  if (!job || job.status !== 'running') return false;
+  return isSettledTransferPending(job.errorCode, job.cloudStatus ?? job.status);
 }
 
 export function normalizeCloudStitchJob(

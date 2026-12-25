@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
+import { SETTLED_MEDIA_PERSIST_FAILED } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
 import {
@@ -14,7 +15,7 @@ import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { confirmedSpecFailure } from './confirmed-spec.ts';
-import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
+import { advance, channel, publishJobSnapshots, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
   quote_id: string | null;
@@ -67,6 +68,32 @@ interface FinishArtifact {
   bytes?: Uint8Array;
   contentType?: string;
   outputText?: string;
+  settled?: boolean;
+}
+
+const SETTLED_BILLING_STATUSES = new Set(['settled', 'charged', 'paid', 'captured']);
+
+function isUpstreamSettledPayload(payload: Record<string, unknown>): boolean {
+  if (payload.settled === true || payload.charged === true) return true;
+  for (const key of ['billing_status', 'billingStatus', 'settlement_status', 'settlementStatus'] as const) {
+    const raw = payload[key];
+    if (typeof raw === 'string' && SETTLED_BILLING_STATUSES.has(raw.trim().toLowerCase())) return true;
+  }
+  for (const key of ['actual_cost_usd', 'actualCostUsd', 'credits_charged', 'creditsCharged', 'settled_credits', 'settledCredits'] as const) {
+    const raw = payload[key];
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return true;
+  }
+  return false;
+}
+
+class MediaTransferPersistError extends Error {
+  readonly code: string;
+  constructor(code: string, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'MediaTransferPersistError';
+    this.code = code;
+    this.cause = cause;
+  }
 }
 
 const PRE_BILLING_429_CODES = new Set([
@@ -788,12 +815,38 @@ async function finish(
       : modality === 'audio'
         ? 'audio/mpeg'
         : 'image/png';
-    if (artifact?.bytes && services.media.saveBytes) {
-      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? defaultContentType);
-    } else if (artifact?.url && services.media.saveUrl) {
-      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? defaultContentType);
-    } else if (task && modality === 'video') {
-      blob = await services.media.save(order, task);
+    try {
+      if (artifact?.bytes && services.media.saveBytes) {
+        blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? defaultContentType);
+      } else if (artifact?.url && services.media.saveUrl) {
+        blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? defaultContentType);
+      } else if (task && modality === 'video') {
+        blob = await services.media.save(order, task);
+      }
+    } catch (transferError) {
+      const isSettledTransfer = Boolean(artifact?.settled || (modality === 'video' && task && !task.startsWith('sync-')));
+      const code = isSettledTransfer ? SETTLED_MEDIA_PERSIST_FAILED : 'GENERATION_PERSIST_FAILED';
+      const message = isSettledTransfer
+        ? 'Video generated and settled upstream, but saving to workspace failed. Retry recovery to fetch the original video without re-billing.'
+        : 'Could not read or save the generation result.';
+      order.pendingReconciliation = true;
+      await transaction(db, async cx => {
+        await cx.query(
+          `UPDATE tv_jobs SET error_code=$3, error_message=$4
+           WHERE workspace_id=$1 AND job_id=$2 AND status IN ('submitting','running','cancelling')`,
+          [ws, job, code, message],
+        );
+        await cx.query(
+          `UPDATE tv_video_orders
+           SET task_id=COALESCE(task_id,$2), uncertain_since=COALESCE(uncertain_since,now()), inspect_at=now()+interval '30 seconds'
+           WHERE idempotency_key=$1 AND status IN ('submitting','queued','running','cancelling')`,
+          [order.idempotency_key, task],
+        );
+      });
+      if (services.bus?.client && typeof services.bus.client.publish === 'function') {
+        await publishJobSnapshots(db, services.bus.client, ws, [job]).catch(() => {});
+      }
+      throw new MediaTransferPersistError(code, transferError);
     }
   }
   const { code: errCode, message: errMsg } = state === 'failed'
@@ -1063,6 +1116,9 @@ async function persist(
       ...(typeof firstAsset?.url === 'string' ? { url: firstAsset.url } : {}),
       ...(typeof firstAsset?.b64_json === 'string' ? { bytes: Uint8Array.from(Buffer.from(firstAsset.b64_json, 'base64')) } : {}),
       ...(typeof firstAsset?.content_type === 'string' ? { contentType: firstAsset.content_type } : {}),
+      ...(state === 'succeeded' && (isUpstreamSettledPayload(payload) || (modality === 'video' && !id.startsWith('sync-')))
+        ? { settled: true }
+        : {}),
     };
     const failure = state === 'failed' ? extractPayloadFailure(payload, status ?? state) : undefined;
     if (state === 'failed' && services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, id, services)) {
@@ -1138,6 +1194,7 @@ async function persistResponse(
   } catch (error) {
     // A post-commit notification error must never change an already committed result.
     if (['succeeded', 'failed', 'cancelled'].includes(order.status)) throw error;
+    if (error instanceof MediaTransferPersistError) throw error;
     await recordUncertainOutcome(db, order, services, modality, {
       code: 'GENERATION_PERSIST_FAILED', message: 'Could not read or save the generation result.',
     });

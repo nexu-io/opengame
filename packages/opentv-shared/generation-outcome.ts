@@ -1,3 +1,11 @@
+export const SETTLED_MEDIA_PERSIST_FAILED = 'SETTLED_MEDIA_PERSIST_FAILED';
+
+export function isSettledTransferPending(errorCode: unknown, status?: string): boolean {
+  if (typeof errorCode !== 'string') return false;
+  if (errorCode.trim().toLowerCase() !== SETTLED_MEDIA_PERSIST_FAILED.toLowerCase()) return false;
+  return !status || ['running', 'submitting', 'cancelling'].includes(status);
+}
+
 // Older workers persisted the last transport/receipt error on timeout. Do not
 // infer uncertainty from arbitrary provider text or from a confirmed task failure.
 const unconfirmed = new Set([
@@ -9,6 +17,7 @@ const unconfirmed = new Set([
 export function isUnconfirmedGeneration(value: unknown, status = 'failed'): boolean {
   if (typeof value !== 'string') return false;
   const code = value.trim().toLowerCase();
+  if (code === SETTLED_MEDIA_PERSIST_FAILED.toLowerCase()) return false;
   // Only reconciliation writes an error on an active generation. The next
   // successful inspection clears it without marking the node as failed.
   if (status !== 'failed') return !!code && ['submitting', 'running', 'cancelling'].includes(status);
