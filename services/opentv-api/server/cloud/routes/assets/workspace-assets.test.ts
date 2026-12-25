@@ -153,3 +153,70 @@ test('storage.signGet emits immutable private Cache-Control for inline blob prev
   );
   assert.equal(exactExpiry, '2026-12-23T08:15:00.000Z');
 });
+
+test('listAssets filters kind, projectIds, and coversOnly before signing S3 URLs', async () => {
+  const { listAssets, stores } = await import('./media.ts');
+  const signedKeys: string[] = [];
+  const queryParams: unknown[][] = [];
+  const fakeDb = {
+    async query(sql: string, params: unknown[] = []) {
+      queryParams.push(params);
+      if (sql.includes('FROM tv_project_assets')) {
+        return {
+          rows: [
+            { projectId: 'p1', projectName: 'P1', assetId: 'img-gen-1.png', blobSha256: '1'.repeat(64), remoteCdnUrl: null, sizeBytes: '100', createdAt: '2026-12-24T00:00:00Z' },
+            { projectId: 'p1', projectName: 'P1', assetId: 'img-gen-2.png', blobSha256: '2'.repeat(64), remoteCdnUrl: null, sizeBytes: '100', createdAt: '2026-12-24T00:00:00Z' },
+            { projectId: 'p1', projectName: 'P1', assetId: 'img-up-1.png', blobSha256: '3'.repeat(64), remoteCdnUrl: null, sizeBytes: '100', createdAt: '2026-12-24T00:00:00Z' },
+            { projectId: 'p1', projectName: 'P1', assetId: 'clip-1.mp4', blobSha256: '4'.repeat(64), remoteCdnUrl: null, sizeBytes: '900', createdAt: '2026-12-24T00:00:00Z' },
+          ],
+          rowCount: 4,
+        };
+      }
+      if (sql.includes('FROM tv_canvases')) {
+        return {
+          rows: [
+            {
+              projectId: 'p1',
+              canvasId: 'c1',
+              graph: {
+                nodes: [
+                  {
+                    id: 'n1',
+                    type: 'image',
+                    data: {
+                      outputAssets: [
+                        { id: 'img-gen-1.png', relativePath: 'img-gen-1.png', kind: 'image' },
+                        { id: 'img-gen-2.png', relativePath: 'img-gen-2.png', kind: 'image' },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as import('pg').Pool;
+
+  stores.set(fakeDb, {
+    async signGet(key: string) {
+      signedKeys.push(key);
+      return `https://s3.example.test/${key}`;
+    },
+  } as unknown as import('../../storage/index.ts').Storage);
+
+  const items = await listAssets(
+    fakeDb,
+    { workspaceId: 'ws-1', memberId: 'm1', workspaceType: 'personal' },
+    undefined,
+    '',
+    { kind: 'image', projectIds: ['p1'], coversOnly: true },
+  );
+
+  assert.deepEqual(queryParams[0]?.[5], ['p1']);
+  assert.deepEqual(items.map(i => `${i.assetId}:${i.source}`), ['img-gen-1.png:generated', 'img-up-1.png:uploaded']);
+  assert.equal(signedKeys.length, 2, 'must not sign videos or redundant cover images');
+});

@@ -2,10 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import type { Storage } from '../../storage/index.ts';
+import { workspaceHeader } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { body, digest, name, router, tvProjectReadableSql } from '../projects/common.ts';
-import { assetFile, listAssets, normalizeGeneratedAssetId, signed, stores, type Media } from './media.ts';
+import { assetFile, listAssets, normalizeGeneratedAssetId, signed, stores, type CloudAssetMetadata, type Media } from './media.ts';
 import { scheduleCleanup } from './objects.ts';
 import { uploads } from './uploads.ts';
+
+const ALLOWED_ASSET_KINDS = new Set<CloudAssetMetadata['kind']>(['image', 'video', 'audio', 'script', 'model3d', 'other']);
 
 export function assets(db: Pool, storage: Storage) {
   const app = router();
@@ -16,7 +19,27 @@ export function assets(db: Pool, storage: Storage) {
     scheduleCleanup(db, storage);
   }
   app.route('/uploads', uploads(db, storage));
-  app.get('/', async c => c.json({ assets: await listAssets(db, c.get('actor'), undefined, c.get('publicPagePrefix')) }));
+  app.get('/', async c => {
+    const rawKind = c.req.query('kind')?.trim().toLowerCase();
+    const kind = rawKind && ALLOWED_ASSET_KINDS.has(rawKind as CloudAssetMetadata['kind'])
+      ? (rawKind as CloudAssetMetadata['kind'])
+      : undefined;
+    const rawProjectIds = c.req.query('projectIds');
+    const projectIds = rawProjectIds !== undefined
+      ? rawProjectIds.split(',').map(s => s.trim()).filter(Boolean)
+      : undefined;
+    const coversOnly = c.req.query('coversOnly') === '1' || c.req.query('coversOnly') === 'true';
+    const items = await listAssets(db, c.get('actor'), undefined, c.get('publicPagePrefix'), {
+      ...(kind ? { kind } : {}),
+      ...(projectIds ? { projectIds } : {}),
+      ...(coversOnly ? { coversOnly: true } : {}),
+    });
+    if (coversOnly) {
+      c.header('Cache-Control', 'private, max-age=30');
+      c.header('Vary', workspaceHeader);
+    }
+    return c.json({ assets: items });
+  });
 
   app.post('/sign', async c => {
     const actor = c.get('actor');

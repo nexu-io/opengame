@@ -11,6 +11,8 @@ import './styles/toast.css';
 import './components/chrome/login-notice.css';
 import './components/billing/billing.css';
 import { App } from './App';
+import { api } from './api/client';
+import { HomePage, HomeShell } from './router/lazyPages';
 import { ConnectionStatus, useServiceOffline } from './components/chrome/ConnectionStatus';
 import { initializeStore, useAppStore } from './store/useAppStore';
 import { matchLanguage } from './i18n/locale';
@@ -165,6 +167,19 @@ function startApp() {
     }
   } else {
     initializeStore(prefs);
+  }
+  if (isCloud() && (studioEmbed || Boolean(initialWorkspace))) {
+    // Collapse CloudGate -> RootLayout -> HomeShell -> bootstrap serial waterfall
+    // by warming features, Home chunks, and read-only bootstrap data immediately in parallel.
+    void api.cloudFeatures().catch(() => {});
+    const embedBase = toPublic('/opentv-app');
+    const normalizedPath = initialUrl.pathname.replace(/\/+$/, '') || '/';
+    if (normalizedPath === '/' || normalizedPath === embedBase) {
+      void import('./layouts/RootLayout').catch(() => {});
+      void HomeShell.preload().catch(() => {});
+      void HomePage.preload().catch(() => {});
+    }
+    void useAppStore.getState().bootstrap(initialUrl.searchParams.get('projectId') ? 'local' : undefined).catch(() => {});
   }
   window.addEventListener('opentv:service-offline', () => {
     useServiceOffline.setState(true);

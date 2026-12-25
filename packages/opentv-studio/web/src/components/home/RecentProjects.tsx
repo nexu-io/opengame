@@ -12,10 +12,10 @@ import { useI18n } from '../../store/useI18n';
 import { ProjectCover, useProjectCovers } from './CardCover';
 
 export function RecentProjects({ projects }: { projects: ProjectMetadata[] }) {
-  const covers = useProjectCovers(projects);
   const recent = useMemo(() => [...projects]
     .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
     .slice(0, 8), [projects]);
+  const covers = useProjectCovers(projects, recent);
   return (
     <RecentProjectTrack items={recent.map(project => ({
       id: project.id,

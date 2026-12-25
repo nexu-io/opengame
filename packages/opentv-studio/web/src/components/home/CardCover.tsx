@@ -1,5 +1,6 @@
+import { isCloud } from '@/api/cloud';
 import { productMediaUrl } from '../../api/transport';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AssetItem, ProjectMetadata } from '@shared/types';
 import { api } from '../../api/client';
 import { FEATURED_CANVAS_CASES } from '../../data/featuredCases';
@@ -17,27 +18,80 @@ export function defaultProjectCover(index: number) {
 
 type CoverImages = { generated?: AssetItem; other?: AssetItem };
 
-export function useProjectCovers(projects: ProjectMetadata[]) {
+function mergeCoverAssets(prev: Map<string, CoverImages>, assets: readonly AssetItem[]): Map<string, CoverImages> {
+  if (!assets.length) return prev;
+  const next = new Map(prev);
+  for (const asset of assets) {
+    if (asset.kind !== 'image') continue;
+    const entry = { ...(next.get(asset.projectId) ?? {}) };
+    const key = asset.source === 'generated' ? 'generated' : 'other';
+    if (!entry[key] || asset.createdAt < entry[key].createdAt) entry[key] = asset;
+    next.set(asset.projectId, entry);
+  }
+  return next;
+}
+
+const COVER_BATCH_SIZE = 100;
+
+export function useProjectCovers(
+  projects: ProjectMetadata[],
+  targetProjects?: readonly ProjectMetadata[],
+) {
   const [images, setImages] = useState(new Map<string, CoverImages>());
+  const fetchedIdsRef = useRef(new Set<string>());
   const templates = useAppStore(s => s.templates);
+  const cloud = isCloud();
+
+  const targetIdsKey = useMemo(() => {
+    if (!cloud) return '';
+    const source = targetProjects ?? projects;
+    const unique = [...new Set(source.map(p => p.id).filter(Boolean))].sort();
+    return unique.join(',');
+  }, [cloud, projects, targetProjects]);
 
   useEffect(() => {
-    // Fetch image metadata once, including projects that haven't been opened in this session.
     let active = true;
-    void api.listAssets(undefined, 'image').then(assets => {
+    if (!cloud) {
+      // Desktop / standalone mode: fetch image metadata once for all local projects.
+      void api.listAssets(undefined, 'image').then(assets => {
+        if (!active) return;
+        setImages(prev => mergeCoverAssets(prev, assets));
+      }).catch(() => { /* Saved covers and template artwork are still available offline. */ });
+      return () => { active = false; };
+    }
+
+    if (!targetIdsKey) return undefined;
+    const requested = targetIdsKey.split(',').filter(Boolean);
+    const missing = requested.filter(id => !fetchedIdsRef.current.has(id));
+    if (!missing.length) return undefined;
+
+    let settled = false;
+    for (const id of missing) fetchedIdsRef.current.add(id);
+    const chunks: string[][] = [];
+    for (let i = 0; i < missing.length; i += COVER_BATCH_SIZE) {
+      chunks.push(missing.slice(i, i + COVER_BATCH_SIZE));
+    }
+
+    void Promise.all(
+      chunks.map(chunk => api.listAssets(undefined, 'image', { projectIds: chunk, coversOnly: true })),
+    ).then(batches => {
       if (!active) return;
-      const byProject = new Map<string, CoverImages>();
-      for (const asset of assets) {
-        if (asset.kind !== 'image') continue;
-        const entry = byProject.get(asset.projectId) ?? {};
-        const key = asset.source === 'generated' ? 'generated' : 'other';
-        if (!entry[key] || asset.createdAt < entry[key].createdAt) entry[key] = asset;
-        byProject.set(asset.projectId, entry);
+      settled = true;
+      const merged = batches.flat();
+      if (merged.length > 0) {
+        setImages(prev => mergeCoverAssets(prev, merged));
       }
-      setImages(byProject);
-    }).catch(() => { /* Saved covers and template artwork are still available offline. */ });
-    return () => { active = false; };
-  }, []);
+    }).catch(() => {
+      for (const id of missing) fetchedIdsRef.current.delete(id);
+    });
+
+    return () => {
+      active = false;
+      if (!settled) {
+        for (const id of missing) fetchedIdsRef.current.delete(id);
+      }
+    };
+  }, [cloud, targetIdsKey]);
 
   return useMemo(() => {
     const covers = new Map<string, string[]>();

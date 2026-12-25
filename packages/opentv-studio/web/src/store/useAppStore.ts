@@ -1980,6 +1980,7 @@ function createAppStore(
         void get().refreshUserPresets();
         void api.listTemplates({ locale: get().locale }).then(templates => set({ templates }))
           .catch(async () => {
+            if (signal.aborted || !cloudScope()?.features) return;
             const { getTranslations } = await import('../i18n');
             if (!signal.aborted) get().pushToast(getTranslations(get().locale).cloud.failed, 'error');
           });
@@ -2101,9 +2102,17 @@ function createAppStore(
         // ignore
       }
     }
+    const prevLocale = get().locale;
     document.documentElement.lang = locale;
     set({ locale, languagePreference });
     syncTrackingLocale(locale);
+    if (isCloud() && locale !== prevLocale && get().templates.length > 0) {
+      void api.listTemplates({ locale }).then(templates => {
+        if (!signal.aborted && get().locale === locale) {
+          set({ templates });
+        }
+      }).catch(() => {});
+    }
   },
 
   setDefaultAspectRatio: (defaultAspectRatio) => set({ defaultAspectRatio }),

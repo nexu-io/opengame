@@ -11,7 +11,7 @@ import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
 import { projects } from './index.ts';
-import { INITIAL_BRIEF_NODE_ID, templates } from './templates.ts';
+import { INITIAL_BRIEF_NODE_ID, summarizeTemplateForList, templates } from './templates.ts';
 
 function buildStoredZip(entries: Array<{ name: string; data: Buffer; deflate?: boolean }>): Buffer {
   const localParts: Buffer[] = [];
@@ -756,4 +756,152 @@ test('POST /projects/import strips untrusted URLs (including timeline/stage3d), 
   assert.equal(((await chunkedRes.json()) as { error: string }).error, 'archive_too_large');
   assert.ok(chunksSent <= 70, `expected streaming pipeline to abort near 64-65 MiB cap (well before 200 MiB EOF), sent ${chunksSent} chunks`);
   assert.equal(canceled, true, 'expected upstream request stream to be canceled on ArchiveTooLarge');
+});
+
+test('GET /templates?view=summary trims unused i18n locales and bundled nodes while preserving covers and non-bundle nodes', async () => {
+  const bundledTemplate = summarizeTemplateForList(
+    {
+      id: 'tpl-bundled',
+      name: '短剧模板',
+      description: '简介',
+      category: 'short-drama',
+      aspectRatio: '9:16',
+      tags: ['短剧'],
+      builtin: true,
+      source: 'prism',
+      coverImageUrl: 'https://r.open-design.ai/files/cover-1.webp',
+      previewVideoUrl: 'https://r.open-design.ai/files/preview-1.mp4',
+      bundleSha256: 'a'.repeat(64),
+      nodeCount: 8,
+      i18n: {
+        'zh-CN': { name: '短剧模板', description: '中文简介' },
+        en: { name: 'Short Drama', description: 'English summary' },
+        ja: { name: 'ショートドラマ', description: '日本語' },
+        de: { name: 'Kurzdrama', description: 'Deutsch' },
+      },
+      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: { label: 'S1', nodeType: 'text', status: 'idle' } }],
+      edges: [{ id: 'e1', source: 'n1', target: 'n2' }],
+      createdAt: '2026-12-24T00:00:00.000Z',
+    },
+    'zh-CN',
+  );
+  assert.equal(bundledTemplate.coverImageUrl, 'https://r.open-design.ai/files/cover-1.webp');
+  assert.equal(bundledTemplate.previewVideoUrl, 'https://r.open-design.ai/files/preview-1.mp4');
+  assert.equal(bundledTemplate.nodeCount, 8);
+  assert.deepEqual(bundledTemplate.nodes, []);
+  assert.deepEqual(bundledTemplate.edges, []);
+  assert.deepEqual(Object.keys(bundledTemplate.i18n ?? {}).sort(), ['en', 'zh-CN']);
+
+  const nonBundledTemplate = summarizeTemplateForList(
+    {
+      id: 'tpl-inline',
+      name: 'Inline Builtin',
+      description: 'Inline graph',
+      category: 'short-drama',
+      aspectRatio: '16:9',
+      tags: [],
+      builtin: true,
+      source: 'builtin',
+      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: { label: 'S1', nodeType: 'text', status: 'idle' } }],
+      edges: [],
+      createdAt: '2026-12-24T00:00:00.000Z',
+    },
+    'ja-JP',
+  );
+  assert.equal(nonBundledTemplate.nodes.length, 1);
+  assert.equal(nonBundledTemplate.nodeCount, 1);
+
+  const db = {
+    async query() {
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+  const fakeFetch: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({
+        resourceId: DEFAULT_PRISM_OPENTV_RESOURCE_ID,
+        environment: 'prod',
+        channel: 'default',
+        publicationId: 'pub-summary-1',
+        defaultLocale: 'zh-CN',
+        content: {
+          'zh-CN': {
+            pageId: OPENTV_PRISM_PAGE_ID,
+            templates: [
+              {
+                id: 'prism-summary-1',
+                name: '测试模板',
+                summary: '测试简介',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                coverImageUrl: 'https://r.open-design.ai/files/cover-x.webp',
+                bundleSha256: 'b'.repeat(64),
+                nodeCount: 6,
+                workflow: {
+                  nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: { label: 'A' } }],
+                  edges: [],
+                },
+              },
+            ],
+          },
+          en: {
+            pageId: OPENTV_PRISM_PAGE_ID,
+            templates: [
+              {
+                id: 'prism-summary-1',
+                name: 'Test Template',
+                summary: 'Test summary',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                coverImageUrl: 'https://r.open-design.ai/files/cover-x.webp',
+                bundleSha256: 'b'.repeat(64),
+                nodeCount: 6,
+              },
+            ],
+          },
+          fr: {
+            pageId: OPENTV_PRISM_PAGE_ID,
+            templates: [
+              {
+                id: 'prism-summary-1',
+                name: 'Modele Test',
+                summary: 'Resume',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                coverImageUrl: 'https://r.open-design.ai/files/cover-x.webp',
+                bundleSha256: 'b'.repeat(64),
+                nodeCount: 6,
+              },
+            ],
+          },
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', {
+      appUserId: 'u1',
+      workspaceId: 'ws-1',
+      workspaceType: 'personal',
+      memberId: 'm1',
+      role: 'owner',
+      writable: true,
+    });
+    await next();
+  });
+  app.route('/projects', templates(db, fakeFetch));
+
+  const res = await app.request('http://opentv.test/projects/templates?locale=zh-CN&view=summary');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'private, max-age=60');
+  assert.equal(res.headers.get('vary'), 'x-od-workspace-id');
+  const body = (await res.json()) as { templates: Array<{ id: string; coverImageUrl?: string; nodeCount?: number; nodes: unknown[]; i18n?: Record<string, unknown> }> };
+  const prismItem = body.templates.find(t => t.id === 'prism-summary-1');
+  assert.ok(prismItem);
+  assert.equal(prismItem.coverImageUrl, 'https://r.open-design.ai/files/cover-x.webp');
+  assert.equal(prismItem.nodeCount, 6);
+  assert.deepEqual(prismItem.nodes, []);
+  assert.deepEqual(Object.keys(prismItem.i18n ?? {}).sort(), ['en', 'zh-CN']);
 });

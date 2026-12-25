@@ -6,7 +6,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
-import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { workspaceHeader, type WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { isTemplateMedia } from '../../../../../../packages/opentv-shared/media-refs.ts';
 import {
   adaptCanvasNodesForCloud,
@@ -635,6 +635,49 @@ export async function extractCloudTemplateBundle(
   return extractTemplateBundle(zipBytes, fallbackName, { allowRemoteAssets: true });
 }
 
+function pickSummaryLocalizations(
+  i18n: WorkflowTemplate['i18n'],
+  locale?: string,
+): WorkflowTemplate['i18n'] {
+  if (!i18n) return undefined;
+  const entries = Object.entries(i18n);
+  if (entries.length === 0) return undefined;
+
+  const picked: Record<string, NonNullable<WorkflowTemplate['i18n']>[string]> = {};
+  const addMatching = (target: string) => {
+    const lower = target.trim().toLowerCase();
+    if (!lower) return;
+    const base = lower.split(/[-_]/)[0] ?? '';
+    const match =
+      entries.find(([k]) => k.toLowerCase() === lower) ??
+      (base ? entries.find(([k]) => k.toLowerCase().split(/[-_]/)[0] === base) : undefined);
+    if (match) picked[match[0]] = match[1];
+  };
+
+  if (locale?.trim()) {
+    addMatching(locale);
+  } else {
+    addMatching('zh-CN');
+  }
+  addMatching('en-US');
+  return Object.keys(picked).length > 0 ? picked : undefined;
+}
+
+export function summarizeTemplateForList(
+  template: WorkflowTemplate,
+  locale?: string,
+): WorkflowTemplate {
+  const nodeCount = template.nodeCount ?? template.nodes.length;
+  const hasBundle = Boolean(template.bundleSha256);
+  const summaryI18n = pickSummaryLocalizations(template.i18n, locale);
+  return {
+    ...template,
+    nodeCount,
+    ...(summaryI18n ? { i18n: summaryI18n } : { i18n: undefined }),
+    ...(hasBundle ? { nodes: [], edges: [] } : {}),
+  };
+}
+
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   const app = router();
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
@@ -712,12 +755,22 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
 
   app.get('/templates', async c => {
     const actor = c.get('actor');
+    const locale = c.req.query('locale');
+    const summaryView = c.req.query('view') === 'summary';
+    const refresh = c.req.query('refresh');
     const [custom, published] = await Promise.all([
       listWorkspaceCustomTemplates(db, actor.workspaceId),
-      catalog(c.req.query('locale'), actor),
+      catalog(locale, actor),
     ]);
     const seen = new Set(custom.map(t => t.id));
-    const templates = [...custom, ...published.filter(t => !seen.has(t.id))];
+    const combined = [...custom, ...published.filter(t => !seen.has(t.id))];
+    const templates = summaryView
+      ? combined.map(tpl => summarizeTemplateForList(tpl, locale))
+      : combined;
+    if (!refresh) {
+      c.header('Cache-Control', 'private, max-age=60');
+      c.header('Vary', workspaceHeader);
+    }
     return c.json({ templates });
   });
   app.get('/templates/:templateId/preview', async c => {

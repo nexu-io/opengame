@@ -43,7 +43,7 @@ export function CloudGate({ children }: { children: ReactNode }) {
     const key = 'opentv.login.attempt';
     setError(false);
     setAuthNeeded(false);
-    void api.cloudFeatures().then(features => {
+    void api.cloudFeatures({ fresh: attempt > 0 }).then(features => {
       if (!current || scope !== cloudScope()) return;
       if (!features.SingleMainShell) throw new Error('Cloud unavailable');
       scope.features = features;

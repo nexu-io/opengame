@@ -7,7 +7,7 @@ import { cloudStitchBody, type StitchOptions } from './stitch-options';
 import { BRAND } from '../../../../../packages/opentv-shared/brand.ts';
 import type { RunConfirmation, RunReview } from '@shared/run-review';
 import { normalizeCloudStitchJob, pollCloudStitch, previewQuote, quoteBatch, workflowJob, type JobRow } from './cloudJobs';
-import { cloudEnabled, cloudSignal, isCloud } from './cloud';
+import { cloudEnabled, cloudScope, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
 import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
@@ -225,6 +225,9 @@ function credentialsPath(project: string) {
   return '/projects/' + encodeURIComponent(project) + '/mcp-tokens';
 }
 
+type CloudFeaturesPayload = typeof import('@shared/cloud-features').cloudFeatures;
+let cachedCloudFeatures: { generation: number; promise: Promise<CloudFeaturesPayload> } | undefined;
+
 export const api = {
   listCredentials: (project: string) => request<{ credentials: CloudCredential[] }>(credentialsPath(project)),
   createCredential: (project: string, canWrite: boolean) => request<CloudCredential & { token: string }>(
@@ -233,7 +236,22 @@ export const api = {
     credentialsPath(project) + '/' + encodeURIComponent(id), { method: 'DELETE' }),
   previewQuote: previewQuote.bind(null, request),
   quoteBatch: quoteBatch.bind(null, request),
-  cloudFeatures: () => request<typeof import('@shared/cloud-features').cloudFeatures>('/features'),
+  cloudFeatures: (opts?: { fresh?: boolean }): Promise<CloudFeaturesPayload> => {
+    const scope = cloudScope();
+    if (!scope) return request<CloudFeaturesPayload>('/features');
+    if (!opts?.fresh && cachedCloudFeatures && cachedCloudFeatures.generation === scope.generation) {
+      return cachedCloudFeatures.promise;
+    }
+    const generation = scope.generation;
+    const promise = request<CloudFeaturesPayload>('/features').catch((err) => {
+      if (cachedCloudFeatures?.generation === generation && cachedCloudFeatures.promise === promise) {
+        cachedCloudFeatures = undefined;
+      }
+      throw err;
+    });
+    cachedCloudFeatures = { generation, promise };
+    return promise;
+  },
   renewMedia: (projectId: string, id: string) => signAssets(request, projectId, [id], true),
   async getHealth(): Promise<HealthResponse> {
     return request<HealthResponse>('/health');
@@ -526,9 +544,25 @@ export const api = {
     });
   },
 
-  async listAssets(projectId?: string, kind?: AssetItem['kind']): Promise<AssetItem[]> {
-    const url = projectId ? `/projects/${encodeURIComponent(projectId)}/assets` : '/assets';
-    const data = await request<unknown>(kind ? `${url}?kind=${kind}` : url);
+  async listAssets(
+    projectId?: string,
+    kind?: AssetItem['kind'],
+    opts?: { projectIds?: readonly string[]; coversOnly?: boolean },
+  ): Promise<AssetItem[]> {
+    if (isCloud() && !projectId && opts?.projectIds && opts.projectIds.length === 0) {
+      return [];
+    }
+    const base = projectId ? `/projects/${encodeURIComponent(projectId)}/assets` : '/assets';
+    const params = new URLSearchParams();
+    if (kind) params.set('kind', kind);
+    if (isCloud() && !projectId && opts?.projectIds && opts.projectIds.length > 0) {
+      params.set('projectIds', opts.projectIds.join(','));
+    }
+    if (isCloud() && !projectId && opts?.coversOnly) {
+      params.set('coversOnly', '1');
+    }
+    const qs = params.toString();
+    const data = await request<unknown>(qs ? `${base}?${qs}` : base);
     if (isCloud()) {
       const rows = unwrap<AssetRow[]>(data, 'assets');
       const signal = cloudSignal();
@@ -901,10 +935,12 @@ export const api = {
   async listTemplatesWithStatus(opts?: {
     locale?: string;
     refresh?: boolean;
+    full?: boolean;
   }): Promise<{ templates: WorkflowTemplate[]; syncError?: string }> {
     const params = new URLSearchParams();
     if (opts?.locale) params.set('locale', opts.locale);
     if (opts?.refresh) params.set('refresh', '1');
+    if (isCloud() && !opts?.full) params.set('view', 'summary');
     const qs = params.toString();
     const data = await request<unknown>(
       (isCloud() ? '/projects' : '') + (qs ? `/templates?${qs}` : '/templates'),
@@ -922,7 +958,7 @@ export const api = {
     return { templates, syncError };
   },
 
-  async listTemplates(opts?: { locale?: string; refresh?: boolean }): Promise<WorkflowTemplate[]> {
+  async listTemplates(opts?: { locale?: string; refresh?: boolean; full?: boolean }): Promise<WorkflowTemplate[]> {
     const { templates } = await this.listTemplatesWithStatus(opts);
     return templates;
   },
