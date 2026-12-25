@@ -36,7 +36,8 @@ import {
 } from './shared/prism-game-cloud-store.ts';
 import { foldProjectName, portableNameProblem } from './shared/project-name.ts';
 import { randomUUID, createHash } from 'node:crypto';
-import { link, mkdir, readdir, readFile, writeFile, rename, rm, lstat, realpath, copyFile, access, rmdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, link, mkdir, readdir, readFile, writeFile, rename, rm, lstat, realpath, copyFile, access, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -182,8 +183,28 @@ export function cleanGamePath(value: unknown): string {
   if (typeof value !== 'string' || value.length > 240 || /[\\\x00-\x1f]/.test(value) || value.split('/').some(p => !p || p.startsWith('.') || p.includes(':'))) throw new GameError('Unsafe game file path');
   return value;
 }
+async function readGameFile(file: string, text = false): Promise<Buffer> {
+  const check = (info: { isFile(): boolean; size: number }) => {
+    if (!info.isFile()) throw new GameError('Expected a regular game file');
+    if (text && info.size > LIMIT) throw new GameError('Text file exceeds 8 MiB');
+  };
+  // Keep the pre-open check on platforms without O_NOFOLLOW/O_NONBLOCK support.
+  check(await lstat(file));
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    check(await handle.stat());
+    if (!text) return await handle.readFile();
+    const chunks: Buffer[] = []; let bytes = 0;
+    for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      bytes += chunk.length;
+      if (bytes > LIMIT) throw new GameError('Text file exceeds 8 MiB');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, bytes);
+  } finally { await handle.close(); }
+}
 async function jsonFile<T>(file: string, fallback?: T): Promise<T> {
-  try { return JSON.parse(await readFile(file, 'utf8')); }
+  try { return JSON.parse((await readGameFile(file)).toString('utf8')); }
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT' && fallback !== undefined) return fallback; throw e; }
 }
 async function saveJson(file: string, data: unknown) {
@@ -468,7 +489,7 @@ async function inspectLocalModuleGraph(
     visited.add(relative);
     let source: string;
     try {
-      source = await readFile(await safeFile(dir, relative), 'utf8');
+      source = (await readGameFile(await safeFile(dir, relative))).toString('utf8');
     } catch {
       continue;
     }
@@ -5187,8 +5208,7 @@ server.listen(port, '127.0.0.1', () => {
       return { path: relative, content: file.data.toString('utf8') };
     }
     const file = await safeFile(dir, relative);
-    if ((await lstat(file)).size > LIMIT) throw new GameError('Text file exceeds 8 MiB');
-    return { path: relative, content: await readFile(file, 'utf8') };
+    return { path: relative, content: (await readGameFile(file, true)).toString('utf8') };
   }
   async rename(id: string, title: string) {
     return this.mutate(async () => {
@@ -7475,7 +7495,7 @@ server.listen(port, '127.0.0.1', () => {
         if (/^trailer(?:\/|$)/i.test(relative)) throw new GameError('Private game metadata', 404);
         const file = await safeFile(dir, relative);
         if (!(await lstat(file)).isFile()) throw new GameError('Game file not found', 404);
-        return { data: await readFile(file), mime: mime[path.extname(file).toLowerCase()] ?? 'application/octet-stream' };
+        return { data: await readGameFile(file), mime: mime[path.extname(file).toLowerCase()] ?? 'application/octet-stream' };
       });
     }
     const card = await this.locateCard(id);
@@ -7522,11 +7542,11 @@ server.listen(port, '127.0.0.1', () => {
         relative,
       );
     }
-    let data = await readFile(file);
+    let data = await readGameFile(file);
     if (card.source === 'template' && root === card.dir && lfsPointer(data)) {
       const directory = await this.runForegroundTemplateDownload(() => hosted.directory(card.resolvedId, card.dir));
       file = await safeFile(directory, relative);
-      data = await readFile(file);
+      data = await readGameFile(file);
       if (lfsPointer(data)) throw new GameError(`Missing Git LFS data for ${card.resolvedId}/${relative}`, 503);
     }
     const localTemplateAsset = runtimeEnv.deploymentMode() === 'local' && card.source === 'template'
