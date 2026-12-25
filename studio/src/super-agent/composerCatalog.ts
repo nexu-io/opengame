@@ -1,6 +1,6 @@
 import { assetMediaUrl, assetVersion, type LibraryAsset } from '../../../shared/asset-library';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
-import { designRoutes, type DesignSkillSummary, type DesignTemplateSummary } from '../../../shared/design-project';
+import { designRoutes, designTemplateToAttachment, type DesignSkillSummary, type DesignTemplateSummary } from '../../../shared/design-project';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { designClient } from '../design/designClient';
 import { readCachedCoveredTemplates, validTemplatePage } from '../motion/useCoveredTemplates';
@@ -43,17 +43,7 @@ export async function loadCloudMotionTemplatesForMention(locale: string, searchQ
   return validTemplatePage(page) ? page.items : [];
 }
 
-export function designTemplateToAttachment(tpl: DesignTemplateSummary): SuperAgentResourceAttachment {
-  return {
-    id: tpl.id,
-    kind: 'design-template',
-    title: tpl.title,
-    subtitle: `${tpl.scenario} · ${tpl.category}`,
-    scenario: tpl.scenario,
-    previewUrl: tpl.previewUrl,
-    tags: tpl.tags,
-  };
-}
+export { designTemplateToAttachment };
 
 export function designSkillToAttachment(skill: DesignSkillSummary): SuperAgentResourceAttachment {
   return {

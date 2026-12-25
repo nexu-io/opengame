@@ -359,7 +359,7 @@ export type SuperAgentResourceAttachment = {
   modality?: 'image' | 'video' | 'audio' | '3d';
   assetId?: string;
   versionId?: string;
-  scenario?: string;
+  scenario?: string; examplePrompt?: string;
   previewUrl?: string;
   swatches?: string[];
   tags?: string[];

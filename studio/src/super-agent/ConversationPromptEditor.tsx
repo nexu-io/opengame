@@ -458,7 +458,7 @@ export const ConversationPromptEditor = forwardRef<
             }
           };
           visit($getRoot().getChildren());
-        });
+        }, { discrete: true });
       },
     }),
     [],
