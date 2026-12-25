@@ -79,7 +79,7 @@ export async function pilotPickerDirectory(
   publicOrigin: string,
   audience: 'guest' | 'signed-in',
 ): Promise<AgentRuntimeDirectory> {
-  const directory = cloudRuntimeDirectory(models, publicOrigin);
+  const directory = cloudRuntimeDirectory(models, publicOrigin, audience);
   if (models === null || !pilotPreviewModels.length) return directory;
   const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
   const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
@@ -101,8 +101,13 @@ export async function pilotPickerDirectory(
  * Local machines, bridges and user-configured services are not listed (their code stays for local builds).
  * `models === null` means the list could not be obtained; Pilot is then reported offline.
  */
-export function cloudRuntimeDirectory(models: CloudModel[] | null, publicOrigin: string): AgentRuntimeDirectory {
-  const online = Boolean(models?.length);
+export function cloudRuntimeDirectory(
+  models: CloudModel[] | null,
+  publicOrigin: string,
+  audience?: 'guest' | 'signed-in',
+): AgentRuntimeDirectory {
+  const emptyModelGrant = audience === 'signed-in' && models?.length === 0;
+  const online = emptyModelGrant || Boolean(models?.length);
   return {
     deploymentMode: 'cloud',
     publicOrigin,
@@ -112,6 +117,7 @@ export function cloudRuntimeDirectory(models: CloudModel[] | null, publicOrigin:
       kind: 'remote-service',
       name: 'Cloud',
       status: online ? 'online' : 'offline',
+      ...(emptyModelGrant ? { emptyModelGrant: true as const } : {}),
       ...(online ? {} : { error: 'Cloud models are temporarily unavailable' }),
       agents: [{
         id: PILOT_AGENT_ID,
@@ -128,7 +134,7 @@ export function cloudRuntimeDirectory(models: CloudModel[] | null, publicOrigin:
           ...(model.isDefault ? { default: true } : {}),
         })),
       }],
-      runnableAgentIds: online ? [PILOT_AGENT_ID] : [],
+      runnableAgentIds: models?.length ? [PILOT_AGENT_ID] : [],
     }],
     tokens: [],
     defaultRuntimeId: PILOT_RUNTIME_ID,
@@ -315,7 +321,11 @@ export async function listGrantedCloudModels(client: PilotClient, signal?: Abort
     const response = await observePilotRequest('list_models', () =>
       client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline),
     );
-    return normalizeModelList(response.models);
+    const models = normalizeModelList(response.models);
+    if (!Array.isArray(response.models) || (response.models.length > 0 && models.length === 0)) {
+      throw new Error('Invalid Pilot model catalog');
+    }
+    return models;
   } catch {
     throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
   }

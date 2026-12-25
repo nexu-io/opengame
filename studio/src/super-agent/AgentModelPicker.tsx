@@ -13,9 +13,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { formatReasoningLabel, matchSupportedReasoning, resolveReasoningForModel } from './agentModelReasoning';
 import { chatModelPreviews } from './chatModelPreviews';
 import './chatModelPreviews.css';
-import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
-import { trackV2ElementClicked } from '../motion/trackingV2';
-import { useV2RouteContext } from '../router/V2RouteContext';
+import { useCloudModelGate } from './useCloudModelGate';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from '../motion/campaignAttribution';
 import { markExternalCheckoutPending, useCloudWebMode } from '../motion/entitlementModalBus';
@@ -193,21 +191,9 @@ export function AgentModelPicker({
   // The cloud offers one runtime with one Agent, so only its models are shown (OPEND-5964).
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloud = activeRuntime?.id === PILOT_RUNTIME_ID || !externalAgentSetup;
-  const route = useV2RouteContext({ page: 'chat', studio: studioId });
+  const openGate = useCloudModelGate({ studioId, onGuestPick, onOpenChange, onRefreshRuntimes });
   const locked = activeRuntime?.id === PILOT_RUNTIME_ID ? chatModelPreviews(activeAgent, Boolean(onGuestPick)) : [];
-  const openGate = (plan: 'go' | 'plus' | 'pro') => {
-    const entryId = newCampaignEntryId();
-    trackV2ElementClicked({
-      page: route.page, scene: route.scene, area: 'entitlement_gate',
-      element: onGuestPick ? 'sign_in' : 'upgrade', hook_id: 'model_switcher_gate', entry_id: entryId,
-    }, { studio: studioId });
-    onOpenChange(false);
-    if (onGuestPick) return onGuestPick(entryId);
-    openBalanceGate({
-      reason: 'plan_not_included', requiredPlan: plan, hookId: 'model_picker_upgrade',
-      studioId, entryId, modality: 'all', onRecovered: onRefreshRuntimes,
-    });
-  };
+  const emptyGrant = activeRuntime?.emptyModelGrant && !locked.length;
   const cloudHasResolvedModel = Boolean(selectedModelMeta || (selection.model && selection.model !== 'default'));
   const activeProviderRef = { id: activeAgent?.icon ?? (cloud ? 'cloud' : selection.engine), custom: false };
   const triggerPrimaryLabel = selectedModelMeta?.label
@@ -653,14 +639,22 @@ export function AgentModelPicker({
               const isDefaultSelected = selection.engine === choice.id && selection.model === 'default';
               const showDefaultRow = !cloud && (!query || choice.label.toLowerCase().includes(query) || 'default'.includes(query));
               const hasCustomSelected =
-                !query
+                !activeRuntime?.emptyModelGrant
+                && !query
                 && selection.engine === choice.id
                 && selection.model !== 'default'
                 && !allModels.some(m => m.id === selection.model) && !locked.some(m => m.id === selection.model);
 
               return (
                 <div className="om-sa-model-list" role="listbox" aria-label={choice.label}>
-                  {!choice.ready ? (
+                  {emptyGrant ? (
+                    <div className="om-sa-model-unavailable">
+                      <p className="om-muted">{t('No cloud models on your current plan.')}</p>
+                      <Button variant="plain" className="om-sa-model-empty-cta" onClick={() => openGate()}>
+                        {t('Upgrade')}
+                      </Button>
+                    </div>
+                  ) : !choice.ready ? (
                     cloud && runtimesLoading ? (
                       <div className="om-sa-model-loading">
                         <Skeleton style={{ width: '100%', height: 32 }} />
@@ -704,7 +698,7 @@ export function AgentModelPicker({
                     )
                   ) : (
                     <>
-                      {mediaToolsExpected && !agentSupportsOpenMotionTools(choice.agent ?? { id: choice.id }) && (
+                      {!activeRuntime?.emptyModelGrant && mediaToolsExpected && !agentSupportsOpenMotionTools(choice.agent ?? { id: choice.id }) && (
                         <div className="om-sa-model-capability-note" data-agent-capability="no-media-tools">
                           <RemixIcon name="information-fill" size={14} aria-hidden="true" />
                           <span>
@@ -903,7 +897,7 @@ export function AgentModelPicker({
             <span className="om-sa-model-yearend-cta">{t('Upgrade')}</span>
           </Button>
         ) : null}
-        {campaign && !isUltra && (() => {
+        {campaign && !isUltra && !emptyGrant && (() => {
           const yearEndSource = productCampaignSource('header_pricing');
           const pricingHref = (persistAuthContext = false) => pickerPricingHref({
             locale, source: yearEndSource, entryId: campaignEntryId, studioId, account, cloudWeb, persistAuthContext,
