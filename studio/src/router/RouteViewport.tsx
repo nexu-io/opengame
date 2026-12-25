@@ -164,6 +164,7 @@ export function RouteViewport({
   selectAssetRoute,
 }: RouteViewportProps) {
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const workflowsEnabled = useCloudFeatureEnabled('workflows');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
@@ -229,7 +230,7 @@ export function RouteViewport({
   const designStudioCloudActive = Boolean(
     designStudioEnabled && opendesignCloudEnabled && page.designScene && !templatesPage && !settings,
   );
-  const tvWorkspaceRouteTarget = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
+  const tvWorkspaceRouteTarget = opentvCloudEnabled && page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage
     ? parseTvStudioWorkspaceSubPath(page.tvPath)
     : null;
   const tvCanvasKind = tvWorkspaceRouteTarget?.kind ?? null;
@@ -251,7 +252,7 @@ export function RouteViewport({
       : null),
     [tvCanvasKind, tvCanvasProjectId, tvCanvasId, tvStoryId, tvInteractiveMode, activeTvWorkspaceId],
   );
-  const tvStudioActive = page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
+  const tvStudioActive = opentvCloudEnabled && page.specialty?.id === 'tv' && !skillsOpen && !settings && !templatesPage && !tvCanvasCompanionActive;
   useLayoutEffect(() => {
     tvWorkspaceRef.current = tvStudioActive ? activeTvWorkspaceId : undefined;
     return () => {
@@ -265,7 +266,7 @@ export function RouteViewport({
   const keepAliveVisited = useKeepAliveVisited(keepAliveRouteId, [
     ...(page.explore ? (['explore'] as const) : []),
     ...(page.superAgent || (gameStudioEnabled && page.specialty?.id === 'game') || designStudioCloudActive || tvCanvasCompanionActive ? (['agent'] as const) : []),
-    ...(page.specialty?.id === 'tv' && !tvCanvasCompanionActive ? (['tv'] as const) : []),
+    ...(opentvCloudEnabled && page.specialty?.id === 'tv' && !tvCanvasCompanionActive ? (['tv'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
   const superAgentActive = page.superAgent && !templatesPage && !settings;
@@ -800,7 +801,7 @@ export function RouteViewport({
         </RouteSurface>
       </KeepAliveSlot>
 
-      <KeepAliveSlot
+      {opentvCloudEnabled && <KeepAliveSlot
         routeId="tv"
         active={tvStudioActive}
         visited={keepAliveVisited}
@@ -958,7 +959,7 @@ export function RouteViewport({
             }}
           />
         </RouteSurface>
-      </KeepAliveSlot>
+      </KeepAliveSlot>}
 
       {(skillsOpen || page.specialty) &&
         !(page.specialty?.id === 'game' && !skillsOpen) &&

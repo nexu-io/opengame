@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -76,6 +78,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
+  setCachedCloudDisklessMode(null);
+  setCloudFeatureOverridesForTest(null);
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -128,6 +132,22 @@ function sidebarButton(label: string) {
     btn => btn.querySelector('.om-app-sidebar-item-label')?.textContent?.trim() === label,
   )!;
 }
+
+it.each([false, true])('uses the legacy Short Drama action until OpenTV is configured (workspace: %s)', async workspace => {
+  setCachedCloudDisklessMode(true);
+  const onOpenShortDrama = vi.fn();
+  const onChooseStudio = vi.fn();
+  await renderNav({ onOpenShortDrama, onChooseStudio }, workspace);
+  await act(async () => sidebarButton('Short Drama Studio').click());
+  expect(onOpenShortDrama).toHaveBeenCalledOnce();
+  expect(onChooseStudio).not.toHaveBeenCalled();
+
+  setCloudFeatureOverridesForTest({ opentvCloud: true });
+  await renderNav({ onOpenShortDrama, onChooseStudio }, workspace);
+  await act(async () => sidebarButton('Short Drama Studio').click());
+  expect(onChooseStudio).toHaveBeenCalledWith(expect.objectContaining({ id: 'tv' }));
+  expect(onOpenShortDrama).toHaveBeenCalledOnce();
+});
 
 it('selects only Short Drama Studio after leaving Motion Studio', async () => {
   const props = { currentPage: null, onOpenShortDrama: vi.fn() };

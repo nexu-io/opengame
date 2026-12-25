@@ -1,3 +1,4 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { Input } from 'open-design-ui/input';
 import { SessionActions } from '../contexts/SessionActions';
@@ -616,7 +617,9 @@ export function ConversationStream({
   const [inspectingEngine, setInspectingEngine] = useState<SuperAgentEngine | null>(null);
   const inspectedEnginesRef = useRef<Set<SuperAgentEngine>>(new Set());
   const initialResolvedMode = resolveCreationModeEntry(requestedMode, requestedDesignModule);
-  const [activeModeId, setActiveModeId] = useState<SuperAgentCreationModeId | null>(() => initialResolvedMode.modeId);
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
+  const [selectedModeId, setActiveModeId] = useState<SuperAgentCreationModeId | null>(() => initialResolvedMode.modeId);
+  const activeModeId = selectedModeId === 'tv' && !opentvCloudEnabled ? null : selectedModeId;
   const previousRequestedMode = useRef(requestedMode);
   const previousModeExplicit = useRef(requestedModeExplicit);
   const previousHomeVisit = useRef(homeVisit);
@@ -1080,12 +1083,12 @@ export function ConversationStream({
     if (starterStudio && starterStudio !== 'default') return starterStudio;
     const primary = chat?.artifacts ? selectPrimaryDeliverableArtifact(chat.artifacts) : undefined;
     if (!primary) return undefined;
-    if (isTvDeliverableArtifact(primary)) return 'tv';
+    if (opentvCloudEnabled && isTvDeliverableArtifact(primary)) return 'tv';
     if (primary.kind === 'game-project') return 'game';
     if (primary.kind === 'motion-project') return 'motion';
     if (primary.kind === 'design-project') return 'design';
     return undefined;
-  }, [activeMode?.id, starterStudio, chat?.artifacts]);
+  }, [activeMode?.id, starterStudio, chat?.artifacts, opentvCloudEnabled]);
   const rotatingFollowUpPlaceholder = useRotatingFollowUpPlaceholder({
     active,
     chatId: chat?.id,
@@ -3058,7 +3061,8 @@ export function ConversationStream({
     && !isMotionProjectReady,
   );
   const isTvProjectReady = Boolean(
-    chat
+    opentvCloudEnabled
+    && chat
     && !chat.messages.length
     && !effectivePendingSubmission
     && activeTvArtifact

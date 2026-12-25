@@ -35,6 +35,12 @@ export function externalOpenDesignConfigured(
   return Boolean(config.OPENDESIGN_INTERNAL_BASE_URL && config.OPENDESIGN_SUPERAGENT_SERVICE_TOKEN);
 }
 
+export function externalOpenTvConfigured(
+  config: Partial<Pick<AppConfig, 'OPENTV_INTERNAL_BASE_URL' | 'OPENTV_SUPERAGENT_SERVICE_TOKEN'>>,
+): boolean {
+  return Boolean(config.OPENTV_INTERNAL_BASE_URL && config.OPENTV_SUPERAGENT_SERVICE_TOKEN);
+}
+
 /**
  * Whether the cloud serves Design Studio (OPEND-6489): either via the independent `opendesign-api` service
  * (Contract 2), or via legacy in-repo Shelf + PostgreSQL + isolated preview origin.

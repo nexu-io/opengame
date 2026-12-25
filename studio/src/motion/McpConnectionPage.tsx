@@ -89,6 +89,7 @@ export function McpConnectionPage({
   const community = useCommunityLink();
   const { info, setupHelpUrl, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
   const cloudWeb = useCloudWebMode();
@@ -164,7 +165,7 @@ export function McpConnectionPage({
   const [galleryPosition] = useState(readMcpGalleryPosition);
   const example = (route ?? localRoute).mcpExample;
   const availableCloudTools = new Set(info?.tools.map(tool => tool.name));
-  const matchedExample = example
+  const matchedExample = example && (opentvCloudEnabled || example !== 'tv')
     ? (httpTransport ? [...cloudMcpCapabilities, ...mcpScenarios, ...mcpCapabilities] : [...mcpScenarios, ...mcpCapabilities])
       .find(item => item.id === example && (!httpTransport || item.tools.every(tool => availableCloudTools.has(tool))))
     : undefined;

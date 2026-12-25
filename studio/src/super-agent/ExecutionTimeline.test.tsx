@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APPROVAL_CONNECTION_MESSAGE, type SuperAgentActionCard, type SuperAgentChat } from '../../../shared/super-agent';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { I18nProvider } from '../i18n/I18n';
 import * as availability from '../gameHostBoundary/availability';
 import { gatewayRequest } from '../motion/gatewayClient';
@@ -27,6 +28,7 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
+  setCloudFeatureOverridesForTest(null);
   closeMonetizationGate();
 });
 
@@ -3594,7 +3596,8 @@ it('renders TV adaptation results in chat and defers to a native choice card whe
   expect(container.querySelector('.om-sa-tv-adaptation button')).toBeNull();
 });
 
-it('keeps TV quotes in their original turns even when the next stage reuses the batch ID', async () => {
+it.each([false, true])('gates TV quote requests and keeps enabled quotes in their original turns (enabled: %s)', async enabled => {
+  setCloudFeatureOverridesForTest({ opentvCloud: enabled });
   const chat = chatWithCards([]);
   const onContinue = vi.fn();
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
@@ -3621,6 +3624,11 @@ it('keeps TV quotes in their original turns even when the next stage reuses the 
     <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinueTvWorkflow={onContinue} />
   </I18nProvider>));
   const cards = [...container.querySelectorAll('.om-sa-tv-quote')];
+  if (!enabled) {
+    expect(cards).toHaveLength(0);
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/opentv/'))).toBe(false);
+    return;
+  }
   expect(cards.map(c => c.getAttribute('data-tv-quote-state'))).toEqual(['confirmed', 'history', 'ready']);
   expect(cards.slice(0, 2).every(c => !c.querySelector('[data-primary]'))).toBe(true);
   expect(cards[2].textContent).toContain('202 credits');

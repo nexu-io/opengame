@@ -28,6 +28,7 @@ import { uploadLibraryAsset } from '../motion/assetClient';
 import { createGameEventSource, gameFetch, gamePageHideHandler, onGameApiDispose } from '../gameHostBoundary/api';
 import { AssetUploadError } from '../motion/assetUploadError';
 import { isClientCacheEnabled } from '../utils/clientCacheMode';
+import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, subscribeCloudDisklessMode } from '../utils/cloudRuntime';
 import { getPrivateCacheEpoch, getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../motion/swrCache';
 import {
@@ -268,6 +269,9 @@ export async function fetchWorkspaceResources(params: WorkspaceResourceQuery & {
   const qs = search.toString();
   const gen = resourcesCacheGeneration;
   const run = saRequest<SuperAgentResourceCatalog>(`/resources${qs ? `?${qs}` : ''}`, 'GET', undefined, params.signal).then(res => {
+    if (!isCloudFeatureEnabled('opentvCloud') && res.items.some(item => item.kind === 'tv-project')) {
+      res = { ...res, items: res.items.filter(item => item.kind !== 'tv-project') };
+    }
     if (isClientCacheEnabled() && gen === resourcesCacheGeneration) {
       resourcesCache.set(key, { value: res, expiresAt: Date.now() + RESOURCES_TTL_MS });
     }

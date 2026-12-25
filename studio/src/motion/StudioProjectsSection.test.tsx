@@ -82,6 +82,18 @@ describe('StudioProjectsSection visibility filtering & workspace-switch cache cl
     setCachedCloudDisklessMode(null);
   });
 
+  it('does not load TV projects in unconfigured cloud shells', async () => {
+    setCachedCloudDisklessMode(true);
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    function Probe() {
+      useMyTvProjects(true, 'workspace');
+      return null;
+    }
+    await act(async () => root.render(<Probe />));
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('filters team-shared vs private Design projects accurately and shows Team badge in team workspaces', async () => {
     const teamProject = makeDesignProject('p-team', 'Team Landing Page', 'team');
     const privateProject = makeDesignProject('p-priv', 'Private Exploration', 'private');

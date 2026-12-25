@@ -2642,6 +2642,7 @@ export function ExecutionTimeline({
   };
   const isChatActive = busy || sending;
   const cloud = useCloudDisklessMode();
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const motionExportMetaById = useMemo(() => computeMotionExportVersionMeta(chat.artifacts), [chat.artifacts]);
   const turns = useMemo(() => groupMessagesIntoTurns(chat, isChatActive), [chat, isChatActive]);
   const pendingAdaptation = useMemo(() => latestBackgroundAdaptation(turns), [turns]);
@@ -2906,7 +2907,7 @@ export function ExecutionTimeline({
                     );
                   })}
 
-                  {turn.tvAdaptations.map((card, index) => {
+                  {opentvCloudEnabled && turn.tvAdaptations.map((card, index) => {
                     const current = card === pendingAdaptation || (isLastTurn && index === turn.tvAdaptations.length - 1);
                     const hasChoice = turn.hasStreamingChoiceCard || turn.assistantItems.some(item => item.choiceCard);
                     return (
@@ -2948,7 +2949,7 @@ export function ExecutionTimeline({
                     </div>
                   )}
 
-                  {turn.tvQuoteCards.length > 0 && (
+                  {opentvCloudEnabled && turn.tvQuoteCards.length > 0 && (
                     <div className="om-sa-tv-quote-cards">
                       {turn.tvQuoteCards.map((card, index) => (
                         <TvStageQuoteCard

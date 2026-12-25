@@ -105,8 +105,9 @@ export function HomeTopNav({
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const primary = PRIMARY_STUDIOS
-    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design') && (opentvCloudEnabled || id !== 'tv'))
     .map(id => studioById.get(id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
   const audioStudio = creativeStudios.find((studio): studio is MediaStudio => studio.surface === 'media' && studio.primaryModality === 'audio');

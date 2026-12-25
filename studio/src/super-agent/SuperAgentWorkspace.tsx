@@ -105,7 +105,7 @@ import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGam
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { createDesignCloudClient, resolveDesignCloudRuntime } from '../../../packages/opendesign-studio/src/providers/design-cloud-client';
 import {
   peekCachedDesignSession,
@@ -394,7 +394,10 @@ function isPendingCloudPreview(chat: SuperAgentChat, artifact: SuperAgentArtifac
 }
 
 function availableArtifacts(artifacts: SuperAgentArtifact[]) {
-  return modelCatalogAvailable ? artifacts : artifacts.filter(item => item.kind !== 'model-catalog');
+  const opentvCloudEnabled = isCloudFeatureEnabled('opentvCloud');
+  if (modelCatalogAvailable && opentvCloudEnabled) return artifacts;
+  return artifacts.filter(item => (modelCatalogAvailable || item.kind !== 'model-catalog')
+    && (opentvCloudEnabled || !isTvStudioArtifact(item)));
 }
 
 function hasAutoPreviewContent(chat: SuperAgentChat) {
@@ -714,12 +717,12 @@ export function SuperAgentWorkspace({
   active,
   chatId,
   homeVisit,
-  requestedMode = null,
+  requestedMode: routeMode = null,
   requestedModeExplicit = false,
   requestedDesignModule = null,
   requestedDesignProjectId = null,
   onCloseDesignProject,
-  requestedTvCanvas = null,
+  requestedTvCanvas: routeTvCanvas = null,
   onCloseTvCanvas,
   requestedGameId = null,
   requestedGamePublicationId,
@@ -805,6 +808,9 @@ export function SuperAgentWorkspace({
   syncsRequestedGameUrlRef.current = Boolean(isGameStudioRoute || requestedGameId);
   const handledRequestedGameRef = useRef<{ id: string; pin?: string } | null>(null);
   const cloud = useCloudDisklessMode();
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
+  const requestedMode = routeMode === 'tv' && !opentvCloudEnabled ? null : routeMode;
+  const requestedTvCanvas = opentvCloudEnabled ? routeTvCanvas : null;
   const opendesignCloudEnabled = cloud && useCloudFeatureEnabled('opendesignCloud');
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const cloudGuest = useIsKnownCloudGuest();
@@ -2129,6 +2135,7 @@ export function SuperAgentWorkspace({
     const entry = consumeSuperAgentHandoffEntry();
     if (!entry) return;
     const { payload } = entry;
+    if (!opentvCloudEnabled && (payload.mode === 'tv' || isTvStudioArtifact(payload.initialArtifact))) return;
     const handoffModelId = payload.modelId?.trim();
     if (handoffModelId) {
       userPickedEngineRef.current = true;
@@ -2243,7 +2250,7 @@ export function SuperAgentWorkspace({
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, composerScopeKey, attachments, requestedDesignProjectId, requestedTvCanvas, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, cancelPendingVisualPreviewProbe, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, composerScopeKey, attachments, requestedDesignProjectId, requestedTvCanvas, opentvCloudEnabled, selection.runtimeId, selection.engine, selection.model, permissionMode, applyChatSnapshot, cancelPendingVisualPreviewProbe, createChat, onChatIdChange, showToast, t]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.

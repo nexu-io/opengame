@@ -66,9 +66,11 @@ describe('cloudFeatures', () => {
     setCachedCloudDisklessMode(true);
     const meta = document.createElement('meta');
     meta.name = 'cloud-features';
-    meta.content = 'gameStudio';
+    expect(isCloudFeatureEnabled('opentvCloud')).toBe(false);
+    meta.content = 'gameStudio,opentvCloud';
     document.head.append(meta);
     expect(isCloudFeatureEnabled('gameStudio')).toBe(true);
+    expect(isCloudFeatureEnabled('opentvCloud')).toBe(true);
     expect(isCloudFeatureEnabled('brandKit')).toBe(false);
     expect(isCloudFeatureEnabled('localAgents')).toBe(false);
   });

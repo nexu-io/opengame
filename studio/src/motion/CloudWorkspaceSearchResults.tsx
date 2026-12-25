@@ -152,6 +152,7 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designStudioEnabled = useCloudFeatureEnabled('designStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const canSearchGames = Boolean(onOpenGame);
   const tasks = useOptionalAgentTasks();
   const guest = useIsKnownCloudGuest();
@@ -163,7 +164,8 @@ export default function WorkspaceSearchResults({ onSkill, onScene, onStudio, onA
   const matches = (...fields: string[]) => terms.every(term => fields.join(' ').toLocaleLowerCase().includes(term));
   const providers = new Map(catalog.catalog?.status.providers.map(provider => [provider.id, provider.label]));
   const visibleStudios = creativeStudios.filter(studio =>
-    (gameStudioEnabled || studio.id !== 'game') && (designStudioEnabled || studio.id !== 'design') && (openAdsEnabled || studio.id !== 'ads'),
+    (gameStudioEnabled || studio.id !== 'game') && (designStudioEnabled || studio.id !== 'design') && (openAdsEnabled || studio.id !== 'ads')
+    && (opentvCloudEnabled || studio.id !== 'tv'),
   );
   const groups: [string, Result[]][] = [
     ['Tasks', searchTasks && tasks ? tasks.conversations.flatMap(chat => {

@@ -6,6 +6,8 @@ import { OPENTV_WORKSPACE_HEADER } from '../../../packages/opentv-contracts';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { I18nProvider } from '../i18n/I18n';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { fetchTvProjectOverview, fetchTvReferenceProjects } from './useComposerResources';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { preloadArtifactBrowserPane, SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -14,6 +16,7 @@ function mountTvCompanionTest(fetchHandler: (url: URL, init?: RequestInit) => Pr
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   clearSuperAgentCache();
   setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ opentvCloud: true });
   setCloudAuthHint('authenticated');
   setPrivateSwrIdentity({ userId: 'tv-user', workspaceId: 'ws-1' });
   const settings = window.happyDOM.settings;
@@ -27,6 +30,7 @@ function mountTvCompanionTest(fetchHandler: (url: URL, init?: RequestInit) => Pr
     settings.enableIframePageLoading = loadFrames;
     setCloudAuthHint(null);
     setCachedCloudDisklessMode(null);
+    setCloudFeatureOverridesForTest(null);
     setPrivateSwrIdentity(null);
     clearSuperAgentCache();
     vi.unstubAllGlobals();
@@ -48,6 +52,24 @@ function mountTvCompanionTest(fetchHandler: (url: URL, init?: RequestInit) => Pr
 }
 
 describe('SuperAgentWorkspace TV canvas companion', () => {
+  it('blocks TV companion and composer requests in unconfigured cloud shells', async () => {
+    const { root, container, fetchMock } = mountTvCompanionTest(() => Response.json({ conversations: [] }));
+    setCloudFeatureOverridesForTest(null);
+    const noop = vi.fn();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        <SuperAgentWorkspace active chatId={null} requestedMode="tv" requestedTvCanvas={{ projectId: 'p', canvasId: 'c' }}
+          onChatIdChange={noop} onOpenDesignProject={noop} onOpenMotionProject={noop} onOpenAsset={noop}
+          onOpenBrandKit={noop} onOpenAgentSettings={noop} onOpenMcp={noop} />
+      </I18nProvider>);
+    });
+    expect(await fetchTvReferenceProjects('ws-1')).toEqual([]);
+    expect(await fetchTvProjectOverview('p', 'ws-1')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/opentv/'))).toEqual([]);
+    expect(container.querySelector('iframe[src*="opentv-app"]')).toBeNull();
+    expect(noop).not.toHaveBeenCalled();
+  });
+
   it('opens an empty left SuperAgent chat and right TV canvas editor when requestedTvCanvas is set', async () => {
     const createBodies: Array<Record<string, unknown>> = [];
     const seenHeaders: Array<string | null> = [];
@@ -280,7 +302,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
     });
   });
 
-  it('restores the server-persisted activeCanvasId when hard-reloading a TV companion /agent/:chatId directly (OPEND-8409)', async () => {
+  it.each([false, true])('restores the persisted TV canvas on /agent/:chatId only when enabled (OPEND-8409, enabled: %s)', async enabled => {
     const now = Date.now();
     const savedConversation = {
       id: 'sa-reload-tv-1',
@@ -306,7 +328,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
       ],
     };
 
-    const { container, root } = mountTvCompanionTest(async (url) => {
+    const { container, root, fetchMock } = mountTvCompanionTest(async (url) => {
       if (url.pathname === '/api/opentv/projects/tv-proj-reload') {
         return Response.json({
           project: { id: 'tv-proj-reload', name: 'Reload Multi-Canvas Drama', activeCanvasId: 'tv-canvas-2' },
@@ -320,6 +342,7 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
       }
       return Response.json({});
     });
+    setCloudFeatureOverridesForTest({ opentvCloud: enabled });
 
     await act(async () => {
       await preloadArtifactBrowserPane();
@@ -342,6 +365,12 @@ describe('SuperAgentWorkspace TV canvas companion', () => {
       );
     });
 
+    if (!enabled) {
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/chats/sa-reload-tv-1'))).toBe(true);
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/opentv/'))).toBe(false);
+      expect(container.querySelector('iframe[src*="opentv-app"]')).toBeNull();
+      return;
+    }
     await vi.waitFor(() => {
       const iframe = container.querySelector<HTMLIFrameElement>('.om-sa-iframe-frame iframe');
       expect(iframe?.src).toContain('/opentv-app/projects/tv-proj-reload/canvas/tv-canvas-2');

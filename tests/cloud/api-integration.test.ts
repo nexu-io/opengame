@@ -3842,6 +3842,15 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       const withGamesHtml = await (await withGames.app.request('/editor/client-route')).text();
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
       assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
+      const withTv = createApiFixture({ config: {
+        APP_DATA_DIR: '/tmp/workspace-data',
+        APP_GAME_SHELL_ENABLED: 'true',
+        OPENTV_INTERNAL_BASE_URL: 'https://tv.example.test',
+        OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-tv-service-token',
+      } });
+      const tvHtml = await (await withTv.app.request('/studios/tv')).text();
+      assert.match(tvHtml, /<meta name="cloud-features" content="gameStudio,opentvCloud">/);
+      assert.doesNotMatch(tvHtml, /test-tv-service-token|tv\.example\.test/);
       const spaEtag = spaRes.headers.get('etag') ?? '';
       assert.match(spaEtag, new RegExp(`^"sha256:${createHash('sha256').update(spaHtml).digest('hex')}:[A-Za-z0-9_-]{43}"$`));
       const spaNotModified = await app.request('/editor/client-route', {

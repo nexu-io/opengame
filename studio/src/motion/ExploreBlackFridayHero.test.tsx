@@ -1,5 +1,6 @@
 import { ExploreYearEndArcadeHero } from './ExploreYearEndArcadeHero';
 // @vitest-environment happy-dom
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -68,6 +69,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setCloudFeatureOverridesForTest(null);
   act(() => root.unmount());
   container.remove();
   window.history.replaceState(null, '', '/explore');
@@ -83,9 +85,10 @@ function renderExplore(
   onModelHub = vi.fn(),
   onBuildGameInSuperAgent = vi.fn(),
   onOpenGameStudio = vi.fn(),
+  medium: 'video' | null = null,
 ) {
   function ExploreTestPage() {
-    const filters = { community: null, medium: null };
+    const filters = { community: null, medium };
     const campaign = useExploreCampaign(filters);
     return <I18nProvider initialLocale="zh-CN">
       <WorkspaceChromeContext.Provider value={chrome}>
@@ -124,6 +127,12 @@ async function waitForHome() {
   expect(container.querySelector('.om-home-landing')).not.toBeNull();
 }
 const heroRow = () => container.querySelector<HTMLElement>('.om-home-row-hero');
+
+it.each([false, true])('gates the video collection for TV in Explore (enabled: %s)', enabled => {
+  setCloudFeatureOverridesForTest({ opentvCloud: enabled });
+  renderExplore(undefined, undefined, undefined, 'video');
+  expect(Boolean(container.querySelector('.om-studio-collection[data-studio="tv"]'))).toBe(enabled);
+});
 
 it('keeps Explore navigation usable while a recommendation shelf retries in Chinese', async () => {
   const shelf = vi.spyOn(await import('./MotionTemplateShelf'), 'MotionTemplateShelf');

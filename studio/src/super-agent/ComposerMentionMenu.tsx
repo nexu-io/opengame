@@ -1,3 +1,4 @@
+import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import type { MentionMenuCategory } from './mentionCategories';
 export { mapResourceTabToMentionCategory, type MentionMenuCategory } from './mentionCategories';
 import { embeddedEditors } from '../gameHostBoundary/editor';
@@ -141,7 +142,7 @@ function artifactToMentionItem(artifact: SuperAgentArtifact): SuperAgentResource
       subtitle: artifact.subtitle,
     };
   }
-  if (isTvStudioArtifact(artifact)) {
+  if (isTvStudioArtifact(artifact) && isCloudFeatureEnabled('opentvCloud')) {
     const parsed = parseTvStudioArtifactUrl(artifact.url);
     if (parsed?.projectId) {
       return {
@@ -233,6 +234,7 @@ async function enrichCloudMentionCatalog(
   if (!getCachedCloudDisklessMode()) return base;
   const { category, query, locale, workspaceId } = options;
   const guest = isKnownCloudGuest();
+  const opentvCloudEnabled = isCloudFeatureEnabled('opentvCloud');
   const wantAssets = !guest && (category === 'all' || category === 'asset');
   const wantTemplates = embeddedEditors && (category === 'all' || category === 'template');
   const wantProjects = embeddedEditors && !guest && (category === 'all' || category === 'projects');
@@ -253,7 +255,7 @@ async function enrichCloudMentionCatalog(
     wantProjects || (embeddedEditors && !guest && category === 'motion-project')
       ? motionApi<ProjectCatalog>('/projects', { suppressAuthRecovery: true })
       : Promise.resolve(null),
-    !guest && (category === 'all' || category === 'projects' || category === 'motion-project')
+    opentvCloudEnabled && !guest && (category === 'all' || category === 'projects' || category === 'motion-project')
       ? fetchTvReferenceProjects(workspaceId)
       : Promise.resolve(null),
   ]);

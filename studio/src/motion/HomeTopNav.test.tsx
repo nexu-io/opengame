@@ -207,6 +207,12 @@ describe('HomeTopNav navigation & top-right monetization cluster', () => {
     expect(openExternalSpy).toHaveBeenCalledWith('https://router.open-design.ai/?od_locale=en');
   });
 
+  it.each([false, true])('gates the TV destination in cloud navigation (enabled: %s)', enabled => {
+    setCachedCloudDisklessMode(true);
+    setCloudFeatureOverridesForTest({ opentvCloud: enabled });
+    expect(Boolean(renderTopNav().querySelector('[data-studio="tv"]'))).toBe(enabled);
+  });
+
   it('shows Marketing Studio and Short Drama Studio in the primary studios top bar when enabled and hides Marketing Studio when gated off', () => {
     const onChooseStudio = vi.fn();
     const el = renderTopNav('en', { onChooseStudio });

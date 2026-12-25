@@ -110,6 +110,7 @@ export function McpDeveloperDrawer({
   const isHttp = isStreamableHttpTransport(info?.transport);
   const cloudDiskless = useCloudDisklessMode();
   const designStudio = useCloudFeatureEnabled('designStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const workflows = useCloudFeatureEnabled('workflows');
   const reviewComments = useCloudFeatureEnabled('reviewComments');
   const brandKit = useCloudFeatureEnabled('brandKit');
@@ -119,6 +120,7 @@ export function McpDeveloperDrawer({
     : mcpCapabilities;
   const visibleExamples = [...examples, ...mcpScenarios].filter(({ id }) => {
     if (id === 'timeline-hover' || id === 'fullscreen') return false;
+    if (!opentvCloudEnabled && id === 'tv') return false;
     if (!designStudio && id.startsWith('design-')) return false;
     if (!workflows && id.startsWith('scenario-')) return false;
     if (!reviewComments && id === 'review-comments') return false;

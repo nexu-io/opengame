@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { CloudWorkspaceSearch } from './CloudWorkspaceSearch';
 import { loadCloudWorkspaceSearchResults } from './workspaceFeatureImports';
 import { assetRequest } from './assetClient';
@@ -30,6 +31,28 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   document.body.innerHTML = '';
+});
+
+it.each([false, true])('filters TV studio search hits according to the deployment (enabled: %s)', async enabled => {
+  setCloudFeatureOverridesForTest({ opentvCloud: enabled });
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  const noop = vi.fn();
+  try {
+    await act(async () => root.render(<I18nProvider initialLocale="en">
+      <CloudWorkspaceSearch initialOpenMethod="pointer" onSkill={noop} onScene={noop} onStudio={noop}
+        onAsset={noop} onCommunity={noop} destination={null} onLibrary={noop} onAccount={noop} />
+    </I18nProvider>));
+    const input = document.querySelector<HTMLInputElement>('.om-workspace-search input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'short drama');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(document.body.textContent?.includes('Short Drama Studio')).toBe(enabled);
+  } finally {
+    await act(async () => root.unmount());
+    setCloudFeatureOverridesForTest(null);
+  }
 });
 
 describe('CloudWorkspaceSearch games integration', () => {

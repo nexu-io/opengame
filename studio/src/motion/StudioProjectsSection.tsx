@@ -1,3 +1,4 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -353,8 +354,9 @@ async function fetchMyTvProjects(tvWorkspaceId?: string): Promise<TvProjectSumma
 }
 
 export function useMyTvProjects(active: boolean, workspaceKey = '', tvWorkspaceId?: string): MyTvProjects {
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const load = useCallback(() => fetchMyTvProjects(tvWorkspaceId), [tvWorkspaceId]);
-  return useCloudProjectList(active, load, workspaceKey);
+  return useCloudProjectList(active && opentvCloudEnabled, load, workspaceKey);
 }
 
 export function ProjectSkeletonGrid({ previewKind }: { previewKind?: string } = {}) {

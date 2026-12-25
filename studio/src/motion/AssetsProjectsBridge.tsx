@@ -1,3 +1,4 @@
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
@@ -66,10 +67,11 @@ export function useStudioProjectCatalogs({
   workspaceKey: string;
   externalWorkspaceId?: string | null;
 }) {
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const showAll = kind === 'all' && !studioProjectView;
   const design = useMyDesignProjects(active && (studioProjectView === 'design' || showAll), workspaceKey);
   const motion = useMyMotionProjects(active && (studioProjectView === 'motion' || showAll), workspaceKey);
-  const tv = useMyTvWorkspace(active && cloudWeb && (studioProjectView === 'tv' || showAll), workspaceKey, externalWorkspaceId);
+  const tv = useMyTvWorkspace(active && cloudWeb && opentvCloudEnabled && (studioProjectView === 'tv' || showAll), workspaceKey, externalWorkspaceId);
   return { design, motion, tv };
 }
 
@@ -82,15 +84,16 @@ export function useAssetsTabSync({
   setStudioProjectView: Dispatch<SetStateAction<StudioProjectView | null>>;
   setKind: Dispatch<SetStateAction<AssetKind>>;
 }) {
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const tab = params.get('tab');
-    if (tab === 'design' || tab === 'motion' || tab === 'games' || tab === 'tv') {
+    if (tab === 'design' || tab === 'motion' || tab === 'games' || (opentvCloudEnabled && tab === 'tv')) {
       setStudioProjectView(tab);
       setKind(current => (current === 'trash' ? 'all' : current));
     }
-  }, [enabled, setStudioProjectView, setKind]);
+  }, [enabled, opentvCloudEnabled, setStudioProjectView, setKind]);
 }
 
 type ManagedProjectTarget =
@@ -466,6 +469,7 @@ export function AllStudioProjectsShelf({
   onViewAllTv?: () => void;
   extraRow?: ReactNode;
 }) {
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   return (
     <>
       <DesignProjectsRow
@@ -487,7 +491,7 @@ export function AllStudioProjectsShelf({
         onViewAll={onViewAllMotion}
       />
       {extraRow}
-      {tvData && onViewAllTv && (
+      {opentvCloudEnabled && tvData && onViewAllTv && (
         <TvWorkspaceProjectsRow
           data={tvData}
           isTeamWorkspace={isTeamWorkspace}

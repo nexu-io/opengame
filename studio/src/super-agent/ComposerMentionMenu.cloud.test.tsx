@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +44,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setCloudFeatureOverridesForTest(null);
   if (root) act(() => { root!.unmount(); });
   root = null;
   container?.remove();
@@ -587,7 +589,8 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
     expect(requestedUrls.some(url => url.includes('/projects'))).toBe(false);
   });
 
-  it('includes OpenTV tv-project references in both @ mentions and assets-projects (motion-workspace) views', async () => {
+  it.each([false, true])('gates OpenTV references in @ mentions and the project picker (enabled: %s)', async enabled => {
+    setCloudFeatureOverridesForTest({ opentvCloud: enabled });
     setCachedCloudDisklessMode(true);
     setCloudAuthHint('authenticated');
 
@@ -633,7 +636,8 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
       await new Promise(resolve => setTimeout(resolve, 120));
     });
     await flush(8);
-    expect(document.body.textContent ?? '').toContain("赛博长安 / Cyber Chang'an");
+    expect(requestedUrls.some(url => url.includes(OPENTV_API_PREFIX))).toBe(enabled);
+    expect(document.body.textContent?.includes("赛博长安 / Cyber Chang'an")).toBe(enabled);
 
     // 2. `motion-workspace` (`assets-projects` category) also includes TV projects
     await act(async () => {
@@ -659,6 +663,7 @@ describe('ComposerMentionMenu in cloud diskless mode (CTX-05, CTX-08, CTX-09)', 
       );
     });
     await flush(8);
-    expect(document.body.textContent ?? '').toContain("赛博长安 / Cyber Chang'an");
+    expect(requestedUrls.some(url => url.includes(OPENTV_API_PREFIX))).toBe(enabled);
+    expect(document.body.textContent?.includes("赛博长安 / Cyber Chang'an")).toBe(enabled);
   });
 });

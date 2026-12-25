@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,6 +31,7 @@ import { clearScenarioListCache, peekCachedScenarioList, prefetchScenarioHub, sc
 import {
   clearSuperAgentCache,
   createSuperAgentChat,
+  fetchWorkspaceResources,
   getSuperAgentChat,
   peekCachedSuperAgentChat,
   peekCachedSuperAgentChatList,
@@ -189,6 +191,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setCloudFeatureOverridesForTest(null);
   for (const root of activeRoots) {
     act(() => {
       root.unmount();
@@ -208,6 +211,28 @@ afterEach(() => {
 });
 
 describe('top-bar & chat tab prefetch caches', () => {
+  it.each([false, true])('filters TV projects before caching mixed workspace results (enabled: %s)', async enabled => {
+    setCloudFeatureOverridesForTest({ opentvCloud: enabled });
+    const items = [{ id: 'm', kind: 'motion-project', title: 'Motion' }, { id: 't', kind: 'tv-project', title: 'TV' }];
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ...sampleResources, items })));
+    const result = await fetchWorkspaceResources({ limit: 48 });
+    expect(result.items).toEqual(enabled ? items : items.slice(0, 1));
+    expect(peekCachedWorkspaceResources({ limit: 48 })?.items).toEqual(result.items);
+  });
+
+  it('does not prefetch the TV page or frame until the feature is enabled', () => {
+    setCloudFeatureOverridesForTest({ opentvCloud: false });
+    prefetchStudioTarget('tv');
+    const frame = () => document.head.querySelector('link[rel="prefetch"][href*="/opentv-app/"]');
+    expect(preloadStudioRoute).not.toHaveBeenCalledWith('tv');
+    expect(frame()).toBeNull();
+    setCloudFeatureOverridesForTest({ opentvCloud: true });
+    prefetchStudioTarget('tv');
+    expect(preloadStudioRoute).toHaveBeenCalledWith('tv');
+    expect(frame()).not.toBeNull();
+    frame()?.remove();
+  });
+
   it('prefills gateway catalog on Frame 0 and invalidates on gateway mutation', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

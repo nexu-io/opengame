@@ -107,6 +107,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const [promptAppliedToken, setPromptAppliedToken] = useState(0);
   const hostedGuest = cloudWeb && (studio?.guestPreview || knownCloudGuest || account?.state === 'signed-out');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const initialHistory = cloudWeb ? undefined : peekCachedAssetHistory();
   const initialLibraryDraft = !studio && cloudWeb ? readPersistedStudioDrafts<AssetDraft>()['assets/create'] : undefined;
   const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [creating, setCreating] = useState(() => Boolean((studio && !studio.openCreate) || initialLibraryDraft)), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
@@ -197,7 +198,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   kindRef.current = kind;
   // Studio project tabs appear in the library view only, never inside a Studio form.
   const [studioProjectView, setStudioProjectView] = useState<StudioProjectView | null>(null);
-  const gamesView = studioProjectView === 'games', designView = studioProjectView === 'design', motionView = studioProjectView === 'motion', tvView = studioProjectView === 'tv';
+  const gamesView = studioProjectView === 'games', designView = studioProjectView === 'design', motionView = studioProjectView === 'motion', tvView = opentvCloudEnabled && studioProjectView === 'tv';
   const lastRequestedTabEpoch = useRef(0);
   useEffect(() => {
     if (studio || !requestedTab || requestedTab.epoch === lastRequestedTabEpoch.current) return;
@@ -207,6 +208,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setStudioProjectView('games');
       setKind(current => (current === 'trash' ? 'all' : current));
     } else if (requestedTab.kind === 'tv') {
+      if (!opentvCloudEnabled) return;
       setStudioProjectView('tv');
       setKind(current => (current === 'trash' ? 'all' : current));
     } else {
@@ -222,7 +224,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setVersionId('');
       setCreating(false);
     }
-  }, [studio, requestedTab, gameStudioEnabled]);
+  }, [studio, requestedTab, gameStudioEnabled, opentvCloudEnabled]);
   const activeWorkspaceKey = account?.activeWorkspace?.id ?? '';
   const myGames = useMyGames(active && !studio && gameStudioEnabled, activeWorkspaceKey);
   // One page view each time the library is shown; the page stays mounted while hidden. Inside a Design, Cinema or
@@ -1131,11 +1133,13 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
           if (canManage(game.isOwner)) ids.push(`game:${game.id}`);
         }
       }
-      const tvShelf = [...(myTvWorkspace.projects ?? [])]
-        .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt ?? '') - Date.parse(a.updatedAt ?? a.createdAt ?? ''))
-        .slice(0, 5);
-      for (const project of tvShelf) {
-        if (canManage(project.isOwner)) ids.push(`tv:${project.id}`);
+      if (opentvCloudEnabled) {
+        const tvShelf = [...(myTvWorkspace.projects ?? [])]
+          .sort((a, b) => Date.parse(b.updatedAt ?? b.createdAt ?? '') - Date.parse(a.updatedAt ?? a.createdAt ?? ''))
+          .slice(0, 5);
+        for (const project of tvShelf) {
+          if (canManage(project.isOwner)) ids.push(`tv:${project.id}`);
+        }
       }
     }
     for (const asset of visibleAssets) ids.push(asset.id);
@@ -1149,6 +1153,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     gameStudioEnabled,
     gameRowColumns,
     myGames.games,
+    opentvCloudEnabled,
     myTvWorkspace.projects,
     visibleAssets,
   ]);
@@ -1190,7 +1195,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     designScenarioFilter={!studio ? designScenarioFilter : null} onDesignScenarioFilterChange={!studio ? setDesignScenarioFilter : undefined}
     motion={!studio && motionView} onMotion={!studio ? () => selectProjectView('motion') : undefined}
     games={gameStudioEnabled && gamesView} onGames={gameStudioEnabled ? () => selectProjectView('games') : undefined}
-    tv={!studio && tvView} onTv={!studio ? () => selectProjectView('tv') : undefined}
+    tv={!studio && tvView} onTv={!studio && opentvCloudEnabled ? () => selectProjectView('tv') : undefined}
     onBrandKits={!studio && onOpenBrandKit ? () => onOpenBrandKit(null) : undefined}
     visibilityFilter={inProjectTab ? visibilityFilter : undefined}
     onVisibilityFilterChange={inProjectTab && isTeamWorkspace ? setVisibilityFilter : undefined}

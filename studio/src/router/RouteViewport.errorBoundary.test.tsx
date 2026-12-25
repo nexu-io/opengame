@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCloudFeatureOverridesForTest } from '../utils/cloudFeatures';
 import type { TvSuperAgentLaunch, TvSuperAgentLaunchResult } from '../motion/TvStudioPage';
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -53,6 +55,7 @@ let consoleError: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   failing.page = true;
   tv.workspace = 'first';
+  tv.launch = undefined;
   vi.clearAllMocks();
   container = document.createElement('div');
   document.body.append(container);
@@ -65,6 +68,8 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   consoleError.mockRestore();
+  setCachedCloudDisklessMode(null);
+  setCloudFeatureOverridesForTest(null);
 });
 
 async function renderRoute(pathname: string, overrides: Partial<Props> = {}, locale?: Locale) {
@@ -101,6 +106,26 @@ async function renderRoute(pathname: string, overrides: Partial<Props> = {}, loc
   if (locale) await ensureLocaleLoaded(locale);
   await act(async () => root.render(locale ? <I18nProvider initialLocale={locale}><RouterProvider router={router} /></I18nProvider> : <RouterProvider router={router} />));
 }
+
+it.each(['/studios/tv', '/studios/tv/projects/p/canvas/c', '/studios/tv/interactive', '/studios/tv/text-to-video'])(
+  'renders only the legacy preview for %s without cloud TV', async path => {
+    setCachedCloudDisklessMode(true);
+    await renderRoute(path);
+    expect(tv.launch).toBeUndefined();
+    expect(container.querySelector('iframe')?.getAttribute('src')).toContain('/short-drama-preview/');
+    expect(container.querySelector('.om-super-agent-host, .om-tv-studio-host, [src*="opentv-app"]')).toBeNull();
+    expect(readWorkspacePage('?mode=tv', '', '/agent').superAgentMode).toBeFalsy();
+  },
+);
+
+it('mounts OpenTV and allows TV mode in configured cloud shells', async () => {
+  setCachedCloudDisklessMode(true);
+  setCloudFeatureOverridesForTest({ opentvCloud: true });
+  await renderRoute('/studios/tv');
+  expect(tv.launch).toBeTypeOf('function');
+  expect(container.querySelector('.om-short-drama-preview')).toBeNull();
+  expect(readWorkspacePage('?mode=tv', '', '/agent').superAgentMode).toBe('tv');
+});
 
 it('shows the generic page error, not the settings error, when a game page fails to render', async () => {
   await renderRoute('/studios/game');

@@ -1,4 +1,4 @@
-import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { Input } from 'open-design-ui/input';
@@ -750,8 +750,9 @@ export default function WorkspaceSearchResults({
     [coveredTemplates, t],
   );
 
+  const opentvCloudEnabled = useCloudFeatureEnabled('opentvCloud');
   const indexedStudios = useMemo(
-    () => creativeStudios.map(studio => ({
+    () => creativeStudios.filter(studio => opentvCloudEnabled || studio.id !== 'tv').map(studio => ({
       item: studio,
       doc: prepareSearchDocument({
         id: studio.id,
@@ -759,7 +760,7 @@ export default function WorkspaceSearchResults({
         aliases: [studio.title, studio.id],
       }),
     })),
-    [t],
+    [t, opentvCloudEnabled],
   );
 
   const indexedCommunities = useMemo(

@@ -1,3 +1,4 @@
+import { isCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { apiPath } from '../../../shared/public-base';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gameFetch } from '../gameHostBoundary/api';
@@ -37,7 +38,7 @@ export async function fetchTvProjectOverview(
   options?: { needCanvasId?: boolean },
 ): Promise<{ title?: string; canvasId?: string } | null> {
   const pid = projectId.trim();
-  if (!pid) return null;
+  if (!pid || !isCloudFeatureEnabled('opentvCloud')) return null;
   try {
     const validWs = readValidTvWorkspaceId(workspaceId);
     const headers = validWs ? { [OPENTV_WORKSPACE_HEADER]: validWs } : undefined;
@@ -94,6 +95,7 @@ export async function fetchTvReferenceProjects(
   workspaceId?: string,
   options?: { signal?: AbortSignal; cacheKey?: string; bypassCache?: boolean },
 ): Promise<SuperAgentResourceAttachment[]> {
+  if (!isCloudFeatureEnabled('opentvCloud')) return [];
   try {
     const validWs = readValidTvWorkspaceId(workspaceId);
     const cacheKey = options?.cacheKey ? `${options.cacheKey}:${validWs ?? 'default'}` : undefined;

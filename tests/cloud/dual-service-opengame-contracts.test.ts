@@ -11,7 +11,7 @@ import { parseConfig } from '../../src/infra/config.ts';
 import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
 import { OpenDesignHttpClient } from '../../src/services/opendesign-http-client.ts';
-import { externalOpenDesignConfigured, cloudDesignStudioEnabled } from '../../src/entrypoints/api-origins.ts';
+import { externalOpenDesignConfigured, externalOpenTvConfigured, cloudDesignStudioEnabled } from '../../src/entrypoints/api-origins.ts';
 
 function baseEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   return {
@@ -54,6 +54,12 @@ test('parseConfig enforces handshake contract rules for Contract 1 & Contract 2 
   }));
   assert.equal(externalOpenDesignConfigured(cfg), true);
   assert.equal(cloudDesignStudioEnabled(cfg, false), true);
+});
+
+test('OpenTV stays disabled without both service settings', () => {
+  assert.equal(externalOpenTvConfigured({}), false);
+  assert.equal(externalOpenTvConfigured({ OPENTV_INTERNAL_BASE_URL: 'https://tv.example.test' }), false);
+  assert.equal(externalOpenTvConfigured({ OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-tv-service-token' }), false);
 });
 
 test('parseConfig enforces OpenTV Contract 2 pairing, min length, and token independence', () => {
@@ -101,6 +107,7 @@ test('parseConfig enforces OpenTV Contract 2 pairing, min length, and token inde
     OPENTV_INTERNAL_BASE_URL: 'http://127.0.0.1:4175',
     OPENTV_SUPERAGENT_SERVICE_TOKEN: 'test-opentv-superagent-token-0000',
   }));
+  assert.equal(externalOpenTvConfigured(cfg), true);
   assert.equal(cfg.OPENTV_INTERNAL_BASE_URL, 'http://127.0.0.1:4175');
   assert.equal(cfg.OPENTV_SUPERAGENT_SERVICE_TOKEN, 'test-opentv-superagent-token-0000');
 });
