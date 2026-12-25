@@ -212,7 +212,7 @@ export function buildFfmpegSubtitleBurnArgs(
     '-i',
     cleanPath,
     '-vf',
-    `subtitles='${escapedSrt}'${fontsDirClause}:force_style='${fontStylePrefix}FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
+    `subtitles='${escapedSrt}'${fontsDirClause}:force_style='${fontStylePrefix}FontSize=13,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=54'`,
     '-c:v',
     'libx264',
     '-preset',

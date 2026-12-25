@@ -166,6 +166,7 @@ function mountTestApp(options: {
   authByHeader?: Record<string, AuthContext>;
   defaultAuth: AuthContext;
   pollsBeforeComplete?: number;
+  listModels?: () => Promise<[]>;
   concurrencyLimit?: number;
   readAssetBytes?: (input: { assetId: string; versionId: string }) => Promise<Buffer | null>;
 }) {
@@ -179,6 +180,7 @@ function mountTestApp(options: {
   const runner = new WorkflowAppRunner({
     store,
     mediaJobs: media.port,
+    listModels: options.listModels,
     storage: memStorage.storage,
     readAssetBytes,
     concurrencyLimit,
@@ -263,7 +265,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
         items: [
           {
             title: 'Alien and Yam Chips',
-            script: 'Girl: Hey what are you doing!\nAlien: Upgrading your Earth rations, 4 bags $9.90.\nGirl: So crispy!',
+            script: '(1) 4s\nGirl: Hey what are you doing!\n(2) 4s\nAlien: Upgrading your Earth rations.\n(3) 4s\nGirl: How much?\n(4) 4s\nAlien: Four bags for $9.90.\n(5) 4s\nGirl: So crispy!\n(6) 4s\nAlien: Try one.',
           },
         ],
       }),
@@ -366,6 +368,268 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(cloneRes.status, 201);
     const cloneJson = (await cloneRes.json()) as { runs: Array<{ title: string }> };
     assert.equal(cloneJson.runs.length, 3);
+  });
+
+  it('validates exact timing before creating any runs and preserves the mode per script through rendering', async () => {
+    const auth = makeAuth();
+    const { app, store, runner, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+    const create = (items: object[]) => app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto', items }),
+    });
+    const script = '(1) 4s\n店主：我们刚到了一批新鲜的水果，来尝一尝今天的特价品吧。';
+    const fixed = { title: 'Short', timingMode: 'original', script };
+    for (const invalid of [{ ...fixed, timingMode: 'legacy' }, { ...fixed, script: '店主：你好。' }, { ...fixed, script: '' }]) {
+      assert.equal((await create([fixed, invalid])).status, 400);
+    }
+    assert.equal(await runner.tickOnce(), false);
+    assert.equal(media.submittedRequestIds.length, 0);
+    const response = await create([
+      { title: 'Timed', script }, { title: 'Smart', script, timingMode: 'smart' },
+      { title: 'Untimed', script: '店主：' + '甲'.repeat(50) },
+    ]);
+    assert.equal(response.status, 201);
+    const { runs } = await response.json() as { runs: { runId: string }[] };
+    for (let n = 0; n < 12; n++) await runner.tickOnce();
+    const [original, smart, untimed] = await Promise.all(runs.map(run => store.getRun(auth, 'drama-ad', run.runId)));
+    assert.equal(original?.input.timingMode, 'original');
+    assert.equal(original?.state.plan?.timingMode, 'original');
+    assert.equal(original?.state.shots?.[0].durationSec, 4);
+    assert.equal(original?.status, 'succeeded');
+    assert.equal(smart?.state.plan?.timingMode, 'smart');
+    assert.ok((smart?.state.shots?.[0].durationSec ?? 0) > 4);
+    assert.equal(smart?.status, 'succeeded');
+    assert.equal(untimed?.input.timingMode, 'smart');
+    assert.equal(untimed?.state.plan?.timingVersion, 2);
+    assert.equal(untimed?.state.shots?.[0].durationSec, 10);
+    assert.equal(untimed?.state.shots?.length, 1);
+    assert.equal(untimed?.status, 'succeeded');
+  });
+
+  for (const submitted of [0, 1]) {
+    it(`resumes an approved plan after ${submitted} clip submissions without resubmitting paid work`, async () => {
+      const auth = makeAuth();
+      const { app, runner, store, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+      const post = (path: string, payload: object) => app.request(workflowAppsApiPath('/drama-ad/runs' + path), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      const created = await post('', {
+        mode: 'confirm_turnaround', modelPresetId: 'magi2', videoModel: 'magi-2',
+        items: [{ title: 'Two shots', script: '(1) 5s\nA: Good morning!\n(2) 5s\nB: Hello!' }],
+      });
+      const { runs } = await created.json() as { runs: { runId: string }[] };
+      const id = runs[0].runId;
+      const read = () => store.getRun(auth, 'drama-ad', id);
+      const retry = () => post(`/${id}/shots/1/reroll`, {
+        retryAllFailed: true, videoModel: 'doubao-seedance-2-5-flash-261115',
+      });
+      await runner.tickOnce();
+      await runner.tickOnce();
+      assert.equal((await retry()).status, 409);
+      const approved = await store.confirmRunCheckpoint(auth, 'drama-ad', id);
+      assert.equal(approved?.state.shots?.length, 2);
+
+      const submit = media.port.submitGeneration;
+      let count = 0;
+      media.port.submitGeneration = async (...args) => {
+        if (count++ === submitted) throw new Error('Submit interrupted');
+        const raw = await submit(...args);
+        if (count !== 1) return raw;
+        return { job: { id: (raw as { job: { id: string } }).job.id, state: 'running' } };
+      };
+      await runner.tickOnce();
+      const failed = await read();
+      assert.equal(failed?.status, 'failed');
+      assert.equal(failed?.state.shots?.filter(s => s.mediaJobId).length, submitted);
+      if (submitted) {
+        // Inspect a running sibling without submitting the interrupted clip.
+        assert.equal((await post(`/${id}/recover-clips`, {})).status, 200);
+        await runner.tickOnce();
+        assert.deepEqual((await read())?.state.shots?.map(s => s.status), ['succeeded', 'pending']);
+        assert.equal(media.submittedRequestIds.length, 2);
+      }
+      const responses = await Promise.all([retry(), retry()]);
+      assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
+      const resumed = await read();
+      assert.equal(resumed?.input.modelPresetId, 'seedance25_flash');
+      assert.deepEqual(resumed?.state.turnaround, approved?.state.turnaround);
+      assert.deepEqual(resumed?.state.plan, approved?.state.plan);
+      assert.deepEqual(resumed?.state.shots?.map(s => s.version), [1, 1]);
+      await runner.tickOnce();
+      await runner.tickOnce();
+      const done = await read();
+      assert.equal(done?.status, 'succeeded');
+      assert.equal(done?.state.spentUsd, submitted ? 0.20 : 0.14);
+      assert.equal(media.submittedRequestIds.length, 3);
+      assert.equal(new Set(media.submittedRequestIds).size, 3);
+      assert.equal((await retry()).status, 409);
+    });
+  }
+
+  for (const mixed of [false, true]) {
+    it(`recovers paid clips in place with no new submission (terminal and unsubmitted clips: ${mixed})`, async () => {
+      const auth = makeAuth();
+      const { app, runner, store, media } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+      const script = ['One', 'Two', 'Three', 'Four'].slice(0, mixed ? 4 : 2)
+        .map((word, i) => `(${i + 1}) 4s\nA: ${word}!`).join('\n');
+      const created = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'confirm_turnaround', items: [{ title: 'Recover', script }] }),
+      });
+      const { runs } = await created.json() as { runs: { runId: string }[] };
+      const id = runs[0].runId;
+      const recover = () => app.request(workflowAppsApiPath(`/drama-ad/runs/${id}/recover-clips`), { method: 'POST' });
+      await runner.tickOnce();
+      await runner.tickOnce();
+      await store.confirmRunCheckpoint(auth, 'drama-ad', id);
+      const submit = media.port.submitGeneration;
+      const jobs: string[] = [];
+      media.port.submitGeneration = async (...args) => {
+        if (jobs.length === 3) throw new Error('Submission interrupted');
+        const { job } = await submit(...args) as { job: { id: string } };
+        jobs.push(job.id);
+        return { job: { id: job.id, state: 'failed', error: 'Outcome unknown' } };
+      };
+      await runner.tickOnce();
+      assert.equal((await store.getRun(auth, 'drama-ad', id))?.status, 'failed');
+      const get = media.port.getJob;
+      media.port.getJob = async (actor, jobId) => jobId === jobs[0] ? get(actor, jobId) : { job: {
+        id: jobId, state: 'failed', modality: 'video', model: { provider: 'opendesign' },
+        remoteId: 'remote_' + jobId, remoteTerminal: jobId === jobs[2], error: 'Check upstream',
+      } };
+      const resumed: string[] = [];
+      Object.assign(media.port, {
+        async resumeJob(actor: AuthContext, jobId: string) {
+          resumed.push(jobId);
+          return get(actor, jobId);
+        },
+      });
+      assert.equal((await recover()).status, 200);
+      assert.equal((await recover()).status, 409);
+      await runner.tickOnce();
+      if (!mixed) await runner.tickOnce();
+      const result = await store.getRun(auth, 'drama-ad', id);
+      assert.equal(result?.status, mixed ? 'failed' : 'succeeded');
+      assert.deepEqual(result?.state.shots?.map(s => s.status), mixed
+        ? ['succeeded', 'succeeded', 'failed', 'pending'] : ['succeeded', 'succeeded']);
+      assert.deepEqual(result?.state.shots?.map(s => s.mediaJobId).filter(Boolean), jobs);
+      assert.ok(result?.state.shots?.every(s => s.version === 1));
+      assert.deepEqual(resumed, [jobs[1]]);
+      assert.equal(media.submittedRequestIds.length, mixed ? 4 : 3);
+    });
+  }
+
+  it('staggers five clips without waiting for earlier renders or fetching models during status polls', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const auth = makeAuth();
+    let catalogCalls = 0;
+    const { app, runner, media, store } = mountTestApp({
+      defaultAuth: auth, pollsBeforeComplete: 0,
+      listModels: async () => { catalogCalls++; return []; },
+    });
+    const script = ['One', 'Two', 'Three', 'Four', 'Five'].map((word, i) => `(${i + 1}) 4s\nA: ${word}!`).join('\n');
+    const created = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto', items: [{ title: 'Stagger', script }] }),
+    });
+    const { runs } = await created.json() as { runs: { runId: string }[] };
+    const read = () => store.getRun(auth, 'drama-ad', runs[0].runId);
+    await runner.tickOnce();
+    await runner.tickOnce();
+    const submit = media.port.submitGeneration;
+    media.port.submitGeneration = async (...args) => {
+      const { job } = await submit(...args) as { job: { id: string } };
+      const record = media.jobsById.get(job.id)!;
+      record.state = 'running';
+      record.pollsRemaining = 5;
+      return { job: { id: job.id, state: 'queued' } };
+    };
+    for (const count of [2, 4, 5, 5]) {
+      assert.equal(await runner.tickOnce(), true);
+      assert.equal((await read())?.state.shots?.filter(s => s.status === 'running').length, count);
+      assert.equal(media.submittedRequestIds.length, count + 1);
+      t.mock.timers.tick(3000);
+    }
+    assert.equal(catalogCalls, 4); // One sheet and three dispatches, none for a pure poll.
+    assert.equal(new Set(media.submittedRequestIds).size, 6);
+  });
+
+  it('recovers or retries only the displayed failed version while a sibling is rendering', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const auth = makeAuth();
+    const { app, runner, media, store } = mountTestApp({ defaultAuth: auth, pollsBeforeComplete: 0 });
+    const post = (path: string, payload: object = {}) => app.request(workflowAppsApiPath('/drama-ad/runs' + path), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    const created = await post('', {
+      mode: 'auto', items: [{ title: 'Early', script: '(1) 4s\nA: One!\n(2) 4s\nB: Two!\n(3) 4s\nA: Three!' }],
+    });
+    const { runs } = await created.json() as { runs: { runId: string }[] };
+    const id = runs[0].runId;
+    const read = () => store.getRun(auth, 'drama-ad', id);
+    const recover = () => post('/' + id + '/recover-clips');
+    const retry = (expectedFailedClips?: string[]) => post('/' + id + '/shots/1/reroll', { retryAllFailed: true, expectedFailedClips });
+    await runner.tickOnce();
+    await runner.tickOnce();
+    const submit = media.port.submitGeneration;
+    const jobs: string[] = [];
+    media.port.submitGeneration = async (...args) => {
+      const raw = await submit(...args);
+      const { job } = raw as { job: { id: string } };
+      jobs.push(job.id);
+      if (jobs.length === 1) return { job: { id: job.id, state: 'failed', error: 'Unknown' } };
+      if (jobs.length === 2) return { job: { id: job.id, state: 'running', progress: 80 } };
+      return raw;
+    };
+    await runner.tickOnce();
+    const before = (await read())!.state.shots!;
+    assert.deepEqual(before.map(s => s.status), ['failed', 'running', 'succeeded']);
+    const expected = ['1:1:' + jobs[0]];
+    assert.equal((await retry()).status, 409);
+    assert.equal((await retry(['1:2:' + jobs[0]])).status, 409);
+    assert.equal((await retry([...expected, '2:1:' + jobs[1]])).status, 409);
+    assert.equal((await post('/' + id + '/shots/1/reroll')).status, 409);
+    t.mock.timers.tick(3000);
+    assert.ok(await store.claimNextRunnableRun('active-worker'));
+    assert.equal((await recover()).status, 409);
+    assert.equal((await retry(expected)).status, 409);
+    await store.updateRunProgress(auth.workspaceId, id, { expectedLeaseOwner: 'active-worker', releaseLease: true });
+    const get = media.port.getJob;
+    let rendering = true;
+    let disconnected = true;
+    media.port.getJob = async (actor, jobId) => {
+      if (jobId === jobs[0]) throw new Error('Missing original');
+      if (disconnected && jobId === jobs[1]) {
+        disconnected = false;
+        throw new Error('Temporary connection loss');
+      }
+      if (jobId === jobs[1] && rendering) return { job: { id: jobId, state: 'running', progress: 85 } };
+      return get(actor, jobId);
+    };
+    assert.equal((await recover()).status, 200);
+    assert.deepEqual((await read())?.state.shots?.slice(1), before.slice(1));
+    assert.equal((await retry(expected)).status, 409);
+    await runner.tickOnce();
+    assert.equal((await read())?.state.shots?.[1].stage, 'reconnecting');
+    assert.equal((await read())?.status, 'running');
+    t.mock.timers.tick(3000);
+    await runner.tickOnce();
+    assert.equal((await read())?.state.shots?.[1].progress, 85);
+    assert.equal((await read())?.state.shots?.[1].statusReadFailures, undefined);
+    assert.equal(jobs.length, 3);
+    const attempts = await Promise.all([retry(expected), retry(expected)]);
+    assert.deepEqual(attempts.map(r => r.status).sort(), [200, 409]);
+    await runner.tickOnce();
+    const after = (await read())!.state.shots!;
+    assert.deepEqual(after.map(s => s.mediaJobId), [jobs[3], jobs[1], jobs[2]]);
+    assert.deepEqual(after.map(s => s.version), [2, 1, 1]);
+    assert.deepEqual(after.map(s => s.status), ['succeeded', 'running', 'succeeded']);
+    assert.equal(jobs.length, 4);
+    rendering = false;
+    t.mock.timers.tick(3000);
+    await runner.tickOnce();
+    await runner.tickOnce();
+    assert.equal((await read())?.status, 'succeeded');
+    assert.equal(jobs.length, 4);
   });
 
   it('publishes custom atomic_chain apps and chains previous step asset references', async () => {
@@ -680,6 +944,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
       [`/drama-ad/runs/${runId}/reroll-cast`, { adjustPrompt: 'Brighter' }],
       [`/drama-ad/runs/${runId}/shots/1/reroll`, { adjustPrompt: 'Closer' }],
       [`/drama-ad/runs/${runId}/retry-stitch`, {}],
+      [`/drama-ad/runs/${runId}/recover-clips`, {}],
       [`/drama-ad/runs/${runId}/clone-variants`, { count: 1 }],
       [`/drama-ad/runs/${runId}/cancel`, {}],
     ];
@@ -871,7 +1136,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
           appSlug: 'drama-ad',
           title: 'Cancel Race',
           mode: 'auto',
-          input: { title: 'Cancel Race', script: 'A: One\nB: Two\nA: Three' },
+          input: { title: 'Cancel Race', script: '(1) 4s\nA: One\n(2) 4s\nB: Two\n(3) 4s\nA: Three' },
           state: buildInitialWorkflowRunState(appDef, 'auto'),
           actorSnapshot: buildActorSnapshotFromAuth(auth),
         },
@@ -883,7 +1148,7 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     assert.equal(await runner.tickOnce(), true); // turnaround
     assert.equal(await runner.tickOnce(), true); // shots -> cancelled during shot #2 submit!
 
-    // Must stop after shot #2 (never submit shots #3..#6) AND immediately cancel shot #2's orphaned job!
+    // Must stop after shot #2 (never submit shot #3) AND immediately cancel shot #2's orphaned job!
     assert.equal(videoSubmissions, 2);
     assert.equal(baseMedia.cancelledJobIds.length, 1);
     const finalRun = await store.getRun({ workspaceId: auth.workspaceId, userId: auth.userId }, 'drama-ad', targetRunId);

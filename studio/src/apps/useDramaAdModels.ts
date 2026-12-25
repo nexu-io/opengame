@@ -32,6 +32,7 @@ import {
 export function useDramaAdModels(
   account: CloudAccountSummary | null,
   bootstrapPresets: readonly DramaAdModelPreset[] | undefined,
+  clips: readonly { readonly durationSec: number }[],
 ) {
   const { t } = useI18n();
   const { catalog } = useMediaCatalog(true, true);
@@ -84,8 +85,8 @@ export function useDramaAdModels(
     [pickerImageModels, catalogProviders, selectedImageModelId],
   );
   const selectedVideoModel = useMemo(
-    () => pickPreferredCatalogModel(pickerVideoModels, catalogProviders, PREFERRED_VIDEO_MODEL_IDS, selectedVideoModelId),
-    [pickerVideoModels, catalogProviders, selectedVideoModelId],
+    () => pickPreferredCatalogModel(pickerVideoModels, catalogProviders, PREFERRED_VIDEO_MODEL_IDS, selectedVideoModelId, clips),
+    [pickerVideoModels, catalogProviders, selectedVideoModelId, clips],
   );
   const effectivePresetId = selectedVideoModel
     ? presetIdForVideoModel(selectedVideoModel.modelId)
@@ -107,7 +108,7 @@ export function useDramaAdModels(
     () =>
       (bootstrapPresets ?? DRAMA_AD_MODEL_PRESETS).map((preset) => ({
         value: preset.id,
-        label: `${t(preset.label)} (${fmtUsd(preset.castUsd + preset.videoUsd)})`,
+        label: `${t(preset.label)} (${t('Est. per clip: {usd}', { usd: fmtUsd(preset.shotUsd) })})`,
         description: `${t(preset.discountBadge)} · ${t(preset.useCase)}`,
       })),
     [bootstrapPresets, t],

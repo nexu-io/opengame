@@ -6,6 +6,8 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import {
+  clipSummary,
+  dramaJobError,
   getRunStatusLabel,
   getRunStepLabel,
   runProgressPercent,
@@ -139,6 +141,7 @@ export function DramaAdQueuePanel({
             </div>
           ) : (
             filteredRuns.map((run) => {
+              const runError = dramaJobError(run.errorMessage, t);
               const pct = runProgressPercent(run);
               const isRunActive = run.status === 'running' || run.status === 'queued';
               const runShots = run.state.shots ?? [];
@@ -185,14 +188,14 @@ export function DramaAdQueuePanel({
                       <span className={statusTagClass(run.status)}>{getRunStatusLabel(run.status, t)}</span>
                     </div>
                     <div className="od-wa-q-meta">
-                      {`${stepProgressText} · ${runVideoModelLabel(run)}`}
+                      {[stepProgressText, clipSummary(runShots, t), runVideoModelLabel(run)].filter(Boolean).join(' · ')}
                     </div>
                     <div className="od-wa-q-bar">
                       <div className={barClass} style={{ width: `${pct}%` }} />
                     </div>
-                    {run.status === 'failed' && run.errorMessage && (
-                      <div className="od-wa-q-err" title={run.errorMessage}>
-                        {run.errorMessage}
+                    {run.status === 'failed' && runError && (
+                      <div className="od-wa-q-err" title={runError}>
+                        {runError}
                       </div>
                     )}
                   </div>

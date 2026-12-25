@@ -241,6 +241,7 @@ export interface MediaGenerateDeps {
 }
 const defaultProcessDownloadSemaphore = createMediaDownloadSemaphore(DEFAULT_MEDIA_DOWNLOAD_CONCURRENCY);
 const MAX_TRANSIENT_POLL_ERRORS = 5;
+const MAX_UNKNOWN_VIDEO_RECHECKS = 2;
 async function writeGeneratedThumbnail(
   storage: StoragePort,
   key: string,
@@ -443,6 +444,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const jobCreatedAtMs = claimedJob?.createdAt?.getTime() ?? 0;
     const isExternalMcpJob = parsedSpec.caller === 'external_client';
     if (resolvedExternalWorkspaceId && deps.mcpRecovery && jobCreatedAtMs > 0) {
+      // fail-open: keep the confirmed balance refusal effective if the recovery history is unavailable.
       const stale = await deps.mcpRecovery.isStaleJobForRound(resolvedExternalWorkspaceId, jobCreatedAtMs).catch(() => false);
       if (stale) return;
     }
@@ -451,15 +453,19 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     if (!isExternalMcpJob || !resolvedExternalWorkspaceId || !deps.mcpRecovery) return;
 
     const observedAtMs = Date.now();
+    // fail-open: an unreadable round cannot establish a repeated refusal. Use the first-refusal path.
     const alreadyBlocked = await deps.mcpRecovery.hasActiveBlockedRound(resolvedExternalWorkspaceId).catch(() => false);
     if (!alreadyBlocked) {
+      // fail-open: recovery notifications must not replace the original failure after the circuit trips.
       await deps.mcpRecovery.reportBlocked(resolvedExternalWorkspaceId, observedAtMs, { jobCreatedAtMs }).catch(() => {});
       return;
     }
     // Only report `still_402` after verifying positive post-debt wallet balance for the same workspace and pool.
     if (options.callCtx && deps.gateway.getBillingSummary) {
+      // fail-open: skip the repeated refusal report unless the refreshed balance is available.
       const billing = await deps.gateway.getBillingSummary(options.callCtx, { refresh: true }).catch(() => null);
       if (hasSpendableWalletBalance(billing)) {
+        // fail-open: a failed follow-up notification must not obscure the original balance refusal.
         await deps.mcpRecovery.reportStill402(resolvedExternalWorkspaceId, observedAtMs, { jobCreatedAtMs }).catch(() => {});
       }
     }
@@ -1029,6 +1035,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const useCooperativePollYield = Boolean(deps.delayJob) && !retrySave;
     let pollResult: GatewayTaskPollResult | null = null;
     let transientErrors = spec.transientPollErrors;
+    let unknownVideoRechecks = spec.modality === 'video' ? spec.pollAttempts : 0;
     let localPollTicks = 0;
     while (Date.now() < pollDeadline) {
       if (abortController.signal.aborted) {
@@ -1036,6 +1043,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       }
       if (!useCooperativePollYield && localPollTicks > 0) {
         await delayWithSignal(pollIntervalMs, abortController.signal);
+        if (Date.now() >= pollDeadline) break;
       }
       localPollTicks += 1;
       try {
@@ -1043,13 +1051,21 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           modality: spec.modality,
           remoteTaskId: remoteId,
         });
-        transientErrors = 0;
       } catch (pollErr) {
         if (abortController.signal.aborted) throw new MediaJobCancelledError();
+        if (transientErrors + 1 >= MAX_TRANSIENT_POLL_ERRORS) throw pollErr;
+        pollResult = null;
+      }
+      // The video may already be paid for. Recheck only this remote task,
+      // keeping the deadline and the read budget across worker wakeups.
+      const recheck = !retrySave && spec.modality === 'video' && Boolean(remoteId) && pollResult?.remoteTaskId === remoteId
+        && pollResult.status === 'failed' && pollResult.error?.outcomeUnknown
+        && (pollResult.error.code === 'request_state_unknown' || pollResult.error.code === 'media_execution_unknown')
+        && unknownVideoRechecks < MAX_UNKNOWN_VIDEO_RECHECKS
+        && Date.now() + Math.max(10, pollIntervalMs) < pollDeadline;
+      if (!pollResult || recheck) {
+        if (recheck) rawInputRecord.__pollAttempts = ++unknownVideoRechecks;
         transientErrors += 1;
-        if (transientErrors >= MAX_TRANSIENT_POLL_ERRORS) {
-          throw pollErr;
-        }
         const reconnectProgress = Math.min(80, Math.max(Number(claimedJob.progress ?? 25), 25) + 3);
         if (useCooperativePollYield) {
           const remainingMs = pollDeadline - Date.now();
@@ -1082,6 +1098,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         await publishProgress('running', 'reconnecting', reconnectProgress);
         continue;
       }
+      transientErrors = 0;
       if (pollResult.status === 'succeeded') {
         await deps.coordination?.clearConcurrencyCooldown(workspaceId, spec.modality);
         break;
@@ -1164,7 +1181,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       }
 
       if (pollResult.status === 'failed') {
-        if (pollResult.error) {
+        // A later busy response cannot prove the earlier ambiguous attempt was unbilled.
+        if (pollResult.error && unknownVideoRechecks === 0) {
           const requeued = await tryCooperativeBusyRequeue(classifyRemoteTerminalBusyError(pollResult.error));
           if (requeued) return releaseCancelledResult(requeued);
         }
@@ -1821,6 +1839,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     throw persistedRejection ?? error;
   } finally {
     await cleanupUncommittedLibraryLocations();
+    // fail-open: best-effort listener cleanup must not interrupt removal of the worker's temporary files.
     if (unsubscribeCancel) await unsubscribeCancel().catch(() => {});
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

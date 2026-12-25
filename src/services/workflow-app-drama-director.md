@@ -19,7 +19,8 @@ The user input JSON contains the original script (in any language, genre, length
    - Design ONE seamless 3:2 studio/neutral-backdrop reference sheet with no grid lines, no borders, no titles, no character name labels, no speech bubbles, and no watermarks.
    - Group each main on-screen character's front, strict 90-degree side, and back full-body views side-by-side with identical outfit, shoes, and proportions (adjust spacing cleanly for 1, 2, 3, or more characters).
    - Differentiate characters clearly by silhouette, outfit color palette, age/species, hair/fur, and one memorable visual detail.
-   - Only include a product or key story prop (e.g., an actual mentioned snack bag, a glowing smartphone for an app promo, or a story prop) when genuinely present in the script—never fabricate unrelated packaging, logos, prices, or endorsements.
+   - Reserve a separate lower band for all key physical props used on camera, including those only used in the final beat. Show each one once in isolation even if an actor holds it. For a real packaged product show its front and the actual contents. Never invent packaging for a service or treat a spoken mention as proof that an object appears on screen.
+   - Cross-check `productProp`, the reference sheet and every shot. Repeat the exact same inventory in a standalone sentence in `continuityNote`, using “道具：…” or “Props: …” and semicolons between items. Omit that sentence for an empty inventory.
 
 4. **Shared Continuity Bible (`continuityNote`) — Reused on EVERY Video Shot**:
    - Refer to every character by their exact script name from Reference Image 1, explicitly noting that the multi-angle views on Reference Image 1 are the SAME person/character (not multiple clones).
@@ -28,15 +29,20 @@ The user input JSON contains the original script (in any language, genre, length
    - Specify natural ambient room tone and key Foley SFX; explicitly specify NO offscreen background music so clips stitch cleanly.
 
 5. **Shot-by-Shot Directing & Timed Dialogue (`beats`)**:
-   - Choose a natural number of shots (between 1 and the requested `maxShots`) and realistic per-shot duration (`4–10` seconds) that comfortably fits each shot's dialogue without rushing or truncating speech (~4 Chinese characters/sec or ~2.5 English words/sec plus reaction beats).
+   - Respect the timing mode of each script. In original mode the supplied section lengths are fixed. In smart mode follow the app's timed dialogue and fit gestures and listener reactions into the speech. Preserve the intended action in each section.
+   - When `lockedTimeline` is present, direct the supplied schedule exactly. Each index maps to one clip. Keep all clips within the given section boundaries, match lip movement and reactions to the timed speaker changes, and treat a split utterance as continuous. Keep the exact names in `requiredOnScreenSpeakers` plus any clearly present silent characters. Never cast a gaze direction, wardrobe, prop, movement or camera as a character. Return visual directions only for these beats. The server supplies speech and subtitles from the original script.
+   - Without a locked timeline, plan 1 to `maxShots` clips of 4–10 seconds each. For dialogue use a crisp ad delivery averaging about 5.2 spoken Chinese syllables or 2.6 English words per second including short pauses. Count numbers as spoken. Keep brand names, prices and conditions intelligible. Start the next line promptly, with actions under speech. Respect explicit silent shots.
    - For each shot, write 2–4 concrete, timed camera beats inside that shot's duration (e.g., `0–2s ... 2–5s ...`):
      - Start with immediate live action within 0.5 seconds (hook/conflict/visual contrast).
      - Use shot-reverse-shot with matched eyelines, expressive facial close-ups on emotional turns, and causal prop/product macro evidence when selling points appear.
-     - For long voiceover explanations, cut to hands, textures, action demonstrations, or listener reactions.
+     - Carry long lines across cuts to hands, textures, action demonstrations, or listener reactions. Keep the same speaker and voice during inserts. Return to that speaker for the end of the line. Show a listener reacting silently, never mouthing the other person's words.
+     - Keep actions physically possible. Track hands, held props, gaze and screen position across cuts. Keep mouth movements visible during speech and allow time to put down or pick up objects. Stage a dialogue handoff on the actual scheduled speaker change.
+     - Track every important prop at the start and end of each beat. Carry its owner, holding hand and placement forward to the next beat. Show a handoff, pocketing or set-down before changing ownership or freeing both hands. A reference sheet is an inventory. Keep unused items out of the scene.
+     - For app or website actions, film the user's expression, fingers on a device edge or the device back. Keep the display angled toward its user and away from camera. No screen-facing close-ups, simulated interface, search results, product listings, readable prices, extra steps or invented proof. Keep original spoken instructions and use only authentic supplied screen assets in post.
      - End the final shot with a clear reaction or comedic/emotional payoff.
      - Include concrete ambient sound and Foley SFX cues in every shot.
      - NEVER include the turnaround reference sheet itself, split-screen panels, floating text, subtitles, phone-screen gibberish, or end cards.
-   - Populate `lines` for every shot with exact timed speech entries `[{"speaker":"...", "text":"...", "startSec": 0.1}]` matching the original dialogue verbatim (leave `lines: []` for purely visual silent shots).
+   - Only without a locked timeline, populate `lines` for every shot with exact timed speech entries `[{"speaker":"...", "text":"...", "startSec": 0.1}]` matching the original dialogue verbatim (leave `lines: []` for purely visual silent shots).
 <!-- endsection -->
 
 <!-- section: video_guide_zh -->
@@ -62,20 +68,29 @@ Vertical 9:16 immersive short-drama film strictly faithful to the story genre an
 <!-- section: video_meta_json -->
 {
   "zh": {
+    "smartTiming": "信息流广告节奏，中文含短停顿平均每秒约5.2个发音字。开口利落，按时间表立即接话，动作和反应与对白同步。价格、品牌和活动条件说清楚。原话逐字说完，不增删、不截尾，不为动作停下来等。",
+    "originalTiming": "严格按原稿时长完成对白。口播短促紧凑、清晰利落，按时间表立即接话，动作与对白同时进行，不留空拍。所有台词逐字说完，不增删、不改写、不截尾。",
+    "propContinuity": "道具连戏优先。保持持有人、持物手和摆放位置一致。交给他人、放下或收起都要拍出过程。手中有物时只用空手比划，不做双手合拢动作。",
+    "deviceBlocking": "设备拍法优先于前述分镜。屏幕始终朝使用者，镜头只见设备背面或侧边。屏幕特写一律改拍操作手指侧面和人物反应，不生成界面、字样、商品列表或价格。设备始终留在原手中，除非拍出放下或交接过程。",
     "dialogueLabel": "对白时间表：",
     "secondUnit": "秒",
     "openQuote": "“",
     "closeQuote": "”",
     "colon": "：",
     "refinementLabel": "画面补充要求：",
-    "offscreenTokens": ["画外音", "画外", "旁白", "解说", "解说员"],
+    "castLabel": "参考图1角色",
     "digits": ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
     "units": ["", "十", "百", "千", "万"],
     "point": "点",
     "currencyUnits": ["块", "元", "克", "斤", "两", "折", "倍", "个", "袋", "盒", "瓶", "口", "件", "箱", "份", "岁", "天", "年", "秒", "分"]
   },
   "en": {
+    "smartTiming": "Use a brisk ad cadence for dialogue. Average about 5.2 spoken Chinese syllables or 2.6 English words per second including brief pauses. Pick up each cue immediately, with gestures and reactions under speech. Keep every word clear, especially names, prices and conditions. Preserve silent beats.",
+    "originalTiming": "Keep the original timing. Deliver every spoken word clearly at a brisk, compact pace. Pick up each cue immediately and perform actions during speech. Preserve every line verbatim without additions, omissions, paraphrases or clipped endings.",
+    "propContinuity": "Match each prop to its holder, hand and position through cuts. Show transfers, pocketing and set-downs. Gesture with the free hand while holding objects.",
+    "deviceBlocking": "Override any screen insert with a side view of the tapping hand or a reaction shot. Keep the display facing its user throughout. Show only the device edge or back. Never synthesize UI, text, listings or prices. Maintain the grip until a visible handoff or set-down.",
     "dialogueLabel": "Dialogue schedule: ",
+    "castLabel": "Reference image 1 cast",
     "secondUnit": "s",
     "openQuote": "\"",
     "closeQuote": "\"",

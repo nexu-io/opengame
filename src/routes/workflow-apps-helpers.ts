@@ -283,6 +283,10 @@ export function parseCreateBatchInput(raw: unknown): {
       throw new CloudError('INVALID_ARGUMENT', `items[${i}] must be an object`, { status: 400 });
     }
     const item = entry as Record<string, unknown>;
+    const timingMode = item.timingMode;
+    if (timingMode !== undefined && timingMode !== 'smart' && timingMode !== 'original') {
+      throw new CloudError('INVALID_ARGUMENT', `items[${i}].timingMode must be smart or original`, { status: 400 });
+    }
     const rawScript = typeof item.script === 'string' ? item.script.trim() : undefined;
     if (rawScript && rawScript.length > WORKFLOW_APP_LIMITS.maxScriptChars) {
       throw new CloudError(
@@ -317,6 +321,7 @@ export function parseCreateBatchInput(raw: unknown): {
 
     items.push({
       title,
+      ...(timingMode === 'original' || timingMode === 'smart' ? { timingMode } : {}),
       ...(rawScript ? { script: rawScript } : {}),
       ...(itemNote ? { adaptationNote: itemNote } : {}),
       ...(itemModelPreset ? { modelPresetId: itemModelPreset } : {}),

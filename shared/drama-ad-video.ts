@@ -1,0 +1,66 @@
+import { modelReferenceLimit, type Model } from './gateway.ts';
+import { generationOptions } from './generation-options.ts';
+
+export function supportsDramaReference(model: Model): boolean {
+  const roles = model.nativeOptions?.image_roles;
+  if (Array.isArray(roles) && roles.length) {
+    return roles.some(role => role === 'reference' || role === 'reference_image');
+  }
+  if (model.maxInputImages === undefined && model.nativeOptions?.max_input_images === undefined) return true;
+  return modelReferenceLimit(model) > 1;
+}
+
+/** Returns the first unsupported duration, 0 for an incompatible reference/ratio, or undefined if compatible. */
+export function incompatibleDramaClip(
+  model: Model | undefined,
+  shots: readonly { readonly durationSec: number }[],
+  aspectRatio = '9:16',
+): number | undefined {
+  if (!model) return undefined;
+  const fields = generationOptions(model, true)?.fields;
+  const ratios = fields?.find(field => field.key === 'ratio')?.choices;
+  if (!supportsDramaReference(model) || (ratios?.length && !ratios.some(r => r.value === aspectRatio))) return 0;
+  for (const sec of new Set(shots.map(shot => shot.durationSec))) {
+    if (snapVideoDurationToModel(sec, model, true).effectiveSec !== sec) return sec;
+  }
+  return undefined;
+}
+
+/**
+ * Snaps a desired shot duration onto the selected video model's actually supported `duration`
+ * range or discrete choices so every video submission is both well-paced and 400-safe.
+ */
+export function snapVideoDurationToModel(
+  targetSec: number,
+  model: Model | undefined,
+  hasInputs: boolean,
+): { readonly paramDuration?: number; readonly effectiveSec: number } {
+  const clampedTarget = Math.max(4, Math.min(15, Math.round(targetSec || 5)));
+  if (!model) {
+    return { effectiveSec: clampedTarget };
+  }
+  const opts = generationOptions(model, hasInputs);
+  const durationField = opts?.fields.find((f) => f.key === 'duration');
+  if (!durationField) {
+    return { effectiveSec: clampedTarget };
+  }
+  if (durationField.kind === 'number') {
+    const min = typeof durationField.min === 'number' ? durationField.min : 4;
+    const max = typeof durationField.max === 'number' ? durationField.max : 10;
+    const step = typeof durationField.step === 'number' && durationField.step > 0 ? durationField.step : 1;
+    const clamped = Math.max(min, Math.min(max, clampedTarget));
+    const snapped = Math.round((clamped - min) / step) * step + min;
+    const finalSec = Math.max(min, Math.min(max, snapped));
+    return { paramDuration: finalSec, effectiveSec: finalSec };
+  }
+  const numericChoices = (durationField.choices ?? [])
+    .map((c) => Number(c.value))
+    .filter((v) => Number.isFinite(v) && v > 0)
+    .sort((a, b) => a - b);
+  if (numericChoices.length === 0) {
+    const fallback = typeof durationField.default === 'number' && durationField.default > 0 ? durationField.default : 5;
+    return { effectiveSec: Math.round(fallback) };
+  }
+  const chosen = numericChoices.find((v) => v >= clampedTarget) ?? numericChoices[numericChoices.length - 1];
+  return { paramDuration: chosen, effectiveSec: chosen };
+}

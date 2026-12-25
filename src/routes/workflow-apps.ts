@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import {
   DRAMA_AD_MODEL_PRESETS,
   estimateDramaAdCost,
@@ -161,7 +162,24 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     const found = await deps.store.getApp(slug, auth.workspaceId);
     if (!found) throw new CloudError('NOT_FOUND', `Workflow app "${slug}" not found`, { status: 404 });
 
-    const { mode, items } = parseCreateBatchInput(await readJsonBody(c));
+    const { mode, items: requestedItems } = parseCreateBatchInput(await readJsonBody(c));
+    // Resolve the default per script for non-Studio clients too. Reject an impossible
+    // explicit lock before creating any billable work in the batch.
+    const items = requestedItems.map((item, i) => {
+      if (found.orchestratorKind !== 'drama_ad' || !item.script) {
+        if (item.timingMode === 'original') {
+          throw new CloudError('INVALID_ARGUMENT', `items[${i}] requires a timed drama script`, { status: 400 });
+        }
+        return item;
+      }
+      try {
+        const { timingMode } = planDramaScript(item.script, found.config.dramaAd?.shotCount, item.timingMode);
+        return { ...item, timingMode };
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Invalid section durations';
+        throw new CloudError('INVALID_ARGUMENT', `items[${i}].timingMode: ${reason}`, { status: 400 });
+      }
+    });
     const batchId = `batch_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const actorSnapshot = buildActorSnapshotFromAuth(auth);
 
@@ -253,19 +271,36 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
       const rawVideoModel = typeof body.videoModel === 'string' ? body.videoModel.trim().slice(0, 120) : '';
       const videoModel = rawVideoModel || undefined;
       const retryAllFailed = body.retryAllFailed === true;
+      let expectedFailedClips: string[] | undefined;
+      if (body.expectedFailedClips !== undefined) {
+        const keys = body.expectedFailedClips;
+        if (!retryAllFailed || !Array.isArray(keys) || !keys.length || keys.length > 12 ||
+          !keys.every(key => typeof key === 'string')) {
+          throw new CloudError('INVALID_ARGUMENT', 'Invalid failed clip list', { status: 400 });
+        }
+        expectedFailedClips = keys;
+      }
       const updated = await deps.store.rerollShot(
         workspaceOwner(auth),
         c.req.param('slug'),
         c.req.param('runId'),
         shotIndex,
         adjustPrompt,
-        videoModel || retryAllFailed ? { videoModel, retryAllFailed } : undefined,
+        videoModel || retryAllFailed ? { videoModel, retryAllFailed, expectedFailedClips } : undefined,
       );
       if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
       deps.runner.nudge();
       return c.json({ run: updated }, 200);
     },
   );
+
+  app.post('/:slug/runs/:runId/recover-clips', async (c) => {
+    const auth = authorize(c, writeBillable);
+    const updated = await deps.store.recoverClips(workspaceOwner(auth), c.req.param('slug'), c.req.param('runId'));
+    if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
+    deps.runner.nudge();
+    return c.json({ run: updated }, 200);
+  });
 
   app.post('/:slug/runs/:runId/retry-stitch', async (c) => {
     const auth = authorize(c, writeBillable);

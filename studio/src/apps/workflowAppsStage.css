@@ -165,24 +165,22 @@
   color: var(--wa-strong);
 }
 
-.od-wa-qc-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px 10px;
+.od-wa-stage .od-wa-render-button {
+  height: auto;
+  min-height: var(--motion-control);
+  padding-block: var(--motion-space-6);
 }
 
-.od-wa-qc-item {
+.od-wa-render-label {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--wa-text);
+  white-space: normal;
 }
 
-.od-wa-qc-icon {
-  color: var(--wa-accent);
-  flex-shrink: 0;
-  display: inline-flex;
+.od-wa-render-label .od-wa-mono {
+  font-size: 11px;
+  font-weight: 400;
 }
 
 .od-wa-dl-row {

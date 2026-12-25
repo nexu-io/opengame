@@ -5068,11 +5068,6 @@
       "count": 4
     }
   },
-  "src/workers/media-generate.ts": {
-    "od/no-swallowed-catch": {
-      "count": 2
-    }
-  },
   "src/workers/media-ingest.ts": {
     "od/no-process-env": {
       "count": 1

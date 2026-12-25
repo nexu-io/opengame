@@ -1,3 +1,5 @@
+import { planDramaScript } from '../../../shared/drama-ad-timeline';
+import { incompatibleDramaClip } from '../../../shared/drama-ad-video';
 import {
   isModelRunnableOnProvider,
   type Model,
@@ -5,10 +7,14 @@ import {
 } from '../../../shared/gateway';
 import {
   DRAMA_AD_MODEL_PRESETS,
-  extractDramaScriptSpeakers,
+  estimateDramaVideoUsd,
+  findDramaAdModelPreset,
   type DramaAdModelPreset,
+  type WorkflowAppRunInput,
   type WorkflowAppRunRecord,
+  type WorkflowAppRunMode,
 } from '../../../shared/workflow-apps';
+import { formatGenerationJobError } from '../motion/jobErrors';
 import type { Translate } from '../i18n/manifest';
 
 export interface DraftScriptItem {
@@ -16,6 +22,7 @@ export interface DraftScriptItem {
   readonly title: string;
   readonly script: string;
   readonly selected: boolean;
+  readonly timingMode?: WorkflowAppRunInput['timingMode'];
 }
 
 export type DramaAdQueueFilter = 'all' | 'review' | 'running' | 'done' | 'error';
@@ -77,25 +84,74 @@ export function fmtUsd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-export function estimateScriptMeta(script: string): { roles: string[]; turns: number; sec: number } {
-  const lines = script
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const roles = new Set<string>();
-  for (const line of lines) {
-    const match = /^([^:\uff1a]{1,24})[:\uff1a]/.exec(line);
-    if (!match) continue;
-    for (const speaker of extractDramaScriptSpeakers(match[1])) {
-      if (!/^(?:narrator|voiceover|vo|subtitle|旁白|画外音)$/i.test(speaker)) {
-        roles.add(speaker);
-      }
-    }
+type TimedClip = { readonly durationSec: number };
+
+export function dramaVideoWarning(model: Model | undefined, clips: readonly TimedClip[], t: Translate): string | undefined {
+  if (!model) return undefined;
+  const sec = incompatibleDramaClip(model, clips);
+  if (sec === undefined) return undefined;
+  return sec === 0
+    ? t('{model} cannot use a turnaround for portrait video. Choose a different video model.', { model: model.label })
+    : t('{model} cannot render {sec}s clips. Choose a different video model.', { model: model.label, sec });
+}
+
+export function dramaJobError(error: string | null | undefined, t: Translate): string | undefined {
+  if (!error) return undefined;
+  const prefix = error.match(/^Clip \d+:\s*/u)?.[0] ?? '';
+  const details = formatGenerationJobError(error.slice(prefix.length), t);
+  return details ? prefix + details : error;
+}
+
+export function totalSeconds(clips: readonly TimedClip[]): number {
+  return Number(clips.reduce((sum, clip) => sum + clip.durationSec, 0).toFixed(2));
+}
+
+export function clipSummary(clips: readonly TimedClip[], t: Translate): string {
+  return clips.length ? t('Clips: {count} · {sec}s', { count: clips.length, sec: totalSeconds(clips) }) : '';
+}
+
+export function analyzeDraft(draft: DraftScriptItem, maxShots?: number) {
+  // Keep an explicit opt-out. Otherwise revalidate the script's timing after every edit.
+  const plan = planDramaScript(draft.script, maxShots, draft.timingMode === 'smart' ? 'smart' : undefined);
+  const { timingMode, canUseOriginal } = plan;
+  const sections = new Map<number, number>();
+  for (const { sectionIndex, durationSec } of plan.shots) {
+    if (sectionIndex !== undefined) sections.set(sectionIndex, (sections.get(sectionIndex) ?? 0) + durationSec);
   }
-  if (!lines.length) return { roles: [], turns: 0, sec: 0 };
-  const turns = lines.length;
-  const sec = Math.max(30, Math.min(60, Math.round(turns * 6.5)));
-  return { roles: [...roles].slice(0, 3), turns, sec };
+  return { ...draft, timingMode, canUseOriginal, plan, sec: totalSeconds(plan.shots), sections: [...sections.values()] };
+}
+
+export type PlannedDraft = ReturnType<typeof analyzeDraft>;
+
+export function runPricingPreset(
+  run: WorkflowAppRunRecord | null,
+  presets: readonly DramaAdModelPreset[] = DRAMA_AD_MODEL_PRESETS,
+): DramaAdModelPreset | undefined {
+  if (!run) return undefined;
+  const { videoModel, modelPresetId } = run.input;
+  // Never borrow a price from a routing fallback or from the current draft's model.
+  if (videoModel) return presets.find((preset) => preset.modelId === videoModel);
+  const id = modelPresetId === 'seedance25' || modelPresetId === 'minimax_h3' || !modelPresetId
+    ? findDramaAdModelPreset(modelPresetId).id
+    : modelPresetId;
+  return presets.find((preset) => preset.id === id);
+}
+
+export function estimateDraftBatch(
+  preset: DramaAdModelPreset,
+  shotCounts: readonly number[],
+  mode: WorkflowAppRunMode,
+) {
+  // A free-form script has no local plan. Only that script uses the per-ad estimate.
+  const video = shotCounts.reduce((sum, count) => sum + estimateDramaVideoUsd(preset, count), 0);
+  const cast = shotCounts.length * preset.castUsd;
+  const review = mode === 'confirm_turnaround';
+  return {
+    stageNowUsd: review ? cast : cast + video,
+    remainingAfterApprovalUsd: review ? video : 0,
+    totalUsd: cast + video,
+    unitShotUsd: preset.shotUsd,
+  };
 }
 
 export function clampPercent(value: number | undefined): number | null {
@@ -213,6 +269,7 @@ export function pickPreferredCatalogModel(
   providers: readonly ProviderState[],
   preferredOrder: readonly string[],
   selectedId: string | null,
+  clips?: readonly TimedClip[],
 ): Model | undefined {
   if (models.length === 0) return undefined;
   if (selectedId) {
@@ -220,7 +277,9 @@ export function pickPreferredCatalogModel(
     if (exact) return exact;
   }
   const runnable = models.filter((m) => isModelRunnableOnProvider(m, providers));
-  const pool = runnable.length > 0 ? runnable : models;
+  const available = runnable.length > 0 ? runnable : models;
+  const compatible = clips && available.filter((m) => incompatibleDramaClip(m, clips) === undefined);
+  const pool = compatible?.length ? compatible : available;
   for (const modelId of preferredOrder) {
     const hit = pool.find((m) => m.modelId === modelId);
     if (hit) return hit;
@@ -286,8 +345,9 @@ export function buildExportTreePreview(
   if (exportIncludes.includes('cast')) lines.push('  |-- cast.png      (3:2 character & product turnaround)');
   if (exportIncludes.includes('plan')) lines.push('  |-- plan.json     (Director storyboard & prompts)');
   if (exportIncludes.includes('raw_clips')) {
-    const n = selectedRun.state.shots?.length ?? 6;
-    lines.push(`  +-- raw_clips/    (01.mp4 .. ${String(n).padStart(2, '0')}.mp4)`);
+    const n = selectedRun.state.shots?.length;
+    const range = n && n > 1 ? `01.mp4 .. ${String(n).padStart(2, '0')}.mp4` : n === 1 ? '01.mp4' : '*.mp4';
+    lines.push(`  +-- raw_clips/    (${range})`);
   }
   return lines.join('\n');
 }

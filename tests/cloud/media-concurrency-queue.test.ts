@@ -26,7 +26,10 @@ import {
   DEFAULT_QUEUED_CAP_PER_WORKSPACE,
   DEFAULT_RUNNING_CAP_PER_WORKSPACE,
   DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS,
+  classifyPreSubmitBusyError,
+  classifyRemoteTerminalBusyError,
   defaultMaxBusyQueueWindowMs,
+  isExpiredCachedReferenceSubmitError,
   resolveQueuedCapPerWorkspace,
   resolveRunningCapPerWorkspace,
 } from '../../src/workers/media-queue-policy.ts';
@@ -43,6 +46,82 @@ import {
 } from './media-queue-test-helpers.ts';
 
 describe('cloud media concurrency queueing & zero-double-billing invariants', () => {
+  it('keeps an explicit unknown outcome ahead of HTTP busy, timeout and expired-reference heuristics', () => {
+    for (const rawCode of ['request_state_unknown', 'media_execution_unknown']) {
+      for (const status of [404, 408, 410, 429, 504]) {
+        const error = classifyGatewayError({ rawCode, status, retryable: true });
+        assert.equal(error.code, rawCode);
+        assert.equal(error.outcomeUnknown, true);
+        const rejected = new GatewayError(error.code, error.message, { ...error, status });
+        assert.equal(isExpiredCachedReferenceSubmitError(rejected), false);
+        assert.equal(classifyPreSubmitBusyError(rejected).canRequeue, false);
+        assert.equal(classifyRemoteTerminalBusyError(error).canRequeue, false);
+      }
+    }
+    assert.equal(classifyGatewayError({ status: 429 }).code, 'rate_limited');
+    assert.equal(isExpiredCachedReferenceSubmitError(new GatewayError('asset_expired', undefined, { status: 410 })), true);
+  });
+
+  it('checks only the original video ID twice across cooperative wakeups without resetting its deadline', async () => {
+    for (const scenario of ['recovered', 'uncertain', 'intermittent', 'later-busy', 'no-time', 'image']) {
+      const row = makeJobRow();
+      if (scenario === 'image') Object.assign(row.inputPayload, { modality: 'image', mode: 'text-to-image' });
+      const db = createStatefulJobDb({ row });
+      const remoteTaskId = 'paid_original';
+      let submits = 0;
+      const polls: string[] = [];
+      const gateway: PlatformModelGateway = {
+        providerId: 'opendesign',
+        async listMediaModels() { return []; },
+        async uploadReference() { throw new Error('unused'); },
+        async submitTask() { submits++; return { remoteTaskId }; },
+        async pollTask(_ctx, input) {
+          polls.push(input.remoteTaskId);
+          if (scenario === 'recovered' && polls.length === 3) {
+            return { remoteTaskId, status: 'succeeded', outputs: [{ inlineBytes: Buffer.from('clip') }] };
+          }
+          if (scenario === 'later-busy' && polls.length === 3) {
+            return { remoteTaskId, status: 'failed', error: classifyGatewayError({ status: 429, retryable: true }) };
+          }
+          if (scenario === 'intermittent' && polls.length === 2) return { remoteTaskId, status: 'pending' };
+          const rawCode = polls.length === 1 ? 'request_state_unknown' : 'media_execution_unknown';
+          return { remoteTaskId, status: 'failed', error: classifyGatewayError({ rawCode, status: 429, retryable: true }) };
+        },
+        async downloadOutput() { throw new Error('unused'); },
+      };
+      const run = () => processMediaGenerateJob({
+        db, gateway, storage: {} as never, logger: SILENT_LOGGER, workerId: 'recheck-video',
+        library: new FakeLibraryFileStore(),
+        generateThumbnailBuffer: async () => null,
+        probeMedia: async () => ({ modality: 'video', mimeType: 'video/mp4', extension: 'mp4', sizeBytes: 4 }),
+        eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+        delayJob: async () => {}, pollIntervalMs: 4_000, maxPollMs: scenario === 'no-time' ? 2_000 : 60_000,
+      }, 'generate_media', { jobId: JID, workspaceId: WID });
+      const shouldRecheck = scenario !== 'no-time' && scenario !== 'image';
+      if (shouldRecheck) {
+        assert.equal((await run()).stage, 'reconnecting');
+        const deadline = row.deadlineAt?.getTime();
+        if (scenario === 'intermittent') assert.equal((await run()).stage, 'generating');
+        assert.equal((await run()).stage, 'reconnecting');
+        assert.equal(row.deadlineAt?.getTime(), deadline);
+        assert.equal(row.claimToken, null);
+      }
+      if (scenario === 'recovered') {
+        assert.equal((await run()).state, 'completed');
+        assert.equal(row.state, 'completed');
+      } else {
+        const code = scenario === 'later-busy' ? 'rate_limited' : shouldRecheck ? 'media_execution_unknown' : 'request_state_unknown';
+        await assert.rejects(run(), { code });
+        assert.equal(row.state, 'failed');
+        assert.equal(row.remoteTerminal, scenario === 'later-busy');
+      }
+      assert.equal(submits, 1);
+      assert.deepEqual(polls, Array(scenario === 'intermittent' ? 4 : shouldRecheck ? 3 : 1).fill(remoteTaskId));
+      assert.equal(row.remoteId, remoteTaskId);
+      assert.equal(row.inputPayload.__submitIdempotencyKey, undefined);
+    }
+  });
+
   it('requeues pre-submit 429 concurrency limits without failing, caches uploaded reference IDs across requeues, and tracks terminal settlement once', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-concurrency-presubmit-'));
     try {

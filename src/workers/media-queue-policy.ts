@@ -320,6 +320,7 @@ export function classifyBalanceCircuitTrigger(error: unknown): {
 
 export function isExpiredCachedReferenceSubmitError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
+  if ('outcomeUnknown' in error && error.outcomeUnknown === true) return false;
   const status =
     error instanceof GatewayError
       ? error.status

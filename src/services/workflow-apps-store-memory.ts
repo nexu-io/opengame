@@ -66,6 +66,9 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
     }
     const nowMs = nextTickMs();
     const nowIso = new Date(nowMs).toISOString();
+    if (currentStep === 'shots' && entry.run.status === 'running' && entry.leaseOwner !== null) {
+      throw new CloudError('VERSION_CONFLICT', 'Clip status is updating. Please try again.', { status: 409 });
+    }
     const next = compute(entry.run, nowIso);
     entry.run = {
       ...entry.run,

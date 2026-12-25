@@ -59,7 +59,7 @@ export {
 
 export interface WorkflowAppRunnerDeps {
   readonly store: WorkflowAppsStore;
-  readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'> & Partial<Pick<MediaJobPort, 'resumeJob'>>;
   readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
   readonly storage?: Pick<StoragePort, 'putObject' | 'getObjectBuffer'>;
   readonly readAssetBytes?: WorkflowAppAssetByteReader;
@@ -77,7 +77,7 @@ export interface WorkflowAppRunnerDeps {
 
 export class WorkflowAppRunner {
   private readonly store: WorkflowAppsStore;
-  private readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  private readonly mediaJobs: WorkflowAppRunnerDeps['mediaJobs'];
   private readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
   private readonly readAssetBytes?: WorkflowAppAssetByteReader;
   private readonly llm: WorkflowAppLlmPort;
@@ -182,12 +182,18 @@ export class WorkflowAppRunner {
         step: claimed.run.currentStep,
         error: message,
       });
+      // Shot submissions persist job IDs one by one. Never replace those checkpoints
+      // with the original lease snapshot if a later submission throws.
+      const state = claimed.run.currentStep === 'shots'
+        ? (await this.store.getRun(claimed.run, claimed.run.appSlug, claimed.run.runId))?.state
+        : claimed.run.state;
+      if (!state) return true;
       await this.store.updateRunProgress(claimed.run.workspaceId, claimed.run.runId, {
         status: 'failed',
         errorMessage: message.slice(0, 1000),
         state: {
-          ...claimed.run.state,
-          steps: upsertStep(claimed.run.state.steps, claimed.run.currentStep, {
+          ...state,
+          steps: upsertStep(state.steps, claimed.run.currentStep, {
             status: 'failed',
             finishedAt: new Date().toISOString(),
             error: message.slice(0, 500),

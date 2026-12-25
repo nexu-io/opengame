@@ -595,9 +595,29 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--wa-dim);
+}
+
+.od-wa-planned-timing {
+  color: var(--wa-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.od-wa-script-warning {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-basis: 100%;
+  color: var(--wa-text);
+}
+
+.od-wa-script-warning svg {
+  flex-shrink: 0;
+  color: var(--wa-warn);
 }
 
 .od-wa-field-group {

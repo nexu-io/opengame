@@ -3,6 +3,8 @@ import { Input } from 'open-design-ui/input';
 import { useMemo } from 'react';
 import type { Model } from '../../../shared/gateway';
 import {
+  canRecoverDuringRender,
+  estimateDramaVideoUsd,
   isWorkflowAppRunTerminal,
   type DramaAdModelPreset,
   type WorkflowAppRunRecord,
@@ -14,6 +16,9 @@ import { RemixIcon } from '../icons/RemixIcons';
 import {
   CAST_QUICK_CHIPS,
   clampPercent,
+  clipSummary,
+  dramaJobError,
+  dramaVideoWarning,
   fmtUsd,
   getRunStatusLabel,
   getRunStepLabel,
@@ -29,7 +34,8 @@ import { workflowArtifactDownloadUrl } from './workflowAppsClient';
 interface DramaAdStagePanelProps {
   readonly activeSlug: string;
   readonly selectedRun: WorkflowAppRunRecord | null;
-  readonly selectedRunPreset: DramaAdModelPreset;
+  readonly selectedRunPreset: DramaAdModelPreset | undefined;
+  readonly rerollPreset: DramaAdModelPreset | undefined;
   readonly selectedVideoModel: Model | undefined;
   readonly stageTab: DramaAdStageTab;
   readonly deliverMode: DramaAdDeliverMode;
@@ -48,6 +54,9 @@ interface DramaAdStagePanelProps {
   readonly onRerollCast: (run: WorkflowAppRunRecord) => void;
   readonly onRerollShot: (run: WorkflowAppRunRecord, shotIndex: number, retryAllFailed?: boolean) => void;
   readonly onRetryStitch: (run: WorkflowAppRunRecord) => void;
+  readonly recoveringClips: boolean;
+  readonly retryingClips: boolean;
+  readonly onRecoverClips: (run: WorkflowAppRunRecord) => void;
   readonly onCancelRun: (run: WorkflowAppRunRecord) => void;
 }
 
@@ -55,6 +64,7 @@ export function DramaAdStagePanel({
   activeSlug,
   selectedRun,
   selectedRunPreset,
+  rerollPreset,
   selectedVideoModel,
   stageTab,
   deliverMode,
@@ -73,6 +83,9 @@ export function DramaAdStagePanel({
   onRerollCast,
   onRerollShot,
   onRetryStitch,
+  recoveringClips,
+  retryingClips,
+  onRecoverClips,
   onCancelRun,
 }: DramaAdStagePanelProps) {
   const { t } = useI18n();
@@ -123,16 +136,63 @@ export function DramaAdStagePanel({
 
   const allShots = selectedRun?.state.shots ?? [];
   const doneCount = allShots.filter((s) => s.status === 'succeeded').length;
-  const busyCount = allShots.filter((s) => s.status === 'running' || s.status === 'pending').length;
+  const summary = clipSummary(allShots, t);
+  const cast = selectedRun?.state.plan?.characters?.map((character) => character.name).join(', ');
+  const videoEstimate = selectedRunPreset
+    ? t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(selectedRunPreset, allShots.length)) })
+    : t('Estimate unavailable');
+  const busyCount = allShots.filter((s) => s.status === 'running').length;
+  const awaitingReview = selectedRun?.status === 'awaiting_confirmation';
+  const processingShots = selectedRun?.currentStep === 'shots' &&
+    (selectedRun.status === 'running' || selectedRun.status === 'queued');
+  const runError = dramaJobError(selectedRun?.errorMessage, t);
   const errCount = allShots.filter((s) => s.status === 'failed').length;
   const shotsPct = shotsAggregatePercent(allShots);
-  const showShotsBanner =
-    allShots.length > 0 && (busyCount > 0 || errCount > 0 || selectedRun?.status === 'failed');
+  const showShotsBanner = allShots.length > 0 && !awaitingReview &&
+    (processingShots || busyCount > 0 || errCount > 0 || selectedRun?.status === 'failed');
   const firstFailedShot = allShots.find((s) => s.status === 'failed');
   const switchedVideoModel =
     selectedRun && selectedVideoModel && selectedVideoModel.modelId !== selectedRun.input.videoModel
       ? selectedVideoModel
       : null;
+
+  // A status check uses existing job IDs only. Resuming unsubmitted clips can incur charges.
+  const failedVideoStep = selectedRun?.status === 'failed' && selectedRun.currentStep === 'shots';
+  const canHandleFailures = selectedRun && (failedVideoStep || canRecoverDuringRender(selectedRun));
+  const pendingClips = allShots.filter(s => s.status === 'pending' && !s.mediaJobId);
+  const firstPending = pendingClips[0];
+  const canResume = failedVideoStep && firstPending && doneCount + pendingClips.length === allShots.length &&
+    selectedRun.state.turnaround?.status === 'succeeded' && selectedRun.state.plan &&
+    (selectedRun.mode === 'auto' || selectedRun.state.turnaround.confirmedAt);
+  const canRecover = canHandleFailures && allShots.some(s => s.status !== 'succeeded' && s.mediaJobId);
+  const modelWarning = canHandleFailures && selectedRun.state.plan?.sourceTimeline
+    ? dramaVideoWarning(selectedVideoModel, allShots.filter(s => s.status === 'failed' || pendingClips.includes(s)), t)
+    : undefined;
+  const retryWarning = modelWarning && `${modelWarning} · ${t('Script Intake')} → ${t('Video model engine')}`;
+  const recoverButton = canRecover && (
+    <Button
+      variant="primary"
+      size="sm"
+      type="button"
+      loading={recoveringClips}
+      disabled={retryingClips}
+      onClick={() => onRecoverClips(selectedRun)}
+    >
+      {t('Check and recover original jobs')}
+    </Button>
+  );
+  const resumeButton = canResume && selectedVideoModel && (
+    <Button
+      variant="primary"
+      size="sm"
+      type="button"
+      disabled={retryingClips || Boolean(retryWarning)}
+      onClick={() => onRerollShot(selectedRun, firstPending.index, true)}
+    >
+      {t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: pendingClips.length })}
+      {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, pendingClips.length)) })}`}
+    </Button>
+  );
 
   const turnaroundPct = clampPercent(selectedRun?.state.turnaround?.progress);
   const hasRealTurnaroundPct = turnaroundPct !== null && turnaroundPct > 0;
@@ -211,12 +271,12 @@ export function DramaAdStagePanel({
                 </div>
                 <div className="od-wa-stage-empty-title">{t('Ready for 24h Batch Production')}</div>
                 <div className="od-wa-stage-empty-desc">
-                  {t('Add or import scripts and queue a batch. Turnarounds, 6 concurrent clips, and clean cuts for editors will appear here.')}
+                  {t('Queue scripts to see turnarounds, clips and clean cuts here.')}
                 </div>
                 <div className="od-wa-flow-pills">
                   <span className="od-wa-flow-pill">{t('Step 1 · Drop DOCX/TXT')}</span>
                   <span className="od-wa-flow-pill">{t('Step 2 · Approve 3:2 Cast')}</span>
-                  <span className="od-wa-flow-pill">{t('Step 3 · 6 Clips & Clean Cut')}</span>
+                  <span className="od-wa-flow-pill">{t('Step 3 · Clips & Clean Cut')}</span>
                 </div>
               </div>
             </div>
@@ -283,9 +343,8 @@ export function DramaAdStagePanel({
                       {getRunStatusLabel(selectedRun.status, t)}
                     </span>
                     <div className="od-wa-stage-empty-desc">
-                      {selectedRun.errorMessage
-                        ? selectedRun.errorMessage
-                        : t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
+                      {(!canRecover && retryWarning) || runError ||
+                          t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
                             step: getRunStepLabel(selectedRun.currentStep, t),
                           })}
                     </div>
@@ -309,6 +368,8 @@ export function DramaAdStagePanel({
                       </div>
                     )}
                     <div className="od-wa-head-actions">
+                      {recoverButton}
+                      {resumeButton}
                       {selectedRun.status === 'failed' && selectedRunAllShotsReady && (
                         <Button
                           variant="primary"
@@ -361,22 +422,16 @@ export function DramaAdStagePanel({
             <div className="od-wa-tray-grid">
               <div className="od-wa-tray-card">
                 <div className="od-wa-tray-hd">
-                  <span>{t('80-Point Commercial Ad QC')}</span>
-                  <span className="od-wa-tag od-wa-tag-done">{t('Locked')}</span>
+                  <span>{t('Shots')}</span>
+                  <span>{summary || getRunStepLabel(selectedRun.currentStep, t)}</span>
                 </div>
-                <div className="od-wa-qc-grid">
-                  {[
-                    t('2s visual conflict hook'),
-                    t('Expressive close-ups'),
-                    t('Hero product macro'),
-                    t('0% dialogue alteration'),
-                  ].map((label) => (
-                    <div key={label} className="od-wa-qc-item">
-                      <span className="od-wa-qc-icon" aria-hidden="true">
-                        <RemixIcon name="checkbox-circle-line" size={14} />
-                      </span>
-                      <span>{label}</span>
-                    </div>
+                {cast && <div className="od-wa-shot-line">{t('Cast: {roles}', { roles: cast })}</div>}
+                <div className="od-wa-chip-wrap">
+                  {allShots.map((shot) => (
+                    <span key={shot.slot} className={statusTagClass(shot.status === 'pending' || shot.status === 'skipped'
+                      ? 'queued' : shot.status)}>
+                      {`${shot.label} · ${shot.durationSec}s`}
+                    </span>
                   ))}
                 </div>
               </div>
@@ -384,9 +439,11 @@ export function DramaAdStagePanel({
               <div className="od-wa-tray-card">
                 <div className="od-wa-tray-hd">
                   <span>{t('Editor Handoff Downloads')}</span>
-                  <span className="od-wa-mono od-wa-field-dim">
-                    {fmtUsd(selectedRun.state.spentUsd ?? 0)}
-                  </span>
+                  {selectedRunPreset && selectedRun.state.spentUsd !== undefined && (
+                    <span className="od-wa-mono od-wa-field-dim">
+                      {t('Est. {usd}', { usd: fmtUsd(selectedRun.state.spentUsd) })}
+                    </span>
+                  )}
                 </div>
                 <div className="od-wa-dl-row">
                   {availableDownloadSlots.map((artifact) => (
@@ -409,7 +466,7 @@ export function DramaAdStagePanel({
             <div className="od-wa-cinema-card">
               <div className="od-wa-cinema-top">
                 <span className="od-wa-stage-meta">
-                  {t('3:2 Character + Product Turnaround Sheet (click to zoom)')}
+                  {t('3:2 character turnaround (click to zoom)')}
                 </span>
                 {activeCastVersions.length > 1 ? (
                   <Tabs
@@ -448,7 +505,7 @@ export function DramaAdStagePanel({
                       {getRunStatusLabel(selectedRun.status, t)}
                     </span>
                     <div className="od-wa-stage-empty-desc">
-                      {selectedRun.errorMessage ||
+                      {runError ||
                         selectedRun.state.turnaround?.error ||
                         t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
                           step: getRunStepLabel(selectedRun.currentStep, t),
@@ -459,7 +516,7 @@ export function DramaAdStagePanel({
                   <div className="od-wa-stage-empty">
                     <RemixIcon name="loader-4-line" size={22} className="od-wa-spin" />
                     <div className="od-wa-stage-empty-desc">
-                      {t('Generating 3:2 character & product turnaround sheet...')}
+                      {t('Generating 3:2 character turnaround...')}
                     </div>
                     <div className="od-wa-stage-progress">
                       <div className="od-wa-shot-progress-row">
@@ -491,9 +548,17 @@ export function DramaAdStagePanel({
                 <div className="od-wa-tray-hd">
                   <span>{t('Continuity & Locked Script Terms')}</span>
                 </div>
-                <div className="od-wa-shot-line">
-                  {selectedRun.state.plan?.continuityNote || t('Extracting character continuity sheet...')}
-                </div>
+                {cast && <div className="od-wa-shot-line">{t('Cast: {roles}', { roles: cast })}</div>}
+                {selectedRun.state.plan?.productProp && (
+                  <div className="od-wa-shot-line">{selectedRun.state.plan.productProp}</div>
+                )}
+                {selectedRun.state.plan?.continuityNote && (
+                  <div className="od-wa-shot-line">{selectedRun.state.plan.continuityNote}</div>
+                )}
+                {!selectedRun.state.plan && !isWorkflowAppRunTerminal(selectedRun.status) && (
+                  <div className="od-wa-shot-line">{t('Extracting character continuity sheet...')}</div>
+                )}
+                {summary && <span className="od-wa-mono od-wa-field-dim">{summary}</span>}
                 {(selectedRun.state.plan?.lockedKeywords?.length ?? 0) > 0 && (
                   <div className="od-wa-chip-wrap">
                     {selectedRun.state.plan!.lockedKeywords!.map((kw) => (
@@ -509,7 +574,9 @@ export function DramaAdStagePanel({
                 <div className="od-wa-tray-hd">
                   <span>{t('Refine & Reroll Turnaround')}</span>
                   <span className="od-wa-mono od-wa-field-dim">
-                    {t('{usd} / reroll', { usd: fmtUsd(selectedRunPreset.castUsd) })}
+                    {selectedRunPreset
+                      ? t('Est. {usd}', { usd: fmtUsd(selectedRunPreset.castUsd) })
+                      : t('Estimate unavailable')}
                   </span>
                 </div>
                 <div className="od-wa-chip-wrap">
@@ -546,9 +613,10 @@ export function DramaAdStagePanel({
                     size="md"
                     type="button"
                     icon={<RemixIcon name="refresh-line" size={13} />}
+                    disabled={selectedRun.status === 'queued' || selectedRun.status === 'running'}
                     onClick={() => onRerollCast(selectedRun)}
                   >
-                    {t('Reroll ({usd})', { usd: fmtUsd(selectedRunPreset.castUsd) })}
+                    {t('Reroll')}
                   </Button>
                 </div>
                 {selectedRun.status === 'awaiting_confirmation' && (
@@ -556,13 +624,14 @@ export function DramaAdStagePanel({
                     variant="primary"
                     size="lg"
                     type="button"
-                    className="od-wa-cta-full"
+                    className="od-wa-cta-full od-wa-render-button"
                     icon={<RemixIcon name="check-line" size={15} />}
                     onClick={() => onConfirmRun(selectedRun)}
                   >
-                    {t('Confirm turnaround & render 6 videos (+{usd})', {
-                      usd: fmtUsd(selectedRunPreset.videoUsd),
-                    })}
+                    <span className="od-wa-render-label">
+                      <span>{t('Confirm & render')}</span>
+                      <span className="od-wa-mono">{[summary, videoEstimate].filter(Boolean).join(' · ')}</span>
+                    </span>
                   </Button>
                 )}
               </div>
@@ -572,11 +641,19 @@ export function DramaAdStagePanel({
           <>
             <div className="od-wa-foot-row">
               <span className="od-wa-field-dim">
-                {t('Reroll any single clip without regenerating the whole ad; auto re-stitches on completion.')}
+                {[summary, awaitingReview && t('Review cast')].filter(Boolean).join(' · ')}
               </span>
-              <strong className="od-wa-mono">
-                {t('Single-clip reroll {usd}', { usd: fmtUsd(selectedRunPreset.shotUsd) })}
-              </strong>
+              {awaitingReview ? (
+                <Button variant="secondary" size="sm" type="button" onClick={() => onStageTabChange('cast')}>
+                  {t('Review 3:2 turnaround')}
+                </Button>
+              ) : (
+                <span className="od-wa-mono od-wa-field-dim">
+                  {rerollPreset
+                    ? t('Est. per clip: {usd}', { usd: fmtUsd(rerollPreset.shotUsd) })
+                    : t('Estimate unavailable')}
+                </span>
+              )}
             </div>
 
             {showShotsBanner && (
@@ -587,7 +664,10 @@ export function DramaAdStagePanel({
                     {busyCount > 0 ? ` · ${t('{count} rendering', { count: busyCount })}` : ''}
                     {errCount > 0 ? ` · ${t('{count} failed', { count: errCount })}` : ''}
                   </span>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <span className="od-wa-mono">{`${shotsPct}%`}</span>
+                </div>
+                {(selectedRunAllShotsReady && selectedRun.status === 'failed' || canRecover || canResume || firstFailedShot) && (
+                  <div className="od-wa-chip-wrap">
                     {selectedRun.status === 'failed' && doneCount === allShots.length && allShots.length > 0 && (
                       <Button
                         variant="primary"
@@ -599,26 +679,31 @@ export function DramaAdStagePanel({
                         {t('Retry stitch (free)')}
                       </Button>
                     )}
+                    {recoverButton}
+                    {resumeButton}
                     {errCount > 0 && firstFailedShot && (
                       <Button
                         variant="secondary"
                         size="sm"
                         type="button"
                         icon={<RemixIcon name="refresh-line" size={12} />}
-                        disabled={busyCount > 0 || selectedRun.status === 'queued'}
+                        disabled={recoveringClips || retryingClips || Boolean(retryWarning) || !canHandleFailures}
                         onClick={() => onRerollShot(selectedRun, firstFailedShot.index, true)}
                       >
-                        {switchedVideoModel
+                        {pendingClips.length && selectedVideoModel
+                          ? t('Continue with {model} ({count})', { model: selectedVideoModel.label, count: errCount + pendingClips.length })
+                          : switchedVideoModel
                           ? t('Retry failed with {model} ({count})', {
                               model: switchedVideoModel.label,
                               count: errCount,
                             })
                           : t('Retry all failed ({count})', { count: errCount })}
+                        {` · ${t('Billed again')}`}
+                        {rerollPreset && ` · ${t('Est. {usd}', { usd: fmtUsd(estimateDramaVideoUsd(rerollPreset, errCount + pendingClips.length)) })}`}
                       </Button>
                     )}
-                    <span className="od-wa-mono">{`${shotsPct}%`}</span>
                   </div>
-                </div>
+                )}
                 <div className="od-wa-q-bar">
                   <div
                     className={
@@ -631,10 +716,10 @@ export function DramaAdStagePanel({
                     style={{ width: `${Math.max(shotsPct, busyCount > 0 ? 12 : errCount > 0 ? 100 : 0)}%` }}
                   />
                 </div>
-                {selectedRun.errorMessage && (selectedRun.status === 'failed' || errCount > 0) && (
+                {(retryWarning || runError) && (selectedRun.status === 'failed' || errCount > 0) && (
                   <div className="od-wa-shot-banner-err">
                     <RemixIcon name="error-warning-line" size={14} />
-                    <span>{selectedRun.errorMessage}</span>
+                    <span>{retryWarning || runError}</span>
                   </div>
                 )}
               </div>
@@ -644,23 +729,13 @@ export function DramaAdStagePanel({
               {allShots.map((shot) => {
                 const isErr = shot.status === 'failed';
                 const isBusy = shot.status === 'running';
-                const isPendingActive =
-                  shot.status === 'pending' &&
-                  (selectedRun.status === 'running' || selectedRun.status === 'queued') &&
-                  selectedRun.currentStep === 'shots';
+                const isPendingActive = shot.status === 'pending' && processingShots;
                 const shotPct = clampPercent(shot.progress);
                 const hasRealShotPct = isBusy && shotPct !== null && shotPct > 0;
-                const shotError = shot.error || (isErr ? selectedRun.errorMessage : null);
-                const shotStatusText = getRunStatusLabel(
-                  shot.status === 'succeeded'
-                    ? 'succeeded'
-                    : isErr
-                      ? 'failed'
-                      : isBusy
-                        ? 'running'
-                        : 'queued',
-                  t,
-                );
+                const shotError = dramaJobError(shot.error, t) || (isErr ? runError : null);
+                const shotStatusText = shot.status === 'pending'
+                  ? awaitingReview ? t('Review cast') : isPendingActive ? t('Queued') : t('Not started')
+                  : shot.status === 'skipped' ? t('Not started') : getRunStatusLabel(shot.status, t);
                 return (
                   <div
                     key={shot.slot}
@@ -697,7 +772,17 @@ export function DramaAdStagePanel({
                         />
                       </div>
                     )}
-                    <div className="od-wa-shot-line">{shot.dialogue}</div>
+                    <div className="od-wa-shot-line">
+                      {shot.lines?.length
+                        ? shot.lines.map((line, index) => (
+                            <div key={index}>
+                              <span className="od-wa-mono od-wa-field-dim">{`${line.startSec}s · `}</span>
+                              {line.speaker && <strong>{line.speaker} </strong>}
+                              {line.text}
+                            </div>
+                          ))
+                        : shot.dialogue}
+                    </div>
                     {(isBusy || isPendingActive) && (
                       <div className="od-wa-shot-progress">
                         <div className="od-wa-shot-progress-row">
@@ -744,18 +829,19 @@ export function DramaAdStagePanel({
                       ) : (
                         <span className="od-wa-field-dim od-wa-mono">{shot.slot}</span>
                       )}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        type="button"
-                        icon={<RemixIcon name="refresh-line" size={12} />}
-                        disabled={isBusy || selectedRun.status === 'queued'}
-                        onClick={() => onRerollShot(selectedRun, shot.index)}
-                      >
-                        {isErr
-                          ? t('Resume (free)')
-                          : t('Reroll ({usd})', { usd: fmtUsd(selectedRunPreset.shotUsd) })}
-                      </Button>
+                      {!awaitingReview && (isErr || shot.status === 'succeeded') && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          type="button"
+                          icon={<RemixIcon name="refresh-line" size={12} />}
+                          disabled={recoveringClips || retryingClips || selectedRun.status === 'queued' || selectedRun.status === 'running' ||
+                            Boolean(selectedRun.state.plan?.sourceTimeline && dramaVideoWarning(selectedVideoModel, [shot], t))}
+                          onClick={() => onRerollShot(selectedRun, shot.index)}
+                        >
+                          {isErr ? `${t('Retry')} · ${t('Billed again')}` : t('Reroll')}
+                        </Button>
+                      )}
                     </div>
                   </div>
                 );

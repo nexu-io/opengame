@@ -297,9 +297,12 @@ export function classifyGatewayError(
 ): GatewayTaskError {
   const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
   let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
-  if (status === 408 || status === 504) code = 'upstream_timeout';
+  // An ambiguous charge takes precedence over transport-level retry hints.
+  const outcomeUnknown = code !== undefined && OUTCOME_UNKNOWN_CODES.has(code);
+  if (!outcomeUnknown && (status === 408 || status === 504)) code = 'upstream_timeout';
   if (
     status === 429
+    && !outcomeUnknown
     && !(
       code
       && (
@@ -320,7 +323,7 @@ export function classifyGatewayError(
     code,
     message: normalizeGatewayErrorMessage(code, status),
     retryable: retryable ?? code === 'provider_concurrency_exceeded',
-    outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
+    outcomeUnknown,
     ...(upstreamCode ? { upstreamCode } : {}),
     ...(validRetryAfterMs !== undefined ? { retryAfterMs: validRetryAfterMs } : {}),
   };

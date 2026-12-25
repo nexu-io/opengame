@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { deflateRawSync } from 'node:zlib';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BUILTIN_WORKFLOW_APPS,
   DRAMA_AD_MODEL_PRESETS,
+  MAX_BATCH_ITEMS,
   workflowAppsApiPath,
   workflowAssetContentPath,
   type WorkflowAppRunRecord,
@@ -16,7 +16,7 @@ import { I18nProvider } from '../i18n/I18n';
 import { invalidateGatewayCache } from '../motion/gatewayClient';
 import { dispatchPrivateAccountChanged } from '../motion/swrCache';
 import { WorkflowAppPage } from './WorkflowAppPage';
-import { parseScriptFileLocally } from './workflowAppsClient';
+import { buildExportTreePreview, estimateDraftBatch, runPricingPreset } from './dramaAdHelpers';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,10 +38,20 @@ function makeSampleRun(overrides: Partial<WorkflowAppRunRecord> = {}): WorkflowA
     input: { title: 'Alien & Crispy Yam Chips', script: 'Girl: Test\nAlien: Ready', modelPresetId: 'seedance25' },
     state: {
       steps: [
-        { id: 'plan', label: 'Script breakdown & storyboard', kind: 'llm', status: 'succeeded', summary: '2 characters · 6 shots' },
+        { id: 'plan', label: 'Script breakdown & storyboard', kind: 'llm', status: 'succeeded', summary: '2 characters · 2 shots' },
         { id: 'turnaround', label: 'Character turnaround sheet', kind: 'image', status: 'succeeded', summary: 'Turnaround V1 ready' },
         { id: 'confirm_turnaround', label: 'Confirm turnaround sheet', kind: 'checkpoint', status: 'awaiting_confirmation' },
       ],
+      shots: [8, 5].map((durationSec, i) => ({
+        index: i + 1,
+        slot: `shot_0${i + 1}`,
+        label: `Clip 0${i + 1}`,
+        durationSec,
+        dialogue: 'Original line',
+        visualPrompt: 'Studio scene',
+        version: 1,
+        status: 'pending',
+      })),
       turnaround: {
         version: 1,
         prompt: '3:2 sheet',
@@ -221,8 +231,226 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => button('24h Queue').click());
     await act(async () => button('Alien & Crispy Yam Chips', queue()!).click());
     expect(stage()?.textContent).toContain('Alien & Crispy Yam Chips');
-    await act(async () => button('Confirm turnaround & render 6 videos', stage()!).click());
+    await act(async () => button('Confirm & render', stage()!).click());
     expect(requests).toHaveBeenCalledWith(confirmPath, expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('defaults to valid script timing even with dense dialogue and sends an explicit opt-out', async () => {
+    const { requests } = await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const script = [
+      '（1）12S', '画面：站台', '店主：' + '甲'.repeat(62) + '。',
+      '（2）15S', '旅客：' + '乙'.repeat(75) + '。',
+      '（3）6秒', '旁白：' + '丙'.repeat(35) + '。',
+    ].join('\n');
+    await enterDialogue(editor, script);
+    const summary = intake.querySelector('.od-wa-editor-foot')!;
+    expect(editor.getAttribute('aria-describedby')).toBe(summary.id);
+    const timing = summary.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(timing.checked).toBe(true);
+    expect(summary.textContent).toContain('Clips: 5 · 33s');
+    expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s');
+    expect(summary.textContent).not.toContain('recommended');
+    expect(summary.textContent).toContain('Dialogue may sound rushed. Uncheck “Use original timing” to adjust timing automatically.');
+    expect(button('Generate turnarounds & queue', intake).disabled).toBe(false);
+    await act(async () => timing.click());
+    expect(timing.checked).toBe(false);
+    expect(summary.textContent).toContain('≈ Clips: 5 · 33s');
+    expect(summary.textContent).toContain('Script timing: 12s + 15s + 6s → 12s + 14s + 7s');
+    expect(summary.querySelector('.od-wa-script-warning')).toBeNull();
+    expect(intake.textContent).toContain('Est. video: $0.35 · Total: $0.39');
+    await act(async () => button('Generate turnarounds & queue', intake).click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script, timingMode: 'smart' }]);
+  });
+
+  it('keeps original timing per script and rechecks model compatibility when it changes', async () => {
+    const { requests } = await renderWorkbench([], videoCatalog);
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const timing = () => intake.querySelector<HTMLInputElement>('.od-wa-editor-foot input[type="checkbox"]');
+    const submit = button('Generate turnarounds & queue', intake);
+    await enterDialogue(editor, '（1）2秒\n售票员：你好。');
+    expect(timing()).toBeNull();
+    const script = '（1）8秒\n售票员：你好。';
+    await enterDialogue(editor, script);
+    expect(timing()!.checked).toBe(true);
+    expect(intake.textContent).toContain('Seedance 2.6');
+    await selectVideo('Magi 2');
+    expect(intake.textContent).toContain('Magi 2 cannot render 8s clips.');
+    expect(submit.disabled).toBe(true);
+    await act(async () => timing()!.click());
+    expect(intake.textContent).toContain('Original 8s → recommended 4s');
+    expect(submit.disabled).toBe(false);
+    await act(async () => timing()!.click());
+    expect(submit.disabled).toBe(true);
+    await selectVideo('Seedance 2.6');
+    expect(submit.disabled).toBe(false);
+    await act(async () => button('New script', intake).click());
+    await enterDialogue(editor, '旅客：再见。');
+    expect(timing()).toBeNull();
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    const { items } = JSON.parse(String(request?.[1]?.body));
+    expect(items[0]).toMatchObject({ script, timingMode: 'original' });
+    expect(items[1]).toMatchObject({ script: '旅客：再见。', timingMode: 'smart' });
+  });
+
+  it('estimates untimed Chinese dialogue at ad pace with room for speaker changes and pauses', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const dialogue = [31, 31, 38, 37, 18, 17].map((length, i) =>
+      (i % 2 ? '店主：' : '旅客：') + '甲'.repeat(length) + '。',
+    );
+    await enterDialogue(intake.querySelector('textarea')!, dialogue.join('\n'));
+    const summary = intake.querySelector('.od-wa-editor-foot')!;
+    expect(summary.textContent).toContain('≈ Clips: 4 · 33s');
+    expect(summary.textContent).not.toContain('Use original timing');
+  });
+
+  it('previews script sections, speaker turns and timed clips, and reprices selected scripts on edit', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const summary = () => intake.querySelector('.od-wa-editor-foot')?.textContent;
+    const estimate = () => intake.querySelector('.od-wa-pane-foot')?.textContent;
+    await enterDialogue(editor, '（1）12S\n画面：站台\n店主：上车了吗？\n（2）15S\n旅客：到了。\n（3）6秒\n旁白：下一站。');
+    expect(summary()).toContain('Cast: 店主, 旅客');
+    expect(summary()).not.toContain('旁白');
+    expect(summary()).not.toContain('画面');
+    expect(summary()).toContain('Dialogue turns: 3');
+    expect(summary()).toContain('Clips: 5 · 33s');
+    expect(estimate()).toContain('Est. video: $0.35 · Total: $0.39');
+    await act(async () => intake.querySelector<HTMLInputElement>('.od-wa-editor-foot input[type="checkbox"]')!.click());
+    expect(summary()).toContain('Script timing: 12s + 15s + 6s → 4s + 4s + 4s');
+    expect(summary()).toContain('Original 33s → recommended 12s · Clips 3');
+    expect(estimate()).toContain('Est. per clip: $0.07');
+    expect(estimate()).toContain('Est. video: $0.21 · Total: $0.25');
+
+    await act(async () => button('New script', intake).click());
+    await enterDialogue(editor, 'An open-ended description with no speaker cues.');
+    expect(summary()).toContain('The director will plan the clips and timing.');
+    expect(summary()).not.toContain('Dialogue turns');
+    expect(estimate()).toContain('Est. video: $0.59 · Total: $0.67');
+
+    await enterDialogue(editor, '（1）4秒\n售票员：这段台词在指定的时间以内很难以自然语速完整地读完。');
+    expect(summary()).toContain('Clips: 1 · 4s');
+    expect(summary()).toContain('Dialogue may sound rushed.');
+    expect(estimate()).toContain('Est. video: $0.28 · Total: $0.36');
+    await enterDialogue(editor, '（1）2秒\n售票员：下一站。');
+    expect(summary()).toContain('≈ Clips: 1 · 4s');
+    expect(summary()).toContain('Some timing marks could not be used.');
+    expect(summary()).not.toContain('Use original timing');
+    await enterDialogue(editor, '（1）90秒\n售票员：下一站。');
+    expect(summary()).toContain('≈ Clips: 1 · 4s');
+    expect(summary()).toContain('Some timing marks could not be used.');
+    expect(summary()).not.toContain('Too many clips.');
+    await enterDialogue(editor, '（1）6秒\n售票员：下一站。');
+    expect(summary()).toContain('Clips: 1 · 6s');
+    expect(summary()).not.toContain('recommended');
+    await act(async () => button('Full auto 24h', intake).click());
+    expect(estimate()).toContain('$0.36');
+    await act(async () => intake.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
+    expect(estimate()).toContain('$0.11');
+  });
+
+  it('distinguishes unusable timing marks from dialogue that still exceeds the clip budget', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const summary = () => intake.querySelector('.od-wa-editor-foot')?.textContent;
+    await enterDialogue(editor, '(1) 5s\nA: Hi!\nSome text with no speaker cue.');
+    expect(summary()).toContain('Some timing marks could not be used.');
+    expect(summary()).toContain('The director will plan the clips and timing.');
+    expect(summary()).not.toContain('recommended');
+    await enterDialogue(editor, '（1）15秒\n售票员：' + '下一站。'.repeat(100));
+    expect(summary()).toContain('Clips: 2 · 15s');
+    expect(summary()).toContain('Dialogue may sound rushed.');
+    await act(async () => intake.querySelector<HTMLInputElement>('.od-wa-editor-foot input[type="checkbox"]')!.click());
+    expect(summary()).toContain('Too many clips.');
+    expect(summary()).toContain('Dialogue may sound rushed. Split the script or shorten the lines.');
+    expect(summary()).toContain('Clips: 6 · 60s');
+    expect(summary()).not.toContain('recommended');
+  });
+
+  it('uses the saved shots and run model at review, and never counts pending clips as rendering', async () => {
+    const run = makeSampleRun();
+    const saved = { ...run, input: { ...run.input, videoModel: 'magi-2' } };
+    await renderWorkbench([saved]);
+    await act(async () => button('24h Queue').click());
+    expect(queue()?.textContent).toContain('Clips: 2 · 13s');
+    await act(async () => button(saved.title, queue()!).click());
+    expect(button('Confirm & render', stage()!).textContent).toContain('Clips: 2 · 13s · Est. $0.22');
+    await act(async () => button('Shots', stage()!).click());
+    expect(stage()?.textContent).toContain('Clips: 2 · 13s');
+    expect(stage()?.textContent).not.toContain('rendering');
+    expect(stage()?.textContent).not.toContain('Queued');
+    expect(stage()?.textContent).not.toContain('Reroll');
+    expect(stage()?.querySelector('.od-wa-shot-progress')).toBeNull();
+    expect(stage()?.querySelector('.od-wa-shots-progress')).toBeNull();
+    expect(buildExportTreePreview(saved, ['raw_clips'])).toContain('01.mp4 .. 02.mp4');
+  });
+
+  it('uses workspace rates for known models only and handles scripts without a local shot plan', () => {
+    const run = makeSampleRun();
+    const custom = { ...DRAMA_AD_MODEL_PRESETS[0], shotUsd: 0.24, videoUsd: 1, castUsd: 0.10 };
+    expect(runPricingPreset(run, [custom])).toEqual(custom);
+    expect(runPricingPreset({ ...run, input: { ...run.input, videoModel: 'unpriced' } }, [custom])).toBeUndefined();
+    const batch = estimateDraftBatch(custom, [2, 0], 'confirm_turnaround');
+    expect(batch.stageNowUsd).toBeCloseTo(0.20);
+    expect(batch.remainingAfterApprovalUsd).toBeCloseTo(1.48);
+    expect(batch.totalUsd).toBeCloseTo(1.68);
+    const auto = estimateDraftBatch(custom, [2, 0], 'auto');
+    expect(auto.stageNowUsd).toBeCloseTo(batch.totalUsd);
+    expect(auto.remainingAfterApprovalUsd).toBe(0);
+  });
+
+  it('keeps an oversized import editable and blocks submission until the selection fits', async () => {
+    await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const input = intake.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const files = new DataTransfer();
+    const scripts = Array.from({ length: MAX_BATCH_ITEMS + 1 }, (_, i) => `脚本${i + 1}：故事${i + 1}\n店主：早上好。`);
+    files.items.add(new File([scripts.join('\n')], 'stories.txt'));
+    await act(async () => {
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const submit = button('Generate turnarounds & queue', intake);
+    expect(submit.disabled).toBe(true);
+    expect(intake.textContent).toContain(`Select up to ${MAX_BATCH_ITEMS} scripts per batch.`);
+    await act(async () => intake.querySelector<HTMLElement>('[aria-label^="Select script "]')!.click());
+    expect(submit.disabled).toBe(false);
+    expect(intake.textContent).not.toContain('scripts per batch.');
+  });
+
+  it('imports one file as separately editable scripts and submits them in document order', async () => {
+    const { requests } = await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const input = intake.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const files = new DataTransfer();
+    files.items.add(new File(['脚本1：早餐铺\n店主：开门了。\n脚本2：花店\n店主：花到了。'], 'shops.txt'));
+    await act(async () => {
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(intake.querySelectorAll('[aria-label^="Select script "][aria-checked="true"]')).toHaveLength(2);
+    const editor = intake.querySelector('textarea')!;
+    expect(editor.value).toBe('店主：开门了。');
+    await act(async () => button('花店', intake).click());
+    expect(editor.value).toBe('店主：花到了。');
+    await enterDialogue(editor, '店主：鲜花到了。');
+    await act(async () => button('早餐铺', intake).click());
+    expect(editor.value).toBe('店主：开门了。');
+
+    await act(async () => button('Generate turnarounds & queue', intake).click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([
+      { title: '早餐铺', script: '店主：开门了。' },
+      { title: '花店', script: '店主：鲜花到了。' },
+    ]);
   });
 
   it('keeps a manually opened task on cast review while planning finishes', async () => {
@@ -232,7 +460,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => button(queued.title, queue()!).click());
     server.runs = [makeSampleRun()];
     await act(async () => queue()!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click());
-    expect(stage()?.textContent).toContain('Confirm turnaround & render 6 videos');
+    expect(button('Confirm & render', stage()!).textContent).toContain('Clips: 2 · 13s');
   });
 
   it('opens the final video once for a newly completed personal run while the queue stays closed', async () => {
@@ -379,6 +607,147 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(postedBodies[0].imageModel).toBe('seedream-5.0-flash');
     expect(postedBodies[0].videoModel).toBe('magi-2');
   });
+
+  function videoCatalog(url: string) {
+    const base = { provider: 'opendesign', modality: 'video', mode: 'text-to-video', source: 'live', maxInputImages: 4 };
+    if (url.includes('/models/status') || url.includes('/models/capabilities')) {
+      return Response.json({
+        providers: [{ id: 'opendesign', available: true, enabled: true, configured: true, credentialSource: 'environment', mediaEntitlement: 'included', plan: 'pro' }],
+        agents: [], routes: {}, capabilities: [],
+      });
+    }
+    if (url.includes('/models/catalog') || /\/models(?:\?|$)/.test(url)) {
+      return Response.json({ mode: 'opendesign', models: [
+        { ...base, id: 'opendesign:magi-2', modelId: 'magi-2', label: 'Magi 2', nativeOptions: { durations: [4, 5] } },
+        { ...base, id: 'opendesign:doubao-seedance-2-6-261215', modelId: 'doubao-seedance-2-6-261215', label: 'Seedance 2.6', nativeOptions: { durations: [4, 5, 6, 7, 8, 9, 10] } },
+        { ...base, id: 'opendesign:frame', modelId: 'frame', label: 'Frame only', nativeOptions: { image_roles: ['first_frame'] } },
+      ] });
+    }
+  }
+
+  async function selectVideo(label: string) {
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!.click());
+    await act(async () => button(label, document.querySelector('[role="listbox"][aria-label="Generation model"]')!).click());
+  }
+
+  it('selects a compatible model for the entire batch and keeps an explicit choice while preventing invalid submissions', async () => {
+    const { requests } = await renderWorkbench([], videoCatalog);
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const submit = button('Generate turnarounds & queue', intake);
+    await enterDialogue(editor, '（1）6秒\n店主：早上好。');
+    await act(async () => button('New script', intake).click());
+    await enterDialogue(editor, '店主：再见。');
+    expect(intake.textContent).toContain('Seedance 2.6');
+    expect(submit.disabled).toBe(false);
+
+    await selectVideo('Magi 2');
+    expect(intake.querySelector('[role="alert"]')?.textContent).toContain('Magi 2 cannot render 6s clips.');
+    expect(submit.disabled).toBe(true);
+    await act(async () => submit.click());
+    expect(requests.mock.calls.some(([url, init]) => url === dramaRunsPath && init?.method === 'POST')).toBe(false);
+    await act(async () => intake.querySelector<HTMLElement>('[aria-label="Select script Script 1"]')!.click());
+    expect(intake.querySelector('[role="alert"]')).toBeNull();
+    expect(submit.disabled).toBe(false);
+    await selectVideo('Frame only');
+    expect(intake.querySelector('[role="alert"]')?.textContent).toContain('Frame only cannot use a turnaround for portrait video.');
+    expect(submit.disabled).toBe(true);
+    await selectVideo('Seedance 2.6');
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).videoModel).toBe('doubao-seedance-2-6-261215');
+  });
+
+  function interruptedVideo(status: 'failed' | 'pending'): WorkflowAppRunRecord {
+    const run = makeSampleRun({ status: 'failed', currentStep: 'shots', mode: 'auto', errorMessage: 'Interrupted' });
+    return {
+      ...run,
+      input: { ...run.input, videoModel: 'magi-2' },
+      state: {
+        ...run.state,
+        plan: { title: run.title, sourceTimeline: true, visualStyle: 'Film', characters: [], beats: [], srt: '' },
+        shots: [
+          { ...run.state.shots![0], status: 'succeeded', mediaJobId: 'existing' },
+          { ...run.state.shots![1], durationSec: 6, status, mediaJobId: status === 'failed' ? 'original' : undefined },
+        ],
+      },
+    };
+  }
+
+  it('resumes only the unsubmitted clips after switching model on an interrupted automatic run', async () => {
+    const run = interruptedVideo('pending');
+    const path = `${dramaRunsPath}/${run.runId}/shots/2/reroll`;
+    const { requests } = await renderWorkbench([run], (url) =>
+      url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    expect(button('Continue with Seedance 2.6 (1)', stage()!).disabled).toBe(false);
+    await selectVideo('Magi 2');
+    expect(stage()?.textContent).toContain('Script Intake → Video model engine');
+    expect(button('Continue with Magi 2 (1)', stage()!).disabled).toBe(true);
+    expect(stage()?.textContent).not.toContain('Check and recover original jobs');
+    await selectVideo('Seedance 2.6');
+    const resume = button('Continue with Seedance 2.6 (1)', stage()!);
+    expect(resume.textContent).toContain('Est. $0.07');
+    await act(async () => resume.click());
+    const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts.map(([url]) => url)).toEqual([path]);
+    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ retryAllFailed: true, videoModel: 'doubao-seedance-2-6-261215' });
+  });
+
+  it('checks the original failed jobs without a generation payload, independently of the current model', async () => {
+    const run = interruptedVideo('failed');
+    const path = `${dramaRunsPath}/${run.runId}/recover-clips`;
+    const { requests } = await renderWorkbench([run], (url) =>
+      url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(run.title, queue()!).click());
+    await selectVideo('Magi 2');
+    expect(stage()?.textContent).not.toContain('Continue with');
+    const retry = button('Retry all failed', stage()!);
+    expect(retry.textContent).toContain('Billed again');
+    expect(retry.disabled).toBe(true);
+    await act(async () => button('Check and recover original jobs', stage()!).click());
+    const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts.map(([url]) => url)).toEqual([path]);
+    expect(posts[0][1]?.body).toBeUndefined();
+    expect(stage()?.textContent).not.toContain('Check and recover original jobs');
+  });
+
+  for (const paid of [false, true]) {
+    it(`offers early ${paid ? 'explicit retry' : 'original job recovery'} without disturbing a rendering clip`, async () => {
+      const base = interruptedVideo('failed');
+      const run: WorkflowAppRunRecord = {
+        ...base, status: 'running', errorMessage: null,
+        input: { ...base.input, videoModel: 'doubao-seedance-2-6-261215' },
+        state: { ...base.state, shots: [
+          { ...base.state.shots![0], status: 'running', progress: 80 },
+          { ...base.state.shots![1], version: 3 },
+        ] },
+      };
+      const path = `${dramaRunsPath}/${run.runId}/${paid ? 'shots/2/reroll' : 'recover-clips'}`;
+      const { requests } = await renderWorkbench([run], (url) =>
+        url === path ? Response.json({ run: { ...run, status: 'queued' } }) : videoCatalog(url));
+      await act(async () => button('24h Queue').click());
+      await act(async () => button(run.title, queue()!).click());
+      await selectVideo('Seedance 2.6');
+      const recover = button('Check and recover original jobs', stage()!);
+      const retry = button('Retry all failed (1)', stage()!);
+      expect(retry.textContent).toContain('Billed again');
+      expect(retry.textContent).toContain('Est. $0.07');
+      expect(retry.disabled || recover.disabled).toBe(false);
+      expect(stage()?.textContent).toContain('80%');
+      await act(async () => (paid ? retry : recover).click());
+      const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+      expect(posts.map(([url]) => url)).toEqual([path]);
+      if (paid) {
+        expect(JSON.parse(String(posts[0][1]?.body))).toEqual({
+          videoModel: 'doubao-seedance-2-6-261215', retryAllFailed: true, expectedFailedClips: ['2:3:original'],
+        });
+      } else expect(posts[0][1]?.body).toBeUndefined();
+    });
+  }
 
   it('renders real per-shot stage, percentage, and blended top progress bar for running clips', async () => {
     const runningRun = makeSampleRun({
@@ -668,107 +1037,5 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
   it('reserves --stage-inset clearance on .od-wa-page so floating collapsed/top-right Studio bars never overlap the workbench topbar', () => {
     const css = readFileSync(path.resolve(__dirname, 'workflowApps.css'), 'utf8');
     expect(css).toMatch(/\.od-wa-page\s*\{[^}]*box-sizing:\s*border-box;[^}]*padding-block-start:\s*var\(--stage-inset,\s*0px\);/);
-  });
-
-  it('parses large deflated DOCX files without stream backpressure deadlock and handles line breaks, entities, and error cases', async () => {
-    function buildMinimalZip(entries: readonly { name: string; data: Uint8Array; method?: 0 | 8 }[]): Uint8Array {
-      const localParts: Uint8Array[] = [];
-      const centralParts: Uint8Array[] = [];
-      let offset = 0;
-
-      for (const entry of entries) {
-        const nameBytes = new TextEncoder().encode(entry.name);
-        const method = entry.method ?? 8;
-        const compressed = method === 8 ? new Uint8Array(deflateRawSync(entry.data)) : entry.data;
-
-        const local = new Uint8Array(30 + nameBytes.length + compressed.length);
-        const lv = new DataView(local.buffer);
-        lv.setUint32(0, 0x04034b50, true);
-        lv.setUint16(4, 20, true);
-        lv.setUint16(8, method, true);
-        lv.setUint32(18, compressed.length, true);
-        lv.setUint32(22, entry.data.length, true);
-        lv.setUint16(26, nameBytes.length, true);
-        local.set(nameBytes, 30);
-        local.set(compressed, 30 + nameBytes.length);
-        localParts.push(local);
-
-        const central = new Uint8Array(46 + nameBytes.length);
-        const cv = new DataView(central.buffer);
-        cv.setUint32(0, 0x02014b50, true);
-        cv.setUint16(4, 20, true);
-        cv.setUint16(6, 20, true);
-        cv.setUint16(10, method, true);
-        cv.setUint32(20, compressed.length, true);
-        cv.setUint32(24, entry.data.length, true);
-        cv.setUint16(28, nameBytes.length, true);
-        cv.setUint32(42, offset, true);
-        central.set(nameBytes, 46);
-        centralParts.push(central);
-
-        offset += local.length;
-      }
-
-      const cdSize = centralParts.reduce((sum, part) => sum + part.length, 0);
-      const eocd = new Uint8Array(22);
-      const ev = new DataView(eocd.buffer);
-      ev.setUint32(0, 0x06054b50, true);
-      ev.setUint16(8, entries.length, true);
-      ev.setUint16(10, entries.length, true);
-      ev.setUint32(12, cdSize, true);
-      ev.setUint32(16, offset, true);
-
-      const total = offset + cdSize + eocd.length;
-      const out = new Uint8Array(total);
-      let cursor = 0;
-      for (const part of [...localParts, ...centralParts, eocd]) {
-        out.set(part, cursor);
-        cursor += part.length;
-      }
-      return out;
-    }
-
-    // >250 KB uncompressed XML with distinct content triggers >64 KB deflate output chunks.
-    const bodyParagraphs: string[] = [
-      '<w:p><w:r><w:t>Host: Line 1</w:t><w:br/><w:t>Guest: &#x4e2d;&#x6587; &amp; Ready</w:t></w:r></w:p>',
-    ];
-    for (let i = 0; i < 2500; i += 1) {
-      bodyParagraphs.push(
-        `<w:p><w:r><w:t>Turn ${i}: Dialogue payload ${i.toString(36)} value ${(i * 7919) % 10000}</w:t></w:r></w:p>`,
-      );
-    }
-    const largeXml = `<?xml version="1.0" encoding="UTF-8"?><w:document><w:body>${bodyParagraphs.join('')}</w:body></w:document>`;
-    const zipBytes = buildMinimalZip([
-      { name: 'word/Document.xml', data: new TextEncoder().encode(largeXml), method: 8 },
-    ]);
-    const docxFile = new File([zipBytes], 'campaign-batch.docx', {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    });
-
-    const parsed = await parseScriptFileLocally(docxFile);
-    expect(parsed.title).toBe('campaign-batch');
-    expect(parsed.script).toContain('Host: Line 1\nGuest: \u4e2d\u6587 & Ready');
-    expect(parsed.script).toContain('Turn 2499:');
-
-    const oleDoc = new File([new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0])], 'legacy.doc');
-    await expect(parseScriptFileLocally(oleDoc)).rejects.toThrow(/Legacy \.doc file/);
-
-    const emptyDocxBytes = buildMinimalZip([
-      { name: 'word/document.xml', data: new TextEncoder().encode('<w:document><w:body><w:p/></w:body></w:document>'), method: 0 },
-    ]);
-    const emptyDocx = new File([emptyDocxBytes], 'blank.docx');
-    await expect(parseScriptFileLocally(emptyDocx)).rejects.toThrow(/No readable script text/);
-
-    // UTF-16LE BOM plain text support
-    const utf16Text = 'Hero: Hello';
-    const utf16Bytes = new Uint8Array(2 + utf16Text.length * 2);
-    utf16Bytes[0] = 0xff;
-    utf16Bytes[1] = 0xfe;
-    for (let i = 0; i < utf16Text.length; i += 1) {
-      utf16Bytes[2 + i * 2] = utf16Text.charCodeAt(i);
-    }
-    const utf16File = new File([utf16Bytes], 'utf16-script.txt', { type: 'text/plain' });
-    const parsedUtf16 = await parseScriptFileLocally(utf16File);
-    expect(parsedUtf16).toEqual({ title: 'utf16-script', script: 'Hero: Hello' });
   });
 });

@@ -1,8 +1,12 @@
+import { incompatibleDramaClip } from '../../shared/drama-ad-video.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { planDramaScript } from '../../shared/drama-ad-timeline.ts';
 import {
   BUILTIN_WORKFLOW_APPS,
   extractDramaScriptSpeakers,
+  estimateDramaVideoUsd,
+  findDramaAdModelPreset,
 } from '../../shared/workflow-apps.ts';
 import type { Model } from '../../shared/gateway.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
@@ -17,6 +21,7 @@ import {
   loadDramaAdDirectorSkill,
   shouldSendGenerateAudioTrue,
   snapVideoDurationToModel,
+  verifyDramaSourceTimeline,
 } from '../../src/services/workflow-app-drama-director.ts';
 import {
   WorkflowAppLeaseLostError,
@@ -30,12 +35,16 @@ import {
   buildActorSnapshotFromAuth,
   buildInitialWorkflowRunState,
   compileDramaAdPlanFallback,
+  createDefaultWorkflowAppLlmPort,
 } from '../../src/services/workflow-app-runner.ts';
 import { createMemoryWorkflowAppsStore } from '../../src/services/workflow-apps-store.ts';
 
 const FAIRY_TALE_SCRIPT = [
+  '(1) 7s',
   '外婆对大灰狼说道：你又偷偷跑去吃掉森林里的小动物，今天罚你不准出门',
+  '(2) 6s',
   '小红帽对外婆说：外婆别生气，它就是追的剧迟迟不更新才捣乱的。',
+  '(3) 10s',
   '外婆对大灰狼和小红帽说：用番茄免费小说啊，等不及更新直接在这看原著，体裁特别多，短剧、漫剧、小说啥都有，关键免费无广告！',
 ].join('\n');
 
@@ -132,6 +141,8 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     const revoked: string[] = [];
     const pilotRequests: Array<{ url: string; method: string; auth: string | null; body: unknown }> = [];
     let pollCalls = 0;
+    const directed = sampleFairyTaleLlmJson();
+    const { originalTiming, smartTiming } = loadDramaAdDirectorSkill().meta.en;
 
     const llm = createPilotWorkflowAppLlmPort({
       config: {
@@ -183,7 +194,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
           return Response.json({
             items: [
               { type: 'user', text: 'Analyze...' },
-              { type: 'assistant', text: `\`\`\`json\n${JSON.stringify(sampleFairyTaleLlmJson())}\n\`\`\`` },
+              { type: 'assistant', text: `\`\`\`json\n${JSON.stringify(directed)}\n\`\`\`` },
             ],
             next: null,
           });
@@ -211,7 +222,11 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
       plan.characters.map((c) => c.name),
       ['外婆', '大灰狼', '小红帽'],
     );
-    assert.equal(plan.beats.length, 3);
+    assert.equal(plan.sourceTimeline, true);
+    assert.equal(plan.timingMode, 'original');
+    assert.equal(plan.timingVersion, 2);
+    assert.deepEqual(plan.beats.map((beat) => beat.durationSec), [7, 6, 10]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, plan.beats);
     assert.match(plan.turnaroundPrompt ?? '', /Little Red Riding Hood/);
     assert.match(plan.srt, /番茄免费小说/);
 
@@ -222,10 +237,118 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     const createBody = createReq.body as Record<string, unknown>;
     assert.equal(createBody.mounts, undefined);
     assert.equal(createBody.mcp, undefined);
+    assert.ok(String(createBody.instructions).includes(originalTiming));
 
     const inputReq = pilotRequests.find((r) => r.url.endsWith('/v1/sessions/sess_drama_1/inputs') && r.method === 'POST');
     assert.ok(inputReq);
+    const prompt = String((inputReq.body as Record<string, unknown>).text);
+    assert.match(prompt, /"lockedTimeline"/);
+    assert.match(prompt, /"timingMode": "original"/);
+    assert.match(prompt, /"requiredBeatCount": 3/);
+    assert.match(prompt, /"plannedTotalSec": 23/);
+    assert.doesNotMatch(prompt.split('Required JSON schema:')[1], /"lines"|"durationSec"|"dialogue"/);
     assert.deepEqual((inputReq.body as Record<string, unknown>).mediaPolicy, { version: 1, mode: 'forbid' });
+    assert.ok(prompt.includes(originalTiming));
+    assert.ok(!prompt.includes(smartTiming));
+
+    const smart = await llm.planDramaAd({
+      title: 'Smart timing', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
+      timingMode: 'smart', requestId: 'run_smart', actor: makeAuth(),
+    });
+    const lastBody = (path: string) => pilotRequests.filter(r => r.url.endsWith(path)).at(-1)!.body as Record<string, string>;
+    const timedPrompt = lastBody('/inputs').text;
+    assert.ok(lastBody('/v1/sessions').instructions.includes(smartTiming));
+    assert.ok(timedPrompt.includes(smartTiming));
+    assert.ok(!timedPrompt.includes(originalTiming));
+    assert.match(timedPrompt, /"timingMode": "smart"/);
+    assert.match(timedPrompt, /"plannedTotalSec": 19/);
+    assert.equal(smart.timingMode, 'smart');
+    assert.equal(smart.timingVersion, 2);
+    assert.deepEqual(smart.beats.map(beat => beat.durationSec), [5, 5, 9]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, smart.beats, 'smart');
+    assert.throws(() => verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, smart.beats), /mismatch|no longer matches/);
+
+    directed.beats = [{ ...directed.beats[0], dialogue: '', action: '森林清晨薄雾' }];
+    const untimedScript = '外婆：你好，小红帽。\n小红帽：外婆你好！';
+    const untimed = await llm.planDramaAd({
+      title: 'Greeting', script: untimedScript, config: DRAMA_AD_CONFIG,
+      requestId: 'run_untimed', actor: makeAuth(),
+    });
+    assert.ok(lastBody('/inputs').text.includes(smartTiming));
+    assert.match(lastBody('/inputs').text, /"lockedTimeline"/);
+    assert.equal(untimed.timingMode, 'smart');
+    assert.equal(untimed.timingVersion, 2);
+    assert.equal(untimed.sourceTimeline, true);
+    assert.equal(untimed.beats[0].dialogue, '外婆: 你好，小红帽。\n小红帽: 外婆你好！');
+    verifyDramaSourceTimeline(untimedScript, 6, untimed.beats);
+
+    const freeform = await llm.planDramaAd({
+      title: 'Forest', script: '森林清晨薄雾，镜头掠过树梢。', config: DRAMA_AD_CONFIG,
+      requestId: 'run_silent', actor: makeAuth(),
+    });
+    assert.ok(lastBody('/v1/sessions').instructions.includes(smartTiming));
+    const silentPrompt = lastBody('/inputs').text;
+    assert.ok(silentPrompt.includes(smartTiming));
+    assert.match(silentPrompt, /Keep silent shots silent/);
+    assert.doesNotMatch(silentPrompt, /"lockedTimeline"/);
+    assert.equal(freeform.timingMode, 'smart');
+    assert.equal(freeform.timingVersion, 2);
+    assert.equal(freeform.sourceTimeline, undefined);
+    assert.equal(freeform.beats[0].dialogue, '');
+    assert.equal(freeform.srt.trim(), '');
+  });
+
+  it('uses the same effective timing and exact captions in the fixture and fallback planners', async () => {
+    const input = {
+      title: 'Fixed', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG,
+      requestId: 'fixture_original',
+    };
+    const fallback = compileDramaAdPlanFallback(input);
+    const requests: Array<{ timingMode: string; performanceDirection: string }> = [];
+    const llm = createDefaultWorkflowAppLlmPort({
+      apiUrl: 'https://fixture.example.test', apiKey: 'fixture',
+      fetchImpl: async (_url, init) => {
+        requests.push(JSON.parse(JSON.parse(String(init?.body)).messages[1].content));
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          ...sampleFairyTaleLlmJson(), title: 'Fixture', srt: 'Ignore this',
+        }) } }] });
+      },
+    });
+    const fixture = await llm.planDramaAd(input);
+    assert.equal(fixture.title, 'Fixture');
+    const { en, zh } = loadDramaAdDirectorSkill().meta;
+    assert.equal(requests[0].timingMode, 'original');
+    assert.ok(requests[0].performanceDirection.includes(en.originalTiming));
+    for (const plan of [fixture, fallback]) {
+      assert.equal(plan.timingMode, 'original');
+      assert.equal(plan.timingVersion, 2);
+      assert.equal(plan.sourceTimeline, true);
+      verifyDramaSourceTimeline(input.script, 6, plan.beats, 'original');
+      assert.match(plan.srt, / --> 00:00:23,000/);
+      const prompt = compileDramaAdVideoPrompt({ plan, shot: plan.beats[2], script: input.script });
+      assert.match(prompt, /立即接话/);
+      assert.ok(prompt.includes(plan.beats[2].lines![0].text));
+    }
+    const smartInput = { ...input, timingMode: 'smart' as const, requestId: 'fixture_smart' };
+    const smartFixture = await llm.planDramaAd(smartInput);
+    assert.equal(smartFixture.title, 'Fixture');
+    assert.equal(requests[1].timingMode, 'smart');
+    assert.ok(requests[1].performanceDirection.includes(en.smartTiming));
+    for (const plan of [smartFixture, compileDramaAdPlanFallback(smartInput)]) {
+      assert.equal(plan.timingMode, 'smart');
+      assert.equal(plan.timingVersion, 2);
+      verifyDramaSourceTimeline(input.script, 6, plan.beats, 'smart');
+      assert.match(plan.srt, / --> 00:00:19,000/);
+      const prompt = compileDramaAdVideoPrompt({ plan, shot: plan.beats[0], script: input.script });
+      assert.ok(prompt.includes(zh.smartTiming));
+      assert.ok(!prompt.includes(zh.originalTiming));
+    }
+    const silent = compileDramaAdPlanFallback({ ...input, script: '手冲咖啡慢动作空镜' });
+    assert.equal(silent.sourceTimeline, undefined);
+    assert.equal(silent.timingMode, 'smart');
+    assert.equal(silent.timingVersion, 2);
+    assert.equal(silent.beats[0].dialogue, '');
+    assert.equal(silent.srt.trim(), '');
   });
 
   it('resolves AMR identity when appUserId is absent, fails loudly on 402/error without template fallback, and always revokes grant', async () => {
@@ -644,6 +767,13 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.deepEqual(revokedCancel, ['grant_123']);
   });
 
+  it('expands whole grouped amounts for speech without converting only a suffix of unsupported values', () => {
+    assert.equal(expandChineseSpokenNumbers('原价1,299元，现价1,099.50元。'), '原价一千二百九十九元，现价一千零九十九点五零元。');
+    assert.equal(expandChineseSpokenNumbers('1,250块9到手。'), '一千二百五十块九到手。');
+    const unsupported = '128,000元，123456元，99.999元，1,23元，9块999。';
+    assert.equal(expandChineseSpokenNumbers(unsupported), unsupported);
+  });
+
   it('loads AI Director Skill, compiles Chinese/English/silent video prompts with continuity + spoken dialogue schedule, and enables generate_audio + adaptive duration', async () => {
     const skill = loadDramaAdDirectorSkill();
     assert.match(skill.directorSkill, /Core Creative Principles/);
@@ -665,6 +795,14 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
       { name: '旁白', voiceOnly: true },
     ]);
     assert.deepEqual(extractSoftRoleRoster('一段没有任何冒号的纯画面意境描写，也不应报错。'), []);
+
+    assert.deepEqual(extractSoftRoleRoster('总时长：18秒\n第1段：10秒\n记者：十秒就够了？\n第2段：8秒\n旁白：够！'), [
+      { name: '记者', voiceOnly: false },
+      { name: '旁白', voiceOnly: true },
+    ]);
+    assert.deepEqual(extractSoftRoleRoster('Duration: 18 seconds\nAlex: Hello!'), [
+      { name: 'Alex', voiceOnly: false },
+    ]);
 
     // Chinese spoken number expansion for native-audio models
     assert.equal(expandChineseSpokenNumbers('今天39块9四袋380克，1元带回家，限时9.9元'), '今天三十九块九四袋三百八十克，一元带回家，限时九点九元');
@@ -775,6 +913,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     assert.equal(characterless.characters.length, 0);
     assert.equal(characterless.beats.length, 1);
 
+    const timedExcerpt = '(1) 9s\n外婆对大灰狼和小红帽说：用番茄免费小说啊，等不及更新直接在这看原著，体裁特别多，关键免费无广告！';
     // End-to-end runner check: Seedance 2.6 receives generate_audio=true, adaptive duration, and compiled Chinese director prompt!
     const store = createMemoryWorkflowAppsStore();
     const submitted: Array<Record<string, unknown>> = [];
@@ -818,7 +957,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
                 },
               ],
             },
-            { title: '童话追剧', script: FAIRY_TALE_SCRIPT, config: DRAMA_AD_CONFIG },
+            { title: '童话追剧', script: timedExcerpt, config: DRAMA_AD_CONFIG },
             'google/gemini-3.8-flash',
           );
         },
@@ -840,7 +979,7 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
           appSlug: 'drama-ad',
           title: '童话追剧',
           mode: 'auto',
-          input: { title: '童话追剧', script: FAIRY_TALE_SCRIPT, videoModel: 'doubao-seedance-2-6-261215' },
+          input: { title: '童话追剧', script: timedExcerpt, videoModel: 'doubao-seedance-2-6-261215' },
           state: buildInitialWorkflowRunState(appDef, 'auto'),
           actorSnapshot: buildActorSnapshotFromAuth(auth),
         },
@@ -854,8 +993,141 @@ describe('Workflow Apps user-billed Pilot LLM planner & prompt de-poisoning', ()
     const params = vid.parameters as Record<string, unknown>;
     assert.equal(params.generate_audio, true);
     assert.equal(params.ratio, '9:16');
-    assert.ok(typeof params.duration === 'number' && params.duration >= 9);
+    assert.equal(params.duration, 9);
     assert.match(String(vid.prompt), /中文普通话/);
     assert.match(String(vid.prompt), /对白时间表：0\.1秒 外婆：“用番茄免费小说啊/);
+  });
+});
+
+describe('Script-owned dialogue and timing', () => {
+  const script = '(1) 6s\n卖家看向镜头说道：今天9.9元。\n买家：真的？\n(2) 4s\n旁白：抢完即止。';
+  const input = { script, title: 'Market', config: DRAMA_AD_CONFIG };
+  const output = {
+    characters: [
+      { name: '卖家', appearance: '短发' },
+      { name: '买家', appearance: '长发' },
+      { name: '旁白', appearance: '不可见' },
+    ],
+    continuityNote: '晴天路口。',
+    srt: 'wrong subtitles',
+    beats: [
+      { index: 1, camera: '中景', durationSec: 10, dialogue: '改写了',
+        lines: [{ speaker: '买家', text: '19.9元', startSec: 3 }] },
+      { index: 2, camera: '特写' },
+    ],
+  };
+
+  it('checks the live reference role, ratio and every exact duration before spending on the cast', async () => {
+    const restricted: Model = {
+      id: 'opendesign:short', provider: 'opendesign', source: 'live', modelId: 'short',
+      label: 'Short', modality: 'video', mode: 'text-to-video', maxInputImages: 1,
+      nativeOptions: { max_input_images: 5, durations: [4, 5, 10], ratios: ['9:16'] },
+    };
+    const shots = [4, 10, 6].map(durationSec => ({ durationSec }));
+    assert.equal(incompatibleDramaClip(restricted, shots), 6);
+    const options = { durations: [4, 5, 6, 7, 8, 9, 10], image_roles: ['reference'] };
+    assert.equal(incompatibleDramaClip({ ...restricted, nativeOptions: options }, shots), undefined);
+    assert.equal(incompatibleDramaClip({ ...restricted, nativeOptions: { ...options, ratios: ['16:9'] } }, shots), 0);
+    assert.equal(incompatibleDramaClip({ ...restricted, nativeOptions: { ...options, image_roles: ['first_frame'] } }, shots), 0);
+    const store = createMemoryWorkflowAppsStore();
+    const actor = makeAuth();
+    const app = (await store.getApp('drama-ad', actor.workspaceId))!;
+    const [run] = await store.createRuns(actor, [{
+      batchId: 'batch_short', appSlug: app.slug, title: input.title, mode: 'auto',
+      input: { title: input.title, script, videoModel: restricted.modelId },
+      state: buildInitialWorkflowRunState(app, 'auto'), actorSnapshot: buildActorSnapshotFromAuth(actor),
+    }]);
+    let submissions = 0;
+    const runner = new WorkflowAppRunner({
+      store, listModels: async () => [restricted],
+      llm: { planDramaAd: async () => normalizeParsedDramaPlan(output, input) },
+      mediaJobs: {
+        async submitGeneration() { submissions++; throw new Error('Unexpected paid job'); },
+        async getJob() { throw new Error('unexpected poll'); },
+        async cancelJob() { return {}; },
+      },
+    });
+    await runner.tickOnce();
+    await runner.tickOnce();
+    assert.equal(submissions, 0);
+    const failed = await store.getRun(actor, app.slug, run.runId);
+    assert.match(failed?.errorMessage ?? '', /cannot render 6s clips/);
+  });
+
+  it('keeps program timing, speaker and original price even if the visual planner supplies different dialogue or captions', () => {
+    const plan = normalizeParsedDramaPlan(output, input);
+    assert.equal(plan.sourceTimeline, true);
+    assert.deepEqual(plan.characters.map(ch => ch.name), ['卖家', '买家']);
+    assert.match(plan.continuityNote ?? '', /卖家.*买家/);
+    assert.deepEqual(plan.beats.map(beat => beat.durationSec), [6, 4]);
+    assert.equal(plan.beats[0].dialogue, '卖家: 今天9.9元。\n买家: 真的？');
+    assert.match(plan.srt, /今天9\.9元。/);
+    assert.match(plan.srt, /00:00:06,100 --> 00:00:10,000\n抢完即止。/);
+    assert.doesNotMatch(plan.srt, /wrong|买家|旁白|19\.9/);
+    verifyDramaSourceTimeline(script, 6, plan.beats);
+    for (const patch of [{ speaker: '买家' }, { text: '不要改价' }, { startSec: 3 }]) {
+      const lines = plan.beats[0].lines!;
+      const edited = { ...plan.beats[0], lines: [{ ...lines[0], ...patch }, ...lines.slice(1)] };
+      assert.throws(() => verifyDramaSourceTimeline(script, 6, [edited, plan.beats[1]]), /mismatch/);
+    }
+    assert.throws(() => verifyDramaSourceTimeline(script, 6, plan.beats.slice(1)), /no longer matches/);
+  });
+
+  it('resumes a saved fixed-time plan without applying the new scheduling algorithm', () => {
+    const script = '(1) 4s\nMina: It was a long way home from the forest, but we made it before dinner.';
+    const old = planDramaScript(script, 6, 'legacy').shots.map((shot, i) => ({
+      index: i + 1, durationSec: shot.durationSec, lines: shot.lines,
+      dialogue: shot.lines.map((line) => `${line.speaker}: ${line.text}`).join('\n'),
+    }));
+    verifyDramaSourceTimeline(script, 6, old, 'legacy');
+    assert.throws(() => verifyDramaSourceTimeline(script, 6, old, 'smart'), /mismatch|no longer matches/);
+  });
+
+  it('revalidates the saved first-generation smart schedule without applying the new ad cadence', () => {
+    const old = planDramaScript(FAIRY_TALE_SCRIPT, 6, 'smart-v1').shots.map((shot, i) => ({
+      index: i + 1, durationSec: shot.durationSec, lines: shot.lines,
+      dialogue: shot.lines.map((line) => `${line.speaker}: ${line.text}`).join('\n'),
+    }));
+    assert.deepEqual(old.map(beat => beat.durationSec), [7, 6, 5, 6]);
+    verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, old, 'smart-v1');
+    assert.throws(() => verifyDramaSourceTimeline(FAIRY_TALE_SCRIPT, 6, old, 'smart'), /mismatch|no longer matches/);
+  });
+
+  it('rejects missing, extra or reversed directions and missing cast before generating media', () => {
+    for (const beats of [output.beats.slice(1), [...output.beats, output.beats[1]], [...output.beats].reverse()]) {
+      assert.throws(() => normalizeParsedDramaPlan({ ...output, beats }, input), /scheduled shots|out-of-order/);
+    }
+    assert.throws(() => normalizeParsedDramaPlan({ ...output, characters: output.characters.slice(1) }, input), /missing a speaking character/);
+  });
+
+  it('keeps device displays off camera even in saved directions and avoids adding screens to unrelated shots', () => {
+    const plan = { ...normalizeParsedDramaPlan(output, input), productProp: '手机、纸袋' };
+    const shot = { ...plan.beats[0], camera: '手机屏幕特写', visualPrompt: '双手合拢' };
+    const prompt = compileDramaAdVideoPrompt({ plan, shot, script });
+    assert.match(prompt, /只见设备背面或侧边/);
+    assert.match(prompt, /只用空手比划/);
+    assert.match(prompt, /今天九点九元/);
+    const other = compileDramaAdVideoPrompt({ plan, shot: plan.beats[1], script: '她提到了手机。' });
+    assert.doesNotMatch(other, /设备拍法/);
+    const silent = compileDramaAdVideoPrompt({
+      plan: { ...plan, continuityNote: '', productProp: 'tablet' },
+      shot: { durationSec: 4, dialogue: '', camera: 'A tablet in the left hand', visualPrompt: '' },
+    });
+    assert.match(silent, /Show only the device edge or back/);
+    assert.doesNotMatch(silent, /Dialogue schedule/);
+  });
+
+  it('never silently truncates a spoken line at the generation prompt boundary', () => {
+    const plan = normalizeParsedDramaPlan(output, input);
+    assert.throws(() => compileDramaAdVideoPrompt({
+      plan, shot: { ...plan.beats[0], visualPrompt: 'X'.repeat(20000) },
+    }), /model limit/);
+  });
+
+  it('prices the actual number of clips and uses the whole-ad estimate only without a plan', () => {
+    const preset = findDramaAdModelPreset('magi2');
+    assert.equal(estimateDramaVideoUsd(preset, 5), 0.55);
+    assert.equal(estimateDramaVideoUsd(preset), 0.64);
+    assert.equal(estimateDramaVideoUsd(preset, 0), 0.64);
   });
 });
