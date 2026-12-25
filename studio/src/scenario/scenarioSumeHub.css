@@ -688,7 +688,7 @@
   width: 912px;
   border-color: color-mix(in srgb, var(--motion-strong) 8%, transparent);
   background: var(--motion-neutral-n2);
-  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 5%, transparent);
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 8%, transparent);
   cursor: default;
 }
 
@@ -745,14 +745,14 @@
   overflow: hidden;
   background: transparent;
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--motion-strong) 7%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--motion-strong) 8%, transparent),
     0 4px 12px -6px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 10%, transparent);
 }
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-source-thumb {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent),
-    0 6px 16px -8px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 42%, transparent);
+    0 6px 16px -8px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 20%, transparent);
 }
 
 .om-kit-source-thumb img {
@@ -859,7 +859,7 @@
   overflow: hidden;
   background: color-mix(in srgb, var(--motion-strong) 6%, var(--motion-bg));
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--motion-strong) 7%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--motion-strong) 8%, transparent),
     0 8px 20px -10px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 14%, transparent);
   transition: transform 280ms var(--om-kit-spring), box-shadow 280ms var(--om-kit-spring);
 }
@@ -867,19 +867,19 @@
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-media-box {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--motion-neutral-n0) 8%, transparent),
-    0 12px 26px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 52%, transparent);
+    0 12px 26px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 20%, transparent);
 }
 
 .om-kit-stage[data-phase="expanded"] .om-kit-media-box {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--motion-strong) 7%, transparent),
-    0 1px 3px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 5%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--motion-strong) 8%, transparent),
+    0 1px 3px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 8%, transparent);
 }
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-stage[data-phase="expanded"] .om-kit-media-box {
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--motion-neutral-n0) 9%, transparent),
-    0 2px 8px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 28%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--motion-neutral-n0) 10%, transparent),
+    0 2px 8px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 20%, transparent);
 }
 
 .om-kit-media-box img,
@@ -970,7 +970,7 @@
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-stage[data-phase="expanded"] .om-kit-piece:hover .om-kit-media-box {
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--motion-neutral-n0) 15%, transparent),
-    0 10px 22px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 46%, transparent);
+    0 10px 22px -12px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 20%, transparent);
 }
 
 /* Micro Product Thumbnail Dock + Quiet Auto-Cycle Progress */
@@ -1044,7 +1044,7 @@
 }
 
 :where([data-motion-ui][data-theme="dark"], [data-motion-ui][data-motion-studio]:not([data-theme="paper"])) .om-kit-thumb-btn[data-active="true"] {
-  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 42%, transparent);
+  box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--motion-yearend-arcade-shadow) 20%, transparent);
 }
 
 .om-kit-thumb-btn[data-active="true"] .om-kit-thumb-img {
