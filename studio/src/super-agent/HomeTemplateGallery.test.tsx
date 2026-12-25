@@ -11,7 +11,8 @@ import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { HomeTemplateGallery, selectRecommendedGames } from './HomeTemplateGallery';
+import { bundledGames, coverUrl, gameApi } from '../motion/game/gameCatalog';
+import { clearFeaturedGameCacheForTest, featuredGameIds, HomeTemplateGallery, selectRecommendedGames } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
   id: 'motion-' + i, title: 'Film ' + i, tags: [], description: '', previewUrl: '/film-' + i + '.mp4',
@@ -75,6 +76,7 @@ afterEach(() => {
   mockMotionState = { catalog, failed: false };
   act(() => root.unmount());
   host.remove();
+  clearFeaturedGameCacheForTest();
   setCloudAuthHint(null);
   setCachedCloudDisklessMode(null);
   vi.useRealTimers();
@@ -487,4 +489,33 @@ test('zero-result search hides failed Motion retry shelf and offers Clear search
   expect(clearBtn).toBeTruthy();
   await act(async () => clearBtn.click());
   expect(input.value).toBe('');
+});
+
+test('hydrates missing featured games via cloudCard when cloud builds prune bundledGames', async () => {
+  const originalBundled = [...bundledGames];
+  const bundledId = featuredGameIds[0];
+  const bundledFeatured = originalBundled.find(item => item.id === bundledId)!;
+  bundledGames.splice(0, bundledGames.length, bundledFeatured);
+  const cloudCardSpy = vi.spyOn(gameApi, 'cloudCard').mockImplementation(async (id: string) => {
+    const match = originalBundled.find(item => item.id === id)!;
+    return { ...match, cover: `https://r.open-design.ai/files/${id}.webp` };
+  });
+  try {
+    await act(async () => root.render(null));
+    await act(async () => root.render(
+      <I18nProvider initialLocale="en">
+        <HomeTemplateGallery active onOpenGame={onOpenGame} onOpenProject={onOpenProject} onNavigate={onNavigate} />
+      </I18nProvider>,
+    ));
+    expect(cloudCardSpy).toHaveBeenCalledTimes(featuredGameIds.length - 1);
+    const covers = [...group('game').querySelectorAll<HTMLImageElement>('.om-home-game-cover')];
+    expect(covers).toHaveLength(featuredGameIds.length);
+    expect(covers.map(img => img.getAttribute('src'))).toEqual(
+      featuredGameIds.map(id => (id === bundledId
+        ? coverUrl({ id: bundledId, cover: 'cover.webp' })
+        : `https://r.open-design.ai/files/${id}.webp`)),
+    );
+  } finally {
+    bundledGames.splice(0, bundledGames.length, ...originalBundled);
+  }
 });

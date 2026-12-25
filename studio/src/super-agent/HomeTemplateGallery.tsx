@@ -61,15 +61,40 @@ const batch = 24;
 // A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
 // with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
 // portrait covers, low-visual screenshots, and locale-mismatched artwork.
-const featuredGameIds = [
+// The live gallery is paginated and its first page does not contain all of these picks.
+// Cloud Docker builds prune templates/games/*/game.json down to starterBundledGames, so any
+// curated pick missing from bundledGames is hydrated on demand via gameApi.cloudCard().
+export const featuredGameIds = [
   'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
   'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
 ] as const;
 
-const featuredGames = featuredGameIds.flatMap(id => {
-  const game = bundledGames.find(item => item.id === id);
-  return game ? [{ ...game, cover: 'cover.webp' }] : [];
-});
+const cloudFeaturedCardCache = new Map<string, GameCard>();
+
+export function clearFeaturedGameCacheForTest() {
+  cloudFeaturedCardCache.clear();
+}
+
+function buildBundledFeaturedMap(games: readonly GameCard[]): Map<string, GameCard> {
+  return new Map(
+    featuredGameIds.flatMap(id => {
+      const game = games.find(item => item.id === id);
+      return game ? [[id, { ...game, cover: 'cover.webp' }]] : [];
+    }),
+  );
+}
+
+function resolveFeaturedGames(
+  cloudCards: ReadonlyMap<string, GameCard>,
+  bundledById: ReadonlyMap<string, GameCard>,
+): GameCard[] {
+  return featuredGameIds.flatMap(id => {
+    const cloudCard = cloudCards.get(id);
+    if (cloudCard) return [cloudCard];
+    const bundled = bundledById.get(id);
+    return bundled ? [bundled] : [];
+  });
+}
 
 /**
  * Selects up to `limit` recommended games for the home gallery.
@@ -365,10 +390,24 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
-  // Cloud Docker builds strip `templates/games/*/game.json` before `vite build`, leaving
-  // `featuredGames` empty or truncated. Fetch live cloud games on the Recommended tab too so
-  // the 2-row 8-card Game shelf stays populated instead of rendering 0-1 cards (OPEND-8529).
-  const loadCloudRecommendedGames = cloud && filter === 'recommended' && !query && featuredGames.length < 8;
+  const bundledFeaturedById = useMemo(() => buildBundledFeaturedMap(bundledGames), []);
+  const [cloudFeaturedCards, setCloudFeaturedCards] = useState<ReadonlyMap<string, GameCard>>(
+    () => new Map(cloudFeaturedCardCache),
+  );
+  const [cloudFeaturedPending, setCloudFeaturedPending] = useState(false);
+  const [cloudFeaturedSettled, setCloudFeaturedSettled] = useState(false);
+  const attemptedFeaturedIdsRef = useRef<Set<string>>(new Set());
+  const missingFeaturedIds = useMemo(
+    () => featuredGameIds.filter(id => !bundledFeaturedById.has(id) && !cloudFeaturedCards.has(id)),
+    [bundledFeaturedById, cloudFeaturedCards],
+  );
+  const featured = useMemo(
+    () => resolveFeaturedGames(cloudFeaturedCards, bundledFeaturedById),
+    [cloudFeaturedCards, bundledFeaturedById],
+  );
+  // If cloudCard hydration still leaves fewer than 8 featured picks (e.g. a pruned/failing card),
+  // fall back to live cloud games so the 2-row shelf stays populated (OPEND-8529).
+  const loadCloudRecommendedGames = cloud && filter === 'recommended' && !query && cloudFeaturedSettled && featured.length < 8;
   const games = useGameGallery(
     enabled && gamesEnabled && cloud && (browseGames || loadCloudRecommendedGames),
     'all',
@@ -384,6 +423,41 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const [designs, setDesigns] = useState<DesignTemplateSummary[] | null>(null);
   const [designError, setDesignError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || !gamesEnabled || !cloud || browseGames) return;
+    const attempted = attemptedFeaturedIdsRef.current;
+    const toFetch = missingFeaturedIds.filter(id => !attempted.has(id));
+    if (!toFetch.length) return;
+    const controller = new AbortController();
+    let settled = false;
+    for (const id of toFetch) attempted.add(id);
+    setCloudFeaturedPending(true);
+    void Promise.allSettled(
+      toFetch.map(id => gameApi.cloudCard(id, controller.signal)),
+    ).then(results => {
+      if (controller.signal.aborted) return;
+      settled = true;
+      let changed = false;
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value?.id) {
+          cloudFeaturedCardCache.set(result.value.id, result.value);
+          changed = true;
+        }
+      }
+      if (changed) setCloudFeaturedCards(new Map(cloudFeaturedCardCache));
+      setCloudFeaturedPending(false);
+      setCloudFeaturedSettled(true);
+    });
+    return () => {
+      controller.abort();
+      if (!settled) {
+        for (const id of toFetch) {
+          if (!cloudFeaturedCardCache.has(id)) attempted.delete(id);
+        }
+      }
+    };
+  }, [enabled, gamesEnabled, cloud, browseGames, missingFeaturedIds]);
 
   useEffect(() => {
     if (!enabled || !gamesEnabled || cloud || !browseGames) return;
@@ -422,15 +496,19 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames
-        ? selectRecommendedGames(featuredGames, games.page.games, cloud, size)
-        : cloud ? games.page.games
-          : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
-              matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
+      const loadingFeatured = !browseGames && cloudFeaturedPending && featured.length < featuredGameIds.length;
+      const local = [...communityGames, ...localGames];
+      const list = loadingFeatured
+        ? []
+        : !browseGames
+          ? selectRecommendedGames(featured, games.page.games, cloud, size)
+          : cloud ? games.page.games
+            : (needle ? local : applyGameGalleryDisplayPolicy(local, locale)).filter(game =>
+                matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
-        count: list.length, pending: games.pending && list.length === 0,
-        retry: games.error && list.length === 0 ? games.fetchPage : undefined,
-        loadMore: browseGames && cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
+        count: list.length, pending: browseGames ? (games.pending && list.length === 0) : (loadingFeatured || (games.pending && list.length === 0)),
+        retry: browseGames && games.error && list.length === 0 ? games.fetchPage : undefined,
+        loadMore: cloud && browseGames && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
             <HomeGameCard key={game.id} game={game} locale={locale} onOpen={() => {
