@@ -915,7 +915,7 @@ export function AgentModelPicker({
             // Cloud Web has no local account refresh: the hosted checkout return is followed through markExternalCheckoutPending.
             if (cloudWeb) markExternalCheckoutPending('header_pricing', clickedId, { studioId });
             else markYearEndCheckoutReturn(clickedId);
-            reportYearEndClickV2('agent_picker_bar', 'chat', clickedId, { studio: studioId });
+            reportYearEndClickV2('agent_picker_bar', route.page, clickedId, { studio: studioId });
             const report = (destination: 'amr_plans' | 'landing_pricing' | 'sign_in') => reportYearEndClick('creative_studio', 'model_picker', 'open_pricing', {
               ...yearEndAgent, hook_id: 'header_pricing', entry_id: clickedId, destination, interaction_method: method, studio_id: studioId,
             });
@@ -939,7 +939,7 @@ export function AgentModelPicker({
               {/* Only while open: the closing popover keeps its content mounted while the entry already rotates. */}
               {open && <YearEndExposure exposureKey={yearEndExposureKey(yearEndAgent, `agent_picker|${campaignEntryId}`)} report={() => {
                 reportYearEndView('creative_studio', 'model_picker', 'upgrade', { ...yearEndAgent, hook_id: 'header_pricing', entry_id: campaignEntryId, studio_id: studioId });
-                reportYearEndViewV2('agent_picker_bar', 'chat', campaignEntryId, { studio: studioId });
+                reportYearEndViewV2('agent_picker_bar', route.page, campaignEntryId, { studio: studioId });
               }} />}
               <RemixIcon name="flashlight-fill" size={11} />
               <span className="om-sa-model-yearend-copy">{t('Year-End: 10 flagships up to 365d unlimited · Up to 60% off')}</span>

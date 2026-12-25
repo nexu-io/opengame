@@ -52,7 +52,7 @@ import type { SuperAgentChoiceCardDraft } from './ChoiceCard';
 import { readV2ShareReferral, trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
-import { normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
+import { normalizeHookId, normalizeStudio, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { getRemixState } from '../motion/game/gameSkins';
 import { ComposerSurface } from './ComposerSurface';
 import { DockableModeComposer, type DockableComposerHandle } from './DockableModeComposer';
@@ -1347,18 +1347,19 @@ export function ConversationStream({
     const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
       || activeMode?.id === 'motion' || activeMode?.id === 'media'
       || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
+    const opensModal = Boolean(pickerEntryId) || mediaDraft || hasEntitlementModalListeners();
     if (!pickerEntryId) {
       sendMotionReport('ui_click', {
         page_name: 'creative_studio',
         area: studioId ? 'game_composer' : 'asset_create',
         element: 'sign_in',
-        hook_id: hookId,
-        entry_id: entryId,
+        hook_id: hookId, entry_id: entryId,
         ...(studioId ? { studio_id: studioId } : {}),
       });
       trackV2ElementClicked({
         page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
+        area: 'composer', element: opensModal ? 'open_sign_in_modal' : 'sign_in',
+        hook_id: normalizeHookId(hookId), entry_id: entryId,
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
     const draft: GuestSendDraft = {
@@ -1380,14 +1381,13 @@ export function ConversationStream({
         if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
-    if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
+    if (opensModal) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
       openEntitlementModal({
         mode: 'guest',
-        hookId,
-        entryId,
+        hookId, entryId,
         ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
