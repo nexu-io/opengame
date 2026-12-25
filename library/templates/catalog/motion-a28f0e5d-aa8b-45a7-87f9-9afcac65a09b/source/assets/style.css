@@ -8,7 +8,7 @@
 
 @font-face {
   font-family: "Noto Serif Display";
-  src: url("lfs/NotoSerifDisplay-VF.ttf") format("truetype");
+  src: url("https://releases.open-design.ai/open-game/media/sha256/4b661adcf6a5d38bf5befdc4d976e8a7238a4aeb57e62c1c1a67775380a09df9.ttf") format("truetype");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
@@ -16,7 +16,7 @@
 
 @font-face {
   font-family: Caveat;
-  src: url("lfs/Caveat.ttf") format("truetype");
+  src: url("https://releases.open-design.ai/open-game/media/sha256/0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988.ttf") format("truetype");
   font-style: normal;
   font-weight: 400 700;
   font-display: swap;
