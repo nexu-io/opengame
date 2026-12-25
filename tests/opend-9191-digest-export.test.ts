@@ -647,6 +647,137 @@ describe('Item #7b: Design unmodified starter-placeholder guard on explicit pres
       assert.equal(activeNonBlank.chat.artifacts.some(a => a.projectId === fromTemplate.id), true);
       assert.equal(activeNonBlank.chat.artifacts.some(a => a.projectId === imported.id), true);
     }));
+
+  it('defers artifact card on cloud Pilot blank design create while preserving authored delivery, template create, and local desktop create', () =>
+    fixture(async store => {
+      const designs = designProjectsFor(store.directory);
+      const service = new SuperAgentConversations(store) as unknown as {
+        extractArtifactFromTool: (
+          active: Record<string, unknown>,
+          toolName: string,
+          args: Record<string, unknown>,
+          value: unknown,
+          origin: string,
+        ) => Promise<SuperAgentArtifact | undefined>;
+        deliverPilotDesigns: (active: Record<string, unknown>, outcome: Record<string, unknown>) => Promise<void>;
+      };
+
+      const existing = await designs.create({ requestId: 'create-guard-existing', scenario: 'prototype', title: 'Existing Timer' });
+      await writeFile(path.join(existing.path, 'index.html'), '<!doctype html><html><body><h1>Timer</h1></body></html>', 'utf8');
+      await designs.recordAgentChange(existing.id, '');
+
+      const blankFlat = await designs.create({ requestId: 'create-guard-blank-flat', scenario: 'prototype', title: 'Blank Guard Probe' });
+      const blankNested = await designs.create({ requestId: 'create-guard-blank-nested', scenario: 'poster', title: 'Blank Nested Probe' });
+      const { designCatalog } = await import('../shared/design-catalog.ts');
+      const firstTemplate = designCatalog().templates({ limit: 1 }).items[0]!;
+      const fromTemplate = await designs.create({
+        requestId: 'create-guard-template',
+        title: 'Template Design',
+        templateId: firstTemplate.id,
+      });
+
+      const existingArtifact: SuperAgentArtifact = {
+        id: `design:${existing.id}`,
+        kind: 'design-project',
+        title: 'Existing Timer',
+        subtitle: 'prototype',
+        projectId: existing.id,
+        scenario: 'prototype',
+        entry: 'index.html',
+        revision: '2',
+        url: `/motion-api/design/raw/${existing.id}/index.html?rev=2`,
+        createdAt: 1000,
+        updatedAt: 1000,
+        presentedAt: 1000,
+      };
+
+      const createdCloudChat = await (service as unknown as SuperAgentConversations).create({ engine: 'codex' });
+      const cloudChat: SuperAgentChat = {
+        ...createdCloudChat,
+        title: 'Existing Timer',
+        runtimeId: PILOT_RUNTIME_ID,
+        activeArtifactId: existingArtifact.id,
+        artifacts: [existingArtifact],
+      };
+      const activeCloud: Record<string, unknown> = {
+        runtimeId: PILOT_RUNTIME_ID,
+        chat: cloudChat,
+        writes: Promise.resolve(),
+        listeners: new Set(),
+      };
+
+      // 1. Cloud Pilot blank create (flat projectId payload from opendesign_project_write) -> deferred!
+      const flatResult = await service.extractArtifactFromTool(
+        activeCloud,
+        'opendesign_project_write',
+        { studio: 'design', action: 'create', requestId: 'req-flat', title: 'Blank Guard Probe', scenario: 'prototype' },
+        { studio: 'design', projectId: blankFlat.id, title: 'Blank Guard Probe', scenario: 'prototype', entry: 'index.html' },
+        'http://127.0.0.1:4173',
+      );
+      assert.equal(flatResult, undefined, 'Cloud Pilot blank design create must not present a placeholder card immediately');
+      assert.equal(cloudChat.artifacts.some(a => a.projectId === blankFlat.id), false);
+      assert.equal(cloudChat.activeArtifactId, existingArtifact.id, 'Existing preview selection must remain untouched');
+      assert.equal(cloudChat.title, 'Existing Timer', 'Conversation title must not be overwritten by blank starter');
+
+      // 2. Cloud Pilot blank create (nested value.project payload) -> also deferred!
+      const nestedResult = await service.extractArtifactFromTool(
+        activeCloud,
+        'openmotion_design_project',
+        { action: 'create', requestId: 'req-nested', title: 'Blank Nested Probe', scenario: 'poster' },
+        { project: blankNested },
+        'http://127.0.0.1:4173',
+      );
+      assert.equal(nestedResult, undefined, 'Nested blank design create payload must also be deferred in cloud Pilot');
+      assert.equal(cloudChat.artifacts.some(a => a.projectId === blankNested.id), false);
+
+      // 3. Turn ends with no file edits -> deliverPilotDesigns skips unmodified blank starter too (zero leak)
+      setChatProjectStore(store.directory, {
+        list: async () => [
+          { studio: 'design', projectId: blankFlat.id, shelfProjectId: 'shelf-flat', access: 'rw', addedAt: Date.now() },
+        ],
+        add: async () => {},
+        remove: async () => {},
+      });
+      await service.deliverPilotDesigns(activeCloud, { state: 'idle', revisions: {} });
+      assert.equal(cloudChat.artifacts.some(a => a.projectId === blankFlat.id), false);
+      assert.equal(cloudChat.activeArtifactId, existingArtifact.id);
+
+      // 4. Author real HTML -> turn-end deliverPilotDesigns now presents the authored card cleanly
+      await writeFile(
+        path.join(blankFlat.path, 'index.html'),
+        '<!doctype html><html><body><main><h1>Real Authored Page</h1></main></body></html>',
+        'utf8',
+      );
+      await service.deliverPilotDesigns(activeCloud, { state: 'idle', revisions: { 'shelf-flat': 'rev-2' } });
+      const delivered = cloudChat.artifacts.find(a => a.kind === 'design-project' && a.projectId === blankFlat.id);
+      assert.ok(delivered, 'Authored blank project must be delivered once real HTML is written');
+      assert.equal(typeof delivered.presentedAt, 'number');
+
+      // 5. Cloud Pilot template-backed create -> still presents immediately (template already has real content)
+      const tplResult = await service.extractArtifactFromTool(
+        activeCloud,
+        'opendesign_project_write',
+        { studio: 'design', action: 'create', requestId: 'req-tpl', title: 'Template Design', templateId: firstTemplate.id },
+        { studio: 'design', projectId: fromTemplate.id, title: 'Template Design', scenario: fromTemplate.scenario, entry: fromTemplate.entry },
+        'http://127.0.0.1:4173',
+      );
+      assert.ok(tplResult, 'Template-backed design create in cloud Pilot must still present immediately');
+      assert.equal(cloudChat.artifacts.some(a => a.projectId === fromTemplate.id), true);
+
+      // 6. Local non-Pilot desktop create -> behavior unchanged (still auto-presents immediately)
+      const localBlank = await designs.create({ requestId: 'create-guard-local-blank', scenario: 'prototype', title: 'Local Blank' });
+      const createdLocalChat = await (service as unknown as SuperAgentConversations).create({ engine: 'codex' });
+      const localChat: SuperAgentChat = { ...createdLocalChat, runtimeId: undefined, artifacts: [] };
+      const localResult = await service.extractArtifactFromTool(
+        { chat: localChat, writes: Promise.resolve(), listeners: new Set() },
+        'openmotion_design_project',
+        { action: 'create', title: 'Local Blank', scenario: 'prototype' },
+        { project: localBlank },
+        'http://127.0.0.1:4173',
+      );
+      assert.ok(localResult, 'Local desktop blank design create must preserve existing immediate presentation');
+      assert.equal(localChat.artifacts.some(a => a.projectId === localBlank.id), true);
+    }));
 });
 
 describe('Item #7c: Motion export auto-idempotency bound to immutable content version inside lock', () => {

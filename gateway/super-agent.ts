@@ -18,7 +18,15 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { DesignError, designProjectsFor, designScenarioToV2WorkSubCategory, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
+import {
+  DesignError,
+  designProjectsFor,
+  designScenarioToV2WorkSubCategory,
+  designScenarioToV2WorkType,
+  hasPersistedDesignEntry,
+  isAuthoredDesignProject,
+  isUnmodifiedDesignStarterPlaceholder,
+} from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
@@ -9350,55 +9358,9 @@ export class SuperAgentConversations {
         // Never auto-deliver an unmodified blank starter placeholder as a completed artifact card.
         // Modified blank projects (including repeat viewing with contentChanged === false), templates,
         // imports, and duplicates remain allowed.
-        let isStarterPlaceholder = false;
-        if (detail.source === 'blank') {
-          const entryPath = typeof detail.entry === 'string' ? detail.entry.trim() : '';
-          const currentEntry = entryPath ? detail.files?.find(file => file.path === entryPath) : undefined;
-          if (!currentEntry || !currentEntry.size) {
-            isStarterPlaceholder = true;
-          } else {
-            try {
-              let cursor: string | undefined;
-              let initialVersion:
-                | { number: number; entry?: string; files: ReadonlyArray<{ path: string; sha256: string; size: number }> }
-                | undefined;
-              for (;;) {
-                const page = await designs.listVersions(project.projectId, { limit: 50, ...(cursor ? { cursor } : {}) });
-                const foundV1 = page.versions.find(item => item.number === 1);
-                if (foundV1) {
-                  initialVersion = foundV1;
-                  break;
-                }
-                if (!page.nextCursor) {
-                  initialVersion = page.versions.at(-1);
-                  break;
-                }
-                cursor = page.nextCursor;
-              }
-              if (!initialVersion) {
-                isStarterPlaceholder = !isAuthoredDesignProject({
-                  source: detail.source,
-                  versionLabel: detail.versionLabel,
-                  hasNewVersion: Boolean(version),
-                });
-              } else {
-                const initialEntryPath = initialVersion.entry ?? entryPath;
-                const initialEntry =
-                  initialVersion.files.find(file => file.path === initialEntryPath)
-                  ?? initialVersion.files.find(file => file.path === entryPath);
-                if (initialEntry?.sha256 && currentEntry.sha256 === initialEntry.sha256) {
-                  isStarterPlaceholder = true;
-                }
-              }
-            } catch {
-              isStarterPlaceholder = !isAuthoredDesignProject({
-                source: detail.source,
-                versionLabel: detail.versionLabel,
-                hasNewVersion: Boolean(version),
-              });
-            }
-          }
-        }
+        const isStarterPlaceholder = await isUnmodifiedDesignStarterPlaceholder(designs, detail, {
+          hasNewVersion: Boolean(version),
+        });
         if (isStarterPlaceholder) {
           console.info('[super-agent] Skipping auto-card delivery for unmodified blank design starter placeholder', {
             chatId: active.chat.id,
@@ -12470,6 +12432,22 @@ export class SuperAgentConversations {
         const p = value.project;
         active.touchedDesignIds ??= new Set();
         active.touchedDesignIds.add(p.id);
+        if (isCloudPilotTurn && action === 'create') {
+          const designs = designProjectsFor(this.store.directory);
+          const storedDetail = await designs.get(p.id).catch(() => null);
+          const isStarterPlaceholder = storedDetail
+            ? await isUnmodifiedDesignStarterPlaceholder(designs, storedDetail)
+            : (typeof p.source === 'string'
+              ? p.source === 'blank' && !isAuthoredDesignProject({ source: p.source, versionLabel: p.versionLabel })
+              : !args.templateId);
+          if (isStarterPlaceholder) {
+            console.info('[super-agent] Deferring artifact card for unmodified blank design starter on create', {
+              chatId: active.chat.id,
+              projectId: p.id,
+            });
+            return undefined;
+          }
+        }
         const activate = ['create', 'duplicate', 'restore', 'restore_version'].includes(action);
         const draft: SuperAgentArtifact = {
           id: `design:${p.id}`,
@@ -12496,6 +12474,20 @@ export class SuperAgentConversations {
         const pid = value.projectId.trim();
         active.touchedDesignIds ??= new Set();
         active.touchedDesignIds.add(pid);
+        if (isCloudPilotTurn) {
+          const designs = designProjectsFor(this.store.directory);
+          const storedDetail = await designs.get(pid).catch(() => null);
+          const isStarterPlaceholder = storedDetail
+            ? await isUnmodifiedDesignStarterPlaceholder(designs, storedDetail)
+            : !args.templateId;
+          if (isStarterPlaceholder) {
+            console.info('[super-agent] Deferring artifact card for unmodified blank design starter on create', {
+              chatId: active.chat.id,
+              projectId: pid,
+            });
+            return undefined;
+          }
+        }
         const resolved = await this.resolvePresentedArtifact({ kind: 'design-project', projectId: pid }).catch(() => {
           const entry = typeof value.entry === 'string' && value.entry.trim() ? value.entry.trim() : 'index.html';
           return {
