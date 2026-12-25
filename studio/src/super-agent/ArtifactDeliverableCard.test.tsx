@@ -2303,13 +2303,13 @@ describe('ArtifactDeliverableCard', () => {
     document.head.appendChild(meta);
     resetPublicBaseCache();
 
-    const assetKey = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
-    const expectedMediaUrl = `/studio/_api/site/api/opentv/assets/tv-proj-1/${assetKey}/file`;
+    const stitchedMp4 = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
+    const expectedMediaUrl = `/studio/_api/site/api/opentv/assets/tv-proj-1/${stitchedMp4}/file`;
     const expectedDownloadUrl = `${expectedMediaUrl}?download=1&filename=ep2.mp4`;
 
     // appendDownloadParam must not mangle an existing ?download=1&filename=... query string
-    expect(appendDownloadParam(`/api/opentv/assets/tv-proj-1/${assetKey}/file?download=1&filename=ep2.mp4`)).toBe(
-      `/api/opentv/assets/tv-proj-1/${assetKey}/file?download=1&filename=ep2.mp4`,
+    expect(appendDownloadParam(`/api/opentv/assets/tv-proj-1/${stitchedMp4}/file?download=1&filename=ep2.mp4`)).toBe(
+      `/api/opentv/assets/tv-proj-1/${stitchedMp4}/file?download=1&filename=ep2.mp4`,
     );
 
     const fetchSpy = vi.fn().mockResolvedValue(
@@ -2326,12 +2326,12 @@ describe('ArtifactDeliverableCard', () => {
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
 
     const tvVideoArtifact: SuperAgentArtifact = {
-      id: `tv-asset:tv-proj-1:${assetKey}`,
+      id: `tv-asset:tv-proj-1:${stitchedMp4}`,
       kind: 'asset-video',
       title: 'EP2 Final Cut',
       projectId: 'tv-proj-1',
-      url: `/api/opentv/assets/tv-proj-1/${assetKey}/file`,
-      downloadUrl: `/api/opentv/assets/tv-proj-1/${assetKey}/file?download=1&filename=ep2.mp4`,
+      url: `/api/opentv/assets/tv-proj-1/${stitchedMp4}/file`,
+      downloadUrl: `/api/opentv/assets/tv-proj-1/${stitchedMp4}/file?download=1&filename=ep2.mp4`,
       createdAt: 1,
       updatedAt: 2,
     };

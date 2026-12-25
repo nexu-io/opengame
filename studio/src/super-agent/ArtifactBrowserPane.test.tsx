@@ -2231,7 +2231,7 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
     document.head.appendChild(meta);
     resetPublicBaseCache();
 
-    const assetKey = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
+    const stitchedMp4 = 'fed0f7b2-d02b-421a-8ce3-4907f99498e6.mp4';
     const tvStudioTab: SuperAgentArtifact = {
       id: 'tv:tv-proj-md:canvas-1',
       kind: 'web',
@@ -2242,12 +2242,12 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
       updatedAt: 1000,
     };
     const tvVideoArtifact: SuperAgentArtifact = {
-      id: `tv-asset:tv-proj-md:${assetKey}`,
+      id: `tv-asset:tv-proj-md:${stitchedMp4}`,
       kind: 'asset-video',
       title: 'EP2 Final Cut',
       projectId: 'tv-proj-md',
-      url: `/api/opentv/assets/tv-proj-md/${assetKey}/file`,
-      downloadUrl: `/api/opentv/assets/tv-proj-md/${assetKey}/file?download=1&filename=ep2.mp4`,
+      url: `/api/opentv/assets/tv-proj-md/${stitchedMp4}/file`,
+      downloadUrl: `/api/opentv/assets/tv-proj-md/${stitchedMp4}/file?download=1&filename=ep2.mp4`,
       createdAt: 1001,
       updatedAt: 1001,
     };
@@ -2266,7 +2266,7 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
       if (url.includes('/super-agent/file-content')) {
         return Response.json({
           path: 'notes.md',
-          content: `Final cut: \`${assetKey}\``,
+          content: `Final cut: \`${stitchedMp4}\``,
           binary: false,
           sizeBytes: 64,
           mimeType: 'text/markdown',
@@ -2279,12 +2279,12 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
       // 1. OpenTV asset-video tab in ArtifactBrowserPane uses merged-site /studio/_api/site URLs
       await renderViewer([tvStudioTab, tvVideoArtifact], tvVideoArtifact.id, { chatId: 'chat-tv-md' });
       const video = container.querySelector<HTMLVideoElement>('video');
-      expect(video?.getAttribute('src')).toBe(`/studio/_api/site/api/opentv/assets/tv-proj-md/${assetKey}/file`);
+      expect(video?.getAttribute('src')).toBe(`/studio/_api/site/api/opentv/assets/tv-proj-md/${stitchedMp4}/file`);
       const more = container.querySelector<HTMLButtonElement>('button[aria-label="Browser options"]')!;
       await act(async () => more.click());
       const downloadLink = document.querySelector<HTMLAnchorElement>('.om-sa-browser-menu a[download]');
       expect(downloadLink?.getAttribute('href')).toBe(
-        `/studio/_api/site/api/opentv/assets/tv-proj-md/${assetKey}/file?download=1&filename=ep2.mp4`,
+        `/studio/_api/site/api/opentv/assets/tv-proj-md/${stitchedMp4}/file?download=1&filename=ep2.mp4`,
       );
 
       // 2. Workspace Markdown tab receives tvProjectId so bare UUID TV media chips get OpenTV hrefs
@@ -2296,7 +2296,7 @@ describe('SuperAgent game preview work_load_finished v2 telemetry (OPEND-6953)',
         await Promise.resolve();
       });
       const chip = container.querySelector<HTMLAnchorElement>('.om-sa-markdown-doc a.om-sa-file-chip');
-      expect(chip?.getAttribute('href')).toBe(`/studio/_api/site/api/opentv/assets/tv-proj-md/${assetKey}/file`);
+      expect(chip?.getAttribute('href')).toBe(`/studio/_api/site/api/opentv/assets/tv-proj-md/${stitchedMp4}/file`);
     } finally {
       document.querySelector(`meta[name="${PUBLIC_BASE_META_NAME}"]`)?.remove();
       resetPublicBaseCache();
