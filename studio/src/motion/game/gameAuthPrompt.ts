@@ -26,6 +26,12 @@ export function canPromptGameInteractionSignIn(): boolean {
   return isDesktopApp() || hasEntitlementModalListeners();
 }
 
+export function requireGameRemixSignIn(cloud: boolean, guestNeedsSignIn: boolean, request: () => void): boolean {
+  if (!cloud || (!guestNeedsSignIn && !isConfirmedCloudGuest())) return false;
+  request();
+  return true;
+}
+
 /**
  * Open the global guest sign-in modal in popup mode so the player stays inside
  * their active game without reloading the iframe. Passes `pendingRedirectDraft`

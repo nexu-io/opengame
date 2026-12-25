@@ -62,7 +62,7 @@ import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGame
 import { GameMasonry, orderGameGalleryDefault } from './GameMasonry';
 import { gamesByDate } from './gameCatalogValidation';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
-import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn } from './gameAuthPrompt';
+import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn, requireGameRemixSignIn } from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
 import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, studioFrameUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
@@ -783,7 +783,7 @@ export function GameStudio({
   };
   const remix = async (game: GameCard) => {
     if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
-    if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
+    if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; } if (requireGameRemixSignIn(cloud, guestNeedsSignIn, () => requestSignIn({ action: 'remix', hookId: 'template_use', gameId: game.id, onSignedIn: () => remix(game) }))) return;
     // Community games are not copied: a new original game is briefed from their genre, style and description.
     if (game.external && briefCloudAgent(communityRemixPrompt(game), { ...game, multiplayer: false })) return;
     remixPending.current = true;

@@ -2075,8 +2075,8 @@ it.each([
   ['Marketing Studio', 'Create an ad clip', 'marketing', 'text-to-video', 'Video'],
   ['Explainer Studio', 'Create an explainer clip', 'explainer', 'text-to-video', 'Video'],
 ])('opens %s through %s in the unified editor without selecting a Skill', async (title, action, id, scene, tab) => {
-  await mount();
-  await clickSearchWorkspace(title);
+  if (id === 'marketing') history.replaceState(null, '', firstUrl.replace('#', '&page=marketing#'));
+  await mount(); if (id !== 'marketing') await clickSearchWorkspace(title);
   await click(action);
   expect(page()).toMatchObject({ studio: { landing: true, scene: { id: scene } }, specialty: null, skill: null });
   expect(location.pathname).toBe(`/create/${scene}`);

@@ -6981,7 +6981,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   gap: var(--motion-space-24);
   overflow-x: auto;
   scrollbar-width: none;
-  padding-block: var(--motion-space-2);
+  padding: var(--motion-space-4) 0;
 }
 
 .om-sa-game-showcase-tabs .om-sa-game-showcase-tab {
@@ -6994,7 +6994,7 @@ button.om-sa-stream-title:hover:not(:disabled) {
   background: transparent;
   color: var(--motion-dim);
   font-size: var(--motion-text-heading);
-  line-height: var(--motion-leading-tight);
+  line-height: 1.35;
 }
 
 .om-sa-game-showcase-tabs .om-sa-game-showcase-tab:is(:hover, :active) {

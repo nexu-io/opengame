@@ -8,6 +8,8 @@ import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSig
 import {
   clearAuthPendingDraft,
   clearAuthReturnExpectation,
+  isHomeBriefDraftAction,
+  readAuthPendingDraft,
   recordAuthReturnExpectation,
   saveAuthPendingDraft,
   type AuthPendingDraft,
@@ -186,7 +188,14 @@ export function startDirectGuestSignIn(params: DirectGuestSignInParams): DirectG
       if (sessionAnnounced) return;
       sessionAnnounced = true;
       clearAuthReturnExpectation();
-      clearAuthPendingDraft();
+      const pending = readAuthPendingDraft();
+      if (pending) {
+        if (isHomeBriefDraftAction(pending.action)) {
+          if (pending.autoResume) saveAuthPendingDraft({ ...pending, autoResume: false });
+        } else {
+          clearAuthPendingDraft();
+        }
+      }
       // The lane callback already published the cross-tab result, including same-account retries.
       dispatchPrivateAccountChanged(false, motionLaneEnabled());
     };

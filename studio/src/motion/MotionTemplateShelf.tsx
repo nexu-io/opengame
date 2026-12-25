@@ -12,7 +12,7 @@ import { copyBrandInstruction, downloadMotionGuide } from './brandStoryActions';
 import { groupBrandSeries, rankDiscoverySeries, type BrandSeries } from './brandStoryData';
 import storyStyles from './BrandStories.module.css';
 import { ExploreShelf } from './ExploreShelf';
-import { GalleryFilterPopover, GallerySearchField, GallerySortMenu, matchesGalleryFilters, toggleGalleryFilter, type GalleryFilters } from './GalleryFilters';
+import { formatGalleryFacetValue, GalleryFilterPopover, GallerySearchField, GallerySortMenu, matchesGalleryFilters, toggleGalleryFilter, type GalleryFilters } from './GalleryFilters';
 import { reportCreativeClick, type CreativeArea, type CreativePage } from './exploreTracking';
 import { optionId, send } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
@@ -229,10 +229,13 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
     {!maxItems && countLabel && <span className="sr-only" role="status">{countLabel}</span>}
     {((!maxItems && countLabel && (topBrands || Boolean(keyword) || conditions.length > 0)) || conditions.length > 0) && <div className="om-control-row">
       {!maxItems && countLabel && <span className="om-muted">{countLabel}</span>}
-      {conditions.map(({ key, value }) => <Button variant="plain" className="om-button om-filter-pill" key={`${key}:${value}`}
-        aria-label={t('Remove filter {value}', { value: t(value) })} onClick={() => applyFilters(toggleGalleryFilter(filters, key, value))}>
-        {t(value)}<RiCloseLine size={12} className="motion-icon" />
-      </Button>)}
+      {conditions.map(({ key, value }) => {
+        const label = formatGalleryFacetValue(key, value, t);
+        return <Button variant="plain" className="om-button om-filter-pill" key={`${key}:${value}`}
+          aria-label={t('Remove filter {value}', { value: label })} onClick={() => applyFilters(toggleGalleryFilter(filters, key, value))}>
+          {label}<RiCloseLine size={12} className="motion-icon" />
+        </Button>;
+      })}
       {conditions.length > 0 && <Button variant="plain" className="om-button" onClick={() => applyFilters({})}>{t('Clear filters')}</Button>}
     </div>}
     {!failed && !catalog && !firstPage && <div className="om-studio-template-grid" role="status" aria-label={t('Loading templates…')}>
