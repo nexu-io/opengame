@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import { validId } from '../auth/design-authorize.js';
 import { lockedProject, type RequestRow } from '../db/mcp-requests.js';
 import type { ManifestFileEntry, Queryable, TransactionalDb } from '../db/types.js';
 import type { DesignBackendMetrics } from '../observability/metrics.js';
 import type { ShelfClient } from '../shelf/client.js';
+import { normalizeManifestDigests } from '../shelf/digest.js';
 import { manifest } from './index.js';
 import { lostAuthority, reconcile } from './mcp-requests.js';
 
@@ -83,22 +85,25 @@ export async function closeMcpIncident(db: TransactionalDb, shelf: Shelf,
         proof.baseRevision !== row.expected_revision || proof.orphanRevision !== row.shelf_revision ||
         proof.entrySha256 !== row.entry_sha256 || proof.restoredRevision !== project.head_revision) reconcile();
 
-    const { rows: [base] } = await tx.query<{ files_manifest: ManifestFileEntry[] }>(`
-      SELECT b.files_manifest FROM design_project_versions b
+    const { rows: [base] } = await tx.query<{ files_manifest: ManifestFileEntry[]; restored: ManifestFileEntry[] }>(`
+      SELECT b.files_manifest, v.files_manifest AS restored FROM design_project_versions b
       JOIN design_project_versions v ON v.project_id=b.project_id AND v.restored_from_version_id=b.version_id
       WHERE b.project_id=$1 AND b.version_id=$2 AND b.shelf_revision=$3
         AND v.version_id=$4 AND v.shelf_revision=$5 AND v.source='restore' AND v.request_id=$6
-        AND v.files_manifest=b.files_manifest AND v.created_by_app_user_id<>$9 AND v.created_by_member_id<>$10
+        AND v.created_by_app_user_id<>$9 AND v.created_by_member_id<>$10
         AND NOT EXISTS (SELECT 1 FROM design_project_versions x WHERE x.project_id=$1
           AND (x.request_id=$7 OR (x.shelf_revision>$3 AND x.version_id<>v.version_id)))
         AND NOT EXISTS (SELECT 1 FROM design_mcp_usage u WHERE u.project_id=$1 AND u.request_id=$8)
       FOR SHARE OF b,v`, [projectId, row.base_version_id, row.expected_revision, project.current_version_id,
       project.head_revision, proof.operationId, row.request_key, requestId, row.app_user_id, row.workspace_member_id]);
     if (!base || !base.files_manifest.some(file => file.path === row.entry_path)) reconcile();
+    // Preserve the full ordered snapshot comparison across a legacy-to-canonical restore.
+    const baseline = normalizeManifestDigests(base.files_manifest);
+    if (!isDeepStrictEqual(baseline, normalizeManifestDigests(base.restored))) reconcile();
     const physical = row.shelf_project_id;
     const head = await shelf.listFiles({ projectId: physical, limit: 1 }).catch(reconcile);
     if (head.revision !== project.head_revision ||
-        !matchesBaseline(base.files_manifest, await manifest(shelf, physical, head.revision).catch(reconcile))) reconcile();
+        !matchesBaseline(baseline, await manifest(shelf, physical, head.revision).catch(reconcile))) reconcile();
 
     const saved = await tx.query(`UPDATE design_mcp_requests SET state='quarantined',
       recovery_operation_id=$4, recovery_version_id=$5, reconciled_at=clock_timestamp(), updated_at=clock_timestamp(),

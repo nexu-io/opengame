@@ -7,6 +7,7 @@ import {
 import { CloudError } from '../contracts/errors.js';
 import type { DesignProjectRecord, DesignVersionRecord, ManifestFileEntry, Queryable, TransactionalDb } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient, type ShelfFile } from '../shelf/client.js';
+import { normalizeManifestDigests } from '../shelf/digest.js';
 import {
   buildDesignSystemStarterHtml,
   getBundledDesignSystem,
@@ -104,7 +105,7 @@ export async function listWorkspaceProjects(deps: CollabDeps, { workspaceId }: {
 export async function getProjectDetail(deps: CollabDeps, input: ProjectRef) {
   const { context, row } = await readProject(deps, input);
   const current = await version(deps, row);
-  return { ...metadata(context, row), filesManifest: current.files_manifest };
+  return { ...metadata(context, row), filesManifest: normalizeManifestDigests(current.files_manifest) };
 }
 
 export async function renameProject(deps: CollabDeps, ref: ProjectRef, value: string) {
@@ -234,7 +235,7 @@ async function create(deps: CollabDeps, ctx: DesignAuthContext, input: {
             prior.forked_from_revision !== seed.revision : prior.template_id !== seed.templateId)) {
         throw new CloudError('CONFLICT', 'Project creation request does not match');
       }
-      return { ...metadata(ctx, prior), filesManifest: prior.files_manifest };
+      return { ...metadata(ctx, prior), filesManifest: normalizeManifestDigests(prior.files_manifest) };
     }
     await tx.query(
       `INSERT INTO design_project_versions
@@ -319,7 +320,7 @@ export async function forkProject(deps: CollabDeps, input: ProjectRef & {
     seed: {
       projectId: row.project_id, workspaceId: row.workspace_id, sourceMemberId: context.workspaceMemberId,
       revision: source.shelf_revision,
-      manifest: source.files_manifest, historical: source.version_id !== row.current_version_id,
+      manifest: normalizeManifestDigests(source.files_manifest), historical: source.version_id !== row.current_version_id,
     },
   });
 }

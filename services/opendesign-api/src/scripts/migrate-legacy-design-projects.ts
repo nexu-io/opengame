@@ -29,6 +29,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
+import { manifestDigest } from '../shelf/digest.js';
 
 export interface WorkspaceMemberLookupRow {
   workspace_id: string;
@@ -192,13 +193,11 @@ function parseShelfRevision(raw: unknown, fallbackNumber: number): string {
 
 function normalizeManifest(rawFiles: unknown) {
   if (!Array.isArray(rawFiles)) return [];
-  return rawFiles
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map(item => ({
-      path: typeof item.path === 'string' ? item.path : 'index.html',
-      blobSha256: typeof item.sha256 === 'string' ? item.sha256 : (typeof item.blobSha256 === 'string' ? item.blobSha256 : ''),
-      sizeBytes: typeof item.size === 'number' ? item.size : (typeof item.sizeBytes === 'number' ? item.sizeBytes : 0),
-    }));
+  return rawFiles.map(item => ({
+    path: typeof item?.path === 'string' ? item.path : 'index.html',
+    blobSha256: manifestDigest(item?.sha256 ?? item?.blobSha256),
+    sizeBytes: typeof item.size === 'number' ? item.size : (typeof item.sizeBytes === 'number' ? item.sizeBytes : 0),
+  }));
 }
 
 async function readWorkspaceMembers(db: Pick<Client, 'query'>, projects: LegacyProjectRow[]) {
@@ -435,6 +434,7 @@ export async function runLegacyDesignMigration(
     const legacyExports = options.includeExports ? (exportsByProject.get(row.project_id) ?? []) : [];
 
     if (options.dryRun) {
+      for (const ver of legacyVersions) normalizeManifest(ver.data?.files);
       const existingRes = await targetDb.query<ExistingTargetProjectRow>(
         `SELECT project_id, head_revision, current_version_id, title, entry_path,
                 exports_shelf_project_id, updated_at, deleted_at

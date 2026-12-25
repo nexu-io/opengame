@@ -4,6 +4,7 @@ import type { DesignPilotBinding } from '../auth/pilot.js';
 import { CloudError } from '../contracts/errors.js';
 import type { DesignProjectRecord, ManifestFileEntry, Queryable } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
+import { normalizeManifestDigests } from '../shelf/digest.js';
 import type { PilotProject } from './client.js';
 
 export interface PilotPreparedTurn {
@@ -84,7 +85,8 @@ async function loadPilotEntry(db: Queryable, shelf: ShelfClient, binding: Design
          AND p.owner_member_id = $4 AND p.project_mode = 'editable' AND p.deleted_at IS NULL`,
   [binding.projectId, binding.workspaceId, binding.appUserId, binding.workspaceMemberId]);
   if (!snapshot) throw new CloudError('PROJECT_NOT_FOUND', 'Pilot project version unavailable');
-  const file = validateArchiveManifest(snapshot.files_manifest).find(f => f.path === snapshot.entry_path);
+  const file = validateArchiveManifest(normalizeManifestDigests(snapshot.files_manifest))
+    .find(f => f.path === snapshot.entry_path);
   if (!file) throw new CloudError('NOT_FOUND', 'Pilot entry missing from version manifest');
   if (!/\.(?:html?|md|txt)$/i.test(file.path) || !textType(file.contentType) ||
       file.path.split('/').some(part => /^(?:\.|(?:secrets?|credentials?|passwords?|tokens?)(?:[._-]|$))/i.test(part.trim()))) {

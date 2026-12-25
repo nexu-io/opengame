@@ -975,6 +975,20 @@ for (const change of ['member', 'revoke', 'expire']) {
   });
 }
 
+test('10-14 maintenance restore may canonicalize a legacy digest but must preserve all other metadata', pg, async t => {
+  const { f, incident } = await revokedWrite(t, 'revoke');
+  const proof = await restoredBaseline(f);
+  const close = () => closeMcpIncident(f.db, f.store.memory, incident, async () => proof);
+  await f.db.query(`UPDATE design_project_versions
+    SET files_manifest=jsonb_set(files_manifest, '{0,blobSha256}', to_jsonb($1::text))
+    WHERE version_id='v1'`, ['"sha256:' + digest('old') + '"']);
+  await f.db.query(`UPDATE design_project_versions
+    SET files_manifest=jsonb_set(files_manifest, '{0,unexpected}', 'true') WHERE version_id='v3'`);
+  await assert.rejects(close(), pending);
+  await f.db.query("UPDATE design_project_versions SET files_manifest=files_manifest #- '{0,unexpected}' WHERE version_id='v3'");
+  assert.equal(await close(), 'closed');
+});
+
 test('10-14 conflicting evidence, stale generation or a later head cannot lift the fence', pg, async t => {
   const { f, incident } = await revokedWrite(t, 'revoke');
   const unavailable = { listFiles: async () => { throw new Error('private-upstream-error'); } };

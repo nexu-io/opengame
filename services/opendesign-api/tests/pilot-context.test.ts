@@ -123,3 +123,11 @@ test('Pilot cancels a chunked read on the first excess byte without waiting for 
   await assert.rejects(context(binding, question), { code: 'SHELF_UNAVAILABLE' });
   assert.equal(cancelled, true);
 });
+
+test('Pilot accepts legacy Shelf tags before manifest validation and still verifies the entry bytes', async t => {
+  const { context, manifest, respond, response } = await setup(t);
+  await manifest([{ ...entry(), blobSha256: '"sha256:' + entry().blobSha256 + '"' }]);
+  assert.equal(JSON.parse((await context(binding, question)).split('\n').at(-1)!).projectData.content, page);
+  respond(() => response(page.replace('main', 'body')));
+  await assert.rejects(context(binding, question), { code: 'SHELF_UNAVAILABLE' });
+});

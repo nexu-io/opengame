@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { manifestDigest } from '../src/shelf/digest.js';
 import { ShelfClient } from '../src/shelf/client.js';
 
 // Captured from amr-shelf GET /files?recursive=true&revision=1 on the Domain 3 lane.
@@ -102,5 +103,15 @@ test('entry commits bind the Shelf CommitResult to the requested project, next r
     ].map(files => ({ ...receipt, files })),
   ]) {
     await assert.rejects(send(invalid), { status: 502, code: 'invalid_response' }, JSON.stringify(invalid));
+  }
+});
+
+test('legacy manifest digests accept complete Shelf tags and reject corrupt or missing hashes', () => {
+  for (const value of [sha, sha.toUpperCase(), 'sha256:' + sha, '"sha256:' + sha.toUpperCase() + '"']) {
+    assert.equal(manifestDigest(value), sha);
+  }
+  for (const value of [null, undefined, [sha], '', 'sha256:', sha + '0', sha.slice(1), 'g' + sha.slice(1),
+    '"sha256:' + sha, 'sha256:' + sha + '"', 'sha256:sha256:' + sha, 'md5:' + sha, sha + '\n']) {
+    assert.throws(() => manifestDigest(value), { code: 'INVALID_ARGUMENT' });
   }
 });

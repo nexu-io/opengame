@@ -1,4 +1,4 @@
-h1:lxXCal8Y31L1ZfSDnLPoVaEDpp1pPafksUgN7kHUoY8=
+h1:CwdFml1MZtsne1U8+HqnJSE1NXdlWIxWv+Y+oZryCRw=
 20261201000001_init.sql h1:SrxRsVh+VgBWs/0eGKEo7q4ulXrlnuM3RCill/9sAdk=
 20261201000002_auth_sessions.sql h1:WzcfYjRDnBbV9474tKh7o5kPe8dZkS/NcxZvDqxHsnM=
 20261201000003_design_core.sql h1:k+zvhxJMdbZ5dw9g/EmtYqTwhNywMT/cvuw/42hxxlU=
@@ -14,3 +14,4 @@ h1:lxXCal8Y31L1ZfSDnLPoVaEDpp1pPafksUgN7kHUoY8=
 20261201000013_design_platform_member_removals.sql h1:2vyXd9gRSjR1UaHcDogkUWSe6wMEQd0LLKBTZpeWzBs=
 20261201000014_superagent_internal_support.sql h1:dSvoxfbSqJjaasyN0sSGCZWmfFFprfpTPjYgsCTu7FE=
 20261201000015_public_share_shell_and_legacy_redirects.sql h1:MMkVpH/OrxW42HNqnpA7B7RITR0dK0XIEnmt6n2PaXw=
+20261201000016_normalize_legacy_blob_sha256.sql h1:E9lfkPJlQUN6tI6GQR61M8sRybDQ/ahVjHzRPOAQ+Zs=

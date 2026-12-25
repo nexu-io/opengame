@@ -6,6 +6,7 @@ import type {
   DesignProjectRecord, DesignVersionRecord, ManifestFileEntry, Queryable, TransactionalDb,
 } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
+import { normalizeManifestDigests } from '../shelf/digest.js';
 import {
   classifyVersionRegisterError,
   type DesignBackendMetrics,
@@ -124,7 +125,8 @@ interface Append {
 
 function result(version: DesignVersionRecord, idempotentReplay: boolean) {
   return {
-    applied: true, idempotentReplay, versionId: version.version_id, revision: version.shelf_revision, version,
+    applied: true, idempotentReplay, versionId: version.version_id, revision: version.shelf_revision,
+    version: idempotentReplay ? { ...version, files_manifest: normalizeManifestDigests(version.files_manifest) } : version,
   };
 }
 
@@ -259,7 +261,7 @@ export async function restoreVersion(deps: WriteDeps, input: RestoreInput) {
       const target = rows[0];
       if (!target) throw new CloudError('VERSION_NOT_FOUND', 'Version not found');
       const projectId = row.shelf_project_id;
-      const files = target.files_manifest;
+      const files = normalizeManifestDigests(target.files_manifest);
       const paths = new Set(files.map(file => file.path));
       try {
         // A collected revision can still have every blob retained by other snapshots.

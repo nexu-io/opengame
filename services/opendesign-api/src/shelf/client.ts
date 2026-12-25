@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { AgentShelf } from '../write/agent-snapshot.js';
 import { CloudError } from '../contracts/errors.js';
 import type { ManifestFileEntry } from '../db/types.js';
+import { parseShelfDigest } from './digest.js';
 
 export class ShelfError extends Error {
   constructor(
@@ -103,11 +104,9 @@ function endpoint(project: Project, suffix: string, params: Record<string, unkno
 
 // Only metadata becomes a CAS key. HTTP ETag and If-None-Match must round-trip verbatim.
 function shelfDigest(value: string) {
-  const tag = value.trim();
-  const opaque = /^(?:W\/)?"([^"]+)"$/.exec(tag)?.[1] ?? tag;
-  const hex = /^(?:sha256:)?([a-f0-9]{64})$/i.exec(opaque)?.[1];
+  const hex = parseShelfDigest(value.trim());
   if (!hex) throw new ShelfError(502, 'invalid_response', 'Invalid Shelf SHA-256 metadata');
-  return hex.toLowerCase();
+  return hex;
 }
 
 // Shelf paths are project-relative and may include non-entry assets.

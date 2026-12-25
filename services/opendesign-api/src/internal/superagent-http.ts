@@ -49,6 +49,7 @@ import type {
   TransactionalDb,
 } from '../db/types.js';
 import { mapShelfErrorToCloudError, ShelfError, type ShelfClient } from '../shelf/client.js';
+import { manifestDigest } from '../shelf/digest.js';
 import {
   classifyDesignExportError,
   classifyProjectSaveError,
@@ -216,7 +217,7 @@ function rowToVersionDto(row: DesignVersionRecord, index: number, defaultEntry: 
   const files = Array.isArray(row.files_manifest)
     ? row.files_manifest.map(item => ({
         path: item.path,
-        sha256: item.blobSha256,
+        sha256: manifestDigest(item.blobSha256),
         size: item.sizeBytes,
       }))
     : [];
@@ -263,7 +264,7 @@ function manifestToFiles(entries: readonly ManifestFileEntry[]): InternalDesignF
   return entries.map(entry => ({
     path: entry.path,
     size: entry.sizeBytes,
-    sha256: entry.blobSha256,
+    sha256: manifestDigest(entry.blobSha256),
     mime: mimeForPath(entry.path, entry.contentType),
   }));
 }
@@ -924,7 +925,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             const filesManifest: ManifestFileEntry[] = Array.isArray(ver.files)
               ? ver.files.map(file => ({
                   path: file.path,
-                  blobSha256: file.sha256,
+                  blobSha256: manifestDigest(file.sha256),
                   sizeBytes: file.size,
                   contentType: mimeForPath(file.path),
                 }))

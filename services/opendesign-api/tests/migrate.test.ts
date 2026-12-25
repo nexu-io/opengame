@@ -271,3 +271,57 @@ test('Atlas uses a five-second session lock timeout, rolls back a failed file an
       finally { await client.end(); }
     }
   });
+
+test('Atlas normalizes legacy version and publication digests once without rewriting clean rows',
+  { skip: !process.env.TEST_DATABASE_URL }, async t => {
+    const migration = '20261201000016_normalize_legacy_blob_sha256.sql';
+    const dir = new URL('../migrations/', import.meta.url);
+    const previous = await mkdtemp(join(tmpdir(), 'cloud-before-digest-'));
+    t.after(() => rm(previous, { recursive: true }));
+    for (const file of await listMigrationFiles()) {
+      if (file < migration) await writeFile(join(previous, file), await readFile(new URL(file, dir)));
+    }
+    hashMigrations(previous);
+    const client = new Client({ connectionString: process.env.TEST_DATABASE_URL! });
+    const schema = 'digest_' + randomUUID().replaceAll('-', '');
+    await client.connect();
+    try {
+      await client.query('CREATE SCHEMA ' + schema);
+      await client.query('SET search_path TO ' + schema);
+      await migrate(client, previous);
+      const sha = 'af'.repeat(32);
+      const clean = { path: 'sha256:asset', blobSha256: 'b'.repeat(64), sizeBytes: 0 };
+      const files = [
+        { path: 'z', blobSha256: '"sha256:' + sha.toUpperCase() + '"', sizeBytes: 1, extra: { keep: true } },
+        clean, { path: 'a', blobSha256: 'sha256:' + sha }, { path: 'bad', blobSha256: 'sha256:bad' },
+      ];
+      const expected = [{ ...files[0], blobSha256: sha }, clean, { ...files[2], blobSha256: sha }, files[3] ];
+      await client.query(`INSERT INTO design_projects
+        (project_id,workspace_id,owner_app_user_id,owner_member_id,visibility,title,shelf_project_id,
+         shelf_scope_path,head_revision,current_version_id)
+        VALUES ('p','w','u','m','private','Existing','s','scope',2,'v2')`);
+      await client.query(`INSERT INTO design_project_versions
+        (project_id,version_id,shelf_revision,source,created_by_app_user_id,created_by_member_id,files_manifest)
+        VALUES ('p','v1',1,'init','u','m',$1), ('p','v2',2,'manual','u','m',$2)`,
+      [JSON.stringify([clean]), JSON.stringify(files)]);
+      await client.query(`INSERT INTO design_publications
+        (publication_id,project_id,workspace_id,owner_member_id,public_token,status,generation,title,
+         source_version_id,source_revision,snapshot_shelf_project_id,files_manifest)
+        VALUES ('pub','p','w','m','token','active',3,'Title','v2',2,'snapshot',$1)`, [JSON.stringify(files)]);
+      const snapshot = async () => (await client.query(`
+        SELECT version_id AS id, ctid::text AS tid, files_manifest FROM design_project_versions
+        UNION ALL SELECT publication_id, ctid::text, files_manifest FROM design_publications ORDER BY id`)).rows;
+      const before = await snapshot();
+      assert.equal((await migrate(client))[0], migration);
+      const after = await snapshot();
+      assert.deepEqual(after[1], before[1]);
+      assert.deepEqual(after.map(row => row.files_manifest), [expected, [clean], expected]);
+      assert.deepEqual(await migrate(client), []);
+      // Bypass Atlas receipts to exercise the SQL's own idempotency.
+      await client.query(await readFile(new URL(migration, dir), 'utf8'));
+      assert.deepEqual(await snapshot(), after);
+    } finally {
+      try { await client.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE'); }
+      finally { await client.end(); }
+    }
+  });

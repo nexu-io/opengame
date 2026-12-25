@@ -4,6 +4,7 @@ import { readProject, type CollabDeps, type ProjectRef } from '../collab/project
 import { CloudError } from '../contracts/errors.js';
 import type { DesignVersionRecord } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
+import { normalizeManifestDigests } from '../shelf/digest.js';
 
 type ReadDeps = CollabDeps & { shelf: Pick<ShelfClient, 'readFileStream'> };
 
@@ -27,7 +28,7 @@ export async function listProjectVersions(deps: ReadDeps, ref: ProjectRef, query
            files_manifest, created_at
       FROM design_project_versions WHERE project_id = $1
      ORDER BY CAST(shelf_revision AS BIGINT) DESC, created_at DESC LIMIT $2`, [ref.projectId, Number(limit)]);
-  return rows;
+  return rows.map(row => ({ ...row, files_manifest: normalizeManifestDigests(row.files_manifest) }));
 }
 
 export async function streamProjectFile(

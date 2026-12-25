@@ -5,6 +5,7 @@ import type {
   DesignProjectRecord, DesignPublicationRecord, DesignVersionRecord, ManifestFileEntry, Queryable, TransactionalDb,
 } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
+import { normalizeManifestDigests } from '../shelf/digest.js';
 import { resolveShareLinkOrigin, type ShareOrigins } from './origin.js';
 
 export interface PublicationDependencies extends ShareOrigins {
@@ -81,7 +82,7 @@ async function source(tx: Queryable, shelf: PublicationDependencies['shelf'], p:
       'SELECT * FROM design_project_versions WHERE project_id = $1 AND version_id = $2',
       [p.project_id, versionId])).rows;
     if (!version) throw new CloudError('VERSION_NOT_FOUND', 'Version not found');
-    return { files: version.files_manifest, revision: version.shelf_revision };
+    return { files: normalizeManifestDigests(version.files_manifest), revision: version.shelf_revision };
   }
   const revision = p.head_revision;
   const files: ManifestFileEntry[] = [];

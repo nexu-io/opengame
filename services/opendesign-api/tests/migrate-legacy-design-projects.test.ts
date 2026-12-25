@@ -101,7 +101,7 @@ function createFakeTargetDb() {
   const projects = new Map<string, TargetProjectState>();
   const versions = new Map<string, {
     project_id: string; shelf_revision: string; version_id: string;
-    created_by_app_user_id: string; created_by_member_id: string;
+    created_by_app_user_id: string; created_by_member_id: string; files_manifest: unknown;
   }>();
   const comments = new Map<string, {
     comment_id: string; project_id: string; body: string;
@@ -184,6 +184,7 @@ function createFakeTargetDb() {
         if (versions.has(key)) return makeResult([] as T[]);
         versions.set(key, {
           project_id: projectId, shelf_revision: shelfRevision, version_id: versionId,
+          files_manifest: JSON.parse(String(params[9])),
           created_by_app_user_id: String(params[7]), created_by_member_id: String(params[8]),
         });
         return makeResult([{ version_id: versionId }] as unknown as T[]);
@@ -716,4 +717,21 @@ test('incremental export discovery includes unchanged parents only when exports 
   });
   assert.equal(catchup.insertedProjects, 1);
   assert.equal(catchup.insertedExports, 2);
+});
+
+test('legacy migration validates both digest fields and persists bare lowercase keys', async () => {
+  const { state, sourceDb, targetDb, target } = createMigrationFixture();
+  const options = { mode: 'full', memberMap: { 'ws:app': 'member' } } as const;
+  const data = state.versions[0]!.data;
+  const sha = 'ab'.repeat(32);
+  data.files = [{ path: 'index.html', size: 1, sha256: '"sha256:' + sha.toUpperCase() + '"' },
+    { path: 'main.css', sizeBytes: 2, blobSha256: 'sha256:' + sha }];
+  await runLegacyDesignMigration(sourceDb, targetDb, options);
+  assert.deepEqual(target.versions.get('p:1')?.files_manifest, [
+    { path: 'index.html', sizeBytes: 1, blobSha256: sha }, { path: 'main.css', sizeBytes: 2, blobSha256: sha },
+  ]);
+  for (const dryRun of [true, false]) {
+    data.files = [{ path: 'index.html', size: 1, sha256: 'sha256:broken' }];
+    await assert.rejects(runLegacyDesignMigration(sourceDb, targetDb, { ...options, dryRun }), { code: 'INVALID_ARGUMENT' });
+  }
 });

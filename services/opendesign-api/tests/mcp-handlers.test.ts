@@ -492,3 +492,16 @@ test('0010 upgrades populated 0009 without changing projects, versions or creden
   assert.equal((await f.rpc(bearer, 'design_write_entry', input)).revision, '2');
   assert.equal((await f.client.query('SELECT 1 FROM design_mcp_usage')).rowCount, 1);
 });
+
+test('MCP reads legacy Shelf tags and rejects malformed digests', pg, async t => {
+  const { client, issue, rpc } = await fixture(t);
+  const bearer = await issue('p', true);
+  const file = entry('index.html', Buffer.from(initial));
+  const setDigest = (blobSha256: string) => client.query(
+    "UPDATE design_project_versions SET files_manifest=$1 WHERE version_id='v-p'",
+    [JSON.stringify([{ ...file, blobSha256 }])]);
+  await setDigest('"sha256:' + file.blobSha256 + '"');
+  assert.equal((await rpc(bearer, 'design_read_entry')).content, initial);
+  await setDigest('sha256:broken');
+  assert.equal((await rpc(bearer, 'design_read_entry')).error.code, 'SHELF_UNAVAILABLE');
+});

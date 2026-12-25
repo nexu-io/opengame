@@ -6,6 +6,7 @@ import { CloudError } from '../contracts/errors.js';
 import type { McpBinding } from '../contracts/external-mcp.js';
 import type { DesignVersionRecord, ManifestFileEntry, TransactionalDb } from '../db/types.js';
 import { mapShelfErrorToCloudError, ShelfError, type ShelfClient } from '../shelf/client.js';
+import { parseShelfDigest } from '../shelf/digest.js';
 import { commitSnapshot, type AgentSnapshotDeps } from '../write/agent-snapshot.js';
 import { getProjectPollingState } from '../write/index.js';
 import type { McpHandlers } from './registry.js';
@@ -56,7 +57,8 @@ function corrupt(): never {
 
 async function readText(shelf: Dependencies['shelf'], projectId: string, revision: string, file: ManifestFileEntry) {
   const { path, sizeBytes, blobSha256 } = file;
-  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) corrupt();
+  const digest = parseShelfDigest(blobSha256);
+  if (!digest || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0) corrupt();
   if (sizeBytes > 262144) throw new CloudError('PAYLOAD_TOO_LARGE', 'Entry too large');
   const data = Buffer.alloc(sizeBytes);
   try {
@@ -77,7 +79,7 @@ async function readText(shelf: Dependencies['shelf'], projectId: string, revisio
       await reader.cancel().catch(() => {});
       reader.releaseLock();
     }
-    if (offset !== sizeBytes || createHash('sha256').update(data).digest('hex') !== blobSha256) corrupt();
+    if (offset !== sizeBytes || createHash('sha256').update(data).digest('hex') !== digest) corrupt();
   } catch (error) {
     if (error instanceof ShelfError && error.status === 410) {
       throw new CloudError('REVISION_GC_PURGED', 'Revision unavailable');

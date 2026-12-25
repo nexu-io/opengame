@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { EncryptJWT, jwtDecrypt } from 'jose';
 import type { Queryable } from '../db/types.js';
+import { parseShelfDigest } from '../shelf/digest.js';
 import { createDesignAuthorize, DesignAccessError, validId, type DesignAuthority } from './design-authorize.js';
 import { livePlatformIdentity, type CheckPlatformSource } from './platform-session.js';
 import { liveBrowserIdentity, type Session } from './session.js';
@@ -114,7 +115,9 @@ export function createPrivatePreview({ db, authority, secret, checkPlatform, che
         !/^[1-9]\d*$/.test(snapshot.revision) || !Number.isSafeInteger(snapshot.sizeBytes) || snapshot.sizeBytes < 0) {
       throw new DesignAccessError('NOT_FOUND', 'Preview file unavailable');
     }
-    return { snapshot, memberId };
+    const digest = parseShelfDigest(snapshot.blobSha256);
+    if (!digest) invalid();
+    return { snapshot: { ...snapshot, blobSha256: digest }, memberId };
   }
 
   return {
@@ -148,7 +151,8 @@ export function createPrivatePreview({ db, authority, secret, checkPlatform, che
       const { snapshot } = await resolve({ id, authUserId, appUserId, credentialRevision },
         checkedTarget({ workspaceId, projectId, versionId, path }), memberId);
       const { shelfProjectId, revision, blobSha256, sizeBytes } = snapshot;
-      if (shelfProjectId !== payload.shelfProjectId || revision !== payload.revision || blobSha256 !== payload.blobSha256 ||
+      if (shelfProjectId !== payload.shelfProjectId || revision !== payload.revision ||
+          blobSha256 !== parseShelfDigest(payload.blobSha256) ||
           sizeBytes !== payload.sizeBytes || !payload.exp || now() >= payload.exp * 1000) invalid();
       return { projectId: shelfProjectId, revision, path, sizeBytes };
     },

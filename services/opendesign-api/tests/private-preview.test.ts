@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { EncryptJWT, jwtDecrypt } from 'jose';
 import { test } from 'node:test';
 import { DesignAccessError, type DesignAuthority } from '../src/auth/design-authorize.js';
 import { createPrivatePreview } from '../src/auth/private-preview.js';
@@ -128,4 +129,24 @@ test('project scope, snapshot identity and exact manifest entry remain mandatory
   await assert.rejects(preview.verify(token), { code: 'PROJECT_NOT_FOUND' });
   state.available = false;
   await assert.rejects(preview.verify(token), { code: 'PROJECT_NOT_FOUND' });
+});
+
+test('pre-migration preview tickets remain bound to the same digest after cleanup', async () => {
+  const secret = key();
+  const { preview, state } = setup(secret);
+  const digest = state.snapshot.blobSha256;
+  const legacy = '"sha256:' + digest.toUpperCase() + '"';
+  state.snapshot.blobSha256 = legacy;
+  const { token } = await preview.issue(viewer, target);
+  const audience = 'design-private-preview-v1';
+  const encryptionKey = createHash('sha256').update(audience).update('\0').update(secret).digest();
+  const { payload, protectedHeader } = await jwtDecrypt(token, encryptionKey, { currentDate: new Date(state.now) });
+  assert.equal(payload.blobSha256, digest);
+  const oldToken = await new EncryptJWT({ ...payload, blobSha256: legacy })
+    .setProtectedHeader(protectedHeader).encrypt(encryptionKey);
+  assert.equal((await preview.verify(token, target)).path, target.path);
+  state.snapshot.blobSha256 = digest;
+  assert.equal((await preview.verify(oldToken, target)).path, target.path);
+  state.snapshot.blobSha256 = 'cd'.repeat(32);
+  await assert.rejects(preview.verify(oldToken, target), { code: 'UNAUTHORIZED' });
 });

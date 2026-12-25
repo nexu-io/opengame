@@ -5,6 +5,7 @@ import { ExternalMcpError, type McpBinding } from '../contracts/external-mcp.js'
 import { validId } from '../auth/design-authorize.js';
 import { busy, clock, lockedProject, pending, request, type RequestRow } from '../db/mcp-requests.js';
 import type { DesignVersionRecord, Queryable, TransactionalDb } from '../db/types.js';
+import { parseShelfDigest } from '../shelf/digest.js';
 import type { DesignBackendMetrics } from '../observability/metrics.js';
 
 export type McpWriteBinding = McpBinding<'design_write_entry'>;
@@ -224,7 +225,8 @@ export function createMcpRequests(db: TransactionalDb, metrics?: DesignBackendMe
         row.workspace_member_id, row.workspace_id]);
       const receipt = rows[0];
       const entries = receipt?.files_manifest.filter(file => file.path === receipt.entry_path);
-      if (receipt?.entry_path !== row.entry_path || entries?.length !== 1 || entries[0]!.blobSha256 !== row.entry_sha256 ||
+      if (receipt?.entry_path !== row.entry_path || entries?.length !== 1 ||
+          parseShelfDigest(entries[0]!.blobSha256) !== row.entry_sha256 ||
           entries[0]!.sizeBytes !== row.entry_bytes) reconcile();
       const saved = await tx.query(`UPDATE design_mcp_requests SET state='completed', design_revision=$4,
         design_version_id=$5, shelf_revision=$4, failure_code=NULL, updated_at=clock_timestamp(),

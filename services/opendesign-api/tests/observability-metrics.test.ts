@@ -717,7 +717,7 @@ test('OPEND-8246: confirmed draft loss is recorded post-COMMIT and does not doub
             }
             if (sql.includes('SELECT b.files_manifest')) {
               return {
-                rows: [{ files_manifest: baseManifest }] as unknown as R[],
+                rows: [{ files_manifest: baseManifest, restored: baseManifest }] as unknown as R[],
                 rowCount: 1,
               };
             }

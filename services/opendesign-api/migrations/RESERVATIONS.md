@@ -11,6 +11,7 @@
 | 20261201000013 | Design 接入（#9994） | `20261201000013_design_platform_member_removals.sql` | 已确认移除的成员身份，防止滞后的成员信息建立新绑定 |
 | 20261201000014 | 单仓双服务（SuperAgent 契约 ②） | `20261201000014_superagent_internal_support.sql` | Design 项目扩展字段（scenario/design_system_id/origin_source/exports_shelf_project_id）、版本 prompt、SuperAgent 幂等回执与导出索引 |
 | 20261201000015 | 公开分享协作壳（路线 A-1） | `20261201000015_public_share_shell_and_legacy_redirects.sql` | `design_publications` 停用原因与旧分享链接映射、`design_project_comments` 增量序列/来源、`share_auth_transactions`/`share_auth_sessions` 独立分享域会话表 |
+| 20261201000016 | OpenDesign | `20261201000016_normalize_legacy_blob_sha256.sql` | Normalize legacy Shelf digests in versions and publications |
 
 Use a unique, increasing 14-digit UTC timestamp and a snake_case description for new SQL files.
 Keep published SQL immutable. Run `atlas migrate hash --dir file://services/opendesign-api/migrations`

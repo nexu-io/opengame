@@ -6,6 +6,8 @@ import { test, type TestContext } from 'node:test';
 import { Pool } from 'pg';
 import type { DesignAuthContext } from '../src/contracts/auth.js';
 import { browserAuthorizer } from '../src/auth/runtime-authorizer.js';
+import { forkProject, getProjectDetail } from '../src/collab/projects.js';
+import { restoreVersion } from '../src/write/index.js';
 import { moveProject } from '../src/collab/move.js';
 import { changeProjectTrash } from '../src/collab/trash.js';
 import { migrate } from '../src/db/migrate.js';
@@ -398,4 +400,22 @@ test('visitor disconnect cancels a pending Shelf stream', { timeout: 5000 }, asy
   });
   req.end();
   await aborted;
+});
+
+test('fork, publication and restore use canonical keys and snapshots from a legacy version', async t => {
+  const { db, shelf, source, deps, action } = await fixture(t, await lifecycleDb(t));
+  const { files } = await shelf.listFiles(source);
+  const legacy = files.map(file => ({ ...file, blobSha256: '"sha256:' + file.blobSha256 + '"' }));
+  await db.query('UPDATE design_project_versions SET files_manifest=$1', [JSON.stringify(legacy)]);
+  const ref = { workspaceId: owner.workspaceId, projectId };
+  assert.deepEqual((await getProjectDetail(deps, ref)).filesManifest, files);
+  const fork = await forkProject(deps, { ...ref, requestId: 'fork-legacy' });
+  assert.deepEqual(fork.filesManifest, files);
+  await action('publish');
+  assert.deepEqual((await db.query('SELECT files_manifest FROM design_publications')).rows[0]!.files_manifest, files);
+  const restored = await restoreVersion({ db, shelf, authorize: deps.authorizeDesign },
+    { ...ref, requestId: 'restore-legacy', targetVersionId: 'version-secret' });
+  assert.deepEqual(restored.version.files_manifest, files);
+  const original = await db.query("SELECT files_manifest FROM design_project_versions WHERE version_id='version-secret'");
+  assert.deepEqual(original.rows[0]!.files_manifest, legacy);
 });

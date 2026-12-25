@@ -197,10 +197,13 @@ test('OPEND-7989: Contract 2 snapshot/read/versions sync direct Pilot Shelf edit
       prompt: null,
       restoredFrom: null,
       revision: '2',
-      files: snap2Files.map(f => ({ path: f.path, sha256: f.sha256, size: f.size })),
+      files: snap2Files.map(f => ({ path: f.path, sha256: '"sha256:' + f.sha256 + '"', size: f.size })),
     },
   });
   assert.equal(addV2.status, 200);
+  const { rows: [stored] } = await db.query<{ files_manifest: Array<{ blobSha256: string }> }>(
+    'SELECT files_manifest FROM design_project_versions WHERE version_id=$1', [v2Id]);
+  assert.deepEqual(stored!.files_manifest.map(file => file.blobSha256), snap2Files.map(file => file.sha256));
 
   // Step 3: Pilot submits an h1-only edit directly to Shelf (rev 2 -> 3).
   const pilotRev3 = await shelf.commit({
