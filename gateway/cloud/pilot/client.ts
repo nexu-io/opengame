@@ -26,13 +26,37 @@ import { loadPilotSdk } from '../internal-sdk.ts';
 
 export const PILOT_MAX_APPROVAL_TIMEOUT_MS = 900_000;
 
-export type PilotSendInputOptions = SendInputOptions & {
+export type ObservedUserAttachmentCategory =
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'document'
+  | 'archive'
+  | 'other';
+
+export type ObservedUserAttachment = {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly category: ObservedUserAttachmentCategory;
+  readonly sizeBytes: number;
+  readonly sha256?: string;
+  readonly storageRef: string;
+};
+
+export type PilotObservationContext = NonNullable<SendInputOptions['observationContext']> & {
+  readonly attachments?: readonly ObservedUserAttachment[];
+};
+
+export type PilotSendInputOptions = Omit<SendInputOptions, 'observationContext'> & {
+  observationContext?: PilotObservationContext;
   mediaPolicy?: PilotMediaPolicy;
   /** Gateway-only guard, run by the SDK ticket supplier before each HTTP attempt, never serialized. */
   beforeSendAttempt?: () => Promise<boolean>;
 };
 
-export type PilotControlledInputOptions = ControlledInputOptions & {
+export type PilotControlledInputOptions = Omit<ControlledInputOptions, 'observationContext'> & {
+  observationContext?: PilotObservationContext;
   /** Gateway-only guard, run by the SDK ticket supplier before each HTTP attempt, never serialized. */
   beforeSendAttempt?: () => Promise<boolean>;
 };
