@@ -6,7 +6,7 @@
     "studio/src/main.tsx",
     "web/{connect,template-gallery}.ts",
     "tracking/{browser,core,events,node}.ts",
-    "scripts/{resolve-installed,smoke-test-package,test-package}.mjs",
+    "scripts/{redis-copy,resolve-installed,smoke-test-package,test-package}.mjs",
     "packages/npm/bin/*.mjs",
     "packages/observability/{browser,config,index,sanitize,vite}.ts"
   ],
