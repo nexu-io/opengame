@@ -425,9 +425,7 @@ export const V2_ELEMENTS = [
   'use_as_reference',
   'switch_version',
   'export_upsell_cta',
-  'feedback_card',
-  'feedback_dismiss',
-  'feedback_interview',
+  'feedback_card', 'feedback_dismiss', 'feedback_interview',
   'recreate_template',
   'workflow_card',
   'brand_series',
@@ -438,6 +436,7 @@ export const V2_ELEMENTS = [
   'manage_api_tokens',
   'cursor_deeplink',
   'card', 'open_external', 'install_plugin', 'design_module_select', 'design_format_select', 'image_scene_select',
+  'scene_select', 'scene_clear', 'send_button', 'send_enter',
 ] as const;
 export type V2Element = string;
 
@@ -493,11 +492,11 @@ export const V2_OPTION_VALUES = [
   'link',
   'local',
   'description',
-  'talking_head',
-  'product_promos',
-  'explainers',
-  'product_ads',
+  'talking_head', 'product_promos', 'explainers', 'product_ads',
   'brand_covers', 'motion_techniques', 'mcp', 'prev', 'next', 'preview_new_tab', 'use_with_agent',
+  'explain', 'launch', 'social', 'logo', 'type',
+  'prompt', 'prompt_edited', 'random_inspiration', 'random_inspiration_edited', 'starter_prompt',
+  'starter_prompt_edited', 'use_template', 'use_template_edited', 'paste', 'unknown',
 ] as const;
 export type V2OptionValue = string;
 
