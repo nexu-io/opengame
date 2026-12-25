@@ -63,11 +63,6 @@
     animation: otv-home-enter 250ms var(--home-ease) backwards;
   }
 
-  .otv-home-agent-band {
-    position: relative;
-    z-index: 1;
-  }
-
   .otv-home-agent-band,
   .adp-composer {
     animation-delay: 30ms;

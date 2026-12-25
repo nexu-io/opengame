@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
@@ -85,5 +87,53 @@ describe('OPEND-8394: settings selection closes only the settings popover', () =
     agentState = 'mention';
     agentState = setComposerPopoverOpen(agentState, 'settings', false);
     assert.equal(agentState, 'mention');
+  });
+});
+
+describe('Home composer model mention chip & popover stacking guards', () => {
+  const studioRoot = resolve(import.meta.dirname, '..');
+
+  it('keeps @ model mentions as structured chips without duplicating raw @model: tokens into prompt text', () => {
+    const homeView = readFileSync(resolve(studioRoot, 'web/src/components/home/HomeView.tsx'), 'utf8');
+    const homeAddMention = homeView.slice(
+      homeView.indexOf('const addMention = (item: MentionItem)'),
+      homeView.indexOf('const addMention = (item: MentionItem)') + 700,
+    );
+    assert.ok(homeAddMention.includes('setMentions((prev) => [...prev, item])'));
+    assert.ok(homeAddMention.includes("prev.endsWith('@') ? prev.slice(0, -1) : prev"));
+    assert.ok(!homeAddMention.includes('${item.value}'));
+
+    const agentPanel = readFileSync(resolve(studioRoot, 'web/src/components/agent/AgentPanel.tsx'), 'utf8');
+    const agentAddMention = agentPanel.slice(
+      agentPanel.indexOf('const addMention = useCallback'),
+      agentPanel.indexOf('const addMention = useCallback') + 700,
+    );
+    assert.ok(agentAddMention.includes("item.kind === 'model'"));
+    assert.ok(agentAddMention.includes("prev.endsWith('@') ? prev.slice(0, -1) : prev"));
+  });
+
+  it('isolates hero folder icon pseudo-elements and stacks the home composer band above hero cards', () => {
+    const globalCss = readFileSync(resolve(studioRoot, 'web/src/styles/global.css'), 'utf8');
+    const folderRule = globalCss.slice(
+      globalCss.indexOf('.otv-hero-folder-icon {'),
+      globalCss.indexOf('}', globalCss.indexOf('.otv-hero-folder-icon {')) + 1,
+    );
+    assert.ok(folderRule.includes('isolation: isolate;'));
+
+    const bandRule = globalCss.slice(
+      globalCss.indexOf('.otv-home-agent-band {'),
+      globalCss.indexOf('}', globalCss.indexOf('.otv-home-agent-band {')) + 1,
+    );
+    assert.ok(bandRule.includes('position: relative;'));
+    assert.ok(/z-index:\s*(?:[2-9]\d|\d{3,});/.test(bandRule));
+
+    const chipsRule = globalCss.slice(
+      globalCss.indexOf('.otv-source-text .otv-home-chips-row {'),
+      globalCss.indexOf('}', globalCss.indexOf('.otv-source-text .otv-home-chips-row {')) + 1,
+    );
+    assert.ok(chipsRule.includes('flex-basis: 100%;'));
+
+    const motionCss = readFileSync(resolve(studioRoot, 'web/src/components/home/home-motion.css'), 'utf8');
+    assert.ok(!/\.otv-home-agent-band\s*\{[^}]*z-index:\s*1\b/.test(motionCss));
   });
 });

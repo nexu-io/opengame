@@ -1518,6 +1518,7 @@ select optgroup {
 
 .otv-hero-folder-icon {
   position: relative;
+  isolation: isolate;
   display: inline-flex;
   color: var(--otv-text-1);
   flex-shrink: 0;
@@ -1657,6 +1658,8 @@ button.otv-recent-project:disabled {
 }
 
 .otv-home-agent-band {
+  position: relative;
+  z-index: 20;
   width: 100%;
   min-width: 0;
   padding: var(--od-space-16) var(--od-space-20);
@@ -1750,6 +1753,7 @@ button.otv-recent-project:disabled {
 }
 
 .otv-source-text .otv-home-chips-row {
+  flex-basis: 100%;
   max-width: 100%;
   padding: 0;
 }

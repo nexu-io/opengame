@@ -470,10 +470,7 @@ export function HomeView() {
     if (!mentions.some((m) => m.kind === item.kind && m.id === item.id)) {
       setMentions((prev) => [...prev, item]);
     }
-    const token = `${item.value} `;
-    setPrompt((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    setPrompt((prev) => (prev.endsWith('@') ? prev.slice(0, -1) : prev));
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
     requestAnimationFrame(() => composerInputRef.current?.focus());
   };
@@ -725,8 +722,22 @@ export function HomeView() {
           option_value: filesToUpload.some(file => !validateVideo(file)) ? 'upload' : 'story',
         });
       }
+      const baseCloudPrompt = chatAdaptation ? trimmedPrompt : effectivePrompt;
+      const mentionDirectives: string[] = [];
+      const modelMentions = mentions.filter((m) => m.kind === 'model');
+      if (modelMentions.length > 0) {
+        const list = modelMentions.map((m) => m.label).join(isZh ? '、' : ', ');
+        mentionDirectives.push(isZh ? `[偏好生成模型：${list}]` : `[Preferred generation models: ${list}]`);
+      }
+      const skillMentions = mentions.filter((m) => m.kind === 'skill');
+      if (skillMentions.length > 0) {
+        mentionDirectives.push(skillMentions.map((m) => m.value).join(' '));
+      }
+      const cloudPrompt = mentionDirectives.length > 0
+        ? `${mentionDirectives.join('\n')}\n${baseCloudPrompt}`.trim()
+        : baseCloudPrompt;
       await launchCloudPrompt({
-        prompt: chatAdaptation ? trimmedPrompt : effectivePrompt,
+        prompt: cloudPrompt,
         adaptation: chatAdaptation ? {
           target,
           list: listingHistory,
@@ -748,6 +759,7 @@ export function HomeView() {
         fallbackError: t.cloud.failed,
         onSuccess: () => {
           setPrompt('');
+          setMentions([]);
           clearStagedFiles();
           setAdaptChoice(fromBookmark ? { key: choiceKey, active: false } : undefined);
           draftTracking.reset(scope);

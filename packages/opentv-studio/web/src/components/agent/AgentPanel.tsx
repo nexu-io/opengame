@@ -1154,10 +1154,14 @@ export const AgentPanel: React.FC<{ dock: 'sidebar' | 'floating' }> = ({ dock })
     setMentions((prev) =>
       prev.some((m) => m.kind === item.kind && m.id === item.id) ? prev : [...prev, item],
     );
-    const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
-    setInput((prev) =>
-      prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
-    );
+    if (item.kind === 'model') {
+      setInput((prev) => (prev.endsWith('@') ? prev.slice(0, -1) : prev));
+    } else {
+      const token = item.kind === 'file' ? `@file:${item.label} ` : `${item.value} `;
+      setInput((prev) =>
+        prev.endsWith('@') ? `${prev.slice(0, -1)}${token}` : `${prev}${prev ? ' ' : ''}${token}`,
+      );
+    }
     setActivePopover((cur) => setComposerPopoverOpen(cur, 'mention', false));
   }, []);
 
